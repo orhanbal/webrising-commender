@@ -165,15 +165,18 @@ Tıklamalar kişi bazında saklanmaz. Mevcut `analytics_daily` tablosuna
 | 5 | `/partners` sayfası, şartlar metni, gizlilik politikası güncellemesi | 0,5 gün |
 | 6 | Paddle sandbox'ta uçtan uca test, ardından canlıda webhook olaylarının eklenmesi | 0,5 gün |
 
-## 8. Açık kararlar
+## 8. Kararlar (2026-11-30)
 
-1. **Çerez:** 60 günlük atıf için tek bir birinci taraf çerez kullanılacak mı, yoksa
-   sadece URL + kayıt formundaki kod alanı mı?
-2. **Komisyon oranı ve süresi:** %30 × 12 ay uygun mu? Seçenek olarak %25 ömür boyu.
-3. **Davet edilen müşteriye indirim:** Ortak linkiyle gelen müşteriye ilk ay %20 indirim
-   verilsin mi? Paddle discount ile yapılır. Dönüşümü artırır, kullanılırsa
-   komisyon indirim sonrası net tutardan hesaplanır.
-4. **Vergi/hukuk:** Türkiye'deki şirketten yurt dışındaki kişilere yapılan komisyon
-   ödemeleri için muhasebecinin belge talebi (fatura, serbest meslek makbuzu,
-   W-8BEN muadili) ve stopaj durumunun netleştirilmesi.
-5. **Ödeme aracı:** Wise Business mı, PayPal mı, ikisi birden mi?
+1. **Çerez:** Evet. `via` ile gelindiğinde tek bir birinci taraf, httpOnly çerez
+   (`wc_via`, 60 gün, sadece ortak kodu) yazılır. Gizlilik politikasına bir satır eklenir.
+2. **Komisyon:** %30, ilk 12 ay.
+3. **Müşteriye indirim:** Ortak linkiyle gelen müşteriye ilk ay %20 indirim.
+   Tek bir Paddle discount (`PADDLE_AFFILIATE_DISCOUNT_ID`) checkout'a otomatik
+   eklenir. Komisyon indirim sonrası net tutardan hesaplanır.
+4. **Ödeme aracı:** Açık. Hedef, Paddle'ın satıcı ödemesini doğrudan ortaklara
+   ödeme yapılacak hesaba almak (PayPal Business veya Payoneer). Böylece aracıya
+   ayrıca para yüklenmez. Paddle panelinde hangi yöntemlerin açık olduğu doğrulanacak.
+5. **Vergi:** Muhasebeciyle netleştirilecek (yurt dışı hizmet alımı, olası stopaj ve
+   KDV sorumluluğu, çifte vergilendirmeyi önleme anlaşmaları). Kod her ortak için
+   aylık **komisyon dökümü** (PDF/CSV) üretir: dönem, işlem listesi, tutar, ödeme
+   referansı. Bu belge muhasebeye kayıt dayanağı olarak verilir.
