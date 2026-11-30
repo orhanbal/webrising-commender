@@ -58,6 +58,7 @@ import { handleOAuthHttp, oauthChallenge } from "./oauth.js";
 import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction } from "./protocol.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
+import { attributeSignup, consolePartnersRoute, handlePartnerLink, normalizeCode, partnerRoute, publicProgram, viaFromCookie, type RouteResult } from "./affiliates.js";
 import { flushCounters, growthConsoleRoute, handleBeacon, recordCenterSeen, recordInstallFetch, recordRequest, recordServerPageView, startGrowthTimers } from "./growth.js";
 import {activePlatformIncidents} from "./platform-incidents.js";
 import { AgentHub } from "./relay.js";
@@ -287,6 +288,20 @@ function securityHeaders() {
       ? { "strict-transport-security": "max-age=31536000" }
       : {}),
   };
+}
+
+/** JSON or CSV (attachment) result of a module route. */
+function sendRoute(res: ServerResponse, result: RouteResult) {
+  if (!("csv" in result)) return json(res, result.status, result.body);
+  const body = Buffer.from("\ufeff" + result.csv.text, "utf8");
+  res.writeHead(result.status, {
+    ...securityHeaders(),
+    "content-type": "text/csv; charset=utf-8",
+    "content-length": body.length,
+    "content-disposition": `attachment; filename="${result.csv.filename.replace(/[^A-Za-z0-9._-]/g, "_")}"`,
+    "cache-control": "no-store",
+  });
+  res.end(body);
 }
 
 function json(res: ServerResponse, status: number, value: unknown) {
@@ -548,6 +563,7 @@ const modernPages = new Set([
   "/reset-password", "/pricing", "/checkout", "/install", "/console", "/console/users", "/console/organizations", "/console/devices", "/console/operations", "/console/landing", "/console/billing", "/console/system", "/console/brand", "/console/legal", "/console/marketing", "/console/email", "/console/growth", "/console/growth/traffic", "/console/growth/crawlers", "/console/growth/connections", "/console/growth/downloads", "/console/growth/usage", "/console/growth/feedback", "/console/growth/directories", "/unsubscribe", "/dashboard", "/account", "/billing",
   "/devices", "/terminal", "/files", "/tasks", "/mcp", "/usage", "/approvals", "/team", "/audit", "/invite",
   "/privacy", "/terms", "/refund", "/changelog",
+  "/partner", "/partners", "/console/partners",
   ...contentPagePaths,
 ]);
 /** Last-modified date for the sitemap: the day this gateway build started. */
@@ -746,6 +762,13 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         }catch { /* Public landing retains safe default metadata if the CMS is unavailable. */ }
       }
       recordServerPageView(url.pathname, url.search, req.headers, new URL(publicBaseUrl).hostname);
+      // Partner link (?via=code): count the click and remember the partner (first touch wins).
+      if (url.searchParams.has("via") && !url.pathname.startsWith("/console")) {
+        try {
+          const cookie = await handlePartnerLink(url.search, req.headers.cookie, publicBaseUrl.startsWith("https://"));
+          if (cookie) res.setHeader("Set-Cookie", cookie);
+        } catch { /* attribution is best effort; the page always renders */ }
+      }
       if (await serveModernFile(res,"index.html",true,seo,req.headers["accept-encoding"])) return;
       if (url.pathname === "/") return void (await serveLanding(res));
       return void json(res,503,{error:"modern_frontend_not_built"});
@@ -824,6 +847,9 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
     }
     if (req.method === "GET" && url.pathname === "/api/public/downloads") {
       return void json(res,200,await getDownloads());
+    }
+    if (req.method === "GET" && url.pathname === "/api/public/partner-program") {
+      return void json(res,200,{program:publicProgram()});
     }
     if (req.method === "GET" && url.pathname === "/api/public/plans") {
       return void json(res,200,{mode:deploymentMode,plans:await getPublicPlans(),paddle:publicPaddleConfig()});
@@ -1220,7 +1246,10 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         workspaceName: z.string().trim().min(2).max(120).optional(),
         // The unticked-by-default "send me product news" box.
         marketingOptIn: z.boolean().optional(),
+        // Optional partner code typed into the form; otherwise the partner link cookie.
+        partnerCode: z.string().trim().max(40).optional(),
       }).parse(await readJson(req));
+      const affiliateCode = normalizeCode(body.partnerCode) ?? viaFromCookie(req.headers.cookie);
       const email = normalizeEmail(body.email);
       const localPart = (email.split("@")[0] ?? "").replace(/[^\p{L}\p{N}._-]+/gu, " ").trim().slice(0, 60);
       const workspaceName = body.workspaceName ?? (localPart.length >= 2 ? localPart : "My Workspace");
@@ -1256,9 +1285,9 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         await client.query("begin");
         await client.query(
           `insert into pending_signups(
-             email,password_hash,workspace_name,token_hash,expires_at,updated_at,marketing_opt_in
+             email,password_hash,workspace_name,token_hash,expires_at,updated_at,marketing_opt_in,affiliate_code
            )
-           values($1,$2,$3,$4,now()+($5::int*interval '1 hour'),now(),$6)
+           values($1,$2,$3,$4,now()+($5::int*interval '1 hour'),now(),$6,$7)
            on conflict ((lower(email)))
            do update set
              password_hash=excluded.password_hash,
@@ -1266,9 +1295,10 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
              token_hash=excluded.token_hash,
              expires_at=excluded.expires_at,
              marketing_opt_in=excluded.marketing_opt_in,
+             affiliate_code=coalesce(pending_signups.affiliate_code,excluded.affiliate_code),
              consumed_at=null,
              updated_at=now()`,
-          [email, passwordHash, workspaceName, sha256(token), ttlHours, body.marketingOptIn === true],
+          [email, passwordHash, workspaceName, sha256(token), ttlHours, body.marketingOptIn === true, affiliateCode],
         );
         await enqueueMail(
           {
@@ -1334,8 +1364,9 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           password_hash: string;
           workspace_name: string;
           marketing_opt_in: boolean;
+          affiliate_code: string | null;
         }>(
-          `select id,email,password_hash,workspace_name,marketing_opt_in
+          `select id,email,password_hash,workspace_name,marketing_opt_in,affiliate_code
              from pending_signups
             where token_hash=$1
               and consumed_at is null
@@ -1395,6 +1426,11 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           "update pending_signups set consumed_at=now() where id=$1",
           [item.id],
         );
+        if (item.affiliate_code) {
+          await attributeSignup((text, values) => client.query(text, values as unknown[]), {
+            organizationId: organization.rows[0]!.id, email: user.rows[0]!.email, code: item.affiliate_code, source: "link",
+          });
+        }
         await client.query(
           `insert into audit_logs(
              organization_id,actor,device_id,tool,risk,outcome,detail
@@ -1999,6 +2035,11 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           platformRole: "super_admin",
           userId: principal.userId,
         });
+      }
+      if (url.pathname === "/api/console/partners" || url.pathname.startsWith("/api/console/partners/")) {
+        const partners = await consolePartnersRoute(req.method || "GET", url, () => readJson(req), principal.userId, undefined, publicBaseUrl.replace(/\/$/, ""));
+        if (partners) return void sendRoute(res, partners);
+        return void json(res, 404, { error: "not_found" });
       }
       if (url.pathname.startsWith("/api/console/growth/")) {
         const growth = await growthConsoleRoute(req.method || "GET", url, () => readJson(req), principal.userId, publicBaseUrl.replace(/\/$/, ""));
@@ -2949,6 +2990,16 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       return void json(res, 201, { item: created.rows[0] });
     }
 
+    // Partner program: the signed-in person's own partner account (browser session only).
+    if (url.pathname === "/api/partner" || url.pathname.startsWith("/api/partner/")) {
+      if (principal!.authKind !== "session" || !principal!.userId || !principal!.email) {
+        return void json(res, 403, { error: "browser_session_required" });
+      }
+      const partner = await partnerRoute(req.method || "GET", url, () => readJson(req),
+        { userId: principal!.userId, email: principal!.email }, publicBaseUrl.replace(/\/$/, ""));
+      if (partner) return void sendRoute(res, partner);
+      return void json(res, 404, { error: "not_found" });
+    }
     if (req.method === "POST" && url.pathname === "/api/billing/paddle/checkout") {
       if (!requireRole(principal!,"owner",res)) return;
       const limit=checkoutRateLimit.hit(principal!.organizationId,8,15*60_000);

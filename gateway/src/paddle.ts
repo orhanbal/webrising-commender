@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db.js";
 import { applyNormalizedBillingEvent, deploymentMode, FREE_PLAN_KEY, FREE_TOOL_CALLS_DEFAULT } from "./billing.js";
+import { applyPaddleMoneyEvent, checkoutDiscount } from "./affiliates.js";
 
 export const paddleEnvironment = process.env.PADDLE_ENVIRONMENT === "live" ? "live" : "sandbox";
 const pricePattern = /^pri_[a-z0-9]{26}$/;
@@ -106,10 +107,13 @@ export async function createPaddleCheckout(organizationId:string,planKey:string)
   if(current.rows[0]?.provider==="paddle"&&["active","trialing"].includes(current.rows[0].status)){
     throw Object.assign(new Error("subscription_already_active_use_portal"),{status:409});
   }
+  // Partner-referred workspaces get the partner discount on their first purchase.
+  const discountId=await checkoutDiscount(organizationId);
   const transaction=await paddleApi<{id:string}>("/transactions",{
     method:"POST",
     body:{
       items:[{price_id:plan.priceId,quantity:1}],
+      ...(discountId?{discount_id:discountId}:{}),
       collection_mode:"automatic",
       custom_data:{app:"wecommander",organizationId,planKey},
     }
@@ -156,6 +160,8 @@ export async function consumePaddleWebhook(raw:Buffer,signature:string) {
   if(!event.event_id||!event.occurred_at||!event.event_type||!event.data) {
     throw Object.assign(new Error("invalid_paddle_event"),{status:400});
   }
+  // Partner commissions: completed payments and refunds/credits/chargebacks.
+  if(event.event_type==="transaction.completed"||event.event_type.startsWith("adjustment."))return await applyPaddleMoneyEvent(event);
   if(!event.event_type.startsWith("subscription."))return {ok:true,ignored:true};
   const data=event.data;
   if(!data.id||!subscriptionPattern.test(data.id))throw Object.assign(new Error("invalid_paddle_subscription"),{status:400});

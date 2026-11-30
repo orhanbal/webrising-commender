@@ -60,6 +60,37 @@ Paddle webhook can provision or update entitlements.
    live payments. The current short informational pages are **not** final
    legal agreements.
 
+## Partner (affiliate) program
+
+Plan and rules: [`plans/AFFILIATE_PROGRAM_PLAN.md`](../plans/AFFILIATE_PROGRAM_PLAN.md).
+Code: `gateway/src/affiliates.ts`. Paddle does **not** pay partners; it is only
+the source of the amounts. Payouts are sent by an administrator (PayPal,
+Payoneer or Wise) and recorded in the console (Growth → Partners).
+
+1. In the Paddle notification destination, also subscribe to
+   `transaction.completed`, `adjustment.created` and `adjustment.updated`.
+   Without them no commission or refund deduction is recorded.
+2. Optional customer discount for referred workspaces (for example 20 % off
+   the first payment): create a percentage discount in Paddle (no checkout
+   code needed, "recur" off so it applies to the first payment only) and set
+   `PADDLE_AFFILIATE_DISCOUNT_ID=dsc_...`. It is added automatically to the
+   first checkout of a workspace that came from an active partner. Until it is
+   set, the program pages do not promise a discount.
+3. Program defaults (optional, shown in the console):
+   `AFFILIATE_COMMISSION_BPS` (3000 = 30 %), `AFFILIATE_COMMISSION_MONTHS` (12),
+   `AFFILIATE_HOLD_DAYS` (45), `AFFILIATE_MIN_PAYOUT_CENTS` (5000),
+   `AFFILIATE_COOKIE_DAYS` (60), `AFFILIATE_CUSTOMER_DISCOUNT_PERCENT` (20,
+   the number shown on the pages; the real amount is the Paddle discount).
+   A partner's own rate and months are edited in the console.
+4. Commission base: Paddle's seller earnings for the transaction (after tax
+   and Paddle's fee), in the payout currency (`details.payout_totals.earnings`).
+   Approved refunds, credits and chargebacks add a negative entry; their
+   reversals a positive one. A negative balance carries over to the next payout.
+5. Attribution: a partner link (`/?via=code`) sets the first-party, httpOnly
+   cookie `wc_via` (only the partner code, first touch wins). Mention it in
+   the privacy policy (Legal CMS). The sign-up form also accepts a typed code.
+   Self-referrals (same address, or the same non-webmail domain) are ignored.
+
 ## Verification
 
 - `GET /api/public/plans` displays safe public plan data and whether

@@ -1,6 +1,6 @@
 # WECOMMANDER Ortaklık (Affiliate) Programı — Plan
 
-- **Tarih:** 2026-11-30 · **Durum:** taslak, onay bekliyor
+- **Tarih:** 2026-11-30 · **Durum:** 1–5. adımlar uygulandı (aşağıda §9)
 - **Karar:** Para ödenen, başvuruyla katılınan ortaklık programı. Paddle Billing canlı.
 - **İlke:** Takip birinci taraf ve sunucu tarafında yapılır; üçüncü taraf script ve çerez kullanılmaz (`docs/GROWTH_ANALYTICS.md` ile uyumlu).
 
@@ -180,3 +180,30 @@ Tıklamalar kişi bazında saklanmaz. Mevcut `analytics_daily` tablosuna
    KDV sorumluluğu, çifte vergilendirmeyi önleme anlaşmaları). Kod her ortak için
    aylık **komisyon dökümü** (PDF/CSV) üretir: dönem, işlem listesi, tutar, ödeme
    referansı. Bu belge muhasebeye kayıt dayanağı olarak verilir.
+
+## 9. Uygulama durumu (2026-11-30)
+
+Yapılanlar:
+- **Kod:**
+  - `gateway/src/affiliates.ts`: atıf, komisyon, iade, bakiye, ödeme ve CSV mantığı.
+  - Tablolar `gateway/src/db.ts` içinde.
+  - Testler `gateway/src/affiliates.test.ts` içinde.
+- **Plandan sapmalar:**
+  - Komisyonlar tek bir `affiliate_ledger` tablosunda tutulur. Her kaydın durumu
+    (bekliyor / ödenebilir / ödeme hazırlanıyor / ödendi) tarihinden ve
+    ödemesinden hesaplanır; ayrı bir timer yoktur.
+  - Ödeme e-postası şifrelenmeden saklanır (kullanıcı e-postalarıyla aynı düzey).
+- **Ekranlar:**
+  - Ortak paneli `/partner`.
+  - Tanıtım sayfası `/partners`.
+  - Kayıt formunda "Ortak kodu" alanı.
+  - Konsolda Büyüme → Ortaklar.
+- **E-posta:** Başvuru onaylanınca veya reddedilince ortağa e-posta gider.
+- **Kurulum adımları:** `docs/PADDLE_SETUP.md` → "Partner (affiliate) program".
+
+Canlıya almadan önce:
+1. Paddle bildirim hedefine `transaction.completed` ve `adjustment.*` olaylarını ekle.
+2. Paddle'da %20 indirim oluştur ve `PADDLE_AFFILIATE_DISCOUNT_ID` değerini Coolify'a gir.
+3. Gizlilik politikasına `wc_via` çerezini ekle (Hukuki CMS).
+4. Muhasebeciyle vergi ve belge düzenini netleştir (§8.5).
+5. Paddle ödeme yöntemini (PayPal / Payoneer) panelden kontrol et (§8.4).
