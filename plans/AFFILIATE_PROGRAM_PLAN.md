@@ -201,9 +201,11 @@ Yapılanlar:
 - **E-posta:** Başvuru onaylanınca veya reddedilince ortağa e-posta gider.
 - **Kurulum adımları:** `docs/PADDLE_SETUP.md` → "Partner (affiliate) program".
 
-Canlıya almadan önce:
-1. Paddle bildirim hedefine `transaction.completed` ve `adjustment.*` olaylarını ekle.
-2. Paddle'da %20 indirim oluştur ve `PADDLE_AFFILIATE_DISCOUNT_ID` değerini Coolify'a gir.
-3. Gizlilik politikasına `wc_via` çerezini ekle (Hukuki CMS).
-4. Muhasebeciyle vergi ve belge düzenini netleştir (§8.5).
-5. Paddle ödeme yöntemini (PayPal / Payoneer) panelden kontrol et (§8.4).
+Canlıya alma (2026-12-01):
+1. Paddle bildirim hedefine (WECOMMANDER Production Webhook) `transaction.completed`, `adjustment.created` ve `adjustment.updated` olayları eklendi.
+2. Paddle'da indirim oluşturuldu: `dsc_01m8rwxyxxg1ydx9ggh9q83c2p`.
+   - %20, yalnızca ilk ödeme.
+   - Sadece Wecommander Pro ve Team ürünlerinde geçerli; checkout'ta kodla kullanılamaz.
+   - Coolify'a `PADDLE_AFFILIATE_DISCOUNT_ID` olarak girildi.
+3. Gizlilik politikasının yerleşik metnine `wc_via` çerezi ve ortaklık verileri eklendi. Hukuki CMS'te yayımlanmış bir sürüm olursa oraya da eklenmeli.
+4. Açık: Muhasebeciyle vergi ve belge düzeni (§8.5) ve Paddle ödeme yöntemi (§8.4) netleşmeli.
