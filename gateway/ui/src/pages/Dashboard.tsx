@@ -26,7 +26,8 @@ const sections:NavSection[]=[
  {title:"Ekip",href:"/team",icon:Users},
  {title:"Denetim kaydı",href:"/audit",icon:FileText},
  {title:"Kullanım",href:"/usage",icon:Activity},
- {title:"Paket ve Ödemeler",href:"/billing",icon:CreditCard}]}
+ {title:"Paket ve Ödemeler",href:"/billing",icon:CreditCard},
+ {title:"Ortaklık",href:"/partner",icon:Users}]}
 ];
 const pages:NavLeaf[]=sections.flatMap(s=>s.children??(s.href?[{title:s.title,href:s.href,icon:s.icon}]:[]));
 export function DashboardShell({nav,path,account,theme,toggle,logout,children}:{nav:Nav;path:string;account:Account|null;theme:Theme;toggle:()=>void;logout:()=>void;children:ReactNode}){

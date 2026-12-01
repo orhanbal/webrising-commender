@@ -870,6 +870,73 @@ export async function migrate() {
       ('mcp_registry','listed','https://registry.modelcontextprotocol.io/v0/servers?search=app.wecommander/wecommander','Published by the gateway as app.wecommander/wecommander.')
       on conflict (key) do nothing;
 
+    -- Partner (affiliate) program: see plans/AFFILIATE_PROGRAM_PLAN.md and affiliates.ts.
+    create table if not exists affiliates (
+      id uuid primary key default gen_random_uuid(),
+      user_id uuid not null unique references users(id) on delete restrict,
+      code text not null unique check (code ~ '^[a-z0-9][a-z0-9-]{2,31}$'),
+      status text not null default 'pending'
+        check (status in ('pending','active','suspended','rejected')),
+      commission_bps integer not null default 3000 check (commission_bps between 0 and 10000),
+      commission_months integer not null default 12 check (commission_months between 1 and 120),
+      payout_method text check (payout_method in ('paypal','payoneer','wise')),
+      payout_email text check (payout_email is null or length(payout_email) <= 320),
+      application jsonb not null default '{}'::jsonb,
+      admin_note text not null default '',
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now(),
+      approved_at timestamptz
+    );
+    create index if not exists affiliates_status_idx on affiliates(status,created_at desc);
+    -- The partner a workspace came from (first touch, never changed by a later link).
+    create table if not exists affiliate_referrals (
+      organization_id uuid primary key references organizations(id) on delete cascade,
+      affiliate_id uuid not null references affiliates(id) on delete restrict,
+      source text not null default 'link' check (source in ('link','code','manual')),
+      attributed_at timestamptz not null default now(),
+      first_paid_at timestamptz
+    );
+    create index if not exists affiliate_referrals_affiliate_idx on affiliate_referrals(affiliate_id,attributed_at desc);
+    alter table pending_signups add column if not exists affiliate_code text;
+    -- Payouts made outside Paddle (PayPal / Payoneer / Wise), recorded by an admin.
+    create table if not exists affiliate_payouts (
+      id uuid primary key default gen_random_uuid(),
+      affiliate_id uuid not null references affiliates(id) on delete restrict,
+      currency text not null check (currency ~ '^[A-Z]{3}$'),
+      amount_cents bigint not null check (amount_cents > 0),
+      method text not null,
+      destination text not null,
+      status text not null default 'draft' check (status in ('draft','sent')),
+      external_reference text not null default '',
+      created_by uuid references users(id) on delete set null,
+      created_at timestamptz not null default now(),
+      sent_at timestamptz
+    );
+    create index if not exists affiliate_payouts_affiliate_idx on affiliate_payouts(affiliate_id,created_at desc);
+    -- Ledger: one commission per Paddle transaction and one entry per approved
+    -- Paddle adjustment (refund, credit, chargeback; negative) or reversal
+    -- (positive). An entry is paid once it belongs to a payout; a negative
+    -- balance simply carries over to the next payout.
+    create table if not exists affiliate_ledger (
+      id bigserial primary key,
+      affiliate_id uuid not null references affiliates(id) on delete restrict,
+      organization_id uuid references organizations(id) on delete set null,
+      kind text not null check (kind in ('commission','adjustment','manual')),
+      source_id text not null unique,
+      transaction_id text,
+      currency text not null check (currency ~ '^[A-Z]{3}$'),
+      base_cents bigint not null default 0,
+      commission_bps integer not null default 0,
+      amount_cents bigint not null,
+      occurred_at timestamptz not null,
+      available_at timestamptz not null,
+      payout_id uuid references affiliate_payouts(id) on delete set null,
+      note text not null default '',
+      created_at timestamptz not null default now()
+    );
+    create index if not exists affiliate_ledger_open_idx on affiliate_ledger(affiliate_id,currency) where payout_id is null;
+    create index if not exists affiliate_ledger_transaction_idx on affiliate_ledger(transaction_id);
+
     insert into organizations(name)
       select 'Self Hosted'
       where not exists(select 1 from organizations);

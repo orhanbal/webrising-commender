@@ -11,6 +11,8 @@ export function AuthPage({path,nav,refresh,pricing,signupEnabled}:{path:string;n
  const [show,setShow]=useState(false);
  // Product news by email: off unless the person ticks the box.
  const [news,setNews]=useState(false);
+ // Optional partner code (a partner link already remembers its code on the server).
+ const [partnerCode,setPartnerCode]=useState(()=>{try{return new URLSearchParams(window.location.search).get("via")??""}catch{return ""}});
  const [loading,setLoading]=useState(false);
  const [error,setError]=useState("");
  const [success,setSuccess]=useState("");
@@ -43,7 +45,7 @@ export function AuthPage({path,nav,refresh,pricing,signupEnabled}:{path:string;n
     const requestId=next&&linkPrefix?next.slice(linkPrefix.length):"";
     // Back to the account page that sent the person here (same-origin path
     // from a fixed list only).
-    const back=next&&/^\/(dashboard|account|billing|devices|terminal|files|tasks|mcp|usage|approvals|team|audit)(\?[^#]*)?$/.test(next)?next:null;
+    const back=next&&/^\/(dashboard|account|billing|devices|terminal|files|tasks|mcp|usage|approvals|team|audit|partner)(\?[^#]*)?$/.test(next)?next:null;
     if(next&&/^[0-9a-f-]{36}$/i.test(requestId)){
       window.location.assign(next);
     }else{
@@ -52,7 +54,7 @@ export function AuthPage({path,nav,refresh,pricing,signupEnabled}:{path:string;n
     return;
    }
    if(mode==="/register"){
-    await api("/api/auth/signup",{method:"POST",body:JSON.stringify({email,password,marketingOptIn:news})});
+    await api("/api/auth/signup",{method:"POST",body:JSON.stringify({email,password,marketingOptIn:news,...(partnerCode.trim()?{partnerCode:partnerCode.trim()}:{})})});
     setSentTo(email.trim());setResent(false);
     return;
    }
@@ -78,7 +80,7 @@ export function AuthPage({path,nav,refresh,pricing,signupEnabled}:{path:string;n
  }
  async function resend(){
   setError("");setLoading(true);
-  try{await api("/api/auth/signup",{method:"POST",body:JSON.stringify({email:sentTo,password,marketingOptIn:news})});setResent(true)}
+  try{await api("/api/auth/signup",{method:"POST",body:JSON.stringify({email:sentTo,password,marketingOptIn:news,...(partnerCode.trim()?{partnerCode:partnerCode.trim()}:{})})});setResent(true)}
   catch(err){setError(err instanceof Error?err.message:translate("Bir hata oluştu."))}
   finally{setLoading(false)}
  }
@@ -118,6 +120,7 @@ export function AuthPage({path,nav,refresh,pricing,signupEnabled}:{path:string;n
     {["/login","/register","/forgot-password"].includes(mode)&&<label><span className="field-label">{translate("E-posta adresi")}</span><Input autoComplete="email" type="email" placeholder={translate("siz@ornek.com")} required maxLength={320} value={email} onChange={e=>setEmail(e.target.value)}/></label>}
 
     {!["/forgot-password"].includes(mode)&&<label><span className="flex items-center justify-between mb-2"><span className="field-label !mb-0">{mode==="/reset-password"?translate("Yeni şifre"):translate("Şifre")}</span>{mode==="/login"&&<NavLink nav={nav} to="/forgot-password" className="text-xs text-[var(--accent)] font-semibold">{translate("Şifremi unuttum")}</NavLink>}</span><span className="relative block"><Input placeholder="••••••••••••" type={show?"text":"password"} required minLength={mode==="/verify"?1:12} maxLength={256} autoComplete={mode==="/login"?"current-password":"new-password"} value={password} onChange={e=>setPassword(e.target.value)} className="pr-12"/><button type="button" onClick={()=>setShow(!show)} className="absolute top-2 right-3 size-7 grid place-items-center text-[var(--muted)]" aria-label={show?translate("Şifreyi gizle"):translate("Şifreyi göster")}>{show?<EyeOff size={17}/>:<Eye size={17}/>}</button></span>{mode==="/register"&&<small className="form-help">{translate("En az 12 karakter; güçlü bir parola kullanın.")}</small>}</label>}
+    {mode==="/register"&&<label><span className="field-label">{translate("Ortak kodu (isteğe bağlı)")}</span><Input autoComplete="off" spellCheck={false} maxLength={32} placeholder={translate("ornek-kod")} value={partnerCode} onChange={e=>setPartnerCode(e.target.value)}/></label>}
     {mode==="/register"&&<label className="flex items-start gap-3 text-sm cursor-pointer"><input type="checkbox" className="mt-1 size-4 accent-[var(--accent)]" checked={news} onChange={e=>setNews(e.target.checked)}/><span className="muted">{translate("Yeni özellikler, ipuçları ve kampanyalar e-postayla gelsin. İstediğin zaman abonelikten çıkabilirsin.")}</span></label>}
     {error&&<div role="alert" className="form-error">{error}</div>}
     {success&&<div role="status" className="form-success">{success}</div>}
