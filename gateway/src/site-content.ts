@@ -369,6 +369,29 @@ export const publicPages: PublicPage[] = [
     ],
   },
   {
+    path: "/partners",
+    section: "Product",
+    title: "Partner program · WECOMMANDER",
+    description: "Recommend WECOMMANDER and earn a recurring commission on every payment from the customers you bring, paid monthly via PayPal, Payoneer or Wise.",
+    heading: "Partner program",
+    intro: "If you create content about AI, DevOps or server management, you can earn a recurring commission by recommending WECOMMANDER to your audience.",
+    blocks: [
+      { ul: [
+        "30% commission on every payment from each paying customer you bring, for 12 months.",
+        "People who come through your link get 20% off their first payment.",
+        "If someone who clicks your link signs up within 60 days, they count as your customer.",
+        "Commissions are held for 45 days to cover refunds; once your balance reaches 50 USD, it is paid monthly via PayPal, Payoneer or Wise.",
+      ] },
+      { h2: "How it works" },
+      { ol: [
+        "Sign in and apply from the Partner program page of your dashboard.",
+        "Once approved, share your partner link (wecommander.app/?via=your-code).",
+        "Follow clicks, sign-ups, paying customers and your balance in the dashboard; download a monthly statement as CSV.",
+      ] },
+      { p: "Referring yourself, bidding on our brand in ads and spam are not allowed; commissions from them are cancelled." },
+    ],
+  },
+  {
     path: "/changelog",
     section: "Product",
     title: "What's new · WECOMMANDER",
@@ -388,7 +411,7 @@ export const publicPages: PublicPage[] = [
       { ul: [
         "We keep account, device, subscription and audit log data to run the service; card details are handled by Paddle and never reach us.",
         "SSH passwords, keys and host details stay in your computer's keychain; sync is end-to-end encrypted and terminal contents do not pass through our servers.",
-        "Only necessary HttpOnly session cookies; no advertising or tracking cookies.",
+        "Only necessary HttpOnly session cookies, plus one first-party cookie (wc_via) holding only a partner's code when you arrive through a partner link; no advertising or tracking cookies.",
         "Rights under KVKK and GDPR: access, correction, deletion, restriction, objection and portability.",
       ] },
     ],
