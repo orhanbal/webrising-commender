@@ -21,3 +21,6 @@ __pycache__/
 center-windows/StorePayload/
 center-windows/AppPackages/
 store-dist/
+
+# Demo device sample logs (MR-09) are source files.
+!deploy/demo-device/seed/logs/*.log

@@ -1,0 +1,6 @@
+@STARTED@ INFO  shop-api listening on :3000
+@STARTED@ INFO  GET /health 200 2ms
+@STARTED@ INFO  GET /products 200 5ms
+@STARTED@ WARN  slow query: products.list took 812ms
+@STARTED@ ERROR GET /orders 500 TypeError: Cannot read properties of undefined (reading 'items')
+@STARTED@ INFO  GET /products 200 4ms
