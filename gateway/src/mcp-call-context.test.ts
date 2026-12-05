@@ -5,7 +5,7 @@ process.env.DATABASE_URL ||= "postgres://commender:unit-test@localhost:5432/comm
 process.env.CONTROL_API_KEY ??= "unit-test-control-key-0123456789-0123456789";
 process.env.APPROVAL_SIGNING_SECRET ??= "unit-test-approval-secret-0123456789-01234";
 const c = await import("./mcp-call-context.js");
-const { listedTools, allowedReadOnly } = await import("./mcp.js");
+const { listedTools, allowedReadOnly, MANAGED_NOTE } = await import("./mcp.js");
 
 import type { Principal } from "./auth.js";
 
@@ -82,4 +82,16 @@ test("the AI is told what happened and what to do", () => {
   assert.equal(limited.retry_after_seconds, 42);
   assert.match(limited.message, /10 new approval requests per minute/);
   assert.match(c.forbiddenByProfileResult("fs_write").message, /read-only/);
+});
+
+test("MR-06 in a managed connection every change tool says the first call asks for approval", () => {
+  for (const tool of listedTools("managed")) {
+    const change = !allowedReadOnly(tool.name);
+    assert.equal(tool.description.endsWith(MANAGED_NOTE), change, tool.name);
+  }
+  assert.ok(listedTools("trusted").every((tool) => !tool.description.includes(MANAGED_NOTE)));
+  // Destructive tools also say it for every connection (approval, or full trust).
+  for (const tool of listedTools("trusted").filter((t) => t.annotations.destructiveHint && !["fs_write", "fs_move", "fs_replace", "fs_undo", "write_file", "move_file", "edit_block", "xlsx_write_cells"].includes(t.name))) {
+    assert.match(tool.description, /approv/i, tool.name);
+  }
 });

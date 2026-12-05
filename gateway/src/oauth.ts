@@ -7,8 +7,9 @@ import { randomToken, sha256 } from "./crypto-utils.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { oauthScope } from "./oauth-tokens.js";
 import { clientKind } from "./growth-classify.js";
-import { consentPage, consentProfile, CONSENT_TEXT, loginPage, notifyNewConnection, pickLocale, redirectHost } from "./connections.js";
+import { activeConnections, consentPage, consentProfile, CONSENT_TEXT, MAX_CONNECTIONS_PER_USER, loginPage, notifyNewConnection, pickLocale, redirectHost } from "./connections.js";
 import type { ConnectionProfile } from "./mcp-call-context.js";
+import { isCimdClientId, localOnlyRedirects, resolveCimdClient } from "./oauth-cimd.js";
 import { redirectAllowed, validChallenge, validResource, validClientGrants, validClientResponses, uniqueOAuthQueryParams } from "./oauth-validation.js";
 
 const registerLimiter = new FixedWindowRateLimiter();
@@ -170,6 +171,8 @@ export async function handleOAuthHttp(
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
       scopes_supported: [oauthScope],
+      // MR-08: an https URL may be the client_id (Client ID Metadata Document).
+      client_id_metadata_document_supported: true,
     });
     return true;
   }
@@ -235,11 +238,12 @@ export async function handleOAuthHttp(
         scope !== oauthScope || state.length > 2048 || !redirectAllowed(redirectUri)) {
       failure(res, 400, "invalid_request"); return true;
     }
-    const clients = await db.query<OAuthClient>(
+    // A URL client_id names its own metadata document (MR-08); others were registered (DCR).
+    const cimd = isCimdClientId(clientId);
+    const client = cimd ? await resolveCimdClient(clientId) : (await db.query<OAuthClient>(
       "select client_id,client_name,redirect_uris from oauth_clients where client_id=$1",
       [clientId],
-    );
-    const client = clients.rows[0];
+    )).rows[0];
     if (!client || !client.redirect_uris.includes(redirectUri)) {
       failure(res, 400, "invalid_client"); return true;
     }
@@ -254,7 +258,7 @@ export async function handleOAuthHttp(
       const hidden = (name: string, val: string) =>
         '<input type="hidden" name="' + name + '" value="' + htmlEscape(val) + '">';
       html(res, consentPage({
-        locale, client: client.client_name, host: redirectHost([redirectUri]), email: principal.email || "", role: principal.role,
+        locale, client: client.client_name, host: redirectHost([redirectUri]), localOnly: cimd && localOnlyRedirects(client.redirect_uris), email: principal.email || "", role: principal.role,
         base: origin, hidden: {
           client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge,
           code_challenge_method: "S256", resource, scope, state, response_type: "code",
@@ -273,12 +277,25 @@ export async function handleOAuthHttp(
       res.writeHead(302, { Location: redirect.href, "Cache-Control": "no-store" }); res.end(); return true;
     }
     if (p.decision !== "allow") { failure(res, 400, "invalid_request"); return true; }
+    // MR-12: a bounded number of connected apps per person.
+    if (await activeConnections(principal.userId, principal.organizationId) >= MAX_CONNECTIONS_PER_USER) {
+      html(res, consentPage({
+        locale, client: client.client_name, host: redirectHost([redirectUri]), localOnly: cimd && localOnlyRedirects(client.redirect_uris), email: principal.email || "", role: principal.role,
+        base: origin, error: CONSENT_TEXT[locale].tooMany.replace("{max}", String(MAX_CONNECTIONS_PER_USER)).replace("{url}", origin + "/connections"),
+        hidden: {
+          client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge,
+          code_challenge_method: "S256", resource, scope, state, response_type: "code",
+          csrf_token: getCookie(req, csrfCookieName),
+        },
+      }), redirectUri, locale);
+      return true;
+    }
     // The profile chosen on the consent page (managed unless changed); "trusted" needs the password.
     const chosen = await consentProfile({ profile: p.profile, password: p.current_password, userId: principal.userId });
     if (!chosen.ok) {
       if (chosen.error === "invalid_profile") { failure(res, 400, "invalid_request"); return true; }
       html(res, consentPage({
-        locale, client: client.client_name, host: redirectHost([redirectUri]), email: principal.email || "", role: principal.role,
+        locale, client: client.client_name, host: redirectHost([redirectUri]), localOnly: cimd && localOnlyRedirects(client.redirect_uris), email: principal.email || "", role: principal.role,
         base: origin, error: CONSENT_TEXT[locale].wrongPassword, hidden: {
           client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge,
           code_challenge_method: "S256", resource, scope, state, response_type: "code",

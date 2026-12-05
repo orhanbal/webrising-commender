@@ -311,6 +311,37 @@ try {
   check(pendingCall.error === "approval_required" && /\/approvals$/.test(pendingCall.approval_url) && pendingCall.message.includes(pendingCall.approval_url),
     "MR-07 approval_required gives the approval page");
 
+  // ---------------- Sprint 3
+  // MR-12: at most 25 connected apps per person; the 26th consent shows why.
+  const s3 = await fixture("sprint3");
+  const capped = await member(s3.org, "owner");
+  for (let i = 0; i < 25; i++) await connection({ ...s3, user: capped.id });
+  const capParams = authorizeParams(claude).params;
+  const capPage = await fetch(base + "/oauth/authorize", { method: "POST", redirect: "manual",
+    headers: { cookie: capped.cookie, "content-type": "application/x-www-form-urlencoded", "accept-language": "en" },
+    body: new URLSearchParams({ ...capParams, csrf_token: capped.csrf, decision: "allow" }) });
+  const capHtml = await capPage.text();
+  check(capPage.status === 200 && capHtml.includes('role="alert"') && capHtml.includes("25 connected AI apps"),
+    "MR-12 the 26th connection of a person is refused on the consent page with a reason");
+  await db.query("update oauth_sessions set revoked_at=now() where id=(select id from oauth_sessions where user_id=$1 and revoked_at is null limit 1)", [capped.id]);
+  const afterFree = await fetch(base + "/oauth/authorize", { method: "POST", redirect: "manual",
+    headers: { cookie: capped.cookie, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ ...capParams, csrf_token: capped.csrf, decision: "allow" }) });
+  check(afterFree.status === 302, "MR-12 after disconnecting one, the next connection is allowed");
+
+  // MR-08: Client ID Metadata Documents.
+  const asMeta = await (await fetch(base + "/.well-known/oauth-authorization-server")).json();
+  check(asMeta.client_id_metadata_document_supported === true && typeof asMeta.registration_endpoint === "string",
+    "MR-08 the server advertises metadata-document client ids and keeps registration (DCR)");
+  const privateUrls = ["https://127.0.0.1/client.json", "https://169.254.169.254/latest/meta-data", "https://[::1]/c.json"];
+  for (const url of privateUrls) {
+    const ssrf = await fetch(base + "/oauth/authorize?" + new URLSearchParams({ ...authorizeParams(url).params }), {
+      headers: { cookie: capped.cookie }, redirect: "manual" });
+    check(ssrf.status === 400 && (await ssrf.json()).error === "invalid_client", "MR-08 a metadata URL on a private address is refused: " + url);
+  }
+  check((await db.query("select count(*)::int as n from oauth_clients where client_id=any($1)", [privateUrls])).rows[0].n === 0,
+    "MR-08 refused documents are not stored");
+
   console.log(`Marketplace gate: ${passed} checks passed`);
 } finally {
   for (const org of orgIds) await db.query("delete from organizations where id=$1", [org]).catch(() => undefined);

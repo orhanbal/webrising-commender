@@ -49,7 +49,7 @@ Rust build** in the new job.
 | SG-07 | Secret-like values accidentally committed in current source tree | Gitleaks exits nonzero |
 | SG-08/09 | High or critical advisory affects shipped Node.js runtime dependencies | `npm audit --omit=dev --audit-level=high` exits nonzero |
 | SG-10 | Known vulnerable Rust dependency in `Cargo.lock` | `cargo audit` exits nonzero |
-| MSAG | OAuth connection profiles, per-connection rate limits and audit (`test/marketplace-acceptance.mjs`, run in `security-gate`) | Managed connections cannot use full trust, allowlist or autonomy; read-only connections cannot change anything; 120/20/10 per-minute limits; every call audited with the connection. See `docs/marketplace/MARKETPLACE_RELEASE_V1_PLAN.md` §6 |
+| MSAG | OAuth connection profiles, per-connection rate limits and audit (`test/marketplace-acceptance.mjs`, run in `security-gate`) | Managed connections cannot use full trust, allowlist or autonomy; read-only connections cannot change anything; 120/20/10 per-minute limits; every call audited with the connection; at most 25 connections per person; metadata-document client ids (CIMD) never reach private addresses. See `docs/marketplace/MARKETPLACE_RELEASE_V1_PLAN.md` §6 |
 
 ### Non-goals for this first stage
 

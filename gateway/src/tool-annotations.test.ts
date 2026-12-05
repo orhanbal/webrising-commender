@@ -70,3 +70,12 @@ test("an unknown tool is refused, so a new tool must be classified", () => {
 test("local stdio tools carry the same annotations", () => {
   for (const tool of localTools() as any[]) assert.deepEqual(tool.annotations, toolAnnotations(tool.name), tool.name);
 });
+
+test("MR-06 / MSAG-19: descriptions are English, say what the tool does and destructive ones name approval", () => {
+  for (const tool of listedTools() as any[]) {
+    assert.ok(tool.description.length >= 20, `${tool.name} needs a real description`);
+    assert.ok(/^[\x20-\x7e]+$/.test(tool.title), `${tool.name} title must be plain English`);
+    assert.doesNotMatch(tool.description, /[ğüşıöçĞÜŞİÖÇ]/, `${tool.name} description must be English`);
+    if (tool.annotations.destructiveHint) assert.match(tool.description, /approv/i, `${tool.name} is destructive but its description does not mention approval`);
+  }
+});

@@ -869,6 +869,8 @@ export async function migrate() {
     );
     -- Which AI client an OAuth client is (claude, chatgpt, cursor, vscode, windsurf, other).
     alter table oauth_clients add column if not exists client_kind text;
+    -- MR-08: clients identified by a metadata document URL; refetched after this time.
+    alter table oauth_clients add column if not exists metadata_expires_at timestamptz;
     -- AI app / plugin directories and our submission status, edited in the console.
     create table if not exists growth_directories (
       key text primary key,

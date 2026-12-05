@@ -14,6 +14,16 @@ import type { ConnectionProfile } from "./mcp-call-context.js";
 type Query = (text: string, values?: unknown[]) => Promise<{ rows: any[]; rowCount?: number | null }>;
 const defaultQuery: Query = (text, values) => db.query(text, values as unknown[]);
 
+/** MR-12: active AI app connections one person may have in a workspace. */
+export const MAX_CONNECTIONS_PER_USER = 25;
+
+export async function activeConnections(userId: string, organizationId: string, query: Query = defaultQuery) {
+  const r = await query(
+    "select count(*)::int as n from oauth_sessions where user_id=$1 and organization_id=$2 and revoked_at is null and refresh_expires_at>now()",
+    [userId, organizationId]);
+  return Number(r.rows[0]?.n ?? 0);
+}
+
 export const PROFILE_RANK: Record<ConnectionProfile, number> = { read_only: 0, managed: 1, trusted: 2 };
 
 /** Widening to "trusted" (the devices' own full trust and allowlist apply) needs the account password. */
@@ -54,6 +64,7 @@ type ConsentText = {
   asks: string; account: string; role: string; profile: string;
   managed: string; managedText: string; readOnly: string; readOnlyText: string; trusted: string; trustedText: string;
   recommended: string; trustedPassword: string; always: string; manage: string; allow: string; deny: string; wrongPassword: string;
+  tooMany: string; localOnly: string;
 };
 
 /** {client}, {host}, {workspace}, {email}, {role} and {url} are filled in (HTML-escaped). */
@@ -69,7 +80,7 @@ export const CONSENT_TEXT: Record<ConsentLocale, ConsentText> = {
     trusted: "Use each device's own AI permissions", trustedText: "Devices on full trust run commands without asking. Needs your password.",
     recommended: "recommended", trustedPassword: "Your password (for this choice)",
     always: "The safety net, root rules and folder limits of each device always apply.",
-    manage: "You can change this or disconnect at any time: {url}", allow: "Allow", deny: "Deny", wrongPassword: "Wrong password. \"Use each device's own AI permissions\" needs your account password.",
+    manage: "You can change this or disconnect at any time: {url}", allow: "Allow", deny: "Deny", wrongPassword: "Wrong password. \"Use each device's own AI permissions\" needs your account password.", tooMany: "You already have {max} connected AI apps. Disconnect one at {url}, then try again.", localOnly: "Warning: {client} only returns to this computer (<code>{host}</code>). Any program can claim this name, so allow it only if you just started it yourself.",
   },
   tr: {
     title: "{client} uygulamasını WECOMMANDER'a bağla", signInTitle: "WECOMMANDER'a giriş yap",
@@ -82,7 +93,7 @@ export const CONSENT_TEXT: Record<ConsentLocale, ConsentText> = {
     trusted: "Her cihazın kendi yapay zekâ yetkilerini kullan", trustedText: "Tam yetkideki cihazlarda komutlar sormadan çalışır. Şifreni ister.",
     recommended: "önerilen", trustedPassword: "Şifren (bu seçim için)",
     always: "Her cihazın güvenlik ağı, root kuralları ve klasör sınırları her zaman geçerlidir.",
-    manage: "Bunu istediğin zaman değiştirebilir ya da bağlantıyı kesebilirsin: {url}", allow: "İzin ver", deny: "Reddet", wrongPassword: "Şifre yanlış. \"Her cihazın kendi yapay zekâ yetkilerini kullan\" seçeneği hesap şifreni ister.",
+    manage: "Bunu istediğin zaman değiştirebilir ya da bağlantıyı kesebilirsin: {url}", allow: "İzin ver", deny: "Reddet", wrongPassword: "Şifre yanlış. \"Her cihazın kendi yapay zekâ yetkilerini kullan\" seçeneği hesap şifreni ister.", tooMany: "Zaten {max} bağlı yapay zekâ uygulaman var. {url} adresinden birini kes, sonra tekrar dene.", localOnly: "Uyarı: {client} yalnızca bu bilgisayara (<code>{host}</code>) geri döner. Bu adı herhangi bir program kullanabilir; yalnızca az önce kendin başlattıysan izin ver.",
   },
   de: {
     title: "{client} mit WECOMMANDER verbinden", signInTitle: "Bei WECOMMANDER anmelden",
@@ -95,7 +106,7 @@ export const CONSENT_TEXT: Record<ConsentLocale, ConsentText> = {
     trusted: "Die KI-Berechtigungen jedes Geräts verwenden", trustedText: "Geräte mit vollem Vertrauen führen Befehle ohne Rückfrage aus. Erfordert dein Passwort.",
     recommended: "empfohlen", trustedPassword: "Dein Passwort (für diese Auswahl)",
     always: "Sicherheitsnetz, Root-Regeln und Ordnergrenzen jedes Geräts gelten immer.",
-    manage: "Du kannst das jederzeit ändern oder die Verbindung trennen: {url}", allow: "Erlauben", deny: "Ablehnen", wrongPassword: "Falsches Passwort. „Die KI-Berechtigungen jedes Geräts verwenden“ erfordert dein Kontopasswort.",
+    manage: "Du kannst das jederzeit ändern oder die Verbindung trennen: {url}", allow: "Erlauben", deny: "Ablehnen", wrongPassword: "Falsches Passwort. „Die KI-Berechtigungen jedes Geräts verwenden“ erfordert dein Kontopasswort.", tooMany: "Du hast bereits {max} verbundene KI-Apps. Trenne eine unter {url} und versuche es erneut.", localOnly: "Achtung: {client} leitet nur auf diesen Computer zurück (<code>{host}</code>). Jedes Programm kann diesen Namen angeben – erlaube es nur, wenn du es gerade selbst gestartet hast.",
   },
   "pt-BR": {
     title: "Conectar {client} ao WECOMMANDER", signInTitle: "Entrar no WECOMMANDER",
@@ -108,7 +119,7 @@ export const CONSENT_TEXT: Record<ConsentLocale, ConsentText> = {
     trusted: "Usar as permissões de IA de cada dispositivo", trustedText: "Dispositivos com confiança total executam comandos sem perguntar. Exige sua senha.",
     recommended: "recomendado", trustedPassword: "Sua senha (para esta escolha)",
     always: "A rede de segurança, as regras de root e os limites de pastas de cada dispositivo sempre valem.",
-    manage: "Você pode mudar isso ou desconectar a qualquer momento: {url}", allow: "Permitir", deny: "Negar", wrongPassword: "Senha incorreta. \"Usar as permissões de IA de cada dispositivo\" exige a senha da sua conta.",
+    manage: "Você pode mudar isso ou desconectar a qualquer momento: {url}", allow: "Permitir", deny: "Negar", wrongPassword: "Senha incorreta. \"Usar as permissões de IA de cada dispositivo\" exige a senha da sua conta.", tooMany: "Você já tem {max} apps de IA conectados. Desconecte um em {url} e tente de novo.", localOnly: "Atenção: {client} só retorna para este computador (<code>{host}</code>). Qualquer programa pode usar esse nome; permita apenas se você acabou de iniciá-lo.",
   },
   es: {
     title: "Conectar {client} a WECOMMANDER", signInTitle: "Iniciar sesión en WECOMMANDER",
@@ -121,7 +132,7 @@ export const CONSENT_TEXT: Record<ConsentLocale, ConsentText> = {
     trusted: "Usar los permisos de IA de cada dispositivo", trustedText: "Los dispositivos con confianza total ejecutan comandos sin preguntar. Requiere tu contraseña.",
     recommended: "recomendado", trustedPassword: "Tu contraseña (para esta opción)",
     always: "La red de seguridad, las reglas de root y los límites de carpetas de cada dispositivo siempre se aplican.",
-    manage: "Puedes cambiarlo o desconectar en cualquier momento: {url}", allow: "Permitir", deny: "Denegar", wrongPassword: "Contraseña incorrecta. \"Usar los permisos de IA de cada dispositivo\" requiere la contraseña de tu cuenta.",
+    manage: "Puedes cambiarlo o desconectar en cualquier momento: {url}", allow: "Permitir", deny: "Denegar", wrongPassword: "Contraseña incorrecta. \"Usar los permisos de IA de cada dispositivo\" requiere la contraseña de tu cuenta.", tooMany: "Ya tienes {max} apps de IA conectadas. Desconecta una en {url} y vuelve a intentarlo.", localOnly: "Atención: {client} solo vuelve a este equipo (<code>{host}</code>). Cualquier programa puede usar ese nombre; permítelo solo si acabas de iniciarlo tú.",
   },
   fr: {
     title: "Connecter {client} à WECOMMANDER", signInTitle: "Se connecter à WECOMMANDER",
@@ -134,7 +145,7 @@ export const CONSENT_TEXT: Record<ConsentLocale, ConsentText> = {
     trusted: "Utiliser les autorisations IA de chaque appareil", trustedText: "Les appareils en confiance totale exécutent les commandes sans demander. Nécessite votre mot de passe.",
     recommended: "recommandé", trustedPassword: "Votre mot de passe (pour ce choix)",
     always: "Le filet de sécurité, les règles root et les limites de dossiers de chaque appareil s'appliquent toujours.",
-    manage: "Vous pouvez modifier cela ou vous déconnecter à tout moment : {url}", allow: "Autoriser", deny: "Refuser", wrongPassword: "Mot de passe incorrect. « Utiliser les autorisations IA de chaque appareil » nécessite le mot de passe de votre compte.",
+    manage: "Vous pouvez modifier cela ou vous déconnecter à tout moment : {url}", allow: "Autoriser", deny: "Refuser", wrongPassword: "Mot de passe incorrect. « Utiliser les autorisations IA de chaque appareil » nécessite le mot de passe de votre compte.", tooMany: "Vous avez déjà {max} applications d'IA connectées. Déconnectez-en une sur {url}, puis réessayez.", localOnly: "Attention : {client} ne revient que vers cet ordinateur (<code>{host}</code>). N'importe quel programme peut utiliser ce nom ; n'autorisez que si vous venez de le lancer vous-même.",
   },
 };
 
@@ -161,7 +172,7 @@ export function loginPage(locale: ConsentLocale, client: string) {
 
 export function consentPage(input: {
   locale: ConsentLocale; client: string; host: string; email: string; role: string; base: string;
-  hidden: Record<string, string>; error?: string;
+  hidden: Record<string, string>; error?: string; localOnly?: boolean;
 }) {
   const t = CONSENT_TEXT[input.locale];
   const v = { client: input.client, host: input.host || "?", email: input.email, role: input.role, url: input.base + "/connections" };
@@ -170,6 +181,7 @@ export function consentPage(input: {
     '<span><b>' + title + extra + '</b><br><small>' + text + '</small></span></label>';
   return '<h2>' + fill(t.title, v) + '</h2>' +
     '<p>' + fill(t.asks, v) + '</p>' +
+    (input.localOnly ? '<p role="note" class="err">' + fill(t.localOnly, v) + '</p>' : '') +
     '<p><small>' + t.account + ': <b>' + htmlEscape(input.email) + '</b> · ' + t.role + ': <b>' + htmlEscape(input.role) + '</b></small></p>' +
     (input.error ? '<p role="alert" class="err">' + htmlEscape(input.error) + '</p>' : '') +
     '<form method="post" action="/oauth/authorize">' +

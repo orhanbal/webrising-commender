@@ -133,7 +133,12 @@ export function toolAnnotations(name: string): ToolAnnotations {
 }
 
 /** A tool definition with its annotations (and the title the spec puts at the top level too). */
-export function annotate<T extends { name: string }>(tool: T): T & { title: string; annotations: ToolAnnotations } {
+export function annotate<T extends { name: string; description?: string }>(tool: T): T & { title: string; annotations: ToolAnnotations } {
   const annotations = toolAnnotations(tool.name);
-  return { ...tool, title: annotations.title, annotations };
+  // MR-06 / MSAG-19: a destructive tool's description says that it may wait for approval.
+  const description = annotations.destructiveHint && typeof tool.description === "string" && !/approv/i.test(tool.description)
+    ? { description: tool.description + CHANGE_NOTE } : {};
+  return { ...tool, ...description, title: annotations.title, annotations };
 }
+
+export const CHANGE_NOTE = " This changes data on the device; depending on the device's trust level and this connection's profile it may first return approval_required.";

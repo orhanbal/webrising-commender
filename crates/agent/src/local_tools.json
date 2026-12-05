@@ -45,7 +45,7 @@
  {
   "name": "server_overview",
   "title": "Server overview",
-  "description": "Linux server overview, read-only: hostname, OS, kernel, uptime, load, CPU %, memory and swap, disks, whether a reboot is required, pending updates, process and zombie counts, and whether this agent can act as root (privilege). The same data as the app's Sunucu yönetimi > Genel bakış.",
+  "description": "Linux server overview, read-only: hostname, OS, kernel, uptime, load, CPU %, memory and swap, disks, whether a reboot is required, pending updates, process and zombie counts, and whether this agent can act as root (privilege). The same data as the app's Server management > Overview page.",
   "inputSchema": {
    "type": "object",
    "properties": {},
@@ -910,7 +910,7 @@
  {
   "name": "fs_mkdir",
   "title": "Create a folder",
-  "description": "Create a directory.",
+  "description": "Create a directory inside the agent allowlisted roots; recursive creates missing parents.",
   "inputSchema": {
    "type": "object",
    "properties": {

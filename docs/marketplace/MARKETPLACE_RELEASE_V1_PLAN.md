@@ -234,3 +234,48 @@ Her sprint ayrı bir PR'dır ve CI + Security Gate yeşil olmadan birleşmez.
 - **MR-11:** Yeni bağlantıda bağlantıyı kuran kişiye, TRUSTED'a genişletmede yöneticilere e-posta gider.
 - **Testler:** `marketplace-acceptance.mjs` 49 kontrole çıktı; MSAG-06, 07, 08, 09, 14, 15 de kapsamda. `oauth-integration.mjs` onay ekranının dile göre çıktığını kontrol eder (varsayılan İngilizce, Türkçe isteğe Türkçe).
 - **Dokümantasyon:** `/docs/ai-permissions` sayfasına bağlı uygulamalar ve profiller eklendi.
+
+### Sprint 3 (2026-12-05): MR-06, MR-08, MR-09, MR-12, MR-13, MR-16
+
+- **MR-06 (MSAG-19):**
+  - Yıkıcı araçların açıklaması onay isteyebileceğini söyler (`tool-annotations.ts`, `annotate`).
+  - MANAGED bağlantıya listelenen değiştiren araçlar "her değişiklikten önce sorar, `approval_url` ile onaylanınca aynı çağrıyı tekrarla" notunu taşır (`mcp.ts`, `listedTools`).
+  - Kurallar testte: açıklama İngilizce ve dolu, başlık düz İngilizce, yıkıcı araç onayı anar (`tool-annotations.test.ts`).
+  - `server_overview` açıklamasındaki Türkçe ifade ve `fs_mkdir`'ın kısa açıklaması düzeltildi; `local_tools.json` yeniden üretildi.
+- **MR-08 (MSAG-16):** Client ID Metadata Documents (MCP yetkilendirme 2025-11-25).
+  - Sunucu `client_id_metadata_document_supported: true` duyurur; DCR geriye uyumluluk için kalır.
+  - URL biçimli `client_id` (yalnız https, yol zorunlu) `oauth-cimd.ts` ile çekilir:
+    - Yönlendirme izlenmez; 5 sn süre ve 16 KiB sınırı var; yalnız JSON kabul edilir.
+    - DNS çözümü yalnız genel adreslere izin verir ve bağlanılan adres kontrol edilen adrestir (DNS rebinding yok).
+  - Belge doğrulaması:
+    - `client_id` URL ile birebir aynı olmalı.
+    - `client_name` ve geçerli `redirect_uris` zorunlu.
+    - Gizli anahtar veya `private_key_jwt` isteyen belge reddedilir.
+  - Önbellek: belge `oauth_clients` tablosunda `metadata_expires_at` süresince tutulur (Cache-Control `max-age`, 5 dk–24 sa).
+  - Dönüş adreslerinin hepsi localhost olan CIMD istemcisi için onay ekranında 6 dilde uyarı gösterilir.
+  - **Açık (Sprint 4, MR-17):** Claude ve ChatGPT ile gerçek bağlantı denemesi ve güncel dönüş adreslerinin doğrulanması. Bu ortamdan istemcilerin kendisine erişilemiyor.
+- **MR-09 (MSAG-18):** `deploy/demo-device/` ve `gateway/src/review-account.ts`.
+  - Konteyner:
+    - Salt okunur kök dosya sistemi, yetkisiz kullanıcı, tüm yetkiler düşürülmüş, kaynak sınırları.
+    - İzinli kök yalnız `/srv/demo` (tmpfs).
+    - Root kapalı, çıktı maskeleme açık, güvenlik ağı açık.
+    - Her gece UTC 03:00'te sıfırlanır.
+  - `firewall.sh`: demo ağından özel, metadata ve sunucu adreslerine erişimi kapatır.
+  - İnceleme hesabı yalnız kendi çalışma alanının sahibidir; betik başka bir kullanıcıyı değiştirmeyi reddeder.
+  - Yerelde denendi:
+    - İlk başlangıçta kayıt ve gateway bağlantısı çalıştı.
+    - Yeniden başlangıçta örnek veriler sıfırlandı.
+    - Cihaz `standard` güvende ve güvenlik ağı açık.
+  - **Açık (owner onayı):** Coolify'da kaynağın açılması, `firewall.sh` ve canlı inceleme hesabı. Adımlar `deploy/demo-device/README.md` içinde.
+- **MR-12:**
+  - Kişi başına en çok 25 etkin bağlantı. 26.'sı onay ekranında 6 dilde gerekçe ve `/connections` bağlantısıyla reddedilir.
+  - DCR kimlik doğrulamasız olduğu için kuruluş başına sınır yerine IP başına sınır (saatte 20) ve 90 günlük temizlik geçerli.
+  - Onay e-postası seli MR-04'teki onay isteği sınırıyla (dakikada 10) kapalı.
+- **MR-13 (MSAG-20):**
+  - Gizlilik politikası (TR/EN) bağlı yapay zekâ uygulamalarını ve yapay zekâ sağlayıcısına giden veriyi anlatır.
+  - Saklama süreleri: denetim 90 gün, onaylar 30, zamanlanmış çalıştırmalar 90, e-posta 30, yapay zekâ oturumları bağlantı kesilene ya da 30 gün kullanılmayana kadar, kullanılmayan uygulama kayıtları 90 gün.
+  - `legal-retention.test.ts` politika metnini `db.ts` ve `oauth.ts`'deki sürelerle eşleştirir.
+- **MR-16:** `/security` sayfasına "Connected AI apps" bölümü ve SSS eklendi: profiller, hız sınırları, onay akışı, bağlantı kesme.
+- **Testler:**
+  - `marketplace-acceptance.mjs` 54 kontrol; MR-12 ve MR-08 (özel adresli CIMD reddi, saklanmaması) eklendi.
+  - Birim testleri: `oauth-cimd.test.ts` (7), `demo-device.test.ts` (3), `legal-retention.test.ts`, `tool-annotations.test.ts`.

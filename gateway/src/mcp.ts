@@ -12,7 +12,7 @@ import { safetyNetCheck } from "./safety-net.js";
 import type { DeviceRouter } from "./device-router.js";
 import { issueApproval, redact, redactSecrets } from "./security.js";
 import { startSearch, searchPage, listSearches, stopSearch, controlSearch } from "./search-sessions.js";
-import { annotate, annotationKind } from "./tool-annotations.js";
+import { annotate, annotationKind, type ToolAnnotations } from "./tool-annotations.js";
 import {
   approvalUrl, contextFor, currentCall, forbiddenByProfileResult, managedCall, RateLimited, rateLimitedResult, runInCallContext, takeCallBudget,
   type ConnectionProfile,
@@ -60,7 +60,7 @@ export const tools = [
   },
   tool("system_info", "Read system information from a device.", {}),
   tool("health_snapshot", "Read-only health snapshot of a device: CPU usage and load, memory and swap, disks, network counters, and the top processes by CPU and memory. Includes observedAt and limitations.", { top: { type: "integer", minimum: 1, maximum: 20, description: "Processes per list (default 5)." } }),
-  tool("server_overview", "Linux server overview, read-only: hostname, OS, kernel, uptime, load, CPU %, memory and swap, disks, whether a reboot is required, pending updates, process and zombie counts, and whether this agent can act as root (privilege). The same data as the app's Sunucu yönetimi > Genel bakış.", {}),
+  tool("server_overview", "Linux server overview, read-only: hostname, OS, kernel, uptime, load, CPU %, memory and swap, disks, whether a reboot is required, pending updates, process and zombie counts, and whether this agent can act as root (privilege). The same data as the app's Server management > Overview page.", {}),
   tool("server_disk_usage", "What fills a Linux disk, read-only: the 40 largest folders directly inside path (default /), sizes in KB, never crossing into another disk, plus Docker's own usage at /. Large disks can take a minute or two.", { path: { type: "string", description: "Absolute folder (default /)." } }),
   tool("server_cleanup_scan", "Read-only: what can be safely freed on a Linux server, by category (apt cache, journal older than 7 days, rotated logs, old temp files, crash dumps) and, for every Docker daemon separately (the system one and each user's rootless one, listed in dockers with storage folder, running containers and any error), its build cache and unused images, with the size and the exact command each cleanup runs. Ids of a rootless daemon end in @u<uid>. Use the ids with server_cleanup_run.", {}),
   tool("server_cleanup_run", "Frees disk space on a Linux server: runs the fixed cleanup commands of the given categories (ids from server_cleanup_scan) as root; a Docker id goes to the daemon it names, through Docker's own prune. Only known, re-creatable files; application data, databases, containers and Docker volumes are never touched. Needs a human approval for this exact call.", { ids: { type: "array", items: { type: "string" }, description: "Category ids from server_cleanup_scan, e.g. [\"apt-cache\",\"journal\"]." } }, ["ids"]),
@@ -135,7 +135,7 @@ export const tools = [
     ["path", "content_base64"],
   ),
   tool("fs_append", "Append base64-encoded bytes to an allowlisted file. Optional expected_sha256 guards stale appends; with_undo atomically appends to an existing regular file (max 4 MiB) and creates a guarded snapshot.", { path: str(), content_base64: str(), expected_sha256: str(), with_undo: bool() }, ["path", "content_base64"]),
-  tool("fs_mkdir", "Create a directory.", { path: str(), recursive: bool() }, ["path"]),
+  tool("fs_mkdir", "Create a directory inside the agent allowlisted roots; recursive creates missing parents.", { path: str(), recursive: bool() }, ["path"]),
   tool(
     "fs_delete",
     "Delete a file or directory. HIGH risk. Optional expected_sha256 deletes a regular file only if its content is unchanged (atomic on Linux/macOS). Omit approval_token to create a human approval request, then retry after approval.",
@@ -284,12 +284,21 @@ export const tools = [
   };
 });
 
-let listed: ReturnType<typeof annotate>[] | undefined;
+type ListedTool = { name: string; description: string } & Record<string, unknown> & { title: string; annotations: ToolAnnotations };
+let listed: ListedTool[] | undefined;
 /** What tools/list returns: every tool with its MCP annotations (read-only, destructive, ...). */
 export function listedTools(profile: ConnectionProfile = "trusted") {
-  const all = (listed ??= [...tools, ...DC_TOOLS].map(annotate));
-  return profile === "read_only" ? all.filter((tool) => allowedReadOnly(tool.name)) : all;
+  const all = (listed ??= [...tools, ...DC_TOOLS].map(annotate) as ListedTool[]);
+  if (profile === "read_only") return all.filter((tool) => allowedReadOnly(tool.name));
+  if (profile === "managed") return (listedManaged ??= all.map((tool) => allowedReadOnly(tool.name) ? tool
+    : { ...tool, description: tool.description + MANAGED_NOTE }));
+  return all;
 }
+
+/** MR-06: in a managed connection every change asks first, so its tools say so. */
+export const MANAGED_NOTE = " This connection asks before every change: the first call returns approval_required with approval_url; " +
+  "once the person approves, retry the identical call.";
+let listedManaged: ListedTool[] | undefined;
 
 /** targets_list: the connection's profile, which caps the trust shown per target. */
 function connectionNote() {

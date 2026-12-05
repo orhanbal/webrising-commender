@@ -1,0 +1,42 @@
+# WECOMMANDER demo device for directory reviewers (MR-09).
+# Deploy as a separate Coolify resource (Docker Compose, build context = repo
+# root). First start needs CONTROL_URL and a single-use PAIRING_CODE from
+#   node dist/review-account.js review@wecommander.app   (gateway container)
+# Afterwards remove PAIRING_CODE; the device token stays in the volume.
+# Host firewall: run deploy/demo-device/firewall.sh once on the server.
+services:
+  demo-device:
+    build:
+      context: ../..
+      dockerfile: deploy/demo-device/Dockerfile
+    restart: unless-stopped
+    environment:
+      CONTROL_URL: ${CONTROL_URL:-https://wecommander.app}
+      PAIRING_CODE: ${PAIRING_CODE:-}
+      DEVICE_NAME: demo-server
+      DEMO_RESET_HOUR_UTC: "3"
+    volumes:
+      - demo-state:/state
+    tmpfs:
+      - /srv/demo:size=64m,uid=10001,gid=10001,mode=0755
+      - /tmp:size=32m
+      - /home/demo:size=16m,uid=10001,gid=10001,mode=0700
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [demo-egress]
+networks:
+  demo-egress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: wc-demo0
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config:
+        - subnet: 172.31.250.0/28
+volumes:
+  demo-state:
