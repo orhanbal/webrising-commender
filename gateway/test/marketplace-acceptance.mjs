@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import pg from "pg";
+import { hashPassword } from "../dist/browser-auth.js";
 
 const base = process.env.TEST_BASE_URL || "http://127.0.0.1:8787";
 const publicBase = (process.env.PUBLIC_BASE_URL || base).replace(/\/$/, "");
@@ -74,6 +75,46 @@ async function connection(f, profile) {
     `insert into oauth_sessions(client_id,user_id,organization_id,resource,scope,access_hash,refresh_hash,access_expires_at,refresh_expires_at${columns})
      values($1,$2,$3,$4,'mcp:tools',$5,$6,now()+interval '1 hour',now()+interval '30 days'${values}) returning id,profile`, params)).rows[0];
   return { token: access, id: row.id, profile: row.profile };
+}
+
+
+/** A member with a password who can sign in (consent page, /api/connections). */
+async function member(orgId, role = "owner") {
+  const password = "marketplace-" + crypto.randomBytes(16).toString("hex");
+  const email = "marketplace-member-" + crypto.randomUUID() + "@example.test";
+  const id = (await db.query("insert into users(email,password_hash,email_verified_at) values($1,$2,now()) returning id",
+    [email, await hashPassword(password)])).rows[0].id;
+  userIds.push(id);
+  await db.query("insert into organization_members(organization_id,user_id,role) values($1,$2,$3)", [orgId, id, role]);
+  const login = await fetch(base + "/api/auth/login", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, password, organizationId: orgId }), signal: AbortSignal.timeout(10000) });
+  assert.equal(login.status, 200, "member login");
+  const body = await login.json();
+  const cookie = login.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+  return { id, email, password, cookie, csrf: body.csrfToken };
+}
+async function api(session, route, method = "GET", body) {
+  const response = await fetch(base + route, { method, headers: { cookie: session.cookie, "x-csrf-token": session.csrf,
+    ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10000) });
+  return { status: response.status, body: await response.json().catch(() => ({})) };
+}
+async function outbox() {
+  return Number((await db.query("select count(*) from mail_outbox")).rows[0].count);
+}
+const REDIRECT = "http://127.0.0.1:33418/callback";
+async function registerClient(name) {
+  const r = await fetch(base + "/oauth/register", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ client_name: name, redirect_uris: [REDIRECT] }) });
+  const client = await r.json();
+  clientIds.push(client.client_id);
+  return client.client_id;
+}
+function authorizeParams(clientId) {
+  const verifier = crypto.randomBytes(48).toString("base64url");
+  return { verifier, params: { response_type: "code", client_id: clientId, redirect_uri: REDIRECT,
+    code_challenge: crypto.createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+    resource: publicBase + "/mcp", scope: "mcp:tools", state: crypto.randomUUID() } };
 }
 
 async function approvals(f) {
@@ -175,6 +216,100 @@ try {
   const via = await db.query("select count(*)::int as n, count(*) filter (where via like $2)::int as with_via from audit_logs where organization_id=$1",
     [e.org, "oauth:" + asking.id + ":claude:managed"]);
   check(via.rows[0].n > 0 && via.rows[0].n === via.rows[0].with_via, "MSAG-17 audit records name the connection, client and profile");
+
+
+  // ---------------- Sprint 2: connected apps page, consent page, notices
+  const g = await fixture("sprint2");
+  const owner = await member(g.org, "owner");
+  const operator = await member(g.org, "operator");
+  const ownerConn = await connection({ ...g, user: owner.id });
+  const operatorConn = await connection({ ...g, user: operator.id });
+
+  // MSAG-06: an AI app's own token cannot reach the connections API.
+  const fromAi = await fetch(base + "/api/connections", { headers: { authorization: "Bearer " + ownerConn.token } });
+  check(fromAi.status === 401, "MSAG-06 an OAuth token cannot list or change connections (/api is closed to it)");
+
+  // Members see their own connections, owners all of the workspace.
+  const ownerList = await api(owner, "/api/connections");
+  const operatorList = await api(operator, "/api/connections");
+  check(ownerList.status === 200 && ownerList.body.items.length === 2 && operatorList.body.items.length === 1 && operatorList.body.items[0].id === operatorConn.id,
+    "MR-03 owners list every connection of the workspace, members only their own");
+  check((await api(operator, `/api/connections/${ownerConn.id}/revoke`, "POST", {})).status === 404,
+    "MR-03 a member cannot disconnect someone else's connection");
+
+  // MSAG-07: widening to trusted needs the password and tells the admins.
+  const before = await outbox();
+  check((await api(owner, `/api/connections/${ownerConn.id}/profile`, "POST", { profile: "trusted" })).status === 403,
+    "MSAG-07 widening a connection to trusted without the password is refused");
+  check((await api(owner, `/api/connections/${ownerConn.id}/profile`, "POST", { profile: "trusted", currentPassword: "wrong-password-123" })).status === 403,
+    "MSAG-07 a wrong password is refused");
+  const widened = await api(owner, `/api/connections/${ownerConn.id}/profile`, "POST", { profile: "trusted", currentPassword: owner.password });
+  const profileNow = (await db.query("select profile from oauth_sessions where id=$1", [ownerConn.id])).rows[0].profile;
+  check(widened.status === 200 && profileNow === "trusted", "MSAG-07 with the password the connection becomes trusted");
+  if (process.env.SMTP_HOST) {
+    await new Promise((r) => setTimeout(r, 300));
+    check(await outbox() > before, "MSAG-07 the admins' notice is queued (mail configured)");
+  }
+  check((await api(owner, `/api/connections/${ownerConn.id}/profile`, "POST", { profile: "read_only" })).status === 200,
+    "MSAG-07 narrowing needs no password");
+  const audited = await db.query("select count(*)::int as n from audit_logs where organization_id=$1 and tool='connection.profile'", [g.org]);
+  check(audited.rows[0].n >= 4, "MSAG-07 profile changes and refusals are audited");
+
+  // MSAG-08: disconnecting revokes the token at once.
+  check((await call(operatorConn.token, "devices_list", {})).error === undefined, "MSAG-08 control: the connection works before it is disconnected");
+  check((await api(operator, `/api/connections/${operatorConn.id}/revoke`, "POST", {})).status === 200, "MSAG-08 a member disconnects their own connection");
+  const afterRevoke = await fetch(base + "/mcp", { method: "POST", headers: { authorization: "Bearer " + operatorConn.token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/list" }) });
+  check(afterRevoke.status === 401, "MSAG-08 the disconnected connection's token is refused (401)");
+
+  // MSAG-09: another workspace cannot see or touch these connections.
+  const h = await fixture("sprint2-other");
+  const stranger = await member(h.org, "owner");
+  const strangerList = await api(stranger, "/api/connections");
+  check(!strangerList.body.items.some((c) => c.id === ownerConn.id), "MSAG-09 another workspace does not list them");
+  check((await api(stranger, `/api/connections/${ownerConn.id}/revoke`, "POST", {})).status === 404, "MSAG-09 another workspace cannot disconnect them (404)");
+  check((await api(stranger, `/api/connections/${ownerConn.id}/profile`, "POST", { profile: "read_only" })).status === 404, "MSAG-09 nor change their profile");
+
+  // MSAG-14 / MSAG-15: the consent page.
+  const claude = await registerClient("Claude");
+  const { verifier, params } = authorizeParams(claude);
+  const query = new URLSearchParams(params).toString();
+  const pageTr = await fetch(base + "/oauth/authorize?" + query, { headers: { cookie: owner.cookie, "accept-language": "tr-TR,tr;q=0.9" } });
+  const htmlTr = await pageTr.text();
+  check(/frame-ancestors 'none'/.test(pageTr.headers.get("content-security-policy") || ""), "MSAG-14 the consent page cannot be framed");
+  check(htmlTr.includes("Claude") && htmlTr.includes("127.0.0.1:33418") && htmlTr.includes("Her değişiklikten önce bana sor") && !htmlTr.includes("ChatGPT"),
+    "MSAG-15 consent (tr) names the client and where it returns, offers the profiles, no fixed \"ChatGPT\"");
+  check(/name="profile" value="managed" checked/.test(htmlTr), "MSAG-15 managed is the preselected profile");
+  const htmlEn = await (await fetch(base + "/oauth/authorize?" + query, { headers: { cookie: owner.cookie, "accept-language": "en-US" } })).text();
+  check(htmlEn.includes("Connect Claude to WECOMMANDER") && htmlEn.includes('lang="en"'), "MSAG-15 consent is localized (en)");
+  const post = (extra) => fetch(base + "/oauth/authorize", { method: "POST", redirect: "manual",
+    headers: { cookie: owner.cookie, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ ...params, ...extra }) });
+  check((await post({ decision: "allow" })).status === 403, "MSAG-14 a consent POST without the CSRF token is refused");
+  const consentDenied = await post({ csrf_token: owner.csrf, decision: "deny" });
+  check(consentDenied.status === 302 && new URL(consentDenied.headers.get("location")).searchParams.get("error") === "access_denied", "MSAG-14 deny returns access_denied");
+  const noPassword = await post({ csrf_token: owner.csrf, decision: "allow", profile: "trusted" });
+  check(noPassword.status === 200 && (await noPassword.text()).includes('role="alert"'), "MSAG-07 choosing trusted on the consent page without the password gives no code");
+  const mailsBefore = await outbox();
+  const granted = await post({ csrf_token: owner.csrf, decision: "allow", profile: "read_only" });
+  check(granted.status === 302, "consent grant with the read-only profile");
+  const code = new URL(granted.headers.get("location")).searchParams.get("code");
+  const token = await fetch(base + "/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "authorization_code", client_id: claude, code, redirect_uri: REDIRECT, code_verifier: verifier, resource: publicBase + "/mcp" }) });
+  const access = (await token.json()).access_token;
+  const chosen = (await db.query("select profile from oauth_sessions where access_hash=$1", [sha256(access)])).rows[0]?.profile;
+  check(chosen === "read_only", "MR-05 the profile chosen on the consent page is the connection's profile");
+  check((await call(access, "fs_write", write)).error === "forbidden_by_profile", "MR-05 and it is enforced");
+  if (process.env.SMTP_HOST) {
+    await new Promise((r) => setTimeout(r, 300));
+    check(await outbox() > mailsBefore, "MR-11 a new connection queues an e-mail to the person who connected it");
+  }
+
+  // MR-07: approval_required says where to approve.
+  const g2 = await connection(g);
+  const pendingCall = await call(g2.token, "process_exec", { device_id: g.device, command: "echo where" });
+  check(pendingCall.error === "approval_required" && /\/approvals$/.test(pendingCall.approval_url) && pendingCall.message.includes(pendingCall.approval_url),
+    "MR-07 approval_required gives the approval page");
 
   console.log(`Marketplace gate: ${passed} checks passed`);
 } finally {

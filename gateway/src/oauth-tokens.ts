@@ -28,6 +28,9 @@ export async function authenticateOAuthAccessToken(token: string, resource: stri
   );
   const row = result.rows[0];
   if (!row) return null;
+  // "Last used" on the connected-apps page; written at most every 5 minutes.
+  db.query("update oauth_sessions set last_used_at=now() where id=$1 and (last_used_at is null or last_used_at<now()-interval '5 minutes')", [row.id])
+    .catch(() => undefined);
   return {
     organizationId: row.organization_id,
     actor: "user:" + row.user_id,

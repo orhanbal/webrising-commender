@@ -1294,6 +1294,14 @@ const aiPermissions = doc({
   description: "Set per device and per SSH server what AI may do without asking: strict, standard or full trust (time-limited or not), allowed command patterns, run as root with two keys, the safety net and autonomous mode.",
   intro: "What an AI client may do on a device is set per device by an admin in the web dashboard (Devices \u2192 AI permissions), never by the AI. The Windows and macOS apps show the current state and open that page. Every change is audited, and every widening is e-mailed to all admins and owners.",
   blocks: [
+    { h2: "Connected AI apps and their profile" },
+    { p: "An AI app connected with OAuth (Claude, ChatGPT, \u2026) also has a profile, a ceiling on top of each device's permissions. You choose it on the sign-in page when you connect the app, and change it or disconnect the app any time under AI \u2192 Connected apps in the web dashboard." },
+    { ul: [
+      "Ask before every change (default): reads run directly; every command and file change waits for your approval of that exact call, even on a device on full trust or with an allowed command.",
+      "Read only: the app sees only reading tools and can never change anything.",
+      "Use each device's own AI permissions: the trust levels below apply as they are. Choosing it needs your password, and admins are e-mailed.",
+      "Per connected app and minute: 120 tool calls, 20 high-risk calls and 10 new approval requests. Past a limit nothing reaches the device and the AI is told when to retry.",
+    ] },
     { h2: "Overview" },
     { table: {
       head: ["Setting", "Values", "Default", "Widening needs"],

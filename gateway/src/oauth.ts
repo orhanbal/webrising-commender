@@ -7,6 +7,8 @@ import { randomToken, sha256 } from "./crypto-utils.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { oauthScope } from "./oauth-tokens.js";
 import { clientKind } from "./growth-classify.js";
+import { consentPage, consentProfile, CONSENT_TEXT, loginPage, notifyNewConnection, pickLocale, redirectHost } from "./connections.js";
+import type { ConnectionProfile } from "./mcp-call-context.js";
 import { redirectAllowed, validChallenge, validResource, validClientGrants, validClientResponses, uniqueOAuthQueryParams } from "./oauth-validation.js";
 
 const registerLimiter = new FixedWindowRateLimiter();
@@ -42,7 +44,7 @@ function htmlEscape(value: string) {
 // formTarget: the registered redirect URI the consent form's POST answers with
 // a 302 to. Browsers apply CSP form-action to redirects after a submission,
 // so 'self' alone silently blocks the hand-back to the MCP client.
-function html(res: ServerResponse, body: string, formTarget?: string) {
+function html(res: ServerResponse, body: string, formTarget?: string, lang: string = "en") {
   let formAction = "'self'";
   if (formTarget) formAction += " " + new URL(formTarget).origin;
   res.writeHead(200, {
@@ -53,13 +55,17 @@ function html(res: ServerResponse, body: string, formTarget?: string) {
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action " + formAction + "; frame-ancestors 'none'; base-uri 'none'",
   });
   res.end(
-    '<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-    '<title>WECOMMANDER · MCP Yetkilendirme</title>' +
+    '<!doctype html><html lang="' + lang + '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<title>WECOMMANDER · MCP</title>' +
     '<style>body{font:16px system-ui,sans-serif;background:#0e1421;color:#f4f6fa;display:grid;place-items:center;min-height:94vh}' +
     'main{box-sizing:border-box;width:min(450px,92vw);padding:28px;border:1px solid #34415b;border-radius:14px;background:#192237}' +
     'input,button{font:inherit;box-sizing:border-box;width:100%;padding:12px;margin:7px 0;border-radius:7px}' +
     'input{background:#0e1421;color:white;border:1px solid #65728c}button{background:#bfe5fd;color:#101722;border:0;cursor:pointer;font-weight:600}' +
-    'p{line-height:1.5;color:#cdd8e7}code{word-break:break-all}small{color:#aebed0}</style><main>' +
+    'p{line-height:1.5;color:#cdd8e7}code{word-break:break-all}small{color:#aebed0}' +
+    'fieldset{border:1px solid #34415b;border-radius:10px;padding:10px 14px;margin:14px 0}legend{padding:0 6px;font-weight:600}' +
+    '.opt{display:flex;gap:10px;align-items:flex-start;margin:10px 0;cursor:pointer}.opt input{width:auto;margin-top:5px}' +
+    '.pw{display:block;margin-top:6px;font-size:14px;color:#cdd8e7}button.secondary{background:transparent;color:#cdd8e7;border:1px solid #65728c}' +
+    '.err{color:#ffb4b4}</style><main>' +
     body + '</main></html>',
   );
 }
@@ -237,34 +243,24 @@ export async function handleOAuthHttp(
     if (!client || !client.redirect_uris.includes(redirectUri)) {
       failure(res, 400, "invalid_client"); return true;
     }
+    const locale = pickLocale(Array.isArray(req.headers["accept-language"]) ? req.headers["accept-language"][0] : req.headers["accept-language"]);
     const principal = await authenticateRequest(undefined, req.headers.cookie);
     if (!principal || principal.authKind !== "session" || !principal.userId || !principal.sessionId) {
       if (req.method === "POST") { failure(res, 401, "login_required"); return true; }
-      html(res, '<h2>WECOMMANDER Girişi</h2><p>ChatGPT bağlantısı için mevcut hesabınızla giriş yapın.</p>' +
-        '<form id="signin"><label>E-posta<input type="email" name="email" required autocomplete="username"></label>' +
-        '<label>Parola<input type="password" name="password" required autocomplete="current-password" minlength="12"></label>' +
-        '<button type="submit">Giriş yap ve devam et</button><p id="error" role="alert"></p></form>' +
-        '<script>document.getElementById("signin").addEventListener("submit",async function(e){e.preventDefault();' +
-        'const f=new FormData(e.target);const b={email:f.get("email"),password:f.get("password")};' +
-        'const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify(b)});' +
-        'if(r.ok){location.reload()}else{document.getElementById("error").textContent="Giriş başarısız. Bilgilerinizi kontrol edin."}})</script>');
+      html(res, loginPage(locale, client.client_name), undefined, locale);
       return true;
     }
     if (req.method === "GET") {
       const hidden = (name: string, val: string) =>
         '<input type="hidden" name="' + name + '" value="' + htmlEscape(val) + '">';
-      html(res, '<h2>MCP erişim izni</h2><p><b>' + htmlEscape(client.client_name) +
-        '</b> uygulamasına WECOMMANDER hesabınızın cihazlarını ve araçlarını kullanma erişimi verilsin mi?</p>' +
-        '<p>Organizasyon rolünüz: <b>' + htmlEscape(principal.role) + '</b></p>' +
-        '<p><small>Erişim alanı: ' + oauthScope + '. Yüksek riskli işlemler ayrıca onay gerektirir.</small></p>' +
-        '<form method="post" action="/oauth/authorize">' +
-        Object.entries({
+      html(res, consentPage({
+        locale, client: client.client_name, host: redirectHost([redirectUri]), email: principal.email || "", role: principal.role,
+        base: origin, hidden: {
           client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge,
           code_challenge_method: "S256", resource, scope, state, response_type: "code",
           csrf_token: getCookie(req, csrfCookieName),
-        }).map(([name, val]) => hidden(name, val)).join("") +
-        '<button type="submit" name="decision" value="allow">Erişime izin ver</button>' +
-        '<button type="submit" name="decision" value="deny">Reddet</button></form>', redirectUri);
+        },
+      }), redirectUri, locale);
       return true;
     }
     if (!verifyBrowserCsrf(principal, p.csrf_token)) {
@@ -277,12 +273,26 @@ export async function handleOAuthHttp(
       res.writeHead(302, { Location: redirect.href, "Cache-Control": "no-store" }); res.end(); return true;
     }
     if (p.decision !== "allow") { failure(res, 400, "invalid_request"); return true; }
+    // The profile chosen on the consent page (managed unless changed); "trusted" needs the password.
+    const chosen = await consentProfile({ profile: p.profile, password: p.current_password, userId: principal.userId });
+    if (!chosen.ok) {
+      if (chosen.error === "invalid_profile") { failure(res, 400, "invalid_request"); return true; }
+      html(res, consentPage({
+        locale, client: client.client_name, host: redirectHost([redirectUri]), email: principal.email || "", role: principal.role,
+        base: origin, error: CONSENT_TEXT[locale].wrongPassword, hidden: {
+          client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge,
+          code_challenge_method: "S256", resource, scope, state, response_type: "code",
+          csrf_token: getCookie(req, csrfCookieName),
+        },
+      }), redirectUri, locale);
+      return true;
+    }
     const code = "wrcc_" + randomToken(40);
     await db.query(
-      "insert into oauth_codes(code_hash,client_id,user_id,organization_id,session_id,redirect_uri,code_challenge,resource,scope,expires_at) " +
-      "values($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+interval '5 minutes')",
+      "insert into oauth_codes(code_hash,client_id,user_id,organization_id,session_id,redirect_uri,code_challenge,resource,scope,expires_at,profile) " +
+      "values($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+interval '5 minutes',$10)",
       [sha256(code), clientId, principal.userId, principal.organizationId,
-       principal.sessionId, redirectUri, challenge, resource, scope],
+       principal.sessionId, redirectUri, challenge, resource, scope, chosen.profile],
     );
     const redirect = new URL(redirectUri);
     redirect.searchParams.set("code", code);
@@ -324,12 +334,13 @@ export async function handleOAuthHttp(
         await client.query("begin");
         const rows = await client.query<{
           user_id: string; organization_id: string; redirect_uri: string;
-          code_challenge: string; resource: string; scope: string;
+          code_challenge: string; resource: string; scope: string; profile: ConnectionProfile; client_name: string;
         }>(
-          "select c.user_id,c.organization_id,c.redirect_uri,c.code_challenge,c.resource,c.scope " +
+          "select c.user_id,c.organization_id,c.redirect_uri,c.code_challenge,c.resource,c.scope,c.profile,k.client_name " +
           "from oauth_codes c join browser_sessions s on s.id=c.session_id and s.revoked_at is null and s.expires_at>now() " +
           "join users u on u.id=c.user_id and u.disabled_at is null " +
           "join organization_members m on m.user_id=c.user_id and m.organization_id=c.organization_id " +
+          "join oauth_clients k on k.client_id=c.client_id " +
           "where c.code_hash=$1 and c.client_id=$2 and c.expires_at>now() for update of c",
           [sha256(p.code || ""), clientId],
         );
@@ -342,11 +353,13 @@ export async function handleOAuthHttp(
         const access = "wrco_" + randomToken(40);
         const refresh = "wrcr_" + randomToken(40);
         await client.query(
-          "insert into oauth_sessions(client_id,user_id,organization_id,resource,scope,access_hash,refresh_hash,access_expires_at,refresh_expires_at) " +
-          "values($1,$2,$3,$4,$5,$6,$7,now()+interval '1 hour',now()+interval '30 days')",
-          [clientId, row.user_id, row.organization_id, row.resource, row.scope, sha256(access), sha256(refresh)],
+          "insert into oauth_sessions(client_id,user_id,organization_id,resource,scope,access_hash,refresh_hash,access_expires_at,refresh_expires_at,profile) " +
+          "values($1,$2,$3,$4,$5,$6,$7,now()+interval '1 hour',now()+interval '30 days',$8)",
+          [clientId, row.user_id, row.organization_id, row.resource, row.scope, sha256(access), sha256(refresh), row.profile],
         );
         await client.query("commit");
+        // MR-11: the person hears that an AI app was connected (best effort).
+        notifyNewConnection({ userId: row.user_id, client: row.client_name, profile: row.profile }).catch(() => undefined);
         json(res, 200, { access_token: access, token_type: "Bearer", expires_in: 3600, refresh_token: refresh, scope: oauthScope });
       } catch (error) {
         await client.query("rollback").catch(() => {});

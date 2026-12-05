@@ -7,6 +7,7 @@
 // human; the approved retry then makes it. The device's safety net applies to
 // the task's command either way. SSH tasks always need an approval.
 
+import { approvalUrl } from "./mcp-call-context.js";
 import { roleAtLeast, type Principal } from "./auth.js";
 import type { WorkspaceAction } from "./approval-requests.js";
 import { handleScheduledTasks, type DryRun, type ScheduledTasksContext } from "./scheduled-tasks-api.js";
@@ -210,7 +211,8 @@ export async function scheduledTaskTool(
       action: action.kind,
       approval_request_id: pending.id,
       approval_expires_at: pending.expires_at,
-      message: "An admin or owner must approve this exact change before retrying the same call.",
+      approval_url: approvalUrl(),
+      message: `An admin or owner must approve this exact change at ${approvalUrl()} (or in the WECOMMANDER app), then retry the same call.`,
     });
   }
   await audit(checked.deviceId, name, "high", "approval_consumed", JSON.stringify({ approvalRequestId: approved }));

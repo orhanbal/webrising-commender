@@ -1,6 +1,6 @@
 # WECOMMANDER Marketplace Release V1 — Master Plan
 
-- **Tarih:** 2026-12-05 · **Durum:** owner onayladı (2026-12-05); Sprint 1 uygulandı (§10)
+- **Tarih:** 2026-12-05 · **Durum:** owner onayladı (2026-12-05); Sprint 1 ve 2 uygulandı (§10)
 - **Bağlam:** Termius planı (`plans/WECOMMANDER_AHEAD_OF_TERMIUS_PLAN.md`, orhanbal/webrising-commender#218), aşama 1.
 - **Not:** Özgün "Marketplace Release V1 Master Plan" belgesi depoda bulunamadı. Bu belge,
   25 Kasım owner kararlarını koruyarak kodun 2026-12-05 tarihli durumuna göre sıfırdan yazıldı.
@@ -222,3 +222,15 @@ Her sprint ayrı bir PR'dır ve CI + Security Gate yeşil olmadan birleşmez.
   - Birim testleri: `src/mcp-call-context.test.ts`.
 - **Mevcut testler:** `mcp-client-acceptance.mjs` bağlantıyı açıkça `trusted` yapar; bu test agent'ın kendi kurallarını sınar.
 - **Açık:** `edit_block`'un MANAGED onay yolu çevrimiçi bir cihaz gerektirdiği için uçtan uca testte yok. Mantığı agent yolundaki onayla aynıdır; MR-17'de gerçek agent'lı teste eklenecek.
+
+### Sprint 2 (2026-12-05): MR-03, MR-05, MR-07, MR-11
+
+- **Kod:**
+  - `gateway/src/connections.ts`: `/api/connections` (liste, profil değiştirme, bağlantı kesme), 6 dilli onay ekranı metinleri, e-postalar.
+  - `oauth.ts`: onay ekranında profil seçimi; TRUSTED şifre ister. Profil, kod üzerinden bağlantıya taşınır.
+  - `oauth-tokens.ts`: son kullanım zamanı.
+  - Arayüz: `ui/src/pages/Connections.tsx` (Yapay zekâ → Bağlı uygulamalar), 6 dil.
+- **MR-07:** `approval_required` yanıtları `approval_url` ve onay sayfası bağlantısını içerir: agent, SSH, zamanlanmış görev ve `edit_block`. `forbidden_by_profile` yanıtı `manage_url` içerir.
+- **MR-11:** Yeni bağlantıda bağlantıyı kuran kişiye, TRUSTED'a genişletmede yöneticilere e-posta gider.
+- **Testler:** `marketplace-acceptance.mjs` 49 kontrole çıktı; MSAG-06, 07, 08, 09, 14, 15 de kapsamda. `oauth-integration.mjs` onay ekranının dile göre çıktığını kontrol eder (varsayılan İngilizce, Türkçe isteğe Türkçe).
+- **Dokümantasyon:** `/docs/ai-permissions` sayfasına bağlı uygulamalar ve profiller eklendi.

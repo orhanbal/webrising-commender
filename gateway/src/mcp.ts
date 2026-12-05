@@ -14,7 +14,7 @@ import { issueApproval, redact, redactSecrets } from "./security.js";
 import { startSearch, searchPage, listSearches, stopSearch, controlSearch } from "./search-sessions.js";
 import { annotate, annotationKind } from "./tool-annotations.js";
 import {
-  contextFor, currentCall, forbiddenByProfileResult, managedCall, RateLimited, rateLimitedResult, runInCallContext, takeCallBudget,
+  approvalUrl, contextFor, currentCall, forbiddenByProfileResult, managedCall, RateLimited, rateLimitedResult, runInCallContext, takeCallBudget,
   type ConnectionProfile,
 } from "./mcp-call-context.js";
 import { recordMcpCall } from "./growth.js";
@@ -956,7 +956,8 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
               action: action.kind,
               approval_request_id: pending.id,
               approval_expires_at: pending.expires_at,
-              message: "An admin or owner must approve this exact operation before retrying.",
+              approval_url: approvalUrl(),
+              message: `An admin or owner must approve this exact operation at ${approvalUrl()} (or in the WECOMMANDER app), then retry the identical call.`,
             },
             true,
           ),
@@ -1022,7 +1023,8 @@ async function editBlock(args: any, router: DeviceRouter, principal: Principal) 
         await audit(orgId, principal.actor, deviceId, "edit_block", "medium", "approval_pending", JSON.stringify({ approvalRequestId: pending.id }));
         return toolResult({
           error: "approval_required", action: "fs_write", approval_request_id: pending.id, approval_expires_at: pending.expires_at,
-          message: "This connection is managed: an admin or owner must approve this exact edit before retrying the identical call.",
+          approval_url: approvalUrl(),
+          message: `This connection is managed: an admin or owner must approve this exact edit at ${approvalUrl()} (or in the WECOMMANDER app), then retry the identical call.`,
         }, true);
       }
       await audit(orgId, principal.actor, deviceId, "edit_block", "medium", "approval_consumed", JSON.stringify({ approvalRequestId: approved }));

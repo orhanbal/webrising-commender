@@ -234,6 +234,9 @@ export async function migrate() {
       expires_at timestamptz not null
     );
     create index if not exists oauth_codes_expiry_idx on oauth_codes(expires_at);
+    -- The profile chosen on the consent page travels with the code to the connection.
+    alter table oauth_codes add column if not exists profile text not null default 'managed'
+      check (profile in ('read_only','managed','trusted'));
     create table if not exists oauth_sessions (
       id uuid primary key default gen_random_uuid(),
       client_id text not null references oauth_clients(client_id) on delete cascade,
@@ -256,6 +259,8 @@ export async function migrate() {
     alter table oauth_sessions add column if not exists profile text not null default 'trusted'
       check (profile in ('read_only','managed','trusted'));
     alter table oauth_sessions alter column profile set default 'managed';
+    -- "Bağlı yapay zekâ uygulamaları" page: when the connection was last used (updated at most every 5 minutes).
+    alter table oauth_sessions add column if not exists last_used_at timestamptz;
     create index if not exists oauth_sessions_expiry_idx on oauth_sessions(refresh_expires_at);
 
     create table if not exists invitations (

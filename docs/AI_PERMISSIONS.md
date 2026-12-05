@@ -38,6 +38,12 @@ than the device allows. Code: `gateway/src/mcp-call-context.ts`; plan:
 | `trusted` | run | the device's own rules below (trust, allowlist, autonomy) | apply |
 
 - Connections made before profiles existed were migrated as `trusted`.
+- The profile is chosen on the OAuth consent page (six languages; `trusted` needs the
+  password) and changed or the connection disconnected on the dashboard page
+  **AI → Connected apps** (`/connections`, `GET/POST /api/connections…`, browser session
+  only). Owners and admins manage every connection of the workspace, members their own.
+  Widening to `trusted` needs the password and e-mails the admins; a new connection
+  e-mails the person who connected it.
 - API tokens, browser sessions and the desktop apps have no profile (the device's rules apply).
 - The safety net and the root rules apply in every profile.
 - Per OAuth connection and minute (not API tokens or sessions): 120 tool calls, 20 high-risk tool calls, 10 new approval

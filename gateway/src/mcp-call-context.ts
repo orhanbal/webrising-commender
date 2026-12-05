@@ -112,11 +112,21 @@ export function rateLimitedResult(error: RateLimited) {
   };
 }
 
+function publicBase() {
+  return String(process.env.PUBLIC_BASE_URL || "https://wecommander.app").replace(/\/+$/, "");
+}
+
+/** Where a person approves a pending request (MR-07: every approval_required says it). */
+export function approvalUrl() {
+  return publicBase() + "/approvals";
+}
+
 export function forbiddenByProfileResult(tool: string) {
   return {
     error: "forbidden_by_profile",
     tool,
     profile: "read_only",
-    message: "This connection is read-only, so it cannot change anything. The user can change the connection's profile in the WECOMMANDER web dashboard (Connected AI apps).",
+    manage_url: publicBase() + "/connections",
+    message: `This connection is read-only, so it cannot change anything. Tell the user they can change the connection's profile at ${publicBase()}/connections (Connected AI apps).`,
   };
 }

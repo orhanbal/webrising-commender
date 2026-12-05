@@ -28,7 +28,7 @@
 // - Every call is written to audit_logs (target, tool, decision, outcome;
 //   never command text, file contents or output).
 
-import { managedCall, takeApprovalBudget } from "./mcp-call-context.js";
+import { approvalUrl, managedCall, takeApprovalBudget } from "./mcp-call-context.js";
 import crypto from "node:crypto";
 import { roleAtLeast, type Principal } from "./auth.js";
 import { db } from "./db.js";
@@ -591,7 +591,7 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
       await audit(tool, risk, "approval_pending", { ...where, approvalRequestId: pending.id });
       return err("approval_required",
         "The person must approve this exact operation first (WECOMMANDER app notification or wecommander.app → Approvals), then retry the identical call. The approval is single use and expires in 5 minutes.",
-        { action: tool, approval_request_id: pending.id, approval_expires_at: pending.expires_at });
+        { action: tool, approval_request_id: pending.id, approval_expires_at: pending.expires_at, approval_url: approvalUrl() });
     }
     await audit(tool, risk, "approval_consumed", { ...where, approvalRequestId: approvalId, runAs });
   }
