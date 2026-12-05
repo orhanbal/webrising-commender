@@ -240,10 +240,10 @@ export async function registryStatus(origin: string, fetcher: typeof fetch = fet
 }
 export function resetGrowthCaches() { registryCache = null; downloadCache = null; }
 
-export const submissionKitUrl = "https://github.com/orhanbal/webrising-commender/blob/main/docs/DIRECTORY_SUBMISSIONS.md";
+export const submissionKitUrl = "https://github.com/orhanbal/webrising-commender/blob/main/docs/marketplace/DIRECTORY_SUBMISSIONS.md";
 async function submissionKit(): Promise<string | null> {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  for (const candidate of [path.resolve(here, "../../docs/DIRECTORY_SUBMISSIONS.md"), path.resolve(here, "../docs/DIRECTORY_SUBMISSIONS.md")]) {
+  for (const candidate of [path.resolve(here, "../../docs/marketplace/DIRECTORY_SUBMISSIONS.md"), path.resolve(here, "../docs/marketplace/DIRECTORY_SUBMISSIONS.md")]) {
     try { return (await fs.readFile(candidate, "utf8")).slice(0, 40_000); } catch { /* not packaged */ }
   }
   return null;

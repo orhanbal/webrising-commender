@@ -6,14 +6,15 @@ a guarantee of security, or a replacement for an independent penetration test.
 
 ## Enforcement
 
-Every pull request and push to `main` executes these two CI jobs:
+Every pull request and push to `main` executes these three CI jobs:
 
 | Required CI job | Gate | Tests / commands |
 | --- | --- | --- |
 | `security-gate` | SG-01–SG-06 | Isolated tenant checks, RBAC, signed approvals, CSRF, root/trust/autonomy restrictions, OAuth acceptance |
+| `marketplace-gate` | MSAG-01–MSAG-17, MSAG-21 | Connection profiles, per-connection rate limits, consent page, CIMD, connection caps and audit (`test/marketplace-acceptance.mjs`) |
 | `security-dependencies` | SG-07–SG-10 | Gitleaks on checked-out source, npm runtime dependency audit for gateway and UI, RustSec advisory audit of Cargo.lock |
 
-Both job names are included in
+All three job names are included in
 [`REQUIRED_CI_JOBS`](../scripts/release-gate.mjs).
 The existing production release gate checks the **exact commit SHA** and
 requires all named CI jobs to succeed before it can promote to `production`.
@@ -49,7 +50,7 @@ Rust build** in the new job.
 | SG-07 | Secret-like values accidentally committed in current source tree | Gitleaks exits nonzero |
 | SG-08/09 | High or critical advisory affects shipped Node.js runtime dependencies | `npm audit --omit=dev --audit-level=high` exits nonzero |
 | SG-10 | Known vulnerable Rust dependency in `Cargo.lock` | `cargo audit` exits nonzero |
-| MSAG | OAuth connection profiles, per-connection rate limits and audit (`test/marketplace-acceptance.mjs`, run in `security-gate`) | Managed connections cannot use full trust, allowlist or autonomy; read-only connections cannot change anything; 120/20/10 per-minute limits; every call audited with the connection; at most 25 connections per person; metadata-document client ids (CIMD) never reach private addresses. See `docs/marketplace/MARKETPLACE_RELEASE_V1_PLAN.md` §6 |
+| MSAG | OAuth connection profiles, per-connection rate limits and audit (`test/marketplace-acceptance.mjs`, its own release-blocking CI job `marketplace-gate`) | Managed connections cannot use full trust, allowlist or autonomy; read-only connections cannot change anything; 120/20/10 per-minute limits; every call audited with the connection; at most 25 connections per person; metadata-document client ids (CIMD) never reach private addresses. See `docs/marketplace/MARKETPLACE_RELEASE_V1_PLAN.md` §6 |
 
 ### Non-goals for this first stage
 

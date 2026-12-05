@@ -22,10 +22,10 @@ for (const [path, objectId] of vendor) {
 
 // Non-production test values, split so the verifier itself never creates a detector hit.
 const fixtureValues = [
-  ["APPROVAL_SIGNING_SECRET", ["ci", "approval", "secret", "0123456789", "012345"].join("-"), 5],
+  ["APPROVAL_SIGNING_SECRET", ["ci", "approval", "secret", "0123456789", "012345"].join("-"), 6],
   ["APPROVAL_SIGNING_SECRET", ["ci", "compose", "approval", "secret", "0123456789012345"].join("-"), 1],
   ["PADDLE_WEBHOOK_SECRET", ["ci", "test", "secret", "paddle", "signatures", "2026"].join("-"), 1],
-  ["MAIL_OUTBOX_KEY", Array(4).fill("0123456789abcdef").join(""), 2],
+  ["MAIL_OUTBOX_KEY", Array(4).fill("0123456789abcdef").join(""), 3],
 ];
 const syntheticAws = ["AKIA", "ABCDEFGHIJKLMNOP"].join("");
 const syntheticJwt = [
@@ -70,5 +70,5 @@ for (const row of result.trimEnd().split("\n")) {
 for (const [key, missing] of expected) {
   assert.equal(missing, 0, "Missing synthetic fixture exception: " + key.split("\0")[0]);
 }
-assert.equal(scanned, 14, "Exactly 14 synthetic fixture lines should be exempt");
-console.log("Security Gate: 14 synthetic fixture lines and 2 pinned vendor bundles verified");
+assert.equal(scanned, 16, "Exactly 16 synthetic fixture lines should be exempt");
+console.log("Security Gate: 16 synthetic fixture lines and 2 pinned vendor bundles verified");

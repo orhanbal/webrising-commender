@@ -53,6 +53,7 @@ import { PgSearchPersistence } from "./search-persistence.js";
 import { RelayCancellationRegistry } from "./relay-cancellation.js";
 import { enqueueMail, mailConfigured, publicSignupSetting, startMailWorker } from "./mail.js";
 import { handleMcp } from "./mcp.js";
+import { currentCall } from "./mcp-call-context.js";
 import { claimCalls, CONNECTOR_ONLINE_SECONDS, finishCall, parseResult, parseTargets, publishTargets, SSH_PERMISSION_COLUMNS } from "./ssh-connector.js";
 import { handleOAuthHttp, oauthChallenge } from "./oauth.js";
 import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
@@ -397,9 +398,10 @@ async function auditForOrganization(
       detail = JSON.stringify({ detail, via });
     }
   }
+  // MSAG-17 / MSAG-22 F-7: changes made over MCP (scheduled tasks) name the connection.
   await db.query(
-    "insert into audit_logs(organization_id,actor,device_id,tool,risk,outcome,detail) values($1,$2,$3,$4,$5,$6,$7)",
-    [organizationId, principal.actor, deviceId, tool, risk, outcome, detail],
+    "insert into audit_logs(organization_id,actor,device_id,tool,risk,outcome,detail,via) values($1,$2,$3,$4,$5,$6,$7,$8)",
+    [organizationId, principal.actor, deviceId, tool, risk, outcome, detail, currentCall()?.via ?? null],
   );
 }
 
@@ -1613,6 +1615,8 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           item.user_id,
           passwordHash,
         ]);
+        // MSAG-22 F-6: a new password also disconnects the person's AI apps.
+        await client.query("update oauth_sessions set revoked_at=now() where user_id=$1 and revoked_at is null", [item.user_id]);
         await client.query(
           `update auth_tokens
               set consumed_at=coalesce(consumed_at,now())
@@ -2790,6 +2794,8 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const passwordHash = await hashPassword(body.newPassword);
       await db.query("update users set password_hash=$2 where id=$1", [principal!.userId, passwordHash]);
+      // MSAG-22 F-6: changing the password disconnects the person's AI apps too.
+      await db.query("update oauth_sessions set revoked_at=now() where user_id=$1 and revoked_at is null", [principal!.userId]);
       await db.query(
         "update browser_sessions set revoked_at=coalesce(revoked_at,now()) where user_id=$1 and id<>$2 and revoked_at is null",
         [principal!.userId, principal!.sessionId],
@@ -5119,7 +5125,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       if (!requireRole(principal!, "admin", res)) return;
       const limit = queryLimit(url, 100, 200);
       const result = await db.query(
-        "select id,actor,device_id,tool,risk,outcome,detail,created_at from audit_logs where organization_id=$1 order by created_at desc limit $2",
+        "select id,actor,device_id,tool,risk,outcome,detail,via,created_at from audit_logs where organization_id=$1 order by created_at desc limit $2",
         [principal!.organizationId, limit],
       );
       return void json(res, 200, { items: result.rows });

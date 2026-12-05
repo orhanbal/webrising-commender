@@ -427,7 +427,7 @@ export const consoleTurkish:Record<string,string> = {
   "Submitted on": "Başvuru tarihi",
   "Listing URL (https)": "Kayıt adresi (https)",
   "Save": "Kaydet",
-  "Submission kit (docs/DIRECTORY_SUBMISSIONS.md)": "Başvuru kiti (docs/DIRECTORY_SUBMISSIONS.md)",
+  "Submission kit (docs/marketplace/DIRECTORY_SUBMISSIONS.md)": "Başvuru kiti (docs/marketplace/DIRECTORY_SUBMISSIONS.md)",
   "Partners": "Ortaklar",
   "Partner": "Ortak",
   "Terms": "Koşullar",

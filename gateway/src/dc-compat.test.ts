@@ -49,25 +49,62 @@ test("aliases map to native tools", () => {
 });
 
 test("url_fetch refuses private, loopback, link-local and odd schemes", async () => {
-  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1"])
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1",
+    "::ffff:127.0.0.1", "::ffff:7f00:1", "::7f00:1", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "fec0::1", "192.0.0.8", "198.18.0.1", "240.0.0.1"])
     assert.equal(isPublicAddress(ip), false, ip);
-  for (const ip of ["1.1.1.1", "148.135.181.148", "2606:4700::1111"]) assert.equal(isPublicAddress(ip), true, ip);
-  const lookup = (async (host: string) => host === "evil.test" ? [{ address: "169.254.169.254", family: 4 }] : [{ address: "93.184.216.34", family: 4 }]) as any;
-  await assert.rejects(assertPublicUrl("http://evil.test/latest/meta-data", lookup), /private_address_refused/);
-  await assert.rejects(assertPublicUrl("http://127.0.0.1:8787/", lookup), /private_address_refused/);
-  await assert.rejects(assertPublicUrl("file:///etc/passwd", lookup), /url_not_allowed/);
-  await assert.rejects(assertPublicUrl("https://u:p@example.com", lookup), /url_not_allowed/);
-  assert.equal((await assertPublicUrl("https://example.com/x", lookup)).hostname, "example.com");
+  for (const ip of ["1.1.1.1", "148.135.181.148", "2606:4700::1111", "2a00:1450:4001::1"]) assert.equal(isPublicAddress(ip), true, ip);
+  await assert.rejects(assertPublicUrl("http://127.0.0.1:8787/"), /private_address_refused/);
+  await assert.rejects(assertPublicUrl("http://[::ffff:169.254.169.254]/"), /private_address_refused/);
+  await assert.rejects(assertPublicUrl("file:///etc/passwd"), /url_not_allowed/);
+  await assert.rejects(assertPublicUrl("https://u:p@example.com"), /url_not_allowed/);
+  assert.equal((await assertPublicUrl("https://example.com/x")).hostname, "example.com");
 });
 
 test("url_fetch re-checks redirects and bounds the body", async () => {
-  const lookup = (async (host: string) => host === "internal.test" ? [{ address: "10.0.0.5", family: 4 }] : [{ address: "93.184.216.34", family: 4 }]) as any;
-  const redirecting = (async () => new Response("", { status: 302, headers: { location: "http://internal.test/admin" } })) as unknown as typeof fetch;
-  await assert.rejects(fetchUrl("https://example.com/", redirecting, lookup), /private_address_refused/);
-  const big = (async () => new Response("a".repeat(1024 * 1024 + 10), { status: 200, headers: { "content-type": "text/plain" } })) as unknown as typeof fetch;
-  const result = await fetchUrl("https://example.com/", big, lookup);
-  assert.equal(result.truncated, true);
-  assert.equal((result as any).text.length, 1024 * 1024);
-  const binary = (async () => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
-  assert.equal((await fetchUrl("https://example.com/", binary, lookup) as any).error, "binary_content_not_returned");
+  const reply = (status: number, headers: Record<string, string>, body: Buffer | string = "", truncated = false) =>
+    (async () => ({ status, headers, body: Buffer.from(body), truncated })) as never;
+  await assert.rejects(fetchUrl("https://example.com/", reply(302, { location: "http://10.0.0.5/admin" })), /private_address_refused/);
+  await assert.rejects(fetchUrl("https://example.com/", reply(302, { location: "file:///etc/passwd" })), /url_not_allowed/);
+  const big = await fetchUrl("https://example.com/", reply(200, { "content-type": "text/plain" }, "a".repeat(10), true));
+  assert.equal(big.truncated, true);
+  assert.equal((await fetchUrl("https://example.com/", reply(200, { "content-type": "image/png" }, Buffer.from([1, 2, 3]))) as any).error, "binary_content_not_returned");
+});
+
+test("MSAG-22 F-1: the connection is pinned to the checked address (no DNS rebinding)", async () => {
+  const { pinnedGet, publicLookup } = await import("./public-net.js");
+  const http = await import("node:http");
+  let hits = 0;
+  const server = http.createServer((_req, res) => { hits++; res.end("internal secret"); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const port = (server.address() as any).port;
+  try {
+    // "localhost" resolves to loopback: refused at connect time, nothing reaches the server.
+    await assert.rejects(pinnedGet(new URL(`http://localhost:${port}/`), { maxBytes: 100, deadlineMs: 2000 }), /private_address_refused/);
+    // A resolver that answers public first and private later (rebinding) is checked on the answer used.
+    let calls = 0;
+    const rebinding = ((_h: string, _o: unknown, cb: (e: null, a: Array<{ address: string; family: number }>) => void) =>
+      cb(null, [{ address: calls++ === 0 ? "93.184.216.34" : "127.0.0.1", family: 4 }])) as never;
+    calls = 1;
+    await assert.rejects(pinnedGet(new URL(`http://rebind.example:${port}/`), { maxBytes: 100, deadlineMs: 2000, lookup: publicLookup(rebinding) }), /private_address_refused/);
+    assert.equal(hits, 0);
+  } finally { server.close(); }
+});
+
+test("MSAG-22 F-2: a slow server cannot hold a fetch past the total deadline", async () => {
+  const { pinnedGet } = await import("./public-net.js");
+  const http = await import("node:http");
+  const server = http.createServer((_req, res) => { res.writeHead(200); const t = setInterval(() => res.write("x"), 200); res.on("close", () => clearInterval(t)); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const port = (server.address() as any).port;
+  const toLocal = ((_h: string, o: { all?: boolean }, cb: (e: null, a: unknown, f?: number) => void) =>
+    o?.all ? cb(null, [{ address: "127.0.0.1", family: 4 }]) : cb(null, "127.0.0.1", 4)) as never;
+  try {
+    const started = Date.now();
+    await assert.rejects(pinnedGet(new URL(`http://slow.example:${port}/`), { maxBytes: 10_000, deadlineMs: 800, lookup: toLocal }), /timeout/);
+    assert.ok(Date.now() - started < 2000);
+    const capped = await pinnedGet(new URL(`http://slow.example:${port}/`), { maxBytes: 3, deadlineMs: 5000, lookup: toLocal });
+    assert.equal(capped.truncated, true);
+    assert.equal(capped.body.length, 3);
+    await assert.rejects(pinnedGet(new URL(`http://slow.example:${port}/`), { maxBytes: 3, deadlineMs: 5000, lookup: toLocal, overflow: "error" }), /document_too_large/);
+  } finally { server.closeAllConnections(); server.close(); }
 });

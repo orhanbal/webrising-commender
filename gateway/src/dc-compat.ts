@@ -3,8 +3,7 @@
 // policy and audit apply unchanged. edit_block and url_fetch are composite
 // gateway tools. Pure helpers are exported for tests.
 
-import dns from "node:dns/promises";
-import net from "node:net";
+import { assertFetchableUrl, pinnedGet, type PinnedGet } from "./public-net.js";
 
 const str = () => ({ type: "string" });
 const int = () => ({ type: "integer" });
@@ -120,61 +119,34 @@ export function planEdit(content: string, oldString: string, newString: string, 
 
 const MAX_FETCH_BYTES = 1024 * 1024;
 
-export function isPublicAddress(address: string) {
-  if (net.isIPv4(address)) {
-    const [a, b] = address.split(".").map(Number) as [number, number];
-    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
-    if (a === 169 && b === 254) return false;
-    if (a === 172 && b >= 16 && b <= 31) return false;
-    if (a === 192 && b === 168) return false;
-    if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT
-    if (a === 198 && (b === 18 || b === 19)) return false;
-    return true;
-  }
-  if (net.isIPv6(address)) {
-    const x = address.toLowerCase();
-    if (x === "::" || x === "::1") return false;
-    if (x.startsWith("::ffff:")) return isPublicAddress(x.slice(7));
-    if (/^f[cd]/.test(x) || /^fe[89ab]/.test(x) || x.startsWith("ff")) return false;
-    return true;
-  }
-  return false;
+export { isPublicAddress } from "./public-net.js";
+
+/** Scheme, credentials and IP-literal check; DNS names are checked when the socket connects (public-net.ts). */
+export async function assertPublicUrl(raw: string) {
+  return assertFetchableUrl(raw);
 }
 
-export async function assertPublicUrl(raw: string, lookup = dns.lookup) {
-  let url: URL;
-  try { url = new URL(raw); } catch { throw new Error("invalid_url"); }
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("url_not_allowed");
-  const host = url.hostname.replace(/^\[|\]$/g, "");
-  const addresses = net.isIP(host) ? [{ address: host }] : await lookup(host, { all: true }).catch(() => { throw new Error("dns_failed"); });
-  if (!addresses.length || !addresses.every((r) => isPublicAddress(r.address))) throw new Error("private_address_refused");
-  return url;
-}
-
-export async function fetchUrl(raw: string, fetchImpl: typeof fetch = fetch, lookup = dns.lookup) {
-  let url = await assertPublicUrl(raw, lookup);
+/**
+ * url_fetch: GET a public URL from the gateway. Every hop (up to 3 redirects)
+ * is pinned to a public address at connect time; 15 s and 1 MiB in total.
+ */
+export async function fetchUrl(raw: string, get: PinnedGet = pinnedGet) {
+  let url = assertFetchableUrl(raw);
+  const started = Date.now();
   for (let hop = 0; hop <= 3; hop++) {
-    const response = await fetchImpl(url, { redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "user-agent": "WECOMMANDER url_fetch" } });
-    if (response.status >= 300 && response.status < 400 && response.headers.get("location")) {
+    const remaining = 15_000 - (Date.now() - started);
+    if (remaining <= 0) throw new Error("timeout");
+    const response = await get(url, { maxBytes: MAX_FETCH_BYTES, deadlineMs: remaining, headers: { "user-agent": "WECOMMANDER url_fetch" } });
+    if (response.status >= 300 && response.status < 400 && response.headers.location) {
       if (hop === 3) throw new Error("too_many_redirects");
-      url = await assertPublicUrl(new URL(response.headers.get("location")!, url).href, lookup);
+      url = assertFetchableUrl(new URL(response.headers.location, url).href);
       continue;
     }
-    const type = response.headers.get("content-type") || "";
-    const reader = response.body?.getReader();
-    const chunks: Uint8Array[] = []; let size = 0; let truncated = false;
-    if (reader) for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_FETCH_BYTES) { truncated = true; chunks.push(value.slice(0, value.byteLength - (size - MAX_FETCH_BYTES))); await reader.cancel().catch(() => undefined); break; }
-      chunks.push(value);
-    }
-    const body = Buffer.concat(chunks);
+    const type = response.headers["content-type"] || "";
     const textual = /^(text\/|application\/(json|xml|javascript|x-www-form-urlencoded)|[^;]*\+(json|xml))/i.test(type) || !type;
     return {
-      url: url.href, status: response.status, content_type: type, truncated,
-      ...(textual ? { text: body.toString("utf8") } : { error: "binary_content_not_returned", bytes: body.length }),
+      url: url.href, status: response.status, content_type: type, truncated: response.truncated,
+      ...(textual ? { text: response.body.toString("utf8") } : { error: "binary_content_not_returned", bytes: response.body.length }),
     };
   }
   throw new Error("too_many_redirects");

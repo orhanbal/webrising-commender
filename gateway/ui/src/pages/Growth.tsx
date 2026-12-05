@@ -317,6 +317,6 @@ function Directories({data,onSaved}:{data:Any;onSaved:()=>void}){
    {message&&<p role="alert" className="mt-3 text-sm text-[var(--danger)]">{message}</p>}
    <div className="mt-4 flex flex-wrap justify-end gap-2"><button type="button" className={smallButton} onClick={()=>setEdit(null)}>{ui("Cancel")}</button><button type="button" disabled={saving} className="inline-flex h-8 items-center rounded-lg bg-[var(--accent)] px-4 text-sm font-semibold text-[var(--accent-ink)] disabled:opacity-50" onClick={()=>void save()}>{ui("Save")}</button></div>
   </Panel>}
-  {data.kit&&<details className="rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] p-5"><summary className="cursor-pointer font-semibold">{ui("Submission kit (docs/DIRECTORY_SUBMISSIONS.md)")}</summary><pre className="mt-4 max-h-[480px] overflow-auto whitespace-pre-wrap break-words text-xs">{data.kit}</pre></details>}
+  {data.kit&&<details className="rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] p-5"><summary className="cursor-pointer font-semibold">{ui("Submission kit (docs/marketplace/DIRECTORY_SUBMISSIONS.md)")}</summary><pre className="mt-4 max-h-[480px] overflow-auto whitespace-pre-wrap break-words text-xs">{data.kit}</pre></details>}
  </div>;
 }

@@ -279,3 +279,32 @@ Her sprint ayrı bir PR'dır ve CI + Security Gate yeşil olmadan birleşmez.
 - **Testler:**
   - `marketplace-acceptance.mjs` 54 kontrol; MR-12 ve MR-08 (özel adresli CIMD reddi, saklanmaması) eklendi.
   - Birim testleri: `oauth-cimd.test.ts` (7), `demo-device.test.ts` (3), `legal-retention.test.ts`, `tool-annotations.test.ts`.
+
+### Sprint 4 (2026-12-05): MR-14, MR-15, MR-17, MR-18
+
+- **MR-17 (MSAG-21):** Kabul testi ayrı CI işi `marketplace-gate` oldu ve `REQUIRED_CI_JOBS` listesine girdi. Kırmızıysa production'a çıkış engellenir.
+- **MR-14:**
+  - Başvuru kiti `docs/marketplace/DIRECTORY_SUBMISSIONS.md` altına taşındı. İçinde CIMD/DCR, profiller, hız sınırları ve demo cihazı örnekleri var.
+  - İnceleyici rehberi: `docs/marketplace/REVIEW_GUIDE.md` (İngilizce).
+  - Kanıt tablosu: `docs/marketplace/MSAG_EVIDENCE.md`.
+- **MR-15:**
+  - Görselleri `gateway/test/listing-screenshots.mjs` üretir: 1440×900, demo verisi. Çıktı `docs/marketplace/listing/`: bağlantılar, onaylar, cihazlar, MCP, denetim kaydı, logo 512/256/128/64.
+  - Denetim kaydı sayfası her kaydın hangi uygulama ve profille yapıldığını gösterir.
+  - `llms.txt` ve JSON-LD profilleri anlatır.
+- **MR-18 (MSAG-22):** Bağımsız inceleme raporu `docs/marketplace/MSAG-22-REVIEW.md` içinde.
+  - Düzeltilenler:
+    - F-1 (High): `url_fetch` DNS rebinding. Ortak `public-net.ts`: adres soket bağlanırken kontrol edilir.
+    - F-2: CIMD isteğinde toplam süre sınırı yoktu.
+    - F-3: DCR güvensiz dönüş adresleri artık testte.
+    - F-5: demo ağından yalnız 80/443 ve DNS çıkışı.
+    - F-6: şifre sıfırlanınca veya değişince yapay zekâ bağlantıları kesilir.
+    - F-7: `devices_list` ve `app_errors` denetime yazılır.
+    - F-9: `terminal_resize` salt okunurda yok.
+    - Bağlantı kurulunca `connection.create` denetim kaydı ve bildirim.
+  - F-8 kısmen düzeltildi.
+  - F-4 V1.1'e ertelendi.
+  - Açık High/Critical bulgu yok.
+- **Testler:** `marketplace-acceptance.mjs` 64 kontrol; `dc-compat.test.ts` rebinding ve süre sınırı testleri.
+- **Açık (owner):**
+  - MR-19: Gerçek Claude ve ChatGPT ile canlı doğrulama (`MSAG_EVIDENCE.md`, "Elle yapılacak canlı doğrulama"). Önce şunlar kurulmalı: demo cihazı (Coolify ve `firewall.sh`) ve inceleme hesabı (şifreyi owner seçer).
+  - MR-20: Dizin başvuruları. 1 numaralı görsel (yapay zekâ sohbetinden) gerçek istemciden elle alınacak.

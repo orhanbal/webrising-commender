@@ -68,7 +68,8 @@ test("a read-only connection lists only read tools and the controls of its own s
   const all = listedTools("trusted");
   const readOnly = listedTools("read_only");
   assert.ok(readOnly.length > 10 && readOnly.length < all.length);
-  assert.ok(readOnly.every((t) => t.annotations.readOnlyHint || ["stop_search", "pause_search", "resume_search", "terminal_resize"].includes(t.name)));
+  assert.ok(readOnly.every((t) => t.annotations.readOnlyHint || ["stop_search", "pause_search", "resume_search"].includes(t.name)));
+  assert.ok(!readOnly.some((t) => t.name === "terminal_resize"), "MSAG-22 F-9: no terminal control in read-only");
   for (const name of ["process_exec", "fs_write", "fs_delete", "edit_block", "scheduled_task_create", "docker_container_action"]) {
     assert.equal(allowedReadOnly(name), false, name);
   }

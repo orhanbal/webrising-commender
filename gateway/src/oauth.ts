@@ -7,7 +7,7 @@ import { randomToken, sha256 } from "./crypto-utils.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { oauthScope } from "./oauth-tokens.js";
 import { clientKind } from "./growth-classify.js";
-import { activeConnections, consentPage, consentProfile, CONSENT_TEXT, MAX_CONNECTIONS_PER_USER, loginPage, notifyNewConnection, pickLocale, redirectHost } from "./connections.js";
+import { activeConnections, consentPage, consentProfile, CONSENT_TEXT, MAX_CONNECTIONS_PER_USER, loginPage, notifyNewConnection, notifyTrustedConnection, pickLocale, redirectHost } from "./connections.js";
 import type { ConnectionProfile } from "./mcp-call-context.js";
 import { isCimdClientId, localOnlyRedirects, resolveCimdClient } from "./oauth-cimd.js";
 import { redirectAllowed, validChallenge, validResource, validClientGrants, validClientResponses, uniqueOAuthQueryParams } from "./oauth-validation.js";
@@ -351,9 +351,9 @@ export async function handleOAuthHttp(
         await client.query("begin");
         const rows = await client.query<{
           user_id: string; organization_id: string; redirect_uri: string;
-          code_challenge: string; resource: string; scope: string; profile: ConnectionProfile; client_name: string;
+          code_challenge: string; resource: string; scope: string; profile: ConnectionProfile; client_name: string; client_kind: string | null;
         }>(
-          "select c.user_id,c.organization_id,c.redirect_uri,c.code_challenge,c.resource,c.scope,c.profile,k.client_name " +
+          "select c.user_id,c.organization_id,c.redirect_uri,c.code_challenge,c.resource,c.scope,c.profile,k.client_name,k.client_kind " +
           "from oauth_codes c join browser_sessions s on s.id=c.session_id and s.revoked_at is null and s.expires_at>now() " +
           "join users u on u.id=c.user_id and u.disabled_at is null " +
           "join organization_members m on m.user_id=c.user_id and m.organization_id=c.organization_id " +
@@ -369,14 +369,26 @@ export async function handleOAuthHttp(
         await client.query("delete from oauth_codes where code_hash=$1", [sha256(p.code || "")]);
         const access = "wrco_" + randomToken(40);
         const refresh = "wrcr_" + randomToken(40);
-        await client.query(
+        const session = await client.query<{ id: string }>(
           "insert into oauth_sessions(client_id,user_id,organization_id,resource,scope,access_hash,refresh_hash,access_expires_at,refresh_expires_at,profile) " +
-          "values($1,$2,$3,$4,$5,$6,$7,now()+interval '1 hour',now()+interval '30 days',$8)",
+          "values($1,$2,$3,$4,$5,$6,$7,now()+interval '1 hour',now()+interval '30 days',$8) returning id",
           [clientId, row.user_id, row.organization_id, row.resource, row.scope, sha256(access), sha256(refresh), row.profile],
         );
+        // MSAG-22 F-3/F-7: a new connection is audited with its connection id and profile.
+        const who = (await client.query<{ email: string }>("select email from users where id=$1", [row.user_id])).rows[0]?.email || row.user_id;
+        await client.query(
+          "insert into audit_logs(organization_id,actor,device_id,tool,risk,outcome,detail,via) values($1,$2,null,'connection.create',$3,'success',$4,$5)",
+          [row.organization_id, "user:" + who, row.profile === "trusted" ? "high" : "medium",
+           JSON.stringify({ client: row.client_name, profile: row.profile }).slice(0, 2000),
+           `oauth:${session.rows[0]!.id}:${(row.client_kind ?? "other").slice(0, 32)}:${row.profile}`],
+        );
         await client.query("commit");
-        // MR-11: the person hears that an AI app was connected (best effort).
+        // MR-11: the person hears that an AI app was connected (best effort);
+        // a connection that uses the devices' own permissions also tells the admins (plan §4).
         notifyNewConnection({ userId: row.user_id, client: row.client_name, profile: row.profile }).catch(() => undefined);
+        if (row.profile === "trusted") {
+          notifyTrustedConnection({ organizationId: row.organization_id, client: row.client_name, changedBy: who }).catch(() => undefined);
+        }
         json(res, 200, { access_token: access, token_type: "Bearer", expires_in: 3600, refresh_token: refresh, scope: oauthScope });
       } catch (error) {
         await client.query("rollback").catch(() => {});

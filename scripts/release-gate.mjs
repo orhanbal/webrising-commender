@@ -37,6 +37,7 @@ export const REQUIRED_CI_JOBS = Object.freeze([
   "integration",
   "agent-e2e",
   "security-gate",
+  "marketplace-gate",
   "security-dependencies",
   "relay-e2e",
   "tls-smoke",
