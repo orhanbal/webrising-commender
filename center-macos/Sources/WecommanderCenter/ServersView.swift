@@ -420,7 +420,7 @@ struct HostsPage: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 10)], spacing: 10) {
                         ForEach(agents) { device in
                             let saved = AgentDevices.hasSavedHost(device, hosts: model.hosts)
-                            AgentCard(device: device, saved: saved)
+                            AgentDeviceCard(device: device, saved: saved)
                                 .onTapGesture { app.openURL(AgentDevices.terminalURL(server: app.settings.server, deviceId: device.id)) }
                                 .contextMenu {
                                     Button(L.t("Terminali web panelinde aç")) {
@@ -545,7 +545,7 @@ struct HostCard: View {
 }
 
 /// An agent device in the Servers list: name, platform and state; the terminal opens in the web panel.
-struct AgentCard: View {
+struct AgentDeviceCard: View {
     let device: Device
     let saved: Bool
     var body: some View {
