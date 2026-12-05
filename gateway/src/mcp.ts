@@ -12,7 +12,11 @@ import { safetyNetCheck } from "./safety-net.js";
 import type { DeviceRouter } from "./device-router.js";
 import { issueApproval, redact, redactSecrets } from "./security.js";
 import { startSearch, searchPage, listSearches, stopSearch, controlSearch } from "./search-sessions.js";
-import { annotate } from "./tool-annotations.js";
+import { annotate, annotationKind } from "./tool-annotations.js";
+import {
+  contextFor, currentCall, forbiddenByProfileResult, managedCall, RateLimited, rateLimitedResult, runInCallContext, takeCallBudget,
+  type ConnectionProfile,
+} from "./mcp-call-context.js";
 import { recordMcpCall } from "./growth.js";
 import { SCHEDULED_TASK_TOOL_NAMES, SCHEDULED_TASK_TOOLS, scheduledTaskTool } from "./mcp-scheduled-tasks.js";
 import type { ScheduledTasksContext } from "./scheduled-tasks-api.js";
@@ -282,8 +286,25 @@ export const tools = [
 
 let listed: ReturnType<typeof annotate>[] | undefined;
 /** What tools/list returns: every tool with its MCP annotations (read-only, destructive, ...). */
-export function listedTools() {
-  return (listed ??= [...tools, ...DC_TOOLS].map(annotate));
+export function listedTools(profile: ConnectionProfile = "trusted") {
+  const all = (listed ??= [...tools, ...DC_TOOLS].map(annotate));
+  return profile === "read_only" ? all.filter((tool) => allowedReadOnly(tool.name)) : all;
+}
+
+/** targets_list: the connection's profile, which caps the trust shown per target. */
+function connectionNote() {
+  const profile = currentCall()?.profile;
+  if (profile === "managed") return { connection_profile: "managed",
+    connection_note: "This connection is managed: every change (commands, file writes, scheduled tasks) needs the person's approval of that exact call, whatever a target's trust or allowlist says." };
+  if (profile === "read_only") return { connection_profile: "read_only",
+    connection_note: "This connection is read-only: it can read and search, never change anything." };
+  return {};
+}
+
+/** A read-only connection reads and steers its own searches, never changes anything. */
+export function allowedReadOnly(name: string) {
+  const kind = annotationKind(name);
+  return kind === "read" || kind === "control";
 }
 
 function str() {
@@ -506,10 +527,40 @@ export async function handleMcp(request: JsonRpcRequest, router: DeviceRouter, p
   }
   if (request.method === "notifications/initialized") return null;
   if (request.method === "ping") return ok(request.id, {});
-  if (request.method === "tools/list") return ok(request.id, { tools: listedTools() });
+  if (request.method === "tools/list") return ok(request.id, { tools: listedTools(contextFor(principal).profile) });
   if (request.method !== "tools/call") return fail(request.id, -32601, "Method not found");
   // Growth console: daily tool-call count per AI client (aggregate only).
   recordMcpCall(principal);
+
+  // Per-connection rules (mcp-call-context.ts): rate limits before anything
+  // else, then the read-only profile; the rest runs inside the call context so
+  // approvals and audit records on every path see the connection.
+  const context = contextFor(principal);
+  const requested = String(request.params?.name || "");
+  const limited = takeCallBudget(context, annotationKind(requested) === "destructive");
+  if (limited) {
+    await runInCallContext(context, () => audit(principal.organizationId, principal.actor, null, requested, "low", "rate_limited",
+      JSON.stringify({ limit: limited.kind, retryAfterSeconds: limited.retryAfterSeconds })));
+    return ok(request.id, toolResult(rateLimitedResult(limited), true));
+  }
+  if (context.profile === "read_only" && !allowedReadOnly(requested)) {
+    await runInCallContext(context, () => audit(principal.organizationId, principal.actor, null, requested, "low", "denied",
+      JSON.stringify({ reason: "connection_profile", profile: context.profile })));
+    return ok(request.id, toolResult(forbiddenByProfileResult(requested), true));
+  }
+  try {
+    return await runInCallContext(context, () => callTool(request, router, principal, services));
+  } catch (error) {
+    if (error instanceof RateLimited) {
+      await runInCallContext(context, () => audit(principal.organizationId, principal.actor, null, requested, "low", "rate_limited",
+        JSON.stringify({ limit: error.kind, retryAfterSeconds: error.retryAfterSeconds })));
+      return ok(request.id, toolResult(rateLimitedResult(error), true));
+    }
+    throw error;
+  }
+}
+
+async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal: Principal, services: McpServices) {
 
   let name = String(request.params?.name || "");
   let args = request.params?.arguments || {};
@@ -558,7 +609,11 @@ export async function handleMcp(request: JsonRpcRequest, router: DeviceRouter, p
       ensure: ensureApprovalRequest,
       restore: restoreUndeliveredApproval,
       notify: notifyApprovers,
-      policy: scheduledTaskPolicy,
+      // A managed connection never gets the automatic full-trust path.
+      policy: async (org: string, device: string, command: string) => {
+        const decided = await scheduledTaskPolicy(org, device, command);
+        return decided === "auto" && managedCall() ? "approve" as const : decided;
+      },
     }, (deviceId, tool, risk, result, detail) => audit(orgIdEarly, principal.actor, deviceId, tool, risk, result, detail));
     return ok(request.id, toolResult(outcome.data, outcome.isError));
   }
@@ -621,6 +676,8 @@ export async function handleMcp(request: JsonRpcRequest, router: DeviceRouter, p
         ...ssh.map(targetView),
       ],
       note: "Pass target_id as `target`. SSH targets have no folder boundary (path_policy none); commands and file changes on them need the person's approval unless their trust is full or the command is on their allowlist (standard); readonly SSH targets refuse changes. run_as root on an SSH target runs process_exec and fs_write through sudo -n.",
+      // What this connection may do, on top of each target's own trust.
+      ...connectionNote(),
     }));
   }
 
@@ -816,12 +873,16 @@ export async function handleMcp(request: JsonRpcRequest, router: DeviceRouter, p
   let approvalToken = typeof args.approval_token === "string" ? args.approval_token : undefined;
   let allowlisted: { id: string; pattern: string } | null = null;
   let consumedRequestId: string | null = null;
-  if (risk !== "high" && runAs === "root") {
+  // A managed connection: every change needs a per-call human approval, and
+  // full trust, the command allowlist and autonomous mode do not replace it.
+  const managed = managedCall();
+  const needsApproval = risk === "high" || (managed && risk !== "low");
+  if (!needsApproval && runAs === "root") {
     // A root file write: no per-call approval at this risk level, but the
     // agent only runs a root action with a gateway-signed approval for it.
     approvalToken = issueApproval(deviceId, action, 60).token;
   }
-  if (risk === "high") {
+  if (needsApproval) {
     if (approvalToken) {
       if (!(await consumeApproval(approvalToken, deviceId, action))) {
         await audit(
@@ -835,12 +896,12 @@ export async function handleMcp(request: JsonRpcRequest, router: DeviceRouter, p
         );
         return ok(request.id, toolResult({ error: "approval_required", action: action.kind }, true));
       }
-    } else if (fullTrustSkipsApproval(action.kind, device.rows[0]!.trust)) {
+    } else if (!managed && fullTrustSkipsApproval(action.kind, device.rows[0]!.trust)) {
       // Owner chose Desktop Commander-style trust for this device: no
       // per-call approval. Device-local capabilities still apply on the Agent.
       approvalToken = issueApproval(deviceId, action, 60).token;
       await audit(orgId, principal.actor, deviceId, name, risk, "trusted_full", JSON.stringify({ kind: action.kind, runAs }));
-    } else if (action.kind === "process_exec" && device.rows[0]!.trust === "standard" &&
+    } else if (!managed && action.kind === "process_exec" && device.rows[0]!.trust === "standard" &&
                (allowlisted = await allowlistMatch(orgId, deviceId, action.command))) {
       // Owner-allowlisted routine command: the gateway issues the one-use
       // device approval itself and records which pattern allowed it.
@@ -947,10 +1008,26 @@ async function editBlock(args: any, router: DeviceRouter, principal: Principal) 
     }
     const original = Buffer.from(read.content, "utf8");
     const expectedSha256 = createHash("sha256").update(original).digest("hex");
-    await router.request(deviceId, {
+    const write: AgentAction = {
       kind: "fs_write", path, contentBase64: Buffer.from(plan.content, "utf8").toString("base64"),
       createParents: false, expectedSha256, withUndo: true,
-    }, undefined, undefined, undefined, undefined, undefined, { organizationId: orgId, actor: principal.actor });
+    };
+    // A managed connection approves this exact write first. The retried call
+    // computes the same write (same file, same edit), so the approval matches.
+    if (managedCall()) {
+      const approved = await consumeApprovedRequest(orgId, principal.actor, deviceId, write);
+      if (!approved) {
+        const pending = await ensureApprovalRequest(orgId, principal.actor, deviceId, write);
+        if (pending.created) notifyApprovers(orgId, deviceId, write, pending.id, pending.expires_at).catch(() => undefined);
+        await audit(orgId, principal.actor, deviceId, "edit_block", "medium", "approval_pending", JSON.stringify({ approvalRequestId: pending.id }));
+        return toolResult({
+          error: "approval_required", action: "fs_write", approval_request_id: pending.id, approval_expires_at: pending.expires_at,
+          message: "This connection is managed: an admin or owner must approve this exact edit before retrying the identical call.",
+        }, true);
+      }
+      await audit(orgId, principal.actor, deviceId, "edit_block", "medium", "approval_consumed", JSON.stringify({ approvalRequestId: approved }));
+    }
+    await router.request(deviceId, write, undefined, undefined, undefined, undefined, undefined, { organizationId: orgId, actor: principal.actor });
     await audit(orgId, principal.actor, deviceId, "edit_block", "medium", "success",
       JSON.stringify({ replacements: plan.replacements, mode: plan.mode }));
     return toolResult({ ok: true, replacements: plan.replacements, match: plan.mode, undo: "fs_versions/fs_undo can restore the previous content" });
@@ -972,7 +1049,7 @@ async function audit(
   detail: string,
 ) {
   await db.query(
-    "insert into audit_logs(organization_id,actor,device_id,tool,risk,outcome,detail) values($1,$2,$3,$4,$5,$6,$7)",
-    [orgId, actor, deviceId, toolName, risk, outcome, detail],
+    "insert into audit_logs(organization_id,actor,device_id,tool,risk,outcome,detail,via) values($1,$2,$3,$4,$5,$6,$7,$8)",
+    [orgId, actor, deviceId, toolName, risk, outcome, detail, currentCall()?.via ?? null],
   );
 }

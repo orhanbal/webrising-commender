@@ -8,6 +8,8 @@ export const oauthScope = "mcp:tools";
 export async function authenticateOAuthAccessToken(token: string, resource: string): Promise<Principal | null> {
   if (!/^wrco_[A-Za-z0-9_-]{40,}$/.test(token)) return null;
   const result = await db.query<{
+    id: string;
+    profile: "read_only" | "managed" | "trusted";
     user_id: string;
     organization_id: string;
     role: Role;
@@ -16,7 +18,7 @@ export async function authenticateOAuthAccessToken(token: string, resource: stri
     client_name: string;
     redirect_uris: unknown;
   }>(
-    "select s.user_id,s.organization_id,m.role,u.email,c.client_kind,c.client_name,c.redirect_uris from oauth_sessions s " +
+    "select s.id,s.profile,s.user_id,s.organization_id,m.role,u.email,c.client_kind,c.client_name,c.redirect_uris from oauth_sessions s " +
     "join oauth_clients c on c.client_id=s.client_id " +
     "join users u on u.id=s.user_id and u.disabled_at is null " +
     "join organization_members m on m.user_id=s.user_id and m.organization_id=s.organization_id " +
@@ -35,5 +37,8 @@ export async function authenticateOAuthAccessToken(token: string, resource: stri
     global: false,
     authKind: "oauth",
     oauthClientKind: row.client_kind ?? clientKind(row.client_name, row.redirect_uris),
+    oauthSessionId: row.id,
+    oauthClientName: row.client_name,
+    connectionProfile: row.profile,
   };
 }

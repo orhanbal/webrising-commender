@@ -249,6 +249,13 @@ export async function migrate() {
       created_at timestamptz not null default now()
     );
     create index if not exists oauth_sessions_user_idx on oauth_sessions(user_id);
+    -- Connection profile (docs/marketplace/MARKETPLACE_RELEASE_V1_PLAN.md §4): a ceiling an
+    -- OAuth connection puts on top of the devices' own AI permissions. Rows that
+    -- existed before profiles keep today's behaviour (trusted); new connections
+    -- start managed. Re-running this block is harmless: the column already exists.
+    alter table oauth_sessions add column if not exists profile text not null default 'trusted'
+      check (profile in ('read_only','managed','trusted'));
+    alter table oauth_sessions alter column profile set default 'managed';
     create index if not exists oauth_sessions_expiry_idx on oauth_sessions(refresh_expires_at);
 
     create table if not exists invitations (
@@ -657,6 +664,8 @@ export async function migrate() {
       created_at timestamptz not null default now()
     );
     create index if not exists audit_logs_created_idx on audit_logs(created_at desc);
+    -- Which AI connection made an MCP call: "oauth:<session id>:<client kind>:<profile>" (MR-10).
+    alter table audit_logs add column if not exists via text;
     -- Monthly tool-call quota: counted per workspace on every MCP call.
     create index if not exists audit_logs_org_created_idx on audit_logs(organization_id,created_at desc);
 

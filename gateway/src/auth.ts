@@ -21,6 +21,10 @@ export type Principal = {
   centerName?: string;
   /** AI client of an OAuth access token (claude, chatgpt, cursor, ...), for growth counters. */
   oauthClientKind?: string;
+  /** The OAuth connection (oauth_sessions.id) and its profile (mcp-call-context.ts). */
+  oauthSessionId?: string;
+  oauthClientName?: string;
+  connectionProfile?: "read_only" | "managed" | "trusted";
 };
 
 const roleRank: Record<Role, number> = {

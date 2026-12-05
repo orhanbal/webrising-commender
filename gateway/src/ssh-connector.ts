@@ -28,6 +28,7 @@
 // - Every call is written to audit_logs (target, tool, decision, outcome;
 //   never command text, file contents or output).
 
+import { managedCall, takeApprovalBudget } from "./mcp-call-context.js";
 import crypto from "node:crypto";
 import { roleAtLeast, type Principal } from "./auth.js";
 import { db } from "./db.js";
@@ -319,6 +320,7 @@ async function ensureSshApproval(orgId: string, actor: string, row: TargetRow, a
     [orgId, row.center_id, row.target_id, actor, json],
   );
   if (existing.rows[0]) return { ...existing.rows[0], created: false };
+  takeApprovalBudget();
   const created = await db.query<{ id: string; expires_at: Date }>(
     `insert into approval_requests(organization_id,device_id,center_id,target_id,target_label,requested_by,action_kind,action,status,expires_at)
      values($1,null,$2,$3,$4,$5,$6,$7::jsonb,'pending',now()+interval '5 minutes')
@@ -568,7 +570,8 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
 
   let approvalId: string | null = null;
   let preApproved = false;
-  const trust: SshTrust = row.trust ?? "standard";
+  // A managed connection: full trust and the allowlist do not replace the per-call approval.
+  const trust: SshTrust = managedCall() ? "strict" : row.trust ?? "standard";
   if (action && trust === "full") {
     // Full trust for this target: no per-call approval (readonly, the
     // safety net and the computer's own checks still apply).

@@ -1,6 +1,6 @@
 # WECOMMANDER Marketplace Release V1 — Master Plan
 
-- **Tarih:** 2026-12-05 · **Durum:** owner onayladı (2026-12-05), Sprint 1 başladı
+- **Tarih:** 2026-12-05 · **Durum:** owner onayladı (2026-12-05); Sprint 1 uygulandı (§10)
 - **Bağlam:** Termius planı (`plans/WECOMMANDER_AHEAD_OF_TERMIUS_PLAN.md`, orhanbal/webrising-commender#218), aşama 1.
 - **Not:** Özgün "Marketplace Release V1 Master Plan" belgesi depoda bulunamadı. Bu belge,
   25 Kasım owner kararlarını koruyarak kodun 2026-12-05 tarihli durumuna göre sıfırdan yazıldı.
@@ -207,3 +207,18 @@ Her sprint ayrı bir PR'dır ve CI + Security Gate yeşil olmadan birleşmez.
 - Ücretli plan/limit değişikliği (Free plandaki aylık araç çağrısı kotası aynen kalır).
 - Cihaz seçimi bazında OAuth izni (yalnız şu cihazlar) — talep olursa V1.1.
 - SOC 2 / dış sızma testi (Termius planı aşama 3, gelir oluşunca).
+
+## 10. İlerleme
+
+### Sprint 1 (2026-12-05): MR-01, MR-02, MR-04, MR-10
+
+- **Kod:**
+  - `gateway/src/mcp-call-context.ts`: profil, istek bağlamı ve hız sınırları.
+  - Bağlantılar: `mcp.ts` (agent yolu, `edit_block`, zamanlanmış görevler), `ssh-connector.ts`, `approval-requests.ts`, `oauth-tokens.ts`.
+  - Veritabanı: `oauth_sessions.profile`, `audit_logs.via`.
+- **Testler:**
+  - `test/marketplace-acceptance.mjs` (22 kontrol) CI'da `security-gate` işinde çalışır.
+  - Kapsanan MSAG maddeleri: 01, 02, 03, 04, 05, 10, 11, 12, 13, 17. MR-07’nin ilk adımı da var: `targets_list` MANAGED bağlantıya her değişikliğin onay istediğini söyler.
+  - Birim testleri: `src/mcp-call-context.test.ts`.
+- **Mevcut testler:** `mcp-client-acceptance.mjs` bağlantıyı açıkça `trusted` yapar; bu test agent'ın kendi kurallarını sınar.
+- **Açık:** `edit_block`'un MANAGED onay yolu çevrimiçi bir cihaz gerektirdiği için uçtan uca testte yok. Mantığı agent yolundaki onayla aynıdır; MR-17'de gerçek agent'lı teste eklenecek.
