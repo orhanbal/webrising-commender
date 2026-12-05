@@ -58,6 +58,7 @@ import { handleOAuthHttp, oauthChallenge } from "./oauth.js";
 import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction } from "./protocol.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
+import { connectionsRoute } from "./connections.js";
 import { attributeSignup, consolePartnersRoute, handlePartnerLink, normalizeCode, partnerRoute, publicProgram, viaFromCookie, type RouteResult } from "./affiliates.js";
 import { flushCounters, growthConsoleRoute, handleBeacon, recordCenterSeen, recordInstallFetch, recordRequest, recordServerPageView, startGrowthTimers } from "./growth.js";
 import {activePlatformIncidents} from "./platform-incidents.js";
@@ -563,7 +564,7 @@ const modernPages = new Set([
   "/reset-password", "/pricing", "/checkout", "/install", "/console", "/console/users", "/console/organizations", "/console/devices", "/console/operations", "/console/landing", "/console/billing", "/console/system", "/console/brand", "/console/legal", "/console/marketing", "/console/email", "/console/growth", "/console/growth/traffic", "/console/growth/crawlers", "/console/growth/connections", "/console/growth/downloads", "/console/growth/usage", "/console/growth/feedback", "/console/growth/directories", "/unsubscribe", "/dashboard", "/account", "/billing",
   "/devices", "/terminal", "/files", "/tasks", "/mcp", "/usage", "/approvals", "/team", "/audit", "/invite",
   "/privacy", "/terms", "/refund", "/changelog",
-  "/partner", "/partners", "/console/partners",
+  "/partner", "/partners", "/console/partners", "/connections",
   ...contentPagePaths,
 ]);
 /** Last-modified date for the sitemap: the day this gateway build started. */
@@ -2990,6 +2991,12 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       return void json(res, 201, { item: created.rows[0] });
     }
 
+    // Connected AI apps: list, profile, disconnect (connections.ts; browser session only).
+    if (url.pathname === "/api/connections" || url.pathname.startsWith("/api/connections/")) {
+      const connections = await connectionsRoute(req.method || "GET", url, () => readJson(req), principal!);
+      if (connections) return void json(res, connections.status, connections.body);
+      return void json(res, 404, { error: "not_found" });
+    }
     // Partner program: the signed-in person's own partner account (browser session only).
     if (url.pathname === "/api/partner" || url.pathname.startsWith("/api/partner/")) {
       if (principal!.authKind !== "session" || !principal!.userId || !principal!.email) {

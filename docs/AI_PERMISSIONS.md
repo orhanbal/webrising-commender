@@ -24,6 +24,34 @@ Every change is written to the audit log (`device.trust_level`,
 admins and owners. Narrowing (back to standard, back to user, safety net on)
 needs no password.
 
+## Connection profiles (OAuth connections)
+
+An AI app connected with OAuth (Claude, ChatGPT, …) has a **connection profile**: a
+ceiling on top of the device's and SSH target's own permissions. It never opens more
+than the device allows. Code: `gateway/src/mcp-call-context.ts`; plan:
+`docs/marketplace/MARKETPLACE_RELEASE_V1_PLAN.md` §4.
+
+| Profile | Reads | Changes and commands | Full trust, allowlist, autonomous mode |
+| --- | --- | --- | --- |
+| `read_only` | run | not listed in `tools/list`; a call returns `forbidden_by_profile` | do not apply |
+| `managed` (default for new connections) | run | **every** change, also medium-risk file writes and `edit_block`, needs a human approval of that exact call | **do not** replace the approval |
+| `trusted` | run | the device's own rules below (trust, allowlist, autonomy) | apply |
+
+- Connections made before profiles existed were migrated as `trusted`.
+- The profile is chosen on the OAuth consent page (six languages; `trusted` needs the
+  password) and changed or the connection disconnected on the dashboard page
+  **AI → Connected apps** (`/connections`, `GET/POST /api/connections…`, browser session
+  only). Owners and admins manage every connection of the workspace, members their own.
+  Widening to `trusted` needs the password and e-mails the admins; a new connection
+  e-mails the person who connected it.
+- API tokens, browser sessions and the desktop apps have no profile (the device's rules apply).
+- The safety net and the root rules apply in every profile.
+- Per OAuth connection and minute (not API tokens or sessions): 120 tool calls, 20 high-risk tool calls, 10 new approval
+  requests (`rate_limited` with `retry_after_seconds`; nothing reaches the device). The
+  limits are kept in memory per gateway node.
+- Every MCP call of a connection is audited with `audit_logs.via` =
+  `oauth:<connection id>:<client>:<profile>`.
+
 ## Trust
 
 - **strict**: every high-risk call waits for a human approval; the command

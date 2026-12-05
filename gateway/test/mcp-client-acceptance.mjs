@@ -145,6 +145,14 @@ try {
   agent.stderr.on("data", d => { agentLog += d; });
 
   const aiToken = await oauthToken(operator);
+  // A new OAuth connection starts "managed": every change waits for an approval
+  // (checked in test/marketplace-acceptance.mjs). This test exercises the agent's
+  // own policies, so it runs the connection as "trusted", the profile of the
+  // connections made before profiles existed.
+  const aiHash = crypto.createHash("sha256").update(aiToken).digest("hex");
+  const connection = await db.query("select profile from oauth_sessions where access_hash=$1", [aiHash]);
+  assert.equal(connection.rows[0]?.profile, "managed", "a new OAuth connection starts managed");
+  await db.query("update oauth_sessions set profile='trusted' where access_hash=$1", [aiHash]);
   const ai = new McpClient(aiToken);
 
   // 1. Transport and initialize.

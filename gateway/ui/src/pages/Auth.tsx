@@ -45,7 +45,7 @@ export function AuthPage({path,nav,refresh,pricing,signupEnabled}:{path:string;n
     const requestId=next&&linkPrefix?next.slice(linkPrefix.length):"";
     // Back to the account page that sent the person here (same-origin path
     // from a fixed list only).
-    const back=next&&/^\/(dashboard|account|billing|devices|terminal|files|tasks|mcp|usage|approvals|team|audit|partner)(\?[^#]*)?$/.test(next)?next:null;
+    const back=next&&/^\/(dashboard|account|billing|devices|terminal|files|tasks|mcp|usage|approvals|team|audit|partner|connections)(\?[^#]*)?$/.test(next)?next:null;
     if(next&&/^[0-9a-f-]{36}$/i.test(requestId)){
       window.location.assign(next);
     }else{

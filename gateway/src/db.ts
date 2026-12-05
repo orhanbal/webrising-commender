@@ -234,6 +234,9 @@ export async function migrate() {
       expires_at timestamptz not null
     );
     create index if not exists oauth_codes_expiry_idx on oauth_codes(expires_at);
+    -- The profile chosen on the consent page travels with the code to the connection.
+    alter table oauth_codes add column if not exists profile text not null default 'managed'
+      check (profile in ('read_only','managed','trusted'));
     create table if not exists oauth_sessions (
       id uuid primary key default gen_random_uuid(),
       client_id text not null references oauth_clients(client_id) on delete cascade,
@@ -249,6 +252,15 @@ export async function migrate() {
       created_at timestamptz not null default now()
     );
     create index if not exists oauth_sessions_user_idx on oauth_sessions(user_id);
+    -- Connection profile (docs/marketplace/MARKETPLACE_RELEASE_V1_PLAN.md §4): a ceiling an
+    -- OAuth connection puts on top of the devices' own AI permissions. Rows that
+    -- existed before profiles keep today's behaviour (trusted); new connections
+    -- start managed. Re-running this block is harmless: the column already exists.
+    alter table oauth_sessions add column if not exists profile text not null default 'trusted'
+      check (profile in ('read_only','managed','trusted'));
+    alter table oauth_sessions alter column profile set default 'managed';
+    -- "Bağlı yapay zekâ uygulamaları" page: when the connection was last used (updated at most every 5 minutes).
+    alter table oauth_sessions add column if not exists last_used_at timestamptz;
     create index if not exists oauth_sessions_expiry_idx on oauth_sessions(refresh_expires_at);
 
     create table if not exists invitations (
@@ -657,6 +669,8 @@ export async function migrate() {
       created_at timestamptz not null default now()
     );
     create index if not exists audit_logs_created_idx on audit_logs(created_at desc);
+    -- Which AI connection made an MCP call: "oauth:<session id>:<client kind>:<profile>" (MR-10).
+    alter table audit_logs add column if not exists via text;
     -- Monthly tool-call quota: counted per workspace on every MCP call.
     create index if not exists audit_logs_org_created_idx on audit_logs(organization_id,created_at desc);
 
@@ -855,6 +869,8 @@ export async function migrate() {
     );
     -- Which AI client an OAuth client is (claude, chatgpt, cursor, vscode, windsurf, other).
     alter table oauth_clients add column if not exists client_kind text;
+    -- MR-08: clients identified by a metadata document URL; refetched after this time.
+    alter table oauth_clients add column if not exists metadata_expires_at timestamptz;
     -- AI app / plugin directories and our submission status, edited in the console.
     create table if not exists growth_directories (
       key text primary key,

@@ -1,0 +1,4 @@
+@STARTED@ deploy shop-api 1.4.2 started
+@STARTED@ npm ci: 142 packages installed
+@STARTED@ tests: 18 passed, 0 failed
+@STARTED@ deploy shop-api 1.4.2 finished

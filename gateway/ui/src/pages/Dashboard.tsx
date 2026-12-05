@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";import type React from "react";import type{ReactNode}from"react";
 import { t as translate,useLocale,locale,LanguageSwitcher } from "../i18n";
-import {Activity,ArrowRight,CalendarClock,Download,Bell,ChevronDown,Clock3,Command,CreditCard,FileText,HardDrive,LayoutDashboard,LockKeyhole,LogOut,Menu,Monitor,Plus,Search,Server,Settings2,ShieldCheck,TerminalSquare,Users,Workflow,Zap,iconVariant}from "../components/icons";
+import {Activity,ArrowRight,CalendarClock,Plug,Download,Bell,ChevronDown,Clock3,Command,CreditCard,FileText,HardDrive,LayoutDashboard,LockKeyhole,LogOut,Menu,Monitor,Plus,Search,Server,Settings2,ShieldCheck,TerminalSquare,Users,Workflow,Zap,iconVariant}from "../components/icons";
 import{Button,Card,CardContent,CardDescription,CardHeader,CardTitle,Badge}from"../components/ui";
 import{api,type Account,type Device,type Usage,type Billing}from"../api";
 import{dateText,formatCount}from"../lib";
@@ -21,7 +21,8 @@ const sections:NavSection[]=[
  {title:"Zamanlanmış görevler",href:"/scheduled-tasks",icon:CalendarClock}]},
 {title:"Yapay zekâ",icon:ShieldCheck,children:[
  {title:"Onaylar",href:"/approvals",icon:ShieldCheck},
- {title:"MCP Araçları",href:"/mcp",icon:Command}]},
+ {title:"MCP Araçları",href:"/mcp",icon:Command},
+ {title:"Bağlı uygulamalar",href:"/connections",icon:Plug}]},
 {title:"Yönetim",icon:Users,children:[
  {title:"Ekip",href:"/team",icon:Users},
  {title:"Denetim kaydı",href:"/audit",icon:FileText},

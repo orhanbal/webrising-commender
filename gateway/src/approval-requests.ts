@@ -1,3 +1,4 @@
+import { takeApprovalBudget } from "./mcp-call-context.js";
 import { db } from "./db.js";
 import type { AgentAction } from "./protocol.js";
 
@@ -35,6 +36,8 @@ export async function ensureApprovalRequest(
   if (existing.rows[0]) {
     return { ...existing.rows[0], created: false };
   }
+  // Per-connection limit on new approval requests (and so on approval e-mails).
+  takeApprovalBudget();
 
   const created = await db.query<{ id: string; expires_at: Date }>(
     `insert into approval_requests(

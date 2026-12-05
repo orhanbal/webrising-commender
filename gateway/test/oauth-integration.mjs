@@ -91,9 +91,12 @@ try {
     state: "ci-state-987",
   };
   const query = new URLSearchParams(params);
+  // The consent page follows the browser's language (English by default).
   const consent = await fetch(base + "/oauth/authorize?" + query, { headers: { Cookie: cookie } });
   assert.equal(consent.status, 200);
-  assert.match(await consent.text(), /Erişime izin ver/);
+  assert.match(await consent.text(), />Allow</);
+  const consentTr = await fetch(base + "/oauth/authorize?" + query, { headers: { Cookie: cookie, "accept-language": "tr-TR,tr;q=0.9" } });
+  assert.match(await consentTr.text(), /İzin ver/);
   // The consent POST answers with a 302 to the client; browsers enforce CSP
   // form-action on that redirect, so the client's origin must be allowed.
   assert.match(consent.headers.get("content-security-policy") || "",
