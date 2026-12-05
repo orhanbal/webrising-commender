@@ -1,7 +1,7 @@
 #!/bin/sh
 # Demo device egress rules (MR-09 / MSAG-18). Run once as root on the Docker
 # host after the demo-egress network exists (bridge wc-demo0). The container
-# may reach the public internet (the gateway over HTTPS, DNS); every private,
+# may reach public web servers (the gateway over HTTPS) and DNS; every private,
 # loopback, link-local and metadata address, and the host itself, is refused.
 # Idempotent: re-running replaces the rules. Persist with your distro's
 # iptables-persistent / netfilter-persistent.
@@ -13,7 +13,11 @@ iptables -A "$CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 127.0.0.0/8 0.0.0.0/8 224.0.0.0/4; do
   iptables -A "$CHAIN" -d "$net" -j REJECT
 done
-iptables -A "$CHAIN" -j RETURN
+# Public egress: web (the gateway, package mirrors) and DNS only; nothing else (MSAG-22 F-8).
+iptables -A "$CHAIN" -p tcp -m multiport --dports 80,443 -j RETURN
+iptables -A "$CHAIN" -p udp --dport 53 -j RETURN
+iptables -A "$CHAIN" -p tcp --dport 53 -j RETURN
+iptables -A "$CHAIN" -j REJECT
 # Forwarded traffic from the demo bridge (to other containers and the LAN).
 iptables -C DOCKER-USER -i "$BRIDGE" -j "$CHAIN" 2>/dev/null || iptables -I DOCKER-USER -i "$BRIDGE" -j "$CHAIN"
 # Traffic to the host itself (its services on any address): DNS to Docker's resolver only.

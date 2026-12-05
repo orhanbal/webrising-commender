@@ -1,8 +1,6 @@
-import dns from "node:dns";
-import https from "node:https";
-import net from "node:net";
 import { db } from "./db.js";
-import { isPublicAddress } from "./dc-compat.js";
+import { assertFetchableUrl, pinnedGet } from "./public-net.js";
+export { publicLookup } from "./public-net.js";
 import { clientKind } from "./growth-classify.js";
 import { redirectAllowed, validClientGrants, validClientResponses } from "./oauth-validation.js";
 
@@ -69,44 +67,14 @@ export function localOnlyRedirects(uris: string[]) {
   });
 }
 
-/** Resolves only to public addresses; the checked address is the one connected to (no DNS rebinding). */
-export function publicLookup(lookup: typeof dns.lookup = dns.lookup): net.LookupFunction {
-  return ((hostname: string, options: dns.LookupOptions, callback: (err: NodeJS.ErrnoException | null, address: string | dns.LookupAddress[], family?: number) => void) => {
-    lookup(hostname, { ...options, all: true }, (err, addresses) => {
-      if (err) return callback(err, "");
-      const list = addresses as dns.LookupAddress[];
-      if (!list.length || !list.every((a) => isPublicAddress(a.address))) {
-        return callback(Object.assign(new Error("private_address_refused"), { code: "EPRIVATE" }), "");
-      }
-      if (options.all) return callback(null, list);
-      callback(null, list[0]!.address, list[0]!.family);
-    });
-  }) as net.LookupFunction;
-}
-
-/** Fetches a document over https: no redirects, no private addresses, 5 s, 16 KiB. */
-export const defaultCimdFetch: CimdFetch = (url) => new Promise((resolve, reject) => {
-  const host = url.hostname.replace(/^\[|\]$/g, "");
-  if (net.isIP(host) && !isPublicAddress(host)) return reject(new Error("private_address_refused"));
-  const req = https.get(url, {
-    lookup: publicLookup(), timeout: CIMD_TIMEOUT_MS, agent: false,
+/** Fetches a document over https: no redirects, pinned to a public address, 5 s in total, 16 KiB. */
+export const defaultCimdFetch: CimdFetch = async (url) => {
+  const response = await pinnedGet(assertFetchableUrl(url, ["https:"]), {
+    maxBytes: CIMD_MAX_BYTES, deadlineMs: CIMD_TIMEOUT_MS, overflow: "error",
     headers: { accept: "application/json", "user-agent": "WECOMMANDER OAuth" },
-  }, (res) => {
-    const chunks: Buffer[] = []; let size = 0;
-    res.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > CIMD_MAX_BYTES) { req.destroy(new Error("document_too_large")); return; }
-      chunks.push(chunk);
-    });
-    res.on("end", () => resolve({
-      status: res.statusCode ?? 0, contentType: String(res.headers["content-type"] || ""),
-      cacheControl: String(res.headers["cache-control"] || ""), body: Buffer.concat(chunks).toString("utf8"),
-    }));
-    res.on("error", reject);
   });
-  req.on("timeout", () => req.destroy(new Error("timeout")));
-  req.on("error", reject);
-});
+  return { status: response.status, contentType: response.headers["content-type"] || "", cacheControl: response.headers["cache-control"] || "", body: response.body.toString("utf8") };
+};
 
 type Query = (text: string, values?: unknown[]) => Promise<{ rows: any[] }>;
 const defaultQuery: Query = (text, values) => db.query(text, values);

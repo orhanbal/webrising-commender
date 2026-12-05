@@ -5,7 +5,7 @@ Her MSAG maddesi bir testle (T) ya da kayıtlı bir elle kontrolle (E) kapanır
 `marketplace-gate` `REQUIRED_CI_JOBS` listesinde olduğu için kırmızıysa
 production'a çıkış engellenir (`scripts/release-gate.mjs`).
 
-- **Kabul testi:** `gateway/test/marketplace-acceptance.mjs`. Canlı bir gateway ve PostgreSQL'e karşı 61 kontrol yapar (e-posta ayarlıysa; CI'da ayarlı). Kontrol adları aşağıdaki kimlikle başlar.
+- **Kabul testi:** `gateway/test/marketplace-acceptance.mjs`. Canlı bir gateway ve PostgreSQL'e karşı 64 kontrol yapar (e-posta ayarlıysa; CI'da ayarlı). Kontrol adları aşağıdaki kimlikle başlar.
 - **Birim testleri:** `gateway/src/*.test.ts` (`npm test`, CI işi `gateway`).
 
 Durum tarihi: 2026-12-05.
@@ -28,12 +28,12 @@ Durum tarihi: 2026-12-05.
 | MSAG-14 | Kabul: CSRF'siz POST reddedilir, `frame-ancestors 'none'`, `deny` → `access_denied` | T, geçiyor |
 | MSAG-15 | Kabul: istemci adı ve dönüş alan adı görünür, TR/EN çeviri, `managed` seçili; `connections.test.ts` 6 dil ve kaçış | T, geçiyor |
 | MSAG-16 | Kabul: güvensiz dönüş adresli DCR reddedilir; özel/loopback/metadata adresli CIMD reddedilir ve saklanmaz. `oauth-cimd.test.ts`: DNS çözümünde özel adres reddi (rebinding), belge doğrulaması | T, geçiyor |
-| MSAG-17 | Kabul: her denetim kaydında `via` = bağlantı, istemci, profil. Arayüzde denetim kaydı uygulamayı ve profili gösterir | T, geçiyor |
+| MSAG-17 | Kabul: her denetim kaydında `via` = bağlantı, istemci, profil; bağlantı kurulunca `connection.create` kaydı yazılır. Arayüzde denetim kaydı uygulamayı ve profili gösterir | T, geçiyor |
 | MSAG-18 | `demo-device.test.ts` (statik: salt okunur, yetkisiz, sırsız, root kapalı, gece sıfırlama, güvenlik duvarı kuralları). Ağ yalıtımı ve kiracı ayrımı sunucuda elle: `deploy/demo-device/README.md` adım 5 | T + E. Elle kontrol, demo cihazı kurulunca yapılacak |
 | MSAG-19 | `tool-annotations.test.ts`: işaretlemeler risk sınıfıyla tutarlı, açıklamalar İngilizce ve dolu, yıkıcı araç onayı anar; `mcp-call-context.test.ts`: MANAGED notu | T, geçiyor |
 | MSAG-20 | `legal-retention.test.ts`: gizlilik politikasındaki süreler `db.ts`/`oauth.ts` temizlik işleriyle aynı | T, geçiyor |
 | MSAG-21 | `scripts/release-gate.mjs`: `security-gate` (SG-01…06), `security-dependencies` (SG-07…10) ve `marketplace-gate` yeşil değilse yayın yok; `release-gate.test.mjs` | T, geçiyor |
-| MSAG-22 | Bağımsız güvenlik incelemesi: `docs/marketplace/MSAG-22-REVIEW.md` | E. Rapor ve bulguların durumu orada |
+| MSAG-22 | Bağımsız güvenlik incelemesi: `docs/marketplace/MSAG-22-REVIEW.md`. Düzeltmelerin testleri: `dc-compat.test.ts` (F-1 rebinding, F-2 süre sınırı), kabul testi (F-6: şifre değişince OAuth token 401), `demo-device.test.ts` (F-5 yalnız 80/443 çıkış) | E, kapandı. Açık High/Critical yok; F-4 V1.1'e ertelendi |
 
 ## Elle yapılacak canlı doğrulama (MR-19)
 

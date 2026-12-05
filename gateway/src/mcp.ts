@@ -313,7 +313,9 @@ function connectionNote() {
 /** A read-only connection reads and steers its own searches, never changes anything. */
 export function allowedReadOnly(name: string) {
   const kind = annotationKind(name);
-  return kind === "read" || kind === "control";
+  // Search controls only steer the caller's own search; terminal_resize acts
+  // on a terminal session (medium risk), so a read-only app may not use it (MSAG-22 F-9).
+  return kind === "read" || (kind === "control" && name !== "terminal_resize");
 }
 
 function str() {
@@ -701,6 +703,7 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
       [orgId],
     );
     const online = await router.onlineStatuses(result.rows.map((row) => row.id));
+    await audit(orgId, principal.actor, null, name, "low", "success", JSON.stringify({ devices: result.rowCount }));
     return ok(
       request.id,
       toolResult(result.rows.map((row) => ({ ...row, online: online.has(row.id) }))),
@@ -716,6 +719,7 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
         where r.organization_id=$1 order by r.created_at desc limit $2`,
       [orgId, limit],
     );
+    await audit(orgId, principal.actor, null, name, "low", "success", JSON.stringify({ reports: result.rowCount }));
     return ok(request.id, toolResult(result.rows));
   }
 

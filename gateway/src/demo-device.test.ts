@@ -42,4 +42,6 @@ test("MSAG-18 the host firewall refuses private, loopback, link-local and metada
   }
   assert.match(fw, /DOCKER-USER/);
   assert.match(fw, /INPUT -i "\$BRIDGE" -j DROP/);
+  assert.match(fw, /--dports 80,443 -j RETURN/, "public egress is web only");
+  assert.match(fw, /iptables -A "\$CHAIN" -j REJECT\s*$/m, "everything else is refused");
 });

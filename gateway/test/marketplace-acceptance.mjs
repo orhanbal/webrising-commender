@@ -175,7 +175,7 @@ try {
   // MSAG-05: a read-only connection lists and runs only reads.
   const readOnly = await connection(a, "read_only");
   const listed = (await mcp(readOnly.token, "tools/list", {})).tools;
-  check(listed.length > 10 && listed.every((t) => t.annotations.readOnlyHint || ["stop_search", "pause_search", "resume_search", "terminal_resize"].includes(t.name)),
+  check(listed.length > 10 && listed.every((t) => t.annotations.readOnlyHint || ["stop_search", "pause_search", "resume_search"].includes(t.name)),
     "MSAG-05 read-only connection: tools/list has only read tools (and search controls)");
   check(!listed.some((t) => t.name === "process_exec" || t.name === "fs_write"), "MSAG-05 read-only connection: no command or write tool is listed");
   const denied = await call(readOnly.token, "fs_write", write);
@@ -308,6 +308,9 @@ try {
   const access = (await token.json()).access_token;
   const chosen = (await db.query("select profile from oauth_sessions where access_hash=$1", [sha256(access)])).rows[0]?.profile;
   check(chosen === "read_only", "MR-05 the profile chosen on the consent page is the connection's profile");
+  const created = await db.query("select risk,via from audit_logs where tool='connection.create' and organization_id=$1 order by created_at desc limit 1", [g.org]);
+  check(created.rowCount === 1 && /^oauth:[0-9a-f-]+:claude:read_only$/.test(created.rows[0].via),
+    "MSAG-17 a new connection is audited with its connection id, client and profile");
   check((await call(access, "fs_write", write)).error === "forbidden_by_profile", "MR-05 and it is enforced");
   if (process.env.SMTP_HOST) {
     await new Promise((r) => setTimeout(r, 300));
@@ -355,6 +358,15 @@ try {
   }
   check((await db.query("select count(*)::int as n from oauth_clients where client_id=any($1)", [privateUrls])).rows[0].n === 0,
     "MSAG-16 refused documents are not stored");
+
+  // MSAG-22 F-6: changing the password disconnects the person's AI apps.
+  const pw = await member(s3.org, "owner");
+  const pwConn = await connection({ ...s3, user: pw.id });
+  check((await call(pwConn.token, "devices_list", {})).error === undefined, "F-6 control: the connection works before the password change");
+  const changed = await api(pw, "/api/auth/change-password", "POST", { currentPassword: pw.password, newPassword: pw.password + "-new-1" });
+  const afterChange = await fetch(base + "/mcp", { method: "POST", headers: { authorization: "Bearer " + pwConn.token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  check(changed.status === 200 && afterChange.status === 401, "F-6 after a password change the AI app's token is refused (401)");
 
   console.log(`Marketplace gate: ${passed} checks passed`);
 } finally {
