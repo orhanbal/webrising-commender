@@ -40,7 +40,7 @@ than the device allows. Code: `gateway/src/mcp-call-context.ts`; plan:
 - Connections made before profiles existed were migrated as `trusted`.
 - API tokens, browser sessions and the desktop apps have no profile (the device's rules apply).
 - The safety net and the root rules apply in every profile.
-- Per connection and minute: 120 tool calls, 20 high-risk tool calls, 10 new approval
+- Per OAuth connection and minute (not API tokens or sessions): 120 tool calls, 20 high-risk tool calls, 10 new approval
   requests (`rate_limited` with `retry_after_seconds`; nothing reaches the device). The
   limits are kept in memory per gateway node.
 - Every MCP call of a connection is audited with `audit_logs.via` =

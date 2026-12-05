@@ -20,9 +20,11 @@ export type CallContext = {
   /** Written to audit_logs.via; null for calls outside an OAuth connection. */
   via: string | null;
   profile: ConnectionProfile;
+  /** Rate limits apply to OAuth connections (AI apps from directories), not to the owner's own API tokens or sessions. */
+  limited: boolean;
 };
 
-/** Owner decision of 25 November 2026: per token and minute. Limits are per gateway node. */
+/** Owner decision of 25 November 2026: per OAuth connection and minute. Limits are per gateway node. */
 export const LIMITS = { calls: 120, highRisk: 20, approvals: 10, windowMs: 60_000 } as const;
 
 export type LimitKind = "calls" | "high_risk" | "approvals";
@@ -58,7 +60,7 @@ export function contextFor(principal: Principal): CallContext {
   const via = principal.oauthSessionId
     ? `oauth:${principal.oauthSessionId}:${(principal.oauthClientKind ?? "other").slice(0, 32)}:${profile}`
     : null;
-  return { key, via, profile };
+  return { key, via, profile, limited: principal.authKind === "oauth" };
 }
 
 export function runInCallContext<T>(context: CallContext, fn: () => Promise<T>): Promise<T> {
@@ -71,6 +73,7 @@ export function currentCall(): CallContext | null {
 
 /** Counts one tool call (and one high-risk call); the error says which limit was hit. */
 export function takeCallBudget(context: CallContext, isHighRisk: boolean): RateLimited | null {
+  if (!context.limited) return null;
   const all = calls.hit(context.key, LIMITS.calls, LIMITS.windowMs);
   if (!all.allowed) return new RateLimited("calls", all.retryAfterSeconds);
   if (isHighRisk) {
@@ -87,7 +90,7 @@ export function takeCallBudget(context: CallContext, isHighRisk: boolean): RateL
  */
 export function takeApprovalBudget() {
   const context = currentCall();
-  if (!context) return;
+  if (!context?.limited) return;
   const hit = approvals.hit(context.key, LIMITS.approvals, LIMITS.windowMs);
   if (!hit.allowed) throw new RateLimited("approvals", hit.retryAfterSeconds);
 }

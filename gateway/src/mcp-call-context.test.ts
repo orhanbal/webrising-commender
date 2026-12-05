@@ -28,6 +28,14 @@ test("the call context names the connection for the audit log and the rate limit
   const token = c.contextFor({ organizationId: "o", actor: "token:t", role: "owner", global: false, authKind: "token" } as never);
   assert.equal(token.via, null);
   assert.equal(token.key, "token:token:t:");
+  assert.equal(ctx.limited, true);
+  assert.equal(token.limited, false);
+});
+
+test("API tokens, the control key and browser sessions are not rate limited", () => {
+  c.resetLimits();
+  const token = c.contextFor({ organizationId: "o", actor: "token:t", role: "owner", global: true, authKind: "token" } as never);
+  for (let i = 0; i < 500; i++) assert.equal(c.takeCallBudget(token, true), null);
 });
 
 test("120 calls and 20 high-risk calls a minute per key", () => {
