@@ -78,7 +78,7 @@ fazlasını açmaz.
   - MANAGED: yazma ve yıkıcı her çağrıda onay zorunlu. Device trust, autonomy ve allowlist kısa yolları bu profil için devre dışı. Zamanlanmış görev oluşturma da buna dahil.
   - Reddedilen her çağrı denetim kaydına yazılır.
 - **MR-04 — Hız sınırları.**
-  - Token (OAuth oturumu / API token) başına sınırlar: `tools/call` 120/dk, yüksek riskli araç 20/dk, onay isteği 10/dk.
+  - OAuth bağlantısı başına sınırlar (sahibin kendi API token'ları, tarayıcı oturumları ve masaüstü uygulamaları sınırsız kalır): `tools/call` 120/dk, yüksek riskli araç 20/dk, onay isteği 10/dk.
   - Sınır aşılınca cihaza hiçbir şey gitmez. JSON-RPC hatası `rate_limited` döner ve `retryAfterSeconds` içerir.
   - Sınır aşımı denetim kaydına yazılır ve aynı token için en fazla dakikada bir kez loglanır.
   - Bölgesel relay kümesinde sınırlar düğüm başınadır (belgelenir). Postgres'e taşıma ihtiyacı ölçülünce değerlendirilir.
