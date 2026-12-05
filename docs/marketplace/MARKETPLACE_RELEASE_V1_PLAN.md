@@ -1,6 +1,6 @@
 # WECOMMANDER Marketplace Release V1 — Master Plan
 
-- **Tarih:** 2026-12-05 · **Durum:** taslak, owner onayı bekliyor
+- **Tarih:** 2026-12-05 · **Durum:** owner onayladı (2026-12-05), Sprint 1 başladı
 - **Bağlam:** Termius planı (`plans/WECOMMANDER_AHEAD_OF_TERMIUS_PLAN.md`, orhanbal/webrising-commender#218), aşama 1.
 - **Not:** Özgün "Marketplace Release V1 Master Plan" belgesi depoda bulunamadı. Bu belge,
   25 Kasım owner kararlarını koruyarak kodun 2026-12-05 tarihli durumuna göre sıfırdan yazıldı.
@@ -61,7 +61,7 @@ fazlasını açmaz.
 - MANAGED bağlantıdan gelen onay isteğinde bağlantı adı görünür ("Claude · Ubuntu Server: komut çalıştır").
 - Güvenlik ağı ve root kuralları her profilde aynen geçerlidir.
 
-**Göç kararı (owner onayı gerekiyor):** Mevcut OAuth bağlantıları **TRUSTED** olarak taşınır
+**Göç kararı (owner onayladı, 2026-12-05):** Mevcut OAuth bağlantıları **TRUSTED** olarak taşınır
 (bugünkü davranış bozulmaz); yalnız bu sürümden sonra kurulan bağlantılar MANAGED başlar.
 
 ## 5. İşler (MR-00 … MR-20)
@@ -194,12 +194,13 @@ CI işinde çalışır ve production'a çıkışı engeller.
 
 Her sprint ayrı bir PR'dır ve CI + Security Gate yeşil olmadan birleşmez.
 
-## 8. Owner onayı gereken noktalar
+## 8. Owner kararları (2026-12-05)
 
-1. §4 profil tanımları, özellikle **MANAGED'ın full trust ve izin listesini atlatmaması**.
-2. Mevcut OAuth bağlantılarının **TRUSTED** olarak taşınması.
-3. Hız sınırlarının ilk sürümde **gateway düğümü başına bellek içi** tutulması.
-4. Demo cihazının **mevcut Coolify sunucusunda** ayrı konteyner olarak çalışması.
+1. §4 profil tanımları onaylandı: **MANAGED'da her değişiklik o çağrıya özel onay ister**;
+   full trust, izin listesi ve otonom mod bu profilde onayı kaldırmaz.
+2. Mevcut OAuth bağlantıları **TRUSTED** olarak taşınır.
+3. Hız sınırları ilk sürümde **gateway düğümü başına bellek içi** tutulur.
+4. Demo cihazı **mevcut Coolify sunucusunda**, iç ağa kapalı, her gece sıfırlanan ayrı bir konteynerde çalışır.
 
 ## 9. Bu planda yapılmayacaklar
 
