@@ -133,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             serversStale = false
         }
         if serversWindow == nil {
-            let hosting = NSHostingController(rootView: ServersView(model: servers, showPanel: { [weak self] in self?.showPanel() })
+            let hosting = NSHostingController(rootView: ServersView(model: servers, app: model, showPanel: { [weak self] in self?.showPanel() })
                 .overlay(alignment: .bottomLeading) { MessageCard(center: self.messages) })
             let window = NSWindow(contentViewController: hosting)
             window.title = "WECOMMANDER"

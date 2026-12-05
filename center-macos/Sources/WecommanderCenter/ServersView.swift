@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 /// Tunnels for the selected terminal. Onaylar opens the menu bar panel.
 struct ServersView: View {
     @ObservedObject var model: ServersModel
+    /// The account (gateway): its agent devices are listed under the saved hosts.
+    @ObservedObject var app: AppModel
     @State private var editing: EditRequest?
     @State private var showTunnels = false
     var showPanel: () -> Void = {}
@@ -32,7 +34,9 @@ struct ServersView: View {
                     }
                 }
         }
-        .sheet(item: $editing) { request in EditHostSheet(model: model, host: request.host) }
+        .sheet(item: $editing) { request in
+            EditHostSheet(model: model, host: request.host, newLabel: request.label, newAddress: request.address)
+        }
         .sheet(item: $model.connect) { request in ConnectSheet(model: model, request: request) }
         .sheet(isPresented: $showTunnels) {
             if let s = model.selectedSession { TunnelsSheet(model: model, session: s) }
@@ -210,7 +214,8 @@ struct ServersView: View {
                 if let scheduled = model.scheduled { ScheduledTasksPage(model: scheduled) }
             case "page:ai":
                 if let connector = model.connector { AiAccessPage(model: model, connector: connector) }
-            default: HostsPage(model: model, edit: { editing = EditRequest(host: $0) })
+            default: HostsPage(model: model, app: app, edit: { editing = EditRequest(host: $0) },
+                               addAgent: { editing = EditRequest(host: nil, label: $0.name, address: AgentDevices.address($0)) })
             }
         }
     }
@@ -322,13 +327,19 @@ struct EditRequest: Identifiable {
     let id = UUID()
     /// nil: a new host.
     let host: CoreHost?
+    /// A new host's name and address, filled in (an agent device saved as an SSH host).
+    var label: String? = nil
+    var address: String? = nil
 }
 
 // MARK: - hosts
 
 struct HostsPage: View {
     @ObservedObject var model: ServersModel
+    @ObservedObject var app: AppModel
     let edit: (CoreHost?) -> Void
+    /// "SSH sunucusu olarak ekle": the new host sheet with the device's name and address.
+    let addAgent: (Device) -> Void
     @State private var query = ""
     @State private var showShares = false
     @State private var rootSetup: RootSetupRequest?
@@ -355,14 +366,21 @@ struct HostsPage: View {
     /// The first card on the page (the tutorial's "connect" ring).
     private var firstHostId: String? { groups.first?.1.first?.id }
 
+    /// Machines connected through the agent ("Agent ile bağlı"), after the saved SSH hosts.
+    private var agents: [Device] { AgentDevices.visible(app.devices, query: query) }
+    private var hasAgents: Bool { app.devices.contains { $0.revokedAt == nil } }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                if model.hosts.isEmpty {
+                if model.hosts.isEmpty && hasAgents {
+                    Text(L.t("Henüz SSH sunucusu yok. \"Yeni sunucu\" ile ekle ya da ~/.ssh/config dosyandan içe aktar."))
+                        .foregroundStyle(.secondary)
+                } else if model.hosts.isEmpty {
                     ContentUnavailableCompat(title: L.t("Henüz sunucu yok"), icon: .server,
                                              text: L.t("\"Yeni sunucu\" ile ekle ya da ~/.ssh/config dosyandan içe aktar."))
                         .frame(maxWidth: .infinity).padding(.top, 60)
-                } else if filtered.isEmpty {
+                } else if filtered.isEmpty && agents.isEmpty {
                     Text(query.contains("@") ? L.t("Eşleşen sunucu yok. Return'e basarsan bu adrese hızlı bağlanırım.") : L.t("Eşleşen sunucu yok."))
                         .foregroundStyle(.secondary)
                 }
@@ -389,6 +407,33 @@ struct HostsPage: View {
                                     }
                                     Divider()
                                     Button(L.t("Sil"), role: .destructive) { Task { await model.deleteHost(host) } }
+                                }
+                        }
+                    }
+                }
+                if !agents.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(L.t("Agent ile bağlı"))  ·  \(agents.count)").font(.headline)
+                        Text(L.t("Bu makinelerde WECOMMANDER agent'ı çalışıyor. Tıkla: terminali web panelinde açılır. Sağ tık: dosyalar, yapay zekâ yetkileri ya da SSH sunucusu olarak ekle."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 10)], spacing: 10) {
+                        ForEach(agents) { device in
+                            let saved = AgentDevices.hasSavedHost(device, hosts: model.hosts)
+                            AgentCard(device: device, saved: saved)
+                                .onTapGesture { app.openURL(AgentDevices.terminalURL(server: app.settings.server, deviceId: device.id)) }
+                                .contextMenu {
+                                    Button(L.t("Terminali web panelinde aç")) {
+                                        app.openURL(AgentDevices.terminalURL(server: app.settings.server, deviceId: device.id))
+                                    }
+                                    Button(L.t("Dosyaları web panelinde aç")) {
+                                        app.openURL(AgentDevices.filesURL(server: app.settings.server, deviceId: device.id))
+                                    }
+                                    Button(L.t("Yapay zekâ yetkileri…")) { app.openDevicePermissions(device.id) }
+                                    if !saved {
+                                        Divider()
+                                        Button(L.t("SSH sunucusu olarak ekle…")) { addAgent(device) }
+                                    }
                                 }
                         }
                     }
@@ -496,6 +541,33 @@ struct HostCard: View {
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .help(host.target + (host.trustedKey.map { L.f("\nSunucu anahtarı: {0}", $0) } ?? ""))
+    }
+}
+
+/// An agent device in the Servers list: name, platform and state; the terminal opens in the web panel.
+struct AgentCard: View {
+    let device: Device
+    let saved: Bool
+    var body: some View {
+        let platform = AgentDevices.platformName(device.platform)
+        let state = device.online ? L.t("çevrimiçi") : L.t("çevrimdışı")
+        HStack(spacing: 12) {
+            WCIcon(.monitor, size: 20)
+                .foregroundStyle(.white)
+                .frame(width: 38, height: 38)
+                .background(device.online ? Color.accentColor : Color.secondary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.name).font(.body.weight(.semibold)).lineLimit(1)
+                Text(platform.isEmpty ? state : "\(platform) · \(state)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(saved ? L.t("SSH sunucusu olarak da kayıtlı") : (device.hostname ?? ""))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .help(L.t("Terminali web panelinde aç"))
     }
 }
 
@@ -1210,6 +1282,9 @@ struct EditHostSheet: View {
     @ObservedObject var model: ServersModel
     /// nil: a new host.
     let host: CoreHost?
+    /// A new host's name and address, filled in (an agent device saved as an SSH host).
+    var newLabel: String? = nil
+    var newAddress: String? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var label = ""
     @State private var address = ""
@@ -1319,7 +1394,11 @@ struct EditHostSheet: View {
         .frame(width: 480)
         .task { keys = await model.keys(); identities = await model.identities(); serialPorts = await model.serialPorts() }
         .onAppear {
-            guard let host else { return }
+            guard let host else {
+                if let newLabel { label = newLabel }
+                if let newAddress { address = newAddress }
+                return
+            }
             keyId = host.keyId ?? ""
             label = host.label
             address = host.host ?? ""
