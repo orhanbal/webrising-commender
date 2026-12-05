@@ -2049,13 +2049,91 @@ jobs:
         run: node test/command-allowlist-api.mjs
       - name: SG-06 OAuth 2.1 authorization and token restrictions
         run: node test/oauth-integration.mjs
-      - name: MSAG Connection profiles, per-connection rate limits and audit (docs/marketplace)
-        run: node test/marketplace-acceptance.mjs
       - name: Security Gate diagnostics on failure
         if: failure()
         run: |
           tail -n 150 /tmp/wc-security-gateway.log 2>/dev/null || true
           tail -n 80 /tmp/wc-security-smtp.log 2>/dev/null || true
+
+  marketplace-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: commender
+          POSTGRES_USER: commender
+          POSTGRES_PASSWORD: commender-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U commender -d commender"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: gateway
+    env:
+      SECURITY_GATE_ISOLATED: "true"
+      TEST_BASE_URL: http://127.0.0.1:8787
+      DATABASE_URL: postgres://commender:commender-test@127.0.0.1:5432/commender
+      CONTROL_API_KEY: ci-control-key-0123456789-0123456789
+      APPROVAL_SIGNING_SECRET: ci-approval-secret-0123456789-012345 # gitleaks:allow -- synthetic CI value
+      PUBLIC_BASE_URL: http://127.0.0.1:8787
+      HOST: 127.0.0.1
+      PORT: 8787
+      DEPLOYMENT_MODE: saas
+      MCP_OAUTH_ENABLED: "true"
+      PUBLIC_SIGNUP_ENABLED: "true"
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: 2525
+      SMTP_SECURITY: none
+      SMTP_HELO_NAME: commender-marketplace-gate
+      SMTP_FROM: WECOMMANDER <commender@example.test>
+      MAIL_OUTBOX_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef # gitleaks:allow -- synthetic CI value
+      MAIL_DELIVERY_INTERVAL_MS: 250
+      MAIL_DELIVERY_BATCH: 20
+      TRUST_EXPIRY_INTERVAL_MS: 500
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: gateway/package-lock.json
+      - name: Install gateway dependencies and compile
+        run: |
+          npm ci
+          npm run build
+      - name: Start isolated fake SMTP receiver
+        run: |
+          node test/fake-smtp.mjs > /tmp/wc-marketplace-smtp.log 2>&1 &
+          for i in {1..20}; do
+            if grep -q "fake smtp listening" /tmp/wc-marketplace-smtp.log 2>/dev/null; then exit 0; fi
+            sleep 0.25
+          done
+          cat /tmp/wc-marketplace-smtp.log
+          exit 1
+      - name: Start ephemeral gateway on loopback
+        run: |
+          node dist/index.js > /tmp/wc-marketplace-gateway.log 2>&1 &
+          for i in {1..40}; do
+            if curl -fsS http://127.0.0.1:8787/health/live >/dev/null; then exit 0; fi
+            sleep 0.5
+          done
+          cat /tmp/wc-marketplace-gateway.log
+          exit 1
+      - name: MSAG-01…17 Connection profiles, rate limits, consent, CIMD and connection caps (docs/marketplace)
+        run: node test/marketplace-acceptance.mjs
+      - name: Marketplace Gate diagnostics on failure
+        if: failure()
+        run: |
+          tail -n 150 /tmp/wc-marketplace-gateway.log 2>/dev/null || true
+          tail -n 80 /tmp/wc-marketplace-smtp.log 2>/dev/null || true
 
   security-dependencies:
     runs-on: ubuntu-latest

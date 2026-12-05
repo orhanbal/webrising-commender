@@ -1,4 +1,4 @@
-# AI directory listings: v1.0 launch kit (21 November 2026)
+# AI directory listings: submission kit (updated 5 December 2026, Marketplace Release V1)
 
 WECOMMANDER is a remote MCP server (`https://wecommander.app/mcp`, OAuth
 sign-in). This page has everything the directories ask for, so each
@@ -13,12 +13,13 @@ console says so (Growth → Directories, `/console/growth/directories`).
    kaydediyor. Log'da `MCP Registry: listed 1.0.0` satırını gör. Kontrol:
    https://registry.modelcontextprotocol.io/v0/servers?search=app.wecommander
    (Liste görünmezse aşağıdaki "Official MCP Registry → elle yayın" adımları.)
-2. **İnceleme hesabını hazırla** (bir kez, ~15 dk): `review@wecommander.app`,
-   Pro plan (konsoldan, ücretsiz), bir Linux demo cihazı. Ayrıntı:
-   "Reviewer test account" bölümü. Claude ve ChatGPT başvuruları bunu istiyor.
-3. **Ekran görüntülerini çek** (~10 dk): "Screenshots" bölümündeki 5 görüntü.
-   Repodaki eski `gateway/test-artifacts/*.png` dosyaları eski arayüzden;
-   yenilerini çek.
+2. **İnceleme hesabını ve demo cihazını hazırla** (bir kez, ~20 dk):
+   `review@wecommander.app` ve yalıtılmış demo cihazı. Adımlar
+   `deploy/demo-device/README.md` içinde; inceleme rehberi
+   `docs/marketplace/REVIEW_GUIDE.md`. Claude ve ChatGPT başvuruları bunu istiyor.
+3. **Ekran görüntüleri:** web panelinin görüntüleri
+   `node test/listing-screenshots.mjs` ile üretilir (`docs/marketplace/listing/`).
+   Yapay zekâ sohbeti görüntüsünü (1. görüntü) gerçek Claude bağlantısıyla elle çek.
 4. **Claude connectors directory** başvurusu (en önemli; inceleme sürer, erken gönder).
 5. **ChatGPT apps** başvurusu (önce ChatGPT geliştirici modunda bağlanıp dene).
 6. **Kısa formlar** (her biri ~5 dk): Smithery, mcp.so, Glama, PulseMCP,
@@ -38,7 +39,7 @@ sayfasındaki "Submit" / "Add server" düğmesini kullan.
 | Name | WECOMMANDER |
 | Server URL | `https://wecommander.app/mcp` |
 | Transport | Streamable HTTP |
-| Authentication | OAuth 2.1 with dynamic client registration (no API key). Discovery: `https://wecommander.app/.well-known/oauth-protected-resource`, `https://wecommander.app/.well-known/oauth-authorization-server`. Scope: `mcp:tools` |
+| Authentication | OAuth 2.1 with PKCE (no API key). Clients register with Client ID Metadata Documents (CIMD) or dynamic client registration (DCR). Discovery: `https://wecommander.app/.well-known/oauth-protected-resource`, `https://wecommander.app/.well-known/oauth-authorization-server`. Scope: `mcp:tools` |
 | MCP Registry name | `app.wecommander/wecommander` |
 | server.json | `https://wecommander.app/server.json` (same file: `server.json` at the repository root) |
 | Version | 1.0.0 (v1.0 launch: 21 November 2026) |
@@ -58,6 +59,8 @@ sayfasındaki "Submit" / "Add server" düğmesini kullan.
 | Wordmark | `gateway/public/assets/wecommander-black.svg` (light backgrounds), `gateway/public/assets/wecommander-white.svg` (dark backgrounds) |
 | Category | Developer tools. Secondary where offered: DevOps / System administration / Remote access / File system |
 | Tags | ssh, server-management, devops, remote-access, terminal, file-system, approvals, audit-log, windows, macos, linux |
+| Connection profiles | Each connected AI app has a profile chosen on the consent page: "Ask before every change" (default), "Read only" or the devices' own permissions (needs the account password). Changed or disconnected at https://wecommander.app/connections |
+| Rate limits | Per connected app and minute: 120 tool calls, 20 high-risk calls, 10 new approval requests; at most 25 connected apps per person |
 | Tool annotations | Every tool has `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint` (`gateway/src/tool-annotations.ts`, checked by `tool-annotations.test.ts`) |
 
 ## Texts
@@ -103,6 +106,14 @@ output, and waits for your approval before risky actions.
 > management: overview, what fills the disk, a safe cleanup scan, processes
 > and service restarts.
 >
+> Each connected AI app gets a profile when you sign in. By default it asks
+> before every change: reads run directly, and every command or file change
+> waits for your approval of that exact call, whatever the device's own
+> settings. You can make an app read-only, or let it use each device's own
+> permissions (this needs your password and e-mails the workspace admins).
+> Each app is limited to 120 tool calls, 20 high-risk calls and 10 approval
+> requests a minute, and you can disconnect it at any time.
+>
 > Reading needs no approval. High-risk actions (running commands, deleting or
 > moving files, stopping processes, opening terminals, cleaning disk space,
 > container actions, scheduled-task changes) wait for a person to approve that
@@ -133,11 +144,13 @@ Windows, macOS and Linux. No self-hosted edition is offered.
 
 ### Example prompts (for listings and reviewers)
 
+These work on the demo device of the review account (`demo-server`, sample data under `/srv/demo`).
+
 1. "Which of my machines are online?" → `devices_list` (read-only)
-2. "What is filling the disk on my Ubuntu server?" → `server_overview`, `server_disk_usage` (read-only)
-3. "What can be cleaned safely on that server?" → `server_cleanup_scan` (read-only)
-4. "Show the last errors of nginx." → `log_query` (read-only)
-5. "Clean the apt cache and old journal logs." → `server_cleanup_run` (destructive: waits for approval)
+2. "Give me an overview of demo-server." → `server_overview` (read-only)
+3. "Find the error in /srv/demo/logs/app.log and explain it." → `log_query` or `fs_read` (read-only)
+4. "What does /srv/demo/projects/shop-api/src/server.js do?" → `fs_read` (read-only)
+5. "Add a /version endpoint to shop-api." → `edit_block` / `fs_write` (a change: returns `approval_required` with an approval link; after approval the same call runs)
 
 ### Setup instructions (for listings that ask "how to connect")
 
@@ -164,38 +177,41 @@ Client snippets:
 
 ## Screenshots
 
-Capture fresh ones before submitting (PNG, 1280×800 or larger, light theme,
-no personal data, demo account). The files in `gateway/test-artifacts/` are
-from an older UI build; use them only as a guide to framing.
+PNG, 1440×900 (directories ask for 1280×800 or larger), light theme, demo data only. Screens of the web dashboard are
+produced by a script, so they can be retaken after every UI change:
 
-1. **AI at work:** a Claude (or ChatGPT) chat answering "What is filling the
-   disk on my Ubuntu server?" with the tool results. (guide: none in repo)
-2. **Approval:** the approval request for prompt 5 at https://wecommander.app/approvals
-   (guide: `gateway/test-artifacts/modern-approvals.png`).
-3. **Devices:** the devices page with the demo machine online
-   (guide: `gateway/test-artifacts/modern-devices.png`).
-4. **Connect page:** the MCP connection page showing the URL
-   (guide: `gateway/test-artifacts/modern-mcp.png`).
-5. **Audit log** (guide: `gateway/test-artifacts/modern-audit.png`) or the
-   desktop app with a terminal and the Dock.
+```bash
+cd gateway && npm run build && (cd ui && npm run build) && node test/listing-screenshots.mjs
+```
 
-Store them outside the repository or under `docs/listing/` if you want them
-versioned. Forms that want a single cover image: use number 1.
+It writes `docs/marketplace/listing/*.png` from the current UI with fixed demo
+data (no real account). The files:
+
+1. **AI at work** (take by hand): a Claude or ChatGPT chat asking example
+   prompt 3 on the review account, with the tool results. Use it as the cover
+   image where a form wants one image.
+2. `listing/01-connections.png`: Connected apps, with the profile of each app.
+3. `listing/02-approvals.png`: an approval request from an AI app.
+4. `listing/03-devices.png`: the devices page with the demo machine online.
+5. `listing/04-mcp.png`: the MCP connection page with the URL.
+6. `listing/05-audit.png`: the audit log naming the connected app.
+
+Logos: `listing/logo-512.png`, `listing/logo-256.png`, `listing/logo-128.png`
+and `listing/logo-64.png` (from `desktop/icons/icon.png`), and the SVG
+`gateway/public/assets/wecommander-favicon.svg`.
 
 ## Reviewer test account (prepare before submitting)
 
-- A dedicated account `review@wecommander.app` on the Pro plan (no charge:
-  plan set in the console), password shared only in the submission form.
-- One enrolled demo Linux device with sample folders and logs, so every
-  read-only tool returns data. Approval requests from the reviewer arrive at
-  the account's e-mail and dashboard; the reviewer approves them in the web
-  dashboard (https://wecommander.app/approvals) to test the destructive path.
-- Steps for reviewers (paste into the form):
-  1. Add `https://wecommander.app/mcp` as a connector; sign in with the account.
-  2. Ask the example prompts 1–4: answers come without approval.
-  3. Ask prompt 5: the assistant reports that approval is needed; approve it at
-     https://wecommander.app/approvals, then ask again: it runs and reports the
-     freed space.
+- `review@wecommander.app`, owner of its own workspace "WECOMMANDER Review"
+  only (no platform rights, sees no other customer). Created with
+  `gateway/src/review-account.ts`; the password is shared only in the
+  submission form's confidential field.
+- One demo Linux device, `demo-server`: an isolated container with sample
+  files and logs, reset every night at 03:00 UTC, no access to internal
+  networks, root off (`deploy/demo-device/README.md`).
+- Free plan quota (5,000 tool calls a month) is enough; no payment details.
+- Reviewer steps: `docs/marketplace/REVIEW_GUIDE.md` (paste its "Steps"
+  section into the form).
 
 ## Directories
 
@@ -251,7 +267,7 @@ listed (URL) or rejected (note).
   search "remote MCP server submission" / "connectors directory"); it links
   the current submission form and the review criteria.
 - **Paste:** Name, tagline, short and long description, server URL, auth:
-  OAuth (dynamic client registration), logo SVG/PNG, screenshots 1–4, example
+  OAuth (CIMD and dynamic client registration), logo SVG/PNG, screenshots 1–4, example
   prompts 1–5, privacy policy, terms, support e-mail, reviewer account and
   steps, category Developer tools.
 - **Steps:**

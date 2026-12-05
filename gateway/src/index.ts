@@ -5119,7 +5119,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       if (!requireRole(principal!, "admin", res)) return;
       const limit = queryLimit(url, 100, 200);
       const result = await db.query(
-        "select id,actor,device_id,tool,risk,outcome,detail,created_at from audit_logs where organization_id=$1 order by created_at desc limit $2",
+        "select id,actor,device_id,tool,risk,outcome,detail,via,created_at from audit_logs where organization_id=$1 order by created_at desc limit $2",
         [principal!.organizationId, limit],
       );
       return void json(res, 200, { items: result.rows });
