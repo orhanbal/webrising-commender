@@ -57,6 +57,8 @@ public sealed partial class ServersWindow : Window
     // its own search box and host list (nothing moves between parents).
     private AutoSuggestBox _search = NewSearchBox();
     private StackPanel _hostGroups = new() { Spacing = 18 };
+    /// <summary>The agent devices last drawn in the Servers list (redrawn only when they change).</summary>
+    private string _agentSignature = "";
     private Grid? _hostsPage;
 
     private static AutoSuggestBox NewSearchBox() =>
@@ -343,6 +345,17 @@ public sealed partial class ServersWindow : Window
 
         App.Current.Changed += RenderAccount;
         RenderAccount();
+        // The panel syncs the account's agent devices every few seconds; the
+        // Servers list redraws only when what it shows of them changed.
+        App.Current.Changed += () =>
+        {
+            try
+            {
+                if (_hostsPage is not null && ReferenceEquals(_transientPage, _hostsPage) && _hostsPage.Visibility == Visibility.Visible
+                    && AgentDevices.Signature(App.Current.Devices) != _agentSignature) RenderHosts();
+            }
+            catch (Exception e) { App.LogCrash(e); }
+        };
         // The panel window follows this one: moved, resized, minimized, hidden.
         // Guarded: an exception that leaves a Microsoft.UI.Windowing callback ends the
         // process (fail-fast in Microsoft.UI.Windowing.dll), e.g. while this window or
@@ -765,6 +778,15 @@ public sealed partial class ServersWindow : Window
             || h.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
             || h.Target.Contains(query, StringComparison.OrdinalIgnoreCase)
             || (h.Group ?? "").Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+        // Machines connected through the agent ("Agent ile bağlı"), after the saved SSH hosts.
+        _agentSignature = AgentDevices.Signature(App.Current.Devices);
+        var agents = AgentDevices.Visible(App.Current.Devices, query);
+        if (_c.Hosts.Count == 0 && App.Current.Devices.Any(d => d.RevokedAt is null))
+        {
+            _hostGroups.Children.Add(new TextBlock { Text = L.T("Henüz SSH sunucusu yok. \"Yeni sunucu\" ile ekle ya da ~/.ssh/config dosyandan içe aktar."), Foreground = Secondary, TextWrapping = TextWrapping.Wrap });
+            RenderAgents(agents);
+            return;
+        }
         if (_c.Hosts.Count == 0)
         {
             var welcome = new StackPanel { Spacing = 10, Margin = new Thickness(0, 40, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
@@ -774,7 +796,7 @@ public sealed partial class ServersWindow : Window
             _hostGroups.Children.Add(welcome);
             return;
         }
-        if (hosts.Count == 0)
+        if (hosts.Count == 0 && agents.Count == 0)
         {
             _hostGroups.Children.Add(new TextBlock { Text = query.Contains('@') ? L.T("Eşleşen sunucu yok. Enter'a basarsan bu adrese hızlı bağlanırım.") : L.T("Eşleşen sunucu yok."), Foreground = Secondary });
             return;
@@ -791,6 +813,68 @@ public sealed partial class ServersWindow : Window
             }
             _hostGroups.Children.Add(wrap);
         }
+        RenderAgents(agents);
+    }
+
+    /// <summary>The account's agent devices: terminal, files and AI permissions open in the web panel.</summary>
+    private void RenderAgents(IReadOnlyList<Device> agents)
+    {
+        if (agents.Count == 0) return;
+        var head = new StackPanel { Spacing = 2 };
+        head.Children.Add(new TextBlock { Text = $"{L.T("Agent ile bağlı")}  ·  {agents.Count}", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        head.Children.Add(new TextBlock { Text = L.T("Bu makinelerde WECOMMANDER agent'ı çalışıyor. Tıkla: terminali web panelinde açılır. Sağ tık: dosyalar, yapay zekâ yetkileri ya da SSH sunucusu olarak ekle."), Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        _hostGroups.Children.Add(head);
+        var wrap = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 260, ItemHeight = 108 };
+        foreach (var device in agents) wrap.Children.Add(AgentCard(device));
+        _hostGroups.Children.Add(wrap);
+    }
+
+    private UIElement AgentCard(Device device)
+    {
+        var server = App.Current.Settings.Server;
+        var saved = AgentDevices.HasSavedHost(device, _c.Hosts);
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var badge = new Border
+        {
+            Width = 40, Height = 40, CornerRadius = new CornerRadius(8),
+            Background = device.Online
+                ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]
+                : (Brush)Application.Current.Resources["ControlStrongFillColorDisabledBrush"],
+            Child = Icons.Make(IconName.Monitor, size: 18, foreground: new SolidColorBrush(Microsoft.UI.Colors.White)),
+        };
+        grid.Children.Add(badge);
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+        text.Children.Add(new TextBlock { Text = device.Name, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+        var platform = AgentDevices.PlatformName(device.Platform);
+        var state = device.Online ? L.T("çevrimiçi") : L.T("çevrimdışı");
+        text.Children.Add(new TextBlock { Text = platform.Length == 0 ? state : $"{platform} · {state}", Foreground = Secondary, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(new TextBlock { Text = saved ? L.T("SSH sunucusu olarak da kayıtlı") : (device.Hostname ?? ""), Foreground = Secondary, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
+        var card = new Button
+        {
+            Content = grid,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 10, 10),
+            Padding = new Thickness(12),
+        };
+        ToolTipService.SetToolTip(card, L.T("Terminali web panelinde aç"));
+        card.Click += (_, _) => App.OpenUrl(AgentDevices.TerminalUrl(server, device.Id));
+        var flyout = new MenuFlyout();
+        flyout.Items.Add(Item(L.T("Terminali web panelinde aç"), () => App.OpenUrl(AgentDevices.TerminalUrl(server, device.Id))));
+        flyout.Items.Add(Item(L.T("Dosyaları web panelinde aç"), () => App.OpenUrl(AgentDevices.FilesUrl(server, device.Id))));
+        flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => App.OpenUrl(AgentDevices.PermissionsUrl(server, device.Id))));
+        if (!saved)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            flyout.Items.Add(Item(L.T("SSH sunucusu olarak ekle…"), () => _ = EditHost(null, device.Name.Trim(), AgentDevices.Address(device))));
+        }
+        card.ContextFlyout = flyout;
+        return card;
     }
 
     private UIElement HostCard(CoreHost host)
@@ -1511,7 +1595,9 @@ public sealed partial class ServersWindow : Window
 
     // ---- add / edit host ----
 
-    private async Task EditHost(CoreHost? existing)
+    /// <param name="newLabel">A new host's name, filled in (an agent device saved as an SSH host).</param>
+    /// <param name="newAddress">A new host's address, filled in.</param>
+    private async Task EditHost(CoreHost? existing, string? newLabel = null, string? newAddress = null)
     {
         var protocols = new[] { ("ssh", "SSH"), ("mosh", L.T("Mosh (SSH ile giriş, UDP ile kesintisiz)")), ("telnet", "Telnet"), ("serial", L.T("Seri port")) };
         var protocol = new ComboBox
@@ -1521,8 +1607,8 @@ public sealed partial class ServersWindow : Window
             SelectedIndex = Math.Max(0, Array.FindIndex(protocols, p => p.Item1 == (existing?.Protocol ?? "ssh"))),
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        var label = new TextBox { Header = L.T("Ad"), PlaceholderText = "Prod web", Text = existing?.Label ?? "" };
-        var host = new TextBox { Header = L.T("Adres"), PlaceholderText = L.T("sunucu.ornek.com"), Text = existing?.Host ?? "" };
+        var label = new TextBox { Header = L.T("Ad"), PlaceholderText = "Prod web", Text = existing?.Label ?? newLabel ?? "" };
+        var host = new TextBox { Header = L.T("Adres"), PlaceholderText = L.T("sunucu.ornek.com"), Text = existing?.Host ?? newAddress ?? "" };
         var user = new TextBox { Header = L.T("Kullanıcı"), Text = existing?.User ?? "" };
         var port = new NumberBox { Header = "Port", Value = existing?.Port ?? 22, Minimum = 1, Maximum = 65535 };
         var groups = _c.Hosts.Select(h => h.Group).Where(g => !string.IsNullOrWhiteSpace(g)).Distinct().ToList();

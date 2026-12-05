@@ -70,9 +70,11 @@ public struct Device: Decodable, Identifiable, Equatable {
     /// The machine owner allowed root when installing the agent.
     public let rootCapable: Bool?
     public let safetyNet: Bool?
+    /// The machine's own host name, reported by the agent.
+    public let hostname: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, platform, online
+        case id, name, platform, online, hostname
         case trustLevel = "trust_level"
         case trustFullUntil = "trust_full_until"
         case revokedAt = "revoked_at"
@@ -93,6 +95,7 @@ public struct Device: Decodable, Identifiable, Equatable {
         runAs = try c.decodeIfPresent(String.self, forKey: .runAs)
         rootCapable = try c.decodeIfPresent(Bool.self, forKey: .rootCapable)
         safetyNet = try c.decodeIfPresent(Bool.self, forKey: .safetyNet)
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname)
     }
 }
 

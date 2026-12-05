@@ -1410,5 +1410,13 @@
  "Hesap şifren (yetkiyi genişletmek için)": "Senha da sua conta (para ampliar permissões)",
  "Web panelinde aç": "Abrir no painel web",
  "Cihaz bulunamadı.": "Dispositivo não encontrado.",
- "Bu ayar yalnız web panelinden değiştirilebilir.": "Esta configuração só pode ser alterada no painel web."
+ "Bu ayar yalnız web panelinden değiştirilebilir.": "Esta configuração só pode ser alterada no painel web.",
+ "Henüz SSH sunucusu yok. \"Yeni sunucu\" ile ekle ya da ~/.ssh/config dosyandan içe aktar.": "Nenhum servidor SSH ainda. Adicione um com \"Novo servidor\" ou importe do seu arquivo ~/.ssh/config.",
+ "Agent ile bağlı": "Conectados com o agente",
+ "Bu makinelerde WECOMMANDER agent'ı çalışıyor. Tıkla: terminali web panelinde açılır. Sağ tık: dosyalar, yapay zekâ yetkileri ya da SSH sunucusu olarak ekle.": "O agente WECOMMANDER roda nestas máquinas. Clique: o terminal abre no painel web. Clique direito: arquivos, permissões de IA ou adicionar como servidor SSH.",
+ "SSH sunucusu olarak da kayıtlı": "Também salvo como servidor SSH",
+ "Terminali web panelinde aç": "Abrir o terminal no painel web",
+ "Dosyaları web panelinde aç": "Abrir arquivos no painel web",
+ "Yapay zekâ yetkileri…": "Permissões de IA…",
+ "SSH sunucusu olarak ekle…": "Adicionar como servidor SSH…"
 }

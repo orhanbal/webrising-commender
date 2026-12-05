@@ -1410,5 +1410,13 @@
  "Hesap şifren (yetkiyi genişletmek için)": "Your account password (to widen permissions)",
  "Web panelinde aç": "Open in the web dashboard",
  "Cihaz bulunamadı.": "Device not found.",
- "Bu ayar yalnız web panelinden değiştirilebilir.": "This setting can only be changed in the web dashboard."
+ "Bu ayar yalnız web panelinden değiştirilebilir.": "This setting can only be changed in the web dashboard.",
+ "Henüz SSH sunucusu yok. \"Yeni sunucu\" ile ekle ya da ~/.ssh/config dosyandan içe aktar.": "No SSH servers yet. Add one with \"New server\" or import from your ~/.ssh/config file.",
+ "Agent ile bağlı": "Connected with the agent",
+ "Bu makinelerde WECOMMANDER agent'ı çalışıyor. Tıkla: terminali web panelinde açılır. Sağ tık: dosyalar, yapay zekâ yetkileri ya da SSH sunucusu olarak ekle.": "The WECOMMANDER agent runs on these machines. Click: the terminal opens in the web dashboard. Right-click: files, AI permissions or add as an SSH server.",
+ "SSH sunucusu olarak da kayıtlı": "Also saved as an SSH server",
+ "Terminali web panelinde aç": "Open the terminal in the web dashboard",
+ "Dosyaları web panelinde aç": "Open files in the web dashboard",
+ "Yapay zekâ yetkileri…": "AI permissions…",
+ "SSH sunucusu olarak ekle…": "Add as an SSH server…"
 }

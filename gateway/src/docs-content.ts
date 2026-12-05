@@ -271,11 +271,13 @@ const hosts = doc({
   blocks: [
     { h2: "Add a server" },
     { ol: [
-      "Choose New server. Pick the connection method: SSH (no agent needed), the WECOMMANDER agent, or another protocol (Mosh, Telnet, serial port).",
+      "Choose New server. Pick the connection method: SSH (no agent needed) or another protocol (Mosh, Telnet, serial port).",
       "Enter a name, the address, port (22 by default) and user, and choose key or password sign-in.",
       "Optionally choose a group, a jump host, an identity (a shared user and credential) or a key from your key list.",
       "Connect once. The first time, the app shows the server's host key fingerprint; approve it only if it is the server you expect.",
     ] },
+    { h2: "Machines connected with the agent" },
+    { p: "Below your saved hosts, the Servers list shows the machines of your account that run the WECOMMANDER agent, under \u201cConnected with the agent\u201d, online ones first. Click one to open its terminal in the web dashboard; right-click (Control-click on a Mac) to open its files or its AI permissions, or to add it as an SSH server with its name and address filled in. A machine that is already saved as an SSH server says so on its card." },
     { h2: "Import from ~/.ssh/config" },
     { p: "Import reads your ~/.ssh/config and adds the hosts it does not have yet; it reports how many were added and skipped." },
     { h2: "Groups" },
