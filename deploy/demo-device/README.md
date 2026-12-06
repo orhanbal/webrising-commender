@@ -36,15 +36,30 @@ loglar ve notlar var. Hiçbir sır içermez, iç ağa erişemez, her gece sıfı
    yeniler ve yeni kod verir. Komut başka bir kullanıcının şifresini
    değiştirmeyi reddeder.
 
-2. Coolify'da mevcut sunucuda yeni bir Docker Compose kaynağı: depo bu depo,
-   compose dosyası `deploy/demo-device/docker-compose.yml`. Ortam:
-   `CONTROL_URL=https://wecommander.app`, `PAIRING_CODE=<1. adımdaki kod>`.
-   Alan adı ve port yok (agent yalnız dışarı bağlanır).
+2. Sunucuda, Coolify'ın dışında, `docker compose` ile (Coolify her kaynağa
+   kendi köprü ağını ekler; demo konteyneri o ağdan `firewall.sh`'ın
+   kurallarını atlayarak çıkabilirdi):
 
-3. İlk başarılı başlangıçtan sonra `PAIRING_CODE`'u sil.
+   ```bash
+   sudo git clone --branch production https://github.com/orhanbal/webrising-commender.git /opt/wecommander-demo
+   cd /opt/wecommander-demo
+   sudo docker compose -p wc-demo -f deploy/demo-device/docker-compose.yml build
+   ```
 
-4. Sunucuda bir kez, root olarak: `sh deploy/demo-device/firewall.sh`
-   (kalıcı yapmak için `netfilter-persistent save`).
+3. Güvenlik duvarı her açılışta kurulsun diye bir systemd birimi
+   (`/etc/systemd/system/wc-demo-firewall.service`, `ExecStart=/bin/sh
+   /opt/wecommander-demo/deploy/demo-device/firewall.sh`, `After=docker.service`):
+   `sudo systemctl enable --now wc-demo-firewall`.
+
+4. Eşleştirme koduyla ilk başlangıç, sonra kodsuz yeniden oluşturma (kod
+   tek kullanımlıktır; cihaz jetonu `demo-state` biriminde kalır):
+
+   ```bash
+   sudo PAIRING_CODE=<1. adımdaki kod> docker compose -p wc-demo -f deploy/demo-device/docker-compose.yml up -d
+   sudo docker compose -p wc-demo -f deploy/demo-device/docker-compose.yml up -d --force-recreate
+   ```
+
+   Güncelleme: `git pull`, `build`, `up -d`.
 
 5. Kontrol (MSAG-18):
    - Yönetim merkezinde `WECOMMANDER Review` altında `demo-server` çevrimiçi.
