@@ -1781,7 +1781,16 @@ mod tests {
             .recv_timeout(Duration::from_secs(1))
             .expect("directory swap must fail before lock timeout")
             .unwrap_err();
-        assert!(error.to_string().contains("symlink ancestor"), "{error}");
+        // The waiter may also look between the rename and the symlink and find
+        // no directory at all; that refusal is just as safe.
+        let message = error.to_string();
+        assert!(
+            message.contains("symlink ancestor")
+                || error.chain().any(|cause| cause
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)),
+            "{error}"
+        );
         assert_eq!(fs::read(outside.join("sentinel")).unwrap(), b"unchanged");
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
         fs::remove_file(&dir).unwrap();
