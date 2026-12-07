@@ -1,6 +1,6 @@
 # WECOMMANDER demo device for directory reviewers (MR-09).
-# Deploy as a separate Coolify resource (Docker Compose, build context = repo
-# root). First start needs CONTROL_URL and a single-use PAIRING_CODE from
+# Run with docker compose on the host, not as a Coolify resource (Coolify adds
+# its own network, which would bypass firewall.sh). First start needs a PAIRING_CODE from
 #   node dist/review-account.js review@wecommander.app   (gateway container)
 # Afterwards remove PAIRING_CODE; the device token stays in the volume.
 # Host firewall: run deploy/demo-device/firewall.sh once on the server.

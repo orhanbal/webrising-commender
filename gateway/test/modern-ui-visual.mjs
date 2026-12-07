@@ -184,6 +184,16 @@ try{
  await visit("/checkout?plan=pro","Paddle","modern-checkout");
  await visit("/dashboard","Welcome back","modern-dashboard");
  assert.ok(await evalJs("document.querySelector('.autonomy-banner')?.textContent.includes('Autonomous mode is on')"),"Dashboard pages show the autonomous-mode banner");
+ // A short window with every menu group open: the menu scrolls on its own, without a visible scrollbar.
+ await call("Emulation.setDeviceMetricsOverride",{width:1440,height:560,deviceScaleFactor:1,mobile:false});
+ await evalJs("window.__opened=[...document.querySelectorAll('.dash-group-head[aria-expanded=false]')].map(b=>(b.click(),b.textContent))");
+ await sleep(150);
+ const sideNav=await evalJs("(()=>{const n=document.querySelector('.dash-nav');const s=getComputedStyle(n);const last=[...n.querySelectorAll('.dash-link')].pop();n.scrollTop=n.scrollHeight;const side=document.querySelector('.dashboard-sidebar').getBoundingClientRect();const r=last.getBoundingClientRect();return {overflow:n.scrollHeight>n.clientHeight,scrolled:n.scrollTop>0,bar:n.offsetWidth-n.clientWidth,style:s.scrollbarWidth,lastVisible:r.bottom<=side.bottom&&r.top>=side.top}})()");
+ assert.deepEqual(sideNav,{overflow:true,scrolled:true,bar:0,style:"none",lastVisible:true},"An open menu that is taller than the window must scroll without a scrollbar");
+ writeFileSync(join(artifacts,"modern-dashboard-short-menu.png"),Buffer.from((await call("Page.captureScreenshot",{format:"png",captureBeyondViewport:false})).data,"base64"));
+ await evalJs("(()=>{document.querySelector('.dash-nav').scrollTop=0;document.querySelectorAll('.dash-group-head').forEach(b=>{if(window.__opened.includes(b.textContent))b.click()})})()");
+ await sleep(100);
+ await call("Emulation.setDeviceMetricsOverride",{width:1440,height:900,deviceScaleFactor:1,mobile:false});
  const languagePicker=await evalJs("document.querySelector('.dash-toolbar .locale-trigger')!==null");
  assert.equal(languagePicker,true,"Dashboard needs its own language picker");
  await evalJs("document.querySelector('.dash-toolbar .locale-trigger').click()");
