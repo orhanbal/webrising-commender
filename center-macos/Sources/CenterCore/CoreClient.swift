@@ -152,6 +152,7 @@ public final class CoreClient: @unchecked Sendable {
         all.values.forEach { $0.resume(throwing: Failure.stopped) }
     }
 }
+#endif
 
 // MARK: - Models (docs/CORE_PROTOCOL.md)
 
@@ -362,5 +363,3 @@ public enum CoreText {
         return text
     }
 }
-
-#endif
