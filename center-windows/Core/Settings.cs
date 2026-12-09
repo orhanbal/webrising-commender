@@ -98,6 +98,19 @@ public sealed class Settings
     /// <summary>The getting-started tutorial: its step (0 not started yet, see <see cref="Tutorial"/>) and whether it is turned off.</summary>
     [JsonPropertyName("tutorialStep")] public int TutorialStep { get; set; }
     [JsonPropertyName("tutorialOff")] public bool TutorialOff { get; set; }
+
+    // ---- Local AI operation log (AuditLog): this computer only ----
+    /// <summary>Copy the workspace's AI operation trail into <see cref="AuditLogFolder"/> (off until turned on here).</summary>
+    [JsonPropertyName("auditLog")] public bool AuditLog { get; set; }
+    [JsonPropertyName("auditLogFolder")] public string? AuditLogFolder { get; set; }
+    /// <summary>Days a day's file is kept (0: forever).</summary>
+    [JsonPropertyName("auditLogRetentionDays")] public int AuditLogRetentionDays { get; set; } = Core.AuditLog.DefaultRetentionDays;
+    /// <summary>The last written id per server and workspace (<see cref="Core.AuditLog.KeyFor"/>).</summary>
+    [JsonPropertyName("auditLogCursors")] public Dictionary<string, long> AuditLogCursors { get; set; } = [];
+    /// <summary>The workspace the feed last named, per server (<see cref="Core.AuditLog.ServerKey"/>).</summary>
+    [JsonPropertyName("auditLogOrganizations")] public Dictionary<string, string> AuditLogOrganizations { get; set; } = [];
+    /// <summary>When old files were last deleted (at most once a day).</summary>
+    [JsonPropertyName("auditLogPrunedAt")] public DateTime? AuditLogPrunedAt { get; set; }
 }
 
 public sealed class SettingsStore(string directory)

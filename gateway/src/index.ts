@@ -37,7 +37,7 @@ import {
   upsertSubscription,
   type AllocationResource,
 } from "./billing.js";
-import { db, housekeeping, migrate, ready } from "./db.js";
+import { auditRetentionDays, db, housekeeping, migrate, ready } from "./db.js";
 import { getPublicPlans, publicPaddleConfig, createPaddleCheckout, createPaddlePortal, consumePaddleWebhook, syncPlanCatalog } from "./paddle.js";
 import { getDownloads } from "./downloads.js";
 import { scrubUserPaths } from "./scrub.js";
@@ -5163,6 +5163,26 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         [principal!.organizationId, limit],
       );
       return void json(res, 200, { items: result.rows });
+    }
+
+    // Desktop apps' local log: every audit row after the last one the app wrote, oldest first,
+    // so a computer that was off fills its gap from what the server still keeps.
+    if (req.method === "GET" && url.pathname === "/api/audit/feed") {
+      if (!requireRole(principal!, "admin", res)) return;
+      const after = z.coerce.number().int().min(0).catch(0).parse(url.searchParams.get("after") ?? 0);
+      const limit = queryLimit(url, 500, 1000);
+      const result = await db.query(
+        `select a.id::text as id,a.actor,a.device_id,d.name as device_name,a.tool,a.risk,a.outcome,a.detail,a.via,a.created_at
+           from audit_logs a
+           left join devices d on d.id=a.device_id and d.organization_id=a.organization_id
+          where a.organization_id=$1 and a.id>$2
+          order by a.id asc limit $3`,
+        [principal!.organizationId, after, limit],
+      );
+      return void json(res, 200, {
+        items: result.rows, more: result.rows.length === limit, retentionDays: auditRetentionDays(),
+        organizationId: principal!.organizationId,
+      });
     }
 
     if (url.pathname === "/mcp" && req.method !== "POST") {

@@ -1148,6 +1148,7 @@ public sealed partial class ServersWindow : Window
             DispatcherQueue.TryEnqueue(() => App.Current.SetLanguage(chosen));
         };
         foreach (var e in new UIElement[] { language, font, theme, keys, logsButton, dock, syncTitle, syncPanel, teamTitle, teamPanel, backupTitle, backupHelp, backupRow, ai, center, whatsNew }) body.Children.Add(e);
+        foreach (var e in AuditLogSettings()) body.Children.Add(e);
         foreach (var e in TutorialSettings()) body.Children.Add(e);
         var scroll = new ScrollViewer { Content = body };
         _settingsScroll = scroll;

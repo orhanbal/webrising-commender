@@ -220,5 +220,21 @@
  "Bu telefon tüm cihazlarındaki onay isteklerini alır; tek dokunuşla onaylar ya da reddeder, otonom modu yönetirsin. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "Ce téléphone reçoit les demandes d'approbation de tous vos appareils : approuvez-les ou refusez-les d'un geste et gérez le mode autonome. Votre mot de passe n'arrive jamais dans cette app : vous vous connectez dans le navigateur.",
  "Onaylamadan önce Face ID iste": "Demander Face ID avant d'approuver",
  "Sistem": "Système",
- "Yapay zekâ onay bekliyor": "L'IA attend votre approbation"
+ "Yapay zekâ onay bekliyor": "L'IA attend votre approbation",
+ "Kayıtlar": "Journaux",
+ "Yapay zekâ işlemlerini bu bilgisayara kaydet": "Enregistrer les opérations de l'IA sur cet ordinateur",
+ "Yapay zekânın cihazlarında yaptığı her işlem, kim onayladı ve sonucu, seçtiğin klasöre cihaz başına ayrı dosyalara yazılır. Kayıtlar WECOMMANDER sunucusuna gönderilmez.": "Chaque opération effectuée par l'IA sur vos appareils, qui l'a approuvée et son résultat sont écrits dans le dossier de votre choix, dans un fichier distinct par appareil. Les journaux ne sont pas envoyés au serveur WECOMMANDER.",
+ "Klasör seç…": "Choisir un dossier…",
+ "Klasörü aç": "Ouvrir le dossier",
+ "Sakla": "Conserver",
+ "30 gün": "30 jours",
+ "90 gün": "90 jours",
+ "1 yıl": "1 an",
+ "Son yazma: {0} · {1} yeni işlem": "Dernière écriture : {0} · {1} nouvelles opérations",
+ "Klasöre yazılamadı: {0}. Bağlantı gelince kaldığı yerden devam eder.": "Impossible d'écrire dans le dossier : {0}. L'enregistrement reprend là où il s'était arrêté dès que le dossier est de nouveau disponible.",
+ "Kayıt için yönetici ya da sahip rolü gerekir.": "L'enregistrement des journaux nécessite le rôle d'administrateur ou de propriétaire.",
+ "Klasör seçilmedi": "Aucun dossier choisi",
+ "Yapay zekâ işlem kayıtlarının yazılacağı klasörü seç.": "Choisissez le dossier où les journaux des opérations de l'IA seront écrits.",
+ "klasör bulunamadı ({0})": "dossier introuvable ({0})",
+ "İlk kayıtlar alınıyor…": "Récupération des premiers enregistrements…"
 }

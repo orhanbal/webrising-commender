@@ -220,5 +220,21 @@
  "Bu telefon tüm cihazlarındaki onay isteklerini alır; tek dokunuşla onaylar ya da reddeder, otonom modu yönetirsin. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "This phone receives the approval requests of all your devices: approve or deny them with one tap and manage autonomous mode. Your password never reaches this app: you sign in in the browser.",
  "Onaylamadan önce Face ID iste": "Ask for Face ID before approving",
  "Sistem": "System",
- "Yapay zekâ onay bekliyor": "The AI is waiting for approval"
+ "Yapay zekâ onay bekliyor": "The AI is waiting for approval",
+ "Kayıtlar": "Logs",
+ "Yapay zekâ işlemlerini bu bilgisayara kaydet": "Save AI operations on this computer",
+ "Yapay zekânın cihazlarında yaptığı her işlem, kim onayladı ve sonucu, seçtiğin klasöre cihaz başına ayrı dosyalara yazılır. Kayıtlar WECOMMANDER sunucusuna gönderilmez.": "Every operation the AI performs on your devices, who approved it and its result are written to the folder you choose, in separate files per device. The logs aren't sent to the WECOMMANDER server.",
+ "Klasör seç…": "Choose folder…",
+ "Klasörü aç": "Open folder",
+ "Sakla": "Keep",
+ "30 gün": "30 days",
+ "90 gün": "90 days",
+ "1 yıl": "1 year",
+ "Son yazma: {0} · {1} yeni işlem": "Last write: {0} · {1} new operations",
+ "Klasöre yazılamadı: {0}. Bağlantı gelince kaldığı yerden devam eder.": "Couldn't write to the folder: {0}. It continues where it left off once the folder is available again.",
+ "Kayıt için yönetici ya da sahip rolü gerekir.": "Saving logs requires the admin or owner role.",
+ "Klasör seçilmedi": "No folder chosen",
+ "Yapay zekâ işlem kayıtlarının yazılacağı klasörü seç.": "Choose the folder where the AI operation logs will be written.",
+ "klasör bulunamadı ({0})": "folder not found ({0})",
+ "İlk kayıtlar alınıyor…": "Fetching the first records…"
 }

@@ -509,6 +509,8 @@ public partial class App : Application
             try { PollScheduledRuns(); } catch (Exception e) { LogCrash(e); }
             // Remote AI to shared SSH hosts through this computer (Hybrid Access H3).
             try { EnsureRemoteConnector(); } catch (Exception e) { LogCrash(e); }
+            // Local AI operation log (App.AuditLog.cs): in the background, never awaited here.
+            try { PollAuditLog(); } catch (Exception e) { LogCrash(e); }
             if (_link is not null) await PollLinkAsync();
             else if (Token is not null && DateTime.UtcNow - _lastSync >= SyncEvery) await SyncAsync();
             if (DateTime.UtcNow - _lastAgentCheck >= TimeSpan.FromSeconds(10)) await CheckAgentAsync();

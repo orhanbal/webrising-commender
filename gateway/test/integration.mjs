@@ -1114,6 +1114,9 @@ assert.equal(centerMe.email, browserMe.email);
 assert.ok(Array.isArray((await jsonFetch("/api/approval-requests?status=pending", { headers: centerHeaders })).items));
 assert.ok(Array.isArray((await jsonFetch("/api/devices", { headers: centerHeaders })).items));
 assert.ok(Array.isArray((await jsonFetch("/api/trust/autonomy", { headers: centerHeaders })).items));
+const centerFeed = await jsonFetch("/api/audit/feed?after=0&limit=5", { headers: centerHeaders });
+assert.ok(Array.isArray(centerFeed.items) && typeof centerFeed.retentionDays === "number", "a Center reads the audit feed for its local log");
+assert.ok(centerFeed.items.every((item, index, all) => index === 0 || Number(all[index - 1].id) < Number(item.id)), "the audit feed is oldest first");
 for (const [method, path] of [["GET", "/api/tokens"], ["POST", "/api/pairing"], ["GET", "/api/audit"]]) {
   const denied = await fetch(base + path, { method, headers: centerHeaders, body: method === "POST" ? "{}" : undefined });
   assert.equal(denied.status, 403, `center token must not reach ${method} ${path}`);

@@ -28,10 +28,17 @@ public struct CenterSettings: Codable, Equatable {
     public var tutorialStep: Int = 0
     /// The tutorial was turned off (Settings, or the card's "Öğreticiyi kapat").
     public var tutorialOff: Bool = false
+    /// Local AI operation log (AiOperationLog): copy the workspace's audit trail into
+    /// `aiLogFolder` on this computer. Off by default; local to this computer.
+    public var aiLogEnabled: Bool = false
+    /// The chosen folder's path; nil until one is chosen.
+    public var aiLogFolder: String?
+    /// Days the daily log files are kept; 0 keeps them forever ("Süresiz").
+    public var aiLogRetentionDays: Int = AiOperationLog.defaultRetentionDays
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case server, notifications, notificationIntroShown, openPanelOnRequest, agentKeepRunning, language, watchedHosts, watchChosen, lastSeenNotes, tutorialStep, tutorialOff }
+    enum CodingKeys: String, CodingKey { case server, notifications, notificationIntroShown, openPanelOnRequest, agentKeepRunning, language, watchedHosts, watchChosen, lastSeenNotes, tutorialStep, tutorialOff, aiLogEnabled, aiLogFolder, aiLogRetentionDays }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -46,6 +53,9 @@ public struct CenterSettings: Codable, Equatable {
         lastSeenNotes = try c.decodeIfPresent(String.self, forKey: .lastSeenNotes)
         tutorialStep = try c.decodeIfPresent(Int.self, forKey: .tutorialStep) ?? 0
         tutorialOff = try c.decodeIfPresent(Bool.self, forKey: .tutorialOff) ?? false
+        aiLogEnabled = try c.decodeIfPresent(Bool.self, forKey: .aiLogEnabled) ?? false
+        aiLogFolder = try c.decodeIfPresent(String.self, forKey: .aiLogFolder)
+        aiLogRetentionDays = try c.decodeIfPresent(Int.self, forKey: .aiLogRetentionDays) ?? AiOperationLog.defaultRetentionDays
     }
 }
 

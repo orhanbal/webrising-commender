@@ -263,6 +263,69 @@ $("folderConfirmYes").addEventListener("click", async () => {
     : [...current, action.folder.path]);
 });
 
+// ---- local AI operation log ("Kayıtlar") ----
+function localTime(iso) {
+  return new Date(iso).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "medium" });
+}
+
+function renderOplog() {
+  const s = state.settings;
+  const log = state.oplog || {};
+  $("oplogSwitch").checked = s.oplogEnabled;
+  $("oplogFolder").textContent = s.oplogFolder || `Seçilmedi · öneri: ${state.oplogSuggested}`;
+  $("oplogOpen").disabled = !s.oplogFolder;
+  if (document.activeElement !== $("oplogRetention")) $("oplogRetention").value = String(s.oplogRetentionDays);
+  const status = $("oplogStatus");
+  status.hidden = !s.oplogEnabled;
+  status.classList.toggle("warntext", !!log.error);
+  status.classList.toggle("muted", !log.error);
+  status.textContent = log.error
+    ? log.error
+    : log.lastWrite
+      ? `Son yazma: ${localTime(log.lastWrite)} · ${log.lastCount} yeni işlem`
+      : log.lastCheck
+        ? `Son kontrol: ${localTime(log.lastCheck)} · yeni işlem yok`
+        : "Kayıtlar okunuyor…";
+}
+
+function setOplog(changes) {
+  const s = state.settings;
+  return call("set_oplog", Object.assign({
+    enabled: s.oplogEnabled,
+    folder: s.oplogFolder,
+    retentionDays: s.oplogRetentionDays,
+  }, changes));
+}
+
+async function pickLogFolder() {
+  try {
+    return await invoke("oplog_pick_folder");
+  } catch (error) {
+    showError(typeof error === "string" ? error : String(error));
+    return null;
+  }
+}
+
+$("oplogSwitch").addEventListener("change", async () => {
+  const on = $("oplogSwitch").checked;
+  if (!on) { await setOplog({ enabled: false }); renderOplog(); return; }
+  let folder = state.settings.oplogFolder;
+  // Turning it on with no folder opens the picker first.
+  if (!folder) folder = await pickLogFolder();
+  if (!folder) { $("oplogSwitch").checked = false; return; }
+  await setOplog({ enabled: true, folder });
+  renderOplog();
+});
+$("oplogPick").addEventListener("click", async () => {
+  const folder = await pickLogFolder();
+  if (folder) await setOplog({ folder });
+});
+$("oplogOpen").addEventListener("click", () => invoke("open_oplog_folder").catch((e) => showError(String(e))));
+$("oplogRetention").addEventListener("change", async () => {
+  await setOplog({ retentionDays: Number($("oplogRetention").value) });
+  renderOplog();
+});
+
 function render(next) {
   state = next;
   $("signedOut").hidden = state.phase !== "signedOut";
@@ -287,6 +350,7 @@ function render(next) {
     $("setNotify").checked = state.settings.notifications;
     $("setOpen").checked = state.settings.openOnRequest;
     $("setAutostart").checked = state.autostart;
+    renderOplog();
     $("about").textContent = `Sürüm ${state.version}${me ? " · bu merkez: " + me.name : ""} · ${state.server}`;
   } else {
     $("banner").hidden = true;
