@@ -92,7 +92,11 @@ fn run_service() -> Result<()> {
     status_handle
         .set_service_status(status(ServiceState::Running, ServiceControlAccept::STOP))
         .context("failed to report Windows service Running state")?;
-    let run_result = runtime.block_on(run_until_shutdown(config, shutdown_rx));
+    let run_result = runtime.block_on(run_until_shutdown(
+        config,
+        crate::policy::private_paths(CONFIG_PATH.get().map(|p| p.as_path())),
+        shutdown_rx,
+    ));
     status_handle
         .set_service_status(ServiceStatus {
             exit_code: if run_result.is_ok() {

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 
 namespace Wecommander.Center.Core;
 
@@ -178,6 +179,56 @@ public sealed class EmbeddedAgent : IDisposable
         return t.Length == 0 ? L.T("bilinmeyen hata") : t;
     }
 
+    public ProcessStartInfo AllowedFoldersStartInfo(IEnumerable<string>? set = null, bool dryRun = false)
+    {
+        var args = new List<string> { "--config", ConfigPath, "allowed-roots", "--json" };
+        if (dryRun) args.Add("--dry-run");
+        foreach (var path in set ?? []) { args.Add("--set"); args.Add(path); }
+        return HiddenStartInfo(AgentExe, args, capture: true);
+    }
+
+    /// <summary>The folders the agent may use, as the agent itself reads them; null (with LastError) when it cannot say.</summary>
+    public async Task<IReadOnlyList<AllowedFolder>?> AllowedFoldersAsync()
+    {
+        if (!Available || !Paired) return [];
+        return await RunAllowedFoldersAsync(AllowedFoldersStartInfo()).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks a new list without saving it: its warnings come back, nothing changes.</summary>
+    public async Task<IReadOnlyList<AllowedFolder>?> CheckAllowedFoldersAsync(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) { LastError = L.T("En az bir klasör kalmalı."); return null; }
+        return await RunAllowedFoldersAsync(AllowedFoldersStartInfo(paths, dryRun: true)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Replaces the whole list (each must be an existing folder; the agent
+    /// checks and stores them) and restarts a running agent so it applies at once.
+    /// </summary>
+    public async Task<IReadOnlyList<AllowedFolder>?> SetAllowedFoldersAsync(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) { LastError = L.T("En az bir klasör kalmalı."); return null; }
+        var folders = await RunAllowedFoldersAsync(AllowedFoldersStartInfo(paths)).ConfigureAwait(false);
+        if (folders is not null && Running)
+        {
+            Stop();
+            Start();
+        }
+        return folders;
+    }
+
+    private async Task<IReadOnlyList<AllowedFolder>?> RunAllowedFoldersAsync(ProcessStartInfo info)
+    {
+        try
+        {
+            var (code, output) = await _launcher.RunAsync(info, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            if (code == 0 && AllowedFolder.Parse(output) is { } folders) { LastError = null; return folders; }
+            LastError = L.T("Klasörler kaydedilemedi: ") + AllowedFolder.FirstLine(output);
+        }
+        catch (Exception e) { LastError = L.T("Klasörler kaydedilemedi: ") + e.Message; }
+        return null;
+    }
+
     /// <summary>Starts the paired agent hidden; no-op while it runs.</summary>
     public bool Start()
     {
@@ -228,6 +279,49 @@ public sealed class EmbeddedAgent : IDisposable
     public void Dispose() => Stop();
 }
 
+
+/// <summary>A folder the AI may use on this computer, with the agent's warnings about it.</summary>
+public sealed record AllowedFolder(string Path, bool Exists, IReadOnlyList<string> Warnings)
+{
+    /// <summary>Reads the agent's <c>allowed-roots --json</c> answer; null when it is not one.</summary>
+    public static IReadOnlyList<AllowedFolder>? Parse(string output)
+    {
+        foreach (var line in (output ?? "").Split('\n'))
+        {
+            var text = line.Trim();
+            if (!text.StartsWith('{')) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                if (!doc.RootElement.TryGetProperty("allowedRoots", out var roots)) continue;
+                return roots.EnumerateArray().Select(r => new AllowedFolder(
+                    r.GetProperty("path").GetString() ?? "",
+                    r.TryGetProperty("exists", out var e) && e.GetBoolean(),
+                    r.TryGetProperty("warnings", out var w) ? w.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [])).ToList();
+            }
+            catch (JsonException) { }
+        }
+        return null;
+    }
+
+    /// <summary>The agent's error without its backtrace.</summary>
+    public static string FirstLine(string output)
+    {
+        var line = (output ?? "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        if (line.StartsWith("Error: ", StringComparison.Ordinal)) line = line[7..];
+        return line.Length == 0 ? L.T("bilinmeyen hata") : line.Length > 300 ? line[..300] + "…" : line;
+    }
+
+    /// <summary>What to tell the person before allowing this folder; null when it is an ordinary folder.</summary>
+    public static string? WarningText(IEnumerable<string> warnings)
+    {
+        var list = warnings.ToList();
+        if (list.Contains("whole_disk")) return L.T("Bu, diskin tamamı: yapay zekâ bu diskteki her dosyaya ulaşabilir, parolaların ve anahtarların durduğu klasörler dahil.");
+        if (list.Contains("system")) return L.T("Bu, işletim sisteminin klasörü: içindeki bir değişiklik bilgisayarı bozabilir.");
+        if (list.Contains("home")) return L.T("Bu, kullanıcı klasörünün tamamı: tarayıcı verileri, SSH anahtarları ve uygulama ayarları da içinde.");
+        return null;
+    }
+}
 
 /// <summary>
 /// %LOCALAPPDATA%\WECOMMANDER\agent.log: what the embedded agent prints

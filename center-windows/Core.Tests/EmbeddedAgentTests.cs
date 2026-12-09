@@ -89,6 +89,51 @@ public class EmbeddedAgentTests : IDisposable
     }
 
     [Fact]
+    public async Task AllowedFoldersAreReadAndReplacedThroughTheAgentAndApplyAtOnce()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Config)!);
+        File.WriteAllText(Config, "{}");
+        var calls = new List<string[]>();
+        var launcher = new FakeLauncher(info =>
+        {
+            calls.Add(info.ArgumentList.ToArray());
+            return (0, "{\"allowedRoots\":[{\"path\":\"C:\\\\Users\\\\x\\\\WECOMMANDER\",\"exists\":true,\"warnings\":[]},{\"path\":\"D:\\\\\",\"exists\":true,\"warnings\":[\"whole_disk\"]}],\"saved\":false}\n");
+        });
+        var agent = new EmbeddedAgent(Exe, Config, launcher);
+        var folders = await agent.AllowedFoldersAsync();
+        Assert.NotNull(folders);
+        Assert.Equal([@"C:\Users\x\WECOMMANDER", @"D:\"], folders!.Select(f => f.Path).ToArray());
+        Assert.Equal(["whole_disk"], folders[1].Warnings);
+        Assert.Equal(["--config", Config, "allowed-roots", "--json"], calls[0]);
+
+        agent.Start();
+        // A check saves nothing and does not touch the running agent.
+        Assert.NotNull(await agent.CheckAllowedFoldersAsync([@"D:\"]));
+        Assert.Equal(["--config", Config, "allowed-roots", "--json", "--dry-run", "--set", @"D:\"], calls[1]);
+        Assert.False(launcher.Processes[0].Killed);
+        Assert.NotNull(await agent.SetAllowedFoldersAsync([@"C:\Users\x\WECOMMANDER", @"D:\Projeler"]));
+        Assert.Equal(["--config", Config, "allowed-roots", "--json", "--set", @"C:\Users\x\WECOMMANDER", "--set", @"D:\Projeler"], calls[2]);
+        // The running agent was restarted so the new folders apply right away.
+        Assert.True(launcher.Processes[0].Killed);
+        Assert.Equal(2, launcher.Started.Count);
+        Assert.True(agent.Running);
+    }
+
+    [Fact]
+    public async Task AllowedFolderErrorsAreShortAndAnEmptyListIsRefused()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Config)!);
+        File.WriteAllText(Config, "{}");
+        var agent = new EmbeddedAgent(Exe, Config, new FakeLauncher(_ => (1, "Error: folder does not exist: D:\\nope\n\nCaused by:\n    os error 2\nStack backtrace:\n 0: x")));
+        Assert.Null(await agent.SetAllowedFoldersAsync([@"D:\nope"]));
+        Assert.EndsWith(@"folder does not exist: D:\nope", agent.LastError);
+        Assert.DoesNotContain("backtrace", agent.LastError);
+        Assert.Null(await agent.SetAllowedFoldersAsync([]));
+        Assert.NotNull(AllowedFolder.WarningText(["home"]));
+        Assert.Null(AllowedFolder.WarningText([]));
+    }
+
+    [Fact]
     public async Task FailedPairingKeepsTheOldPairingAndHidesTheCode()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Config)!);

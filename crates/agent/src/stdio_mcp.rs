@@ -598,7 +598,9 @@ pub async fn serve(options: LocalOptions) -> Result<()> {
     if options.allowed_roots.is_empty() {
         return Err(anyhow!("local mode needs at least one --allowed-root"));
     }
-    let policy = PathPolicy::new(&options.allowed_roots)?;
+    let policy = PathPolicy::new(&options.allowed_roots)?.with_protected(
+        &crate::policy::private_paths(crate::config::AgentConfig::default_path().ok().as_deref()),
+    );
     let mut key = [0_u8; 32];
     for chunk in key.chunks_mut(16) {
         chunk.copy_from_slice(uuid::Uuid::new_v4().as_bytes());

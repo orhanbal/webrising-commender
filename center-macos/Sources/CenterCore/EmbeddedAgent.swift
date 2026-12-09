@@ -208,10 +208,97 @@ public final class EmbeddedAgent {
 
     public func resetWatchdog() { watchdog.reset() }
 
+    public func allowedFoldersArguments(set paths: [String] = [], dryRun: Bool = false) -> [String] {
+        var args = ["--config", configPath, "allowed-roots", "--json"]
+        if dryRun { args.append("--dry-run") }
+        for path in paths { args += ["--set", path] }
+        return args
+    }
+
+    /// The folders the agent may use, as the agent itself reads them; nil (with lastError) when it cannot say.
+    public func allowedFolders() async -> [AllowedFolder]? {
+        guard available, paired else { return [] }
+        return await runAllowedFolders(allowedFoldersArguments())
+    }
+
+    /// Checks a new list without saving it: its warnings come back, nothing changes.
+    public func checkAllowedFolders(_ paths: [String]) async -> [AllowedFolder]? {
+        guard !paths.isEmpty else { lastError = L.t("En az bir klasör kalmalı."); return nil }
+        return await runAllowedFolders(allowedFoldersArguments(set: paths, dryRun: true))
+    }
+
+    /// Replaces the whole list (the agent checks and stores it) and restarts
+    /// a running agent so the AI sees the new folders at once.
+    public func setAllowedFolders(_ paths: [String]) async -> [AllowedFolder]? {
+        guard !paths.isEmpty else { lastError = L.t("En az bir klasör kalmalı."); return nil }
+        let folders = await runAllowedFolders(allowedFoldersArguments(set: paths))
+        if folders != nil && running {
+            stop()
+            start()
+        }
+        return folders
+    }
+
+    private func runAllowedFolders(_ arguments: [String]) async -> [AllowedFolder]? {
+        let (status, output) = await launcher.run(executable, arguments)
+        if status == 0, let folders = AllowedFolder.parse(output) {
+            lastError = nil
+            return folders
+        }
+        lastError = L.t("Klasörler kaydedilemedi: ") + AllowedFolder.firstLine(output)
+        return nil
+    }
+
     /// `webrising-commender --version` of the bundled agent.
     public func version() async -> String? {
         let (status, output) = await launcher.run(executable, ["--version"])
         return status == 0 ? AgentControl.parseVersion(output) : nil
+    }
+}
+
+/// A folder the AI may use on this Mac, with the agent's warnings about it.
+public struct AllowedFolder: Equatable, Identifiable {
+    public let path: String
+    public let exists: Bool
+    public let warnings: [String]
+    public var id: String { path }
+
+    public init(path: String, exists: Bool, warnings: [String]) {
+        self.path = path
+        self.exists = exists
+        self.warnings = warnings
+    }
+
+    /// Reads the agent's `allowed-roots --json` answer; nil when it is not one.
+    public static func parse(_ output: String) -> [AllowedFolder]? {
+        for raw in output.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("{"), let data = line.data(using: .utf8),
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let roots = object["allowedRoots"] as? [[String: Any]] else { continue }
+            return roots.map {
+                AllowedFolder(path: $0["path"] as? String ?? "",
+                              exists: $0["exists"] as? Bool ?? false,
+                              warnings: $0["warnings"] as? [String] ?? [])
+            }
+        }
+        return nil
+    }
+
+    /// The agent's error without its backtrace.
+    public static func firstLine(_ output: String) -> String {
+        var line = output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        if line.hasPrefix("Error: ") { line = String(line.dropFirst(7)) }
+        if line.isEmpty { return L.t("bilinmeyen hata") }
+        return line.count > 300 ? String(line.prefix(300)) + "…" : line
+    }
+
+    /// What to tell the person before allowing this folder; nil when it is an ordinary folder.
+    public static func warningText(_ warnings: [String]) -> String? {
+        if warnings.contains("whole_disk") { return L.t("Bu, diskin tamamı: yapay zekâ bu diskteki her dosyaya ulaşabilir, parolaların ve anahtarların durduğu klasörler dahil.") }
+        if warnings.contains("system") { return L.t("Bu, işletim sisteminin klasörü: içindeki bir değişiklik bilgisayarı bozabilir.") }
+        if warnings.contains("home") { return L.t("Bu, kullanıcı klasörünün tamamı: tarayıcı verileri, SSH anahtarları ve uygulama ayarları da içinde.") }
+        return nil
     }
 }
 

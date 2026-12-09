@@ -363,6 +363,10 @@ private struct DevicesView: View {
         VStack(alignment: .leading, spacing: 6) {
             AgentCard(model: model)
                 .padding(.bottom, 6)
+            if model.canManageFolders {
+                FoldersCard(model: model)
+                    .padding(.bottom, 6)
+            }
             if model.devices.isEmpty {
                 Text(L.t("Henüz cihaz yok.")).font(.callout).foregroundStyle(.secondary)
             }
@@ -591,6 +595,113 @@ private struct AgentCard: View {
         case .notInstalled: return Texts.agentNotInstalled
         case .running: return L.t("Açıkken ajan durursa Yönetim Merkezi onu kendiliğinden yeniden başlatır ve bildirim gösterir.")
         default: return Texts.agentOffWarning
+        }
+    }
+}
+
+/// The folders the AI may use on this Mac: added with the folder picker,
+/// removed with a button. The agent checks and stores the list and restarts.
+private struct FoldersCard: View {
+    @ObservedObject var model: AppModel
+    @State private var pendingAdd: (list: [String], folder: AllowedFolder, warning: String)?
+    @State private var pendingRemove: String?
+    @State private var pendingWholeComputer = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L.t("Yapay zekânın kullanabileceği klasörler")).font(.callout.weight(.semibold))
+            Text(L.t("Yapay zekâ bu bilgisayarda yalnız bu klasörlerdeki dosyaları okuyup değiştirebilir ve komutları bu klasörlerde çalıştırır. Değiştirince ajan yeniden başlar."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let error = model.foldersError {
+                Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+            if let folders = model.allowedFolders {
+                ForEach(folders) { folder in
+                    HStack(alignment: .top, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(folder.path).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            if let note = folder.exists ? AllowedFolder.warningText(folder.warnings) : L.t("Bu klasör artık yok; kaldırmazsan ajan başlayamaz.") {
+                                Text(note).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Spacer()
+                        Button(L.t("Kaldır")) { pendingRemove = folder.path }
+                            .disabled(model.foldersBusy || folders.count <= 1)
+                            .help(folders.count > 1 ? L.t("Yapay zekâ bu klasöre artık erişemez.") : L.t("En az bir klasör kalmalı."))
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button(L.t("Klasör ekle…")) { pick(current: folders) }
+                        .disabled(model.foldersBusy)
+                    if !folders.contains(where: { $0.path == "/" }) {
+                        Button(L.t("Tüm bilgisayara izin ver")) { pendingWholeComputer = true }
+                            .disabled(model.foldersBusy)
+                    }
+                    if model.foldersBusy { ProgressView().controlSize(.small) }
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .task { if model.allowedFolders == nil { await model.loadAllowedFolders() } }
+        .confirmationDialog(L.t("Bu klasöre izin verilsin mi?"), isPresented: Binding(
+            get: { pendingAdd != nil }, set: { if !$0 { pendingAdd = nil } })) {
+            Button(L.t("İzin ver")) {
+                if let list = pendingAdd?.list { Task { await model.saveAllowedFolders(list) } }
+                pendingAdd = nil
+            }
+            Button(L.t("Vazgeç"), role: .cancel) { pendingAdd = nil }
+        } message: {
+            Text((pendingAdd?.folder.path ?? "") + "\n\n" + (pendingAdd?.warning ?? "") + L.t(" Silme ve komut çalıştırma gibi işlemler yine onayına düşer."))
+        }
+        .confirmationDialog(L.t("Tüm bilgisayara izin verilsin mi?"), isPresented: $pendingWholeComputer) {
+            Button(L.t("Tüm bilgisayara izin ver")) {
+                if let folders = model.allowedFolders {
+                    Task { await model.saveAllowedFolders(folders.map(\.path) + ["/"]) }
+                }
+                pendingWholeComputer = false
+            }
+            Button(L.t("Vazgeç"), role: .cancel) { pendingWholeComputer = false }
+        } message: {
+            Text("/\n\n" + L.t("Yapay zekâ bu disklerdeki tüm dosyaları okuyup değiştirebilir. WECOMMANDER'ın kendi ayarları ve anahtarları yine kapalı kalır; silme ve komut çalıştırma gibi işlemler yine onayına düşer."))
+        }
+        .confirmationDialog(L.t("Klasör kaldırılsın mı?"), isPresented: Binding(
+            get: { pendingRemove != nil }, set: { if !$0 { pendingRemove = nil } })) {
+            Button(L.t("Kaldır"), role: .destructive) {
+                if let path = pendingRemove, let folders = model.allowedFolders {
+                    Task { await model.saveAllowedFolders(folders.map(\.path).filter { $0 != path }) }
+                }
+                pendingRemove = nil
+            }
+            Button(L.t("Vazgeç"), role: .cancel) { pendingRemove = nil }
+        } message: {
+            Text((pendingRemove ?? "") + "\n\n" + L.t("Yapay zekâ bu klasöre artık erişemez. Klasörün kendisi ve içindekiler silinmez."))
+        }
+    }
+
+    private func pick(current: [AllowedFolder]) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = L.t("Klasör ekle…")
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let list = current.map(\.path) + [url.path]
+        Task {
+            // The agent says what the new folder means before anything is saved.
+            guard let checked = await model.checkAllowedFolders(list) else { return }
+            guard let added = checked.first(where: { new in !current.contains { $0.path == new.path } }) else {
+                model.error = L.t("Bu klasör zaten listede.")
+                return
+            }
+            if let warning = AllowedFolder.warningText(added.warnings) {
+                pendingAdd = (checked.map(\.path), added, warning)
+            } else {
+                await model.saveAllowedFolders(checked.map(\.path))
+            }
         }
     }
 }

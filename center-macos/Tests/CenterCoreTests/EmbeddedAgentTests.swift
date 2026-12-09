@@ -52,6 +52,44 @@ final class EmbeddedAgentTests: XCTestCase {
         }
     }
 
+    func testAllowedFoldersAreReadCheckedAndReplacedThroughTheAgent() async {
+        let json = #"{"allowedRoots":[{"path":"/Users/x/WECOMMANDER","exists":true,"warnings":[]},{"path":"/","exists":true,"warnings":["whole_disk"]}],"saved":false}"#
+        let launcher = FakeLauncher { _ in (0, json + "\n") }
+        let agent = EmbeddedAgent(executable: exe, configPath: config, launcher: launcher)
+        try? FileManager.default.createDirectory(atPath: (config as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: config, contents: Data("{}".utf8))
+        let folders = await agent.allowedFolders()
+        XCTAssertEqual(folders?.map(\.path), ["/Users/x/WECOMMANDER", "/"])
+        XCTAssertEqual(folders?[1].warnings, ["whole_disk"])
+        XCTAssertEqual(launcher.runs[0], ["--config", config, "allowed-roots", "--json"])
+
+        XCTAssertTrue(agent.start())
+        // A check saves nothing and leaves the running agent alone.
+        _ = await agent.checkAllowedFolders(["/"])
+        XCTAssertEqual(launcher.runs[1], ["--config", config, "allowed-roots", "--json", "--dry-run", "--set", "/"])
+        XCTAssertFalse(launcher.processes[0].terminated)
+        let saved = await agent.setAllowedFolders(["/Users/x/WECOMMANDER", "/Users/x/Projects"])
+        XCTAssertNotNil(saved)
+        XCTAssertEqual(launcher.runs[2], ["--config", config, "allowed-roots", "--json", "--set", "/Users/x/WECOMMANDER", "--set", "/Users/x/Projects"])
+        // Restarted so the new folders apply at once.
+        XCTAssertTrue(launcher.processes[0].terminated)
+        XCTAssertEqual(launcher.started.count, 2)
+        XCTAssertTrue(agent.running)
+    }
+
+    func testAllowedFolderErrorsAreShortAndAnEmptyListIsRefused() async {
+        let launcher = FakeLauncher { _ in (1, "Error: folder does not exist: /nope\n\nCaused by:\n    os error 2\nStack backtrace:\n 0: x") }
+        let agent = EmbeddedAgent(executable: exe, configPath: config, launcher: launcher)
+        let saved = await agent.setAllowedFolders(["/nope"])
+        XCTAssertNil(saved)
+        XCTAssertTrue(agent.lastError?.hasSuffix("folder does not exist: /nope") == true)
+        XCTAssertFalse(agent.lastError?.contains("backtrace") == true)
+        let empty = await agent.setAllowedFolders([])
+        XCTAssertNil(empty)
+        XCTAssertNotNil(AllowedFolder.warningText(["home"]))
+        XCTAssertNil(AllowedFolder.warningText([]))
+    }
+
     func testPairsAndRunsInTheBackground() async {
         let launcher = writesConfig()
         let agent = EmbeddedAgent(executable: exe, configPath: config, launcher: launcher)

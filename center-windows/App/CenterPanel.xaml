@@ -160,6 +160,12 @@
                                     </Border>
                                 </StackPanel>
                             </Border>
+                            <!-- Folders the AI may use on this computer: built in code (CenterPanel.Folders.cs). -->
+                            <Border x:Name="FoldersCard" Padding="12" CornerRadius="8" BorderThickness="1" Visibility="Collapsed"
+                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                <StackPanel x:Name="FoldersHost" Spacing="6" />
+                            </Border>
                             <StackPanel x:Name="DevicesPanel" Spacing="6" />
                         </StackPanel>
 

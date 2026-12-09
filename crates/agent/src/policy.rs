@@ -7,6 +7,47 @@ use std::{
 #[derive(Clone)]
 pub struct PathPolicy {
     roots: Vec<PathBuf>,
+    /// WECOMMANDER's own settings, keys and records: refused even inside an
+    /// allowed folder, so an AI given the whole disk still cannot read the
+    /// device credential or rewrite its own limits.
+    protected: Vec<PathBuf>,
+}
+
+pub const PROTECTED_MESSAGE: &str =
+    "path is protected: WECOMMANDER's own settings and keys are never available to the AI";
+
+/// The agent's config file and the folders where WECOMMANDER keeps its
+/// settings, keys, approvals, undo snapshots and app sign-ins on this computer.
+pub fn private_paths(config_path: Option<&Path>) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = config_path.map(Path::to_path_buf).into_iter().collect();
+    for base in [dirs::config_dir(), dirs::data_local_dir(), dirs::data_dir()]
+        .into_iter()
+        .flatten()
+    {
+        for name in [
+            "webrising-commender",
+            "WECOMMANDER",
+            "WECOMMANDER Center",
+            "app.wecommander",
+            "app.wecommander.center",
+        ] {
+            paths.push(base.join(name));
+        }
+    }
+    paths
+}
+
+/// The real path of `path`, or of its parent joined with its name when it
+/// does not exist yet (so a folder created later still matches).
+fn canonical_or_planned(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    if let Ok(real) = fs::canonicalize(path) {
+        return Some(real);
+    }
+    let parent = fs::canonicalize(path.parent()?).ok()?;
+    Some(parent.join(path.file_name()?))
 }
 
 impl PathPolicy {
@@ -20,7 +61,33 @@ impl PathPolicy {
         if canonical.is_empty() {
             return Err(anyhow!("no allowed roots configured"));
         }
-        Ok(Self { roots: canonical })
+        Ok(Self {
+            roots: canonical,
+            protected: Vec::new(),
+        })
+    }
+
+    /// Refuses `paths` (and everything under them) even inside an allowed folder.
+    pub fn with_protected(mut self, paths: &[PathBuf]) -> Self {
+        for path in paths.iter().filter_map(|p| canonical_or_planned(p)) {
+            if !self.protected.contains(&path) {
+                self.protected.push(path);
+            }
+        }
+        self
+    }
+
+    pub fn is_protected(&self, path: &Path) -> bool {
+        self.protected.iter().any(|p| path.starts_with(p))
+    }
+
+    /// Deleting or moving `path` would take a protected path with it.
+    pub fn ensure_holds_nothing_protected(&self, path: &Path) -> Result<()> {
+        if self.protected.iter().any(|p| p.starts_with(path)) {
+            Err(anyhow!(PROTECTED_MESSAGE))
+        } else {
+            Ok(())
+        }
     }
 
     pub fn resolve_existing(&self, raw: &str) -> Result<PathBuf> {
@@ -74,19 +141,17 @@ impl PathPolicy {
     }
 
     pub fn ensure_allowed(&self, path: &Path) -> Result<()> {
-        if self.roots.iter().any(|root| path.starts_with(root)) {
-            Ok(())
-        } else {
+        if !self.roots.iter().any(|root| path.starts_with(root)) {
             Err(anyhow!("path is outside configured allowed roots"))
+        } else if self.is_protected(path) {
+            Err(anyhow!(PROTECTED_MESSAGE))
+        } else {
+            Ok(())
         }
     }
 
     fn ensure_allowed_lexical(&self, path: &Path) -> Result<()> {
-        if self.roots.iter().any(|root| path.starts_with(root)) {
-            Ok(())
-        } else {
-            Err(anyhow!("path is outside configured allowed roots"))
-        }
+        self.ensure_allowed(path)
     }
 
     pub fn roots(&self) -> &[PathBuf] {
@@ -153,5 +218,51 @@ mod tests {
             allowed.join("ordinary")
         );
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn protected_paths_are_refused_inside_an_allowed_folder() {
+        let root = env::temp_dir().join(format!("wc-policy-protected-{}", Uuid::new_v4()));
+        let private = root.join("settings");
+        fs::create_dir_all(&private).unwrap();
+        fs::write(private.join("agent.json"), b"{}").unwrap();
+        fs::write(root.join("notes.txt"), b"x").unwrap();
+        let policy = PathPolicy::new(std::slice::from_ref(&root))
+            .unwrap()
+            .with_protected(&[private.clone(), root.join("later")]);
+
+        assert!(policy
+            .resolve_existing(root.join("notes.txt").to_str().unwrap())
+            .is_ok());
+        for raw in [private.join("agent.json"), private.clone()] {
+            let error = policy.resolve_existing(raw.to_str().unwrap()).unwrap_err();
+            assert!(error.to_string().contains("protected"), "{error}");
+        }
+        let error = policy
+            .resolve_for_create(private.join("new.json").to_str().unwrap())
+            .unwrap_err();
+        assert!(error.to_string().contains("protected"));
+        // A folder that does not exist yet is protected once it is created.
+        assert!(policy
+            .resolve_for_create(root.join("later").join("x").to_str().unwrap())
+            .is_err());
+        // The folder holding a protected one cannot be deleted or moved away.
+        let canonical_root = fs::canonicalize(&root).unwrap();
+        assert!(policy
+            .ensure_holds_nothing_protected(&canonical_root)
+            .is_err());
+        assert!(policy
+            .ensure_holds_nothing_protected(&canonical_root.join("notes.txt"))
+            .is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn private_paths_cover_the_config_file_and_wecommander_folders() {
+        let paths = private_paths(Some(Path::new("/srv/agent.json")));
+        assert_eq!(paths[0], PathBuf::from("/srv/agent.json"));
+        if let Some(config) = dirs::config_dir() {
+            assert!(paths.contains(&config.join("webrising-commender")));
+        }
     }
 }

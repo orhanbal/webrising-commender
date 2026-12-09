@@ -205,6 +205,7 @@ public sealed partial class CenterPanel : UserControl
         AgentBar.IsOpen = Center.Phase == Phase.SignedIn && down;
         AgentBar.Title = agent is { Enabled: false } ? L.T("Bu bilgisayardaki ajan kapalı") : L.T("Bu bilgisayardaki ajan çalışmıyor");
         AgentBar.Message = Texts.AgentOffWarning;
+        UpdateFoldersCard();
     }
 
     private async void AgentSwitch_Toggled(object sender, RoutedEventArgs e)
