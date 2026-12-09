@@ -8,6 +8,12 @@ useDefault = true
 # changes, is replaced or any new inline suppression appears.
 [allowlist]
 description = "Pinned xterm.js vendor bundles with independently checked Git object IDs"
+# The Firebase client API key in mobile/android/firebase.properties is public
+# by design (it is built into every APK and cannot send push messages); only
+# that exact value is exempt.
+regexes = [
+  '''^AIzaSyA-RtzM-Ukt2n4_WlSPwodejPIl-btSivw$''',
+]
 paths = [
   '''(^|/)center-windows/App/Assets/terminal/xterm\.js$''',
   '''(^|/)desktop/ui/vendor/xterm/xterm\.js$''',
