@@ -4115,7 +4115,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       const limit = errorReportRateLimit.hit(principal!.centerId ?? principal!.organizationId, 30, 60 * 60_000);
       if (!limit.allowed) return void json(res, 202, { ok: true, dropped: true });
       const body = z.object({
-        platform: z.enum(["windows", "macos", "linux"]),
+        platform: z.enum(["windows", "macos", "linux", "android", "ios"]),
         build: z.string().max(40),
         message: z.string().max(2000),
         detail: z.string().max(20000),

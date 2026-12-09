@@ -1,0 +1,265 @@
+import Foundation
+import UIKit
+import CenterCore
+
+/// The iPhone app's state: sign-in through the browser, the pending
+/// approvals, devices and autonomous mode. Same gateway calls and wording as
+/// the Mac app (CenterCore); refreshed every few seconds while the app is open.
+@MainActor
+final class AppModel: ObservableObject {
+    enum Phase { case signedOut, linking, signedIn }
+
+    @Published private(set) var token: String?
+    @Published private(set) var me: CenterMe?
+    @Published private(set) var pending: [ApprovalRequest] = []
+    @Published private(set) var devices: [Device] = []
+    @Published private(set) var autonomy: [AutonomyItem] = []
+    @Published private(set) var link: (id: String, secret: String, url: String, deadline: Date)?
+    @Published private(set) var lastSync: Date?
+    @Published private(set) var busy = false
+    @Published var error: String?
+    @Published var now = Date()
+
+    // Settings, kept in UserDefaults (the token is in the keychain).
+    private static let defaults = UserDefaults.standard
+    @Published var server = UserDefaults.standard.string(forKey: "server") ?? CenterSettings.defaultServer {
+        didSet { Self.defaults.set(server, forKey: "server") }
+    }
+    @Published var confirmWithBiometrics = UserDefaults.standard.object(forKey: "confirmWithBiometrics") as? Bool ?? true {
+        didSet { Self.defaults.set(confirmWithBiometrics, forKey: "confirmWithBiometrics") }
+    }
+    @Published var notifications = UserDefaults.standard.object(forKey: "notifications") as? Bool ?? true {
+        didSet { Self.defaults.set(notifications, forKey: "notifications") }
+    }
+    @Published private(set) var language = UserDefaults.standard.string(forKey: "language") ?? "system" {
+        didSet { Self.defaults.set(language, forKey: "language") }
+    }
+
+    let notifier = Notifier()
+    private var seen = Set<String>()
+    private var decidedHere = Set<String>()
+    private var loop: Task<Void, Never>?
+    private static let syncEvery: TimeInterval = 5
+
+    var phase: Phase { token != nil ? .signedIn : (link != nil ? .linking : .signedOut) }
+    var gateway: GatewayClient { GatewayClient(baseURL: server) }
+
+    init() {
+        L.use(L.resolve(language))
+        token = Keychain.load(server: server)
+        notifier.onDecision = { [weak self] id, approve in
+            await self?.decideFromNotification(id: id, approve: approve)
+        }
+    }
+
+    // MARK: refresh loop (only while the app is in the foreground)
+
+    func resume() {
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.tick()
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    func pause() {
+        loop?.cancel()
+        loop = nil
+    }
+
+    private func tick() async {
+        now = Date()
+        if link != nil {
+            if Date().timeIntervalSince(lastSync ?? .distantPast) >= 2 { lastSync = Date(); await pollLink() }
+        } else if token != nil, Date().timeIntervalSince(lastSync ?? .distantPast) >= Self.syncEvery {
+            await sync()
+        }
+    }
+
+    func refresh() async {
+        lastSync = nil
+        await sync()
+    }
+
+    func sync() async {
+        guard let token else { return }
+        let gateway = self.gateway
+        do {
+            if me == nil { me = try await gateway.me(token: token) }
+            async let p = gateway.pending(token: token)
+            async let d = gateway.devices(token: token)
+            async let a = gateway.autonomy(token: token)
+            let (newPending, newDevices, newAutonomy) = try await (p, d, a)
+            let previous = Set(pending.map(\.id))
+            pending = newPending.sorted { $0.createdAt < $1.createdAt }
+            devices = newDevices
+            autonomy = newAutonomy
+            error = nil
+            lastSync = Date()
+
+            // Decided elsewhere or expired: its notification goes.
+            notifier.remove(Array(previous.subtracting(newPending.map(\.id))))
+            let fresh = newPending.filter { seen.insert($0.id).inserted }
+            if notifications {
+                for item in fresh.prefix(5) { notifier.showApproval(item, device: placeName(item)) }
+            }
+            notifier.setBadge(pending.count)
+        } catch let e as GatewayError where e.kind == .unauthorized {
+            signOutLocally(message: e.message)
+        } catch let e as GatewayError {
+            error = e.message
+            lastSync = Date()
+        } catch {
+            self.error = error.localizedDescription
+            lastSync = Date()
+        }
+    }
+
+    // MARK: sign in / out
+
+    func connect() async {
+        do {
+            let origin = try ServerURL.normalize(server)
+            if origin != server { server = origin }
+            busy = true
+            defer { busy = false }
+            let start = try await gateway.linkStart(name: String(UIDevice.current.name.prefix(80)))
+            link = (start.requestId, start.requestSecret, start.approveUrl,
+                    Date().addingTimeInterval(TimeInterval(max(60, start.expiresInSeconds))))
+            error = nil
+            lastSync = nil
+            openLink()
+        } catch let e as ServerURL.Invalid {
+            error = e.message
+        } catch let e as GatewayError {
+            error = e.message
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func openLink() {
+        if let text = link?.url, let url = URL(string: text) { UIApplication.shared.open(url) }
+    }
+
+    func cancelLink() { link = nil }
+
+    private func pollLink() async {
+        guard let current = link else { return }
+        if Date() > current.deadline {
+            link = nil
+            error = L.t("Tarayıcıdaki onay zaman aşımına uğradı. Yeniden oturum aç.")
+            return
+        }
+        do {
+            let result = try await gateway.linkPoll(id: current.id, secret: current.secret)
+            switch result.status {
+            case "approved":
+                guard let center = result.centerToken else { return }
+                Keychain.save(center, server: server)
+                token = center
+                link = nil
+                me = nil
+                seen.removeAll()
+                error = nil
+                lastSync = nil
+                notifier.requestPermission()
+            case "denied", "expired", "consumed":
+                link = nil
+                error = result.status == "denied" ? L.t("Bağlantı tarayıcıda reddedildi.")
+                    : L.t("Bağlantı isteğinin süresi doldu. Yeniden oturum aç.")
+            default:
+                break
+            }
+        } catch let e as GatewayError where e.kind == .network {
+            // keep waiting: the browser step can take a while
+        } catch let e as GatewayError {
+            link = nil
+            error = e.message
+        } catch {}
+    }
+
+    func signOut() async {
+        if let token { try? await gateway.disconnect(token: token) }
+        signOutLocally(message: nil)
+    }
+
+    private func signOutLocally(message: String?) {
+        Keychain.delete(server: server)
+        token = nil
+        me = nil
+        pending = []
+        devices = []
+        autonomy = []
+        seen.removeAll()
+        decidedHere.removeAll()
+        error = message
+        notifier.removeAll()
+        notifier.setBadge(0)
+    }
+
+    // MARK: decisions and autonomy
+
+    /// Approve asks for Face ID / the passcode first when the setting is on.
+    func decide(_ item: ApprovalRequest, approve: Bool) async {
+        if approve, confirmWithBiometrics,
+           !(await Biometrics.confirm(L.t("Bu işlemi bir kez çalıştırmasına izin veriyor musun?"))) { return }
+        do { try await send(id: item.id, approve: approve) }
+        catch let e as GatewayError { error = e.message }
+        catch { self.error = error.localizedDescription }
+    }
+
+    private func send(id: String, approve: Bool) async throws {
+        guard let token else { throw GatewayError(.unauthorized, 401, "", L.t("Önce oturum aç.")) }
+        decidedHere.insert(id)
+        defer { lastSync = nil }
+        do {
+            try await gateway.decide(token: token, id: id, approve: approve)
+            notifier.remove([id])
+            pending.removeAll { $0.id == id }
+            notifier.setBadge(pending.count)
+        } catch {
+            decidedHere.remove(id)
+            throw error
+        }
+    }
+
+    /// From the notification: iOS has already asked to unlock the phone for Approve.
+    private func decideFromNotification(id: String, approve: Bool) async {
+        let device = pending.first { $0.id == id }.map(placeName) ?? "WECOMMANDER"
+        do {
+            try await send(id: id, approve: approve)
+            notifier.showPlain("WECOMMANDER", "\(device) · \(approve ? L.t("onaylandı, yapay zekâ bir kez çalıştırabilir") : L.t("reddedildi"))")
+        } catch let e as GatewayError {
+            notifier.showPlain("WECOMMANDER", e.message)
+        } catch {
+            notifier.showPlain("WECOMMANDER", error.localizedDescription)
+        }
+    }
+
+    func startAutonomy(choice: Int, deviceIds: [String]?, password: String) async throws {
+        guard let token else { return }
+        let minutes = Durations.minutes(forChoice: choice, now: Date())
+        try await gateway.setAutonomy(token: token, enable: true, minutes: minutes, deviceIds: deviceIds, password: password)
+        lastSync = nil
+    }
+
+    func stopAutonomy() async throws {
+        guard let token else { return }
+        try await gateway.setAutonomy(token: token, enable: false, minutes: nil, deviceIds: nil, password: nil)
+        lastSync = nil
+    }
+
+    // MARK: helpers
+
+    func placeName(_ item: ApprovalRequest) -> String {
+        item.placeName(Dictionary(devices.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }))
+    }
+
+    func setLanguage(_ code: String) {
+        L.use(L.resolve(code))
+        language = code
+    }
+}

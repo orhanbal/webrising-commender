@@ -195,6 +195,19 @@ jobs:
           path: dist/*
           retention-days: 14
 
+  ios-app:
+    # WECOMMANDER for iPhone (mobile/ios, SwiftUI on CenterCore): builds for
+    # the simulator, unsigned. Installing on a phone is done from Xcode.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the iPhone app (simulator, unsigned)
+        run: |
+          xcodebuild -version
+          xcodebuild -project mobile/ios/WECOMMANDER.xcodeproj -scheme WECOMMANDER \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build
+
   center-macos:
     # Management Center for macOS: native menu bar app (center-macos/, Swift).
     runs-on: macos-latest

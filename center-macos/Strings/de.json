@@ -216,5 +216,9 @@
  "Son çağrı: {0} · {1} · {2}": "Letzter Aufruf: {0} · {1} · {2}",
  "Son bağlantı: {0}": "Letzter Kontakt: {0}",
  "Son hata: {0}": "Letzter Fehler: {0}",
- "Süreli otonom yalnız bu bilgisayardaki yapay zekâlar için geçerlidir; uzak yapay zekânın komutları her seferinde onay ister.": "Zeitlich begrenzte Autonomie gilt nur für KIs auf diesem Computer; Befehle entfernter KI brauchen jedes Mal eine Freigabe."
+ "Süreli otonom yalnız bu bilgisayardaki yapay zekâlar için geçerlidir; uzak yapay zekânın komutları her seferinde onay ister.": "Zeitlich begrenzte Autonomie gilt nur für KIs auf diesem Computer; Befehle entfernter KI brauchen jedes Mal eine Freigabe.",
+ "Bu telefon tüm cihazlarındaki onay isteklerini alır; tek dokunuşla onaylar ya da reddeder, otonom modu yönetirsin. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "Dieses Telefon erhält die Freigabeanfragen all deiner Geräte: Du gibst sie mit einem Tippen frei oder lehnst sie ab und verwaltest den autonomen Modus. Dein Passwort gelangt nie in diese App: Du meldest dich im Browser an.",
+ "Onaylamadan önce Face ID iste": "Vor dem Freigeben Face ID verlangen",
+ "Sistem": "System",
+ "Yapay zekâ onay bekliyor": "Die KI wartet auf Freigabe"
 }
