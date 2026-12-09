@@ -1,0 +1,144 @@
+package app.wecommander.mobile
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+
+object Notifications {
+    const val CHANNEL_APPROVALS = "approvals"
+    const val CHANNEL_RESULTS = "results"
+    const val EXTRA_ID = "approvalId"
+    const val EXTRA_APPROVE = "approve"
+
+    fun createChannels(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_APPROVALS, context.getString(R.string.channel_approvals), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = context.getString(R.string.channel_approvals_help)
+                enableVibration(true)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_RESULTS, context.getString(R.string.channel_results), NotificationManager.IMPORTANCE_LOW),
+        )
+    }
+
+    fun allowed(context: Context): Boolean =
+        (Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    private fun notificationId(id: String) = id.hashCode()
+
+    /**
+     * One request: who asks, what exactly, and Approve / Deny. Approving opens
+     * the fingerprint or face check first; on the lock screen the phone is
+     * unlocked before either action runs.
+     */
+    fun showApproval(context: Context, approval: Approval, deviceName: String?) {
+        if (!allowed(context)) return
+        val place = approval.targetLabel ?: deviceName ?: context.getString(R.string.unknown_device)
+        val title = "$place · ${kindLabel(context, approval.kind)}" +
+            if (approval.runAsRoot) " · root" else ""
+        val open = PendingIntent.getActivity(
+            context, notificationId(approval.id),
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val approve = PendingIntent.getActivity(
+            context, notificationId(approval.id) + 1,
+            Intent(context, DecideActivity::class.java)
+                .putExtra(EXTRA_ID, approval.id).putExtra(EXTRA_APPROVE, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val deny = PendingIntent.getBroadcast(
+            context, notificationId(approval.id) + 2,
+            Intent(context, DenyReceiver::class.java).putExtra(EXTRA_ID, approval.id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val remaining = (approval.expiresAt - System.currentTimeMillis()).coerceAtLeast(1_000)
+        val text = approval.summary.ifEmpty { kindLabel(context, approval.kind) }
+        val notification = NotificationCompat.Builder(context, CHANNEL_APPROVALS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL_APPROVALS)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(context.getString(R.string.notification_public_title))
+                    .build(),
+            )
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setWhen(approval.expiresAt)
+            .setTimeoutAfter(remaining)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .addAction(
+                NotificationCompat.Action.Builder(0, context.getString(R.string.approve), approve)
+                    .setAuthenticationRequired(true).build(),
+            )
+            .addAction(
+                NotificationCompat.Action.Builder(0, context.getString(R.string.deny), deny)
+                    .setAuthenticationRequired(true).build(),
+            )
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(approval.id, notificationId(approval.id), notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancelApproval(context: Context, id: String) {
+        NotificationManagerCompat.from(context).cancel(id, notificationId(id))
+    }
+
+    /** A short result after deciding from a notification ("Onaylandı" / an error). */
+    fun showResult(context: Context, id: String, text: String) {
+        cancelApproval(context, id)
+        if (!allowed(context)) return
+        val notification = NotificationCompat.Builder(context, CHANNEL_RESULTS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(text)
+            .setTimeoutAfter(8_000)
+            .setAutoCancel(true)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify("result:$id", notificationId(id), notification)
+        } catch (_: SecurityException) {
+        }
+    }
+}
+
+fun kindLabel(context: Context, kind: String): String {
+    val res = when (kind) {
+        "process_exec" -> R.string.kind_process_exec
+        "process_kill" -> R.string.kind_process_kill
+        "task_start" -> R.string.kind_task_start
+        "task_cancel" -> R.string.kind_task_cancel
+        "terminal_start" -> R.string.kind_terminal_start
+        "terminal_input" -> R.string.kind_terminal_input
+        "terminal_stop" -> R.string.kind_terminal_stop
+        "fs_delete" -> R.string.kind_fs_delete
+        "fs_move" -> R.string.kind_fs_move
+        "fs_write" -> R.string.kind_fs_write
+        "docker_container_action" -> R.string.kind_docker
+        else -> if (kind.startsWith("scheduled_task_")) R.string.kind_scheduled_task else 0
+    }
+    return if (res == 0) kind.replace('_', ' ') else context.getString(res)
+}

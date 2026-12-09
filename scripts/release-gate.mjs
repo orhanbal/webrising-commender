@@ -51,6 +51,7 @@ export const REQUIRED_CI_JOBS = Object.freeze([
   "center-winui",
   "center-windows-store",
   "center-linux",
+  "android",
   "plan-tools",
   "desktop (ubuntu-latest)",
   "desktop (windows-latest)",
