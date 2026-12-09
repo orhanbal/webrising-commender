@@ -106,4 +106,12 @@
     <string name="root_not_allowed">Bu bilgisayarda root izni verilmemiş. Önce o makinede ajan root izniyle kurulmalı.</string>
     <string name="safety_net">Güvenlik ağı (yıkıcı komutları her zaman engeller)</string>
     <string name="password_to_widen">Hesap şifren (yetkiyi genişletmek için)</string>
+    <string name="test_push">Test bildirimi gönder</string>
+    <string name="test_push_title">WECOMMANDER testi</string>
+    <string name="test_push_body">Bildirimler bu telefona ulaşıyor. Onay istekleri de böyle gelecek.</string>
+    <string name="test_push_sent">Test gönderildi. Birkaç saniye içinde bildirim gelmeli.</string>
+    <string name="test_push_off">Sunucuda telefon bildirimleri henüz kurulu değil.</string>
+    <string name="test_push_no_token">Sunucuda bu telefonun bildirim adresi yok. Uygulamayı yeniden açıp tekrar deneyin.</string>
+    <string name="test_push_failed">Test bildirimi gönderilemedi (%1$s).</string>
+    <string name="test_push_blocked">Bu telefonda WECOMMANDER bildirimleri kapalı. Bildirim ayarlarından açın.</string>
 </resources>

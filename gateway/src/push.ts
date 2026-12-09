@@ -12,7 +12,8 @@ import { db } from "./db.js";
 export type PushProvider = "fcm" | "apns";
 export type PushMessage =
   | { type: "approval"; id: string; expiresAt: string }
-  | { type: "approval_decided"; id: string; status: string };
+  | { type: "approval_decided"; id: string; status: string }
+  | { type: "test"; id: string };
 
 type Query = <T = Record<string, unknown>>(text: string, values?: unknown[]) => Promise<{ rows: T[]; rowCount: number | null }>;
 
@@ -116,14 +117,38 @@ export function fcmBody(token: string, message: PushMessage, now: number) {
   if (message.type === "approval") {
     data.expiresAt = message.expiresAt;
     ttlSeconds = Math.max(0, Math.min(3600, Math.round((Date.parse(message.expiresAt) - now) / 1000)));
-  } else {
+  } else if (message.type === "approval_decided") {
     data.status = message.status;
   }
   return { message: { token, data, android: { priority: "HIGH", ttl: `${ttlSeconds}s`, collapse_key: message.id } } };
 }
 
+/** FCM's error code from a failed send, for the log: never the token or the key. */
+export function fcmErrorCode(text: string) {
+  try {
+    const body = JSON.parse(text) as { error?: { status?: string; details?: Array<{ errorCode?: string }> } };
+    const detail = body.error?.details?.find((item) => typeof item.errorCode === "string")?.errorCode;
+    const code = detail || body.error?.status || "";
+    return /^[A-Z_]{1,64}$/.test(code) ? code : "UNKNOWN";
+  } catch {
+    return "UNKNOWN";
+  }
+}
+
+function log(line: string) {
+  process.stderr.write(`push: ${line}\n`);
+}
+
+/** "sent", or why not ("fcm_404_UNREGISTERED", "fcm_auth_403", ...). */
 async function sendFcm(account: ServiceAccount, centerId: string, token: string, message: PushMessage, deps: PushDeps) {
-  const access = await fcmAccessToken(account, deps);
+  let access: string;
+  try {
+    access = await fcmAccessToken(account, deps);
+  } catch (error) {
+    const reason = error instanceof Error && /^fcm_auth/.test(error.message) ? error.message : "fcm_auth_failed";
+    log(`${reason} (check the service account in FCM_SERVICE_ACCOUNT)`);
+    return reason;
+  }
   const response = await deps.fetch(
     `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(account.project_id)}/messages:send`,
     {
@@ -133,13 +158,15 @@ async function sendFcm(account: ServiceAccount, centerId: string, token: string,
       signal: AbortSignal.timeout(10_000),
     },
   );
-  if (response.ok) return true;
+  if (response.ok) return "sent";
   const text = await response.text().catch(() => "");
+  const reason = `fcm_${response.status}_${fcmErrorCode(text)}`;
+  log(`${message.type} to center ${centerId.slice(0, 8)} failed: ${reason}`);
   // The app was removed or signed out on the phone: forget the token.
   if (response.status === 404 || /UNREGISTERED|INVALID_ARGUMENT.*registration/i.test(text)) {
     await deps.query("delete from center_push_tokens where center_id=$1 and token=$2", [centerId, token]);
   }
-  return false;
+  return reason;
 }
 
 /**
@@ -171,14 +198,32 @@ export async function pushApproval(organizationId: string, message: PushMessage,
     const account = deps.serviceAccount();
     if (!account) return 0;
     let sent = 0;
-    for (const target of await recipients(organizationId, message.id, deps)) {
+    const targets = await recipients(organizationId, message.id, deps);
+    for (const target of targets) {
       if (target.provider !== "fcm") continue; // APNs: with the App Store stage.
-      if (await sendFcm(account, target.center_id, target.token, message, deps).catch(() => false)) sent++;
+      const result = await sendFcm(account, target.center_id, target.token, message, deps).catch(() => "fcm_error");
+      if (result === "sent") sent++;
     }
+    if (message.type === "approval") log(`approval ${message.id.slice(0, 8)}: ${targets.length} phone(s), ${sent} sent`);
     return sent;
-  } catch {
+  } catch (error) {
+    log(`approval ${message.id.slice(0, 8)} failed: ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
     return 0;
   }
+}
+
+/** The phone's "Send a test notification": "sent", or the reason it could not be. */
+export async function pushTest(centerId: string, deps = defaultDeps) {
+  const account = deps.serviceAccount();
+  if (!account) return "push_off";
+  const result = await deps.query<{ provider: PushProvider; token: string }>(
+    "select provider,token from center_push_tokens where center_id=$1", [centerId],
+  );
+  const target = result.rows[0];
+  if (!target) return "no_token";
+  if (target.provider !== "fcm") return "apns_not_yet";
+  return sendFcm(account, centerId, target.token, { type: "test", id: crypto.randomUUID() }, deps)
+    .catch(() => "fcm_error");
 }
 
 export function pushNewApproval(organizationId: string, id: string, expiresAt: Date | string) {

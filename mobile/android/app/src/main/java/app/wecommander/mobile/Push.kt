@@ -46,6 +46,20 @@ object Push {
         }
     }
 
+    /** Fetches this phone's token and saves it on the server now (the test button). Off the main thread. */
+    fun registerNow(context: Context): Boolean {
+        if (!configured) return false
+        start(context)
+        val token = com.google.android.gms.tasks.Tasks.await(
+            FirebaseMessaging.getInstance().token, 20, java.util.concurrent.TimeUnit.SECONDS,
+        )
+        val store = Store(context)
+        val api = store.api() ?: return false
+        api.registerPush(token)
+        store.pushToken = token
+        return true
+    }
+
     fun forget(context: Context) {
         Store(context).pushToken = null
         if (configured && FirebaseApp.getApps(context).isNotEmpty()) {

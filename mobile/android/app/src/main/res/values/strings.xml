@@ -107,4 +107,12 @@
     <string name="root_not_allowed">Root is not allowed on this computer. The agent there must first be installed with root permission.</string>
     <string name="safety_net">Safety net (always blocks destructive commands)</string>
     <string name="password_to_widen">Your account password (to widen permissions)</string>
+    <string name="test_push">Send a test notification</string>
+    <string name="test_push_title">WECOMMANDER test</string>
+    <string name="test_push_body">Notifications reach this phone. Approval requests will arrive like this.</string>
+    <string name="test_push_sent">Test sent. A notification should arrive within a few seconds.</string>
+    <string name="test_push_off">Push notifications are not set up on the server yet.</string>
+    <string name="test_push_no_token">The server has no notification address for this phone. Reopen the app and try again.</string>
+    <string name="test_push_failed">The test notification could not be sent (%1$s).</string>
+    <string name="test_push_blocked">Notifications are off for WECOMMANDER on this phone. Turn them on in notification settings.</string>
 </resources>

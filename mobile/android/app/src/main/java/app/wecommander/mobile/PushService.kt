@@ -10,6 +10,10 @@ class PushService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
+        if (message.data["type"] == "test") {
+            Notifications.showTest(this)
+            return
+        }
         val id = message.data["id"] ?: return
         if (!Api.ID.matches(id)) return
         when (message.data["type"]) {

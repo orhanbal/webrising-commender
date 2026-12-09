@@ -104,15 +104,25 @@ struct ApprovalsView: View {
                 ErrorBanner()
                 if !model.autonomy.isEmpty {
                     Label(L.f("{0} cihazda onay istenmiyor.", model.autonomy.count), systemImage: "bolt.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Brand.warning)
                 }
                 if model.pending.isEmpty {
                     Text(L.t("Bekleyen onay yok. Yapay zekâ yüksek riskli bir işlem istediğinde bildirim gelir; oradan ya da buradan onaylarsın."))
                         .foregroundStyle(.secondary)
                 }
-                ForEach(model.pending) { item in ApprovalRow(item: item) }
+                ForEach(model.pending) { item in
+                    ApprovalRow(item: item)
+                        .listRowBackground(
+                            RoundedRectangle(cornerRadius: 18).fill(Brand.surfaceHigh)
+                                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Brand.stroke, lineWidth: 1))
+                                .padding(.vertical, 6)
+                        )
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 14, leading: 18, bottom: 14, trailing: 18))
+                }
             }
             .navigationTitle(L.t("Onaylar"))
+            .brandScreen()
             .refreshable { await model.refresh() }
         }
     }
@@ -126,6 +136,7 @@ struct ApprovalRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
+                Circle().fill(Brand.warning).frame(width: 8, height: 8)
                 Text(Texts.kindLabel(item.actionKind)).font(.headline)
                 Spacer()
                 Text(timerInterval: model.now...max(model.now, item.expiresAt), countsDown: true)
@@ -134,14 +145,19 @@ struct ApprovalRow: View {
             Text(model.placeName(item)).font(.subheadline).foregroundStyle(.secondary)
             if !item.summary.isEmpty {
                 Text(item.summary).font(.system(.callout, design: .monospaced)).lineLimit(6)
-                    .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                    .foregroundStyle(Brand.code)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Brand.background, in: RoundedRectangle(cornerRadius: 12))
             }
             HStack {
-                Button(role: .destructive) { act(false) } label: { Text(L.t("Reddet")).frame(maxWidth: .infinity) }
-                    .buttonStyle(.bordered)
-                Button { act(true) } label: { Text(L.t("Onayla")).frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent)
+                Button(role: .destructive) { act(false) } label: {
+                    Text(L.t("Reddet")).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.bordered).tint(Brand.danger)
+                Button { act(true) } label: {
+                    Text(L.t("Onayla")).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.borderedProminent).foregroundStyle(Color.black)
             }
             .disabled(working)
         }
@@ -208,6 +224,7 @@ struct AutonomyView: View {
                 .disabled(password.isEmpty || working || (!scopeAll && selected.isEmpty))
             }
             .navigationTitle(L.t("Otonom mod"))
+            .brandScreen()
         }
     }
 
@@ -233,7 +250,7 @@ struct DevicesView: View {
                 ForEach(model.devices) { d in
                     Button { editing = d } label: {
                     HStack {
-                        Circle().fill(d.online ? Color.green : Color.secondary).frame(width: 10, height: 10)
+                        Circle().fill(d.online ? Brand.success : Color.secondary).frame(width: 10, height: 10)
                         VStack(alignment: .leading) {
                             Text(d.name)
                             if let host = d.hostname, !host.isEmpty, host != d.name {
@@ -243,7 +260,7 @@ struct DevicesView: View {
                         Spacer()
                         VStack(alignment: .trailing) {
                             Text(d.online ? L.t("çevrimiçi") : L.t("çevrimdışı")).font(.caption).foregroundStyle(.secondary)
-                            Text(trustLabel(d)).font(.caption).foregroundStyle(d.trustLevel == "full" ? .orange : .secondary)
+                            Text(trustLabel(d)).font(.caption).foregroundStyle(d.trustLevel == "full" ? Brand.warning : Color.secondary)
                         }
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
@@ -253,6 +270,7 @@ struct DevicesView: View {
                 }
             }
             .navigationTitle(L.t("Cihazlar"))
+            .brandScreen()
             .refreshable { await model.refresh() }
             .sheet(item: $editing) { device in PermissionsView(device: device) }
         }
@@ -339,6 +357,7 @@ struct PermissionsView: View {
                 if let message { Text(message).foregroundStyle(.red) }
             }
             .navigationTitle("\(L.t("Agent Yetkilendirme")) · \(device.name)")
+            .brandScreen()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(L.t("Vazgeç")) { dismiss() } }
@@ -402,6 +421,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle(L.t("Ayarlar"))
+            .brandScreen()
         }
     }
 }

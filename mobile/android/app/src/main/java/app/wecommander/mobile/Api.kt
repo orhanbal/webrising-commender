@@ -88,6 +88,9 @@ class Api(base: String, private val token: String? = null) {
         request("PUT", "/api/center/push", JSONObject().put("provider", "fcm").put("token", token))
     }
 
+    /** "sent", or why the server could not send ("no_token", "push_off", "fcm_403_…"). */
+    fun testPush(): String = request("POST", "/api/center/push/test").optString("result", "error")
+
     // ---- approvals ----
 
     fun pending(): List<Approval> =

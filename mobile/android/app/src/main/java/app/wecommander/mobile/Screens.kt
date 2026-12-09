@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -168,9 +169,16 @@ fun ApprovalsScreen(state: UiState, modifier: Modifier, onDecide: (Approval, Boo
 fun ApprovalCard(approval: Approval, deviceName: String?, now: Long, deciding: Boolean, onDecide: (Approval, Boolean) -> Unit) {
     val context = LocalContext.current
     val expired = approval.expiresAt <= now
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(Gap), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(Gap), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(if (expired) MaterialTheme.colorScheme.outline else Brand.Warning, CircleShape))
+                Spacer(Modifier.width(10.dp))
                 Text(
                     approval.targetLabel ?: deviceName ?: stringResource(R.string.unknown_device),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
@@ -183,20 +191,25 @@ fun ApprovalCard(approval: Approval, deviceName: String?, now: Long, deciding: B
                 if (approval.runAsRoot) Tag("root", warn = true)
             }
             if (approval.summary.isNotEmpty()) {
-                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = MaterialTheme.colorScheme.background, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        approval.summary, fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp),
+                        approval.summary, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp),
                         maxLines = 8, overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onDecide(approval, true) }, enabled = !expired && !deciding, modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.approve))
-                }
-                OutlinedButton(onClick = { onDecide(approval, false) }, enabled = !expired && !deciding, modifier = Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = { onDecide(approval, false) }, enabled = !expired && !deciding,
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                ) {
                     Text(stringResource(R.string.deny))
+                }
+                Button(onClick = { onDecide(approval, true) }, enabled = !expired && !deciding, modifier = Modifier.weight(1f).height(48.dp)) {
+                    Text(stringResource(R.string.approve))
                 }
             }
             Text(stringResource(R.string.approve_once_help), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -357,7 +370,7 @@ fun DevicesScreen(state: UiState, modifier: Modifier, model: AppModel, onRefresh
                     ) {
                         Box(
                             Modifier.size(10.dp).background(
-                                if (device.online) Color(0xFF2E9E5B) else MaterialTheme.colorScheme.outline, CircleShape,
+                                if (device.online) Brand.Success else MaterialTheme.colorScheme.outline, CircleShape,
                             ),
                         )
                         Spacer(Modifier.size(12.dp))
@@ -539,6 +552,9 @@ fun SettingsScreen(state: UiState, modifier: Modifier, model: AppModel, biometri
                     Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
                 )
             }) { Text(stringResource(R.string.notification_settings)) }
+            OutlinedButton(onClick = { model.testPush() }, enabled = !state.busy) {
+                Text(stringResource(R.string.test_push))
+            }
         }
         HorizontalDivider()
         OutlinedButton(onClick = onOpenDashboard, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.open_dashboard)) }

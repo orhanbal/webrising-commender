@@ -47,7 +47,7 @@ import { campaignResults, campaignSchema, listCampaigns, nextMessage, PLATFORMS,
 import { installRoute } from "./install-scripts.js";
 import { createDeviceLink, getDeviceLinkStatus, approveDeviceLink } from "./device-link.js";
 import { CENTER_PLATFORMS, createCenterLink, getCenterLinkStatus, approveCenterLink, centerLinkName, centerMayAccess } from "./center-link.js";
-import { deletePushToken, pushApprovalDecided, pushStatus, savePushToken, validPushToken } from "./push.js";
+import { deletePushToken, pushApprovalDecided, pushStatus, pushTest, savePushToken, validPushToken } from "./push.js";
 import { DeviceRouter } from "./device-router.js";
 import { reconcileRemoteSearchStops, recoverInterruptedSearches, setSearchPersistence } from "./search-sessions.js";
 import { PgSearchPersistence } from "./search-persistence.js";
@@ -147,6 +147,7 @@ const pairingRateLimit = new FixedWindowRateLimiter();
 const checkoutRateLimit = new FixedWindowRateLimiter();
 const billingSupportRateLimit = new FixedWindowRateLimiter();
 const marketingResponseLimit = new FixedWindowRateLimiter();
+const pushTestLimit = new FixedWindowRateLimiter();
 const consoleMutationAccountLimit = new FixedWindowRateLimiter();
 const consoleMutationIpLimit = new FixedWindowRateLimiter();
 const loginIpRateLimit = new FixedWindowRateLimiter();
@@ -4051,6 +4052,14 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       }
       return void json(res, 405, { error: "method_not_allowed" });
     }
+    // Mobile: "Send a test notification" in the phone's settings.
+    if (url.pathname === "/api/center/push/test" && req.method === "POST") {
+      if (principal!.authKind !== "center" || !principal!.centerId) return void json(res, 403, { error: "center_token_required" });
+      const limit = pushTestLimit.hit(principal!.centerId, 10, 10 * 60_000);
+      if (!limit.allowed) return void json(res, 429, { error: "rate_limited" });
+      const result = await pushTest(principal!.centerId);
+      return void json(res, 200, { ok: result === "sent", result });
+    }
     // Mobile: the phone's push token, so approvals reach it while the app sleeps.
     if (url.pathname === "/api/center/push" && (req.method === "PUT" || req.method === "DELETE")) {
       if (principal!.authKind !== "center" || !principal!.centerId) return void json(res, 403, { error: "center_token_required" });
@@ -4063,6 +4072,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         token: z.string().refine(validPushToken, "invalid_push_token"),
       }).parse(await readJson(req));
       await savePushToken(principal!.centerId, body.provider, body.token);
+      process.stderr.write(`push: ${body.provider} token saved for center ${principal!.centerId.slice(0, 8)}\n`);
       return void json(res, 200, { ok: true });
     }
     if (req.method === "GET" && url.pathname === "/api/center/me") {
