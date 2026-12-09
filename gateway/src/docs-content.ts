@@ -631,7 +631,7 @@ const androidApp = doc({
     { ul: [
       "Approvals: pending AI requests with what they would do, on which device, and how long they wait. Approve asks for your fingerprint, face or screen lock first; Deny does not.",
       "Autonomous: turn off approvals for all or selected devices for 15 minutes, an hour, until morning and more (needs your account password), or stop it.",
-      "Devices: the workspace's devices and whether each is online.",
+      "Devices: the workspace's devices, whether each is online, and its AI permissions: tap a device to change its approval level (strict, standard, or autonomous for a time), commands as root and the safety net. Widening asks for your account password.",
       "Settings: the server, confirming approvals with biometrics, notifications and signing out.",
     ] },
     { h2: "Notifications" },

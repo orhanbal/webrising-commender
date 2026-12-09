@@ -211,6 +211,39 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Applies one device's changed AI permissions (level null = trust unchanged), narrowing
+     * first, as the desktop apps do: a refused widening then leaves nothing half-widened.
+     */
+    fun setDevicePermissions(
+        device: Device, level: String?, minutes: Int?, root: Boolean, safetyNet: Boolean, password: String?,
+        done: (Boolean) -> Unit,
+    ) {
+        val api = store.api() ?: return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            val ok = try {
+                io {
+                    val wasRoot = device.runAs == "root"
+                    val hadNet = device.safetyNet
+                    if (wasRoot && !root) api.setRunAs(device.id, false, null)
+                    if (!hadNet && safetyNet) api.setSafetyNet(device.id, true, null)
+                    if (level != null) api.setTrust(device.id, level, if (level == "full") minutes else null, password)
+                    if (!wasRoot && root) api.setRunAs(device.id, true, password)
+                    if (hadNet && !safetyNet) api.setSafetyNet(device.id, false, password)
+                }
+                _state.update { it.copy(message = app.getString(R.string.permissions_saved)) }
+                true
+            } catch (e: Exception) {
+                fail(e)
+                false
+            }
+            _state.update { it.copy(busy = false) }
+            sync(full = true)
+            done(ok)
+        }
+    }
+
     fun stopAutonomy() {
         val api = store.api() ?: return
         _state.update { it.copy(busy = true, error = null) }

@@ -175,7 +175,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                     }
                 }
                 Tab.Autonomy -> AutonomyScreen(state, modifier, model::startAutonomy, model::stopAutonomy)
-                Tab.Devices -> DevicesScreen(state, modifier, onRefresh = { model.refresh() })
+                Tab.Devices -> DevicesScreen(state, modifier, model, onRefresh = { model.refresh() })
                 Tab.Settings -> SettingsScreen(
                     state, modifier, model,
                     biometricsAvailable = Biometric.available(activity),

@@ -246,6 +246,23 @@ final class AppModel: ObservableObject {
         lastSync = nil
     }
 
+    /// Applies one device's changed AI permissions (level nil = trust unchanged), narrowing
+    /// first, as the desktop apps do. Widening needs the account password.
+    func setDevicePermissions(_ device: Device, level: String?, minutes: Int?, root: Bool, safetyNet: Bool, password: String?) async throws {
+        guard let token else { throw GatewayError(.unauthorized, 401, "", L.t("Önce oturum aç.")) }
+        defer { lastSync = nil }
+        let wasRoot = device.runAs == "root"
+        let hadNet = device.safetyNet != false
+        if wasRoot && !root { try await gateway.setRunAs(token: token, deviceId: device.id, root: false, password: nil) }
+        if !hadNet && safetyNet { try await gateway.setSafetyNet(token: token, deviceId: device.id, enabled: true, password: nil) }
+        if let level {
+            try await gateway.setTrust(token: token, deviceId: device.id, level: level,
+                                       minutes: level == "full" ? minutes : nil, password: password)
+        }
+        if !wasRoot && root { try await gateway.setRunAs(token: token, deviceId: device.id, root: true, password: password) }
+        if hadNet && !safetyNet { try await gateway.setSafetyNet(token: token, deviceId: device.id, enabled: false, password: password) }
+    }
+
     func stopAutonomy() async throws {
         guard let token else { return }
         try await gateway.setAutonomy(token: token, enable: false, minutes: nil, deviceIds: nil, password: nil)

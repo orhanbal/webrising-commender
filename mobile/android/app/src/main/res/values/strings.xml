@@ -91,4 +91,20 @@
     <string name="kind_fs_write">Change a file</string>
     <string name="kind_docker">Container action</string>
     <string name="kind_scheduled_task">Scheduled task</string>
+    <string name="save">Save</string>
+    <string name="permissions">Permissions</string>
+    <string name="permissions_title">AI permissions · %1$s</string>
+    <string name="permissions_saved">Permissions saved.</string>
+    <string name="trust_level">Approval level</string>
+    <string name="trust_strict_long">Strict: every action asks, reading too</string>
+    <string name="trust_standard_long">Standard: reading is free, changes ask</string>
+    <string name="trust_full_long">Autonomous: nothing asks</string>
+    <string name="autonomy_duration">Autonomous for</string>
+    <string name="duration_8h">8 hours</string>
+    <string name="duration_24h">24 hours</string>
+    <string name="duration_7d">7 days</string>
+    <string name="run_as_root">Run commands as root</string>
+    <string name="root_not_allowed">Root is not allowed on this computer. The agent there must first be installed with root permission.</string>
+    <string name="safety_net">Safety net (always blocks destructive commands)</string>
+    <string name="password_to_widen">Your account password (to widen permissions)</string>
 </resources>
