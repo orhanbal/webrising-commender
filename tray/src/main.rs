@@ -166,7 +166,10 @@ fn snapshot(app: &AppHandle) -> Snapshot {
         hybrid: cfg!(target_os = "linux"),
         // Not read from `embedded`: that lock is held while pairing.
         folders: state.has_embedded
-            && inner.agent.as_ref().is_some_and(|a| a.state != "notInstalled"),
+            && inner
+                .agent
+                .as_ref()
+                .is_some_and(|a| a.state != "notInstalled"),
     }
 }
 
