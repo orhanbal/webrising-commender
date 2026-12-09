@@ -9,7 +9,7 @@ const vendor = new Map([
   ["center-windows/App/Assets/terminal/xterm.js", "7ca75f8e5ec2a0741333130fd63fb9c79d9c2023"],
   ["desktop/ui/vendor/xterm/xterm.js", "7ca75f8e5ec2a0741333130fd63fb9c79d9c2023"],
 ]);
-const configBlob = "c5392d06c1a0e5ed646152b4a0e42a294844d0a1";
+const configBlob = "184de0c38b4dd1e0aa5fb2c0fdbf8f4dedff2cfb";
 const gitObject = (path) => execFileSync("git", ["hash-object", "--", path],
   { encoding: "utf8" }).trim();
 

@@ -16,6 +16,7 @@ test("download catalog lists the newest preview packages the apps update from", 
       { tag_name: "ubuntu-preview-1835", html_url: `${base}/tag/ubuntu-preview-1835`, draft: false, prerelease: true,
         assets: [asset("ubuntu-preview-1835", "WECOMMANDER-Center-windows-x64.zip"),
           asset("ubuntu-preview-1835", "wecommander-agent_0.1.1835_amd64.deb"),
+          asset("ubuntu-preview-1835", "WECOMMANDER-android.apk"),
           asset("ubuntu-preview-1835", "evil.exe", "https://evil.example.com/evil.exe")] },
       { tag_name: "macos-preview-254", html_url: `${base}/tag/macos-preview-254`, draft: false, prerelease: true,
         assets: [asset("macos-preview-254", "WECOMMANDER-Center-macos.zip")] },
@@ -33,8 +34,9 @@ test("download catalog lists the newest preview packages the apps update from", 
       ["windows", `${base}/download/ubuntu-preview-1835/WECOMMANDER-Center-windows-x64.zip`],
       ["macos", `${base}/download/macos-preview-254/WECOMMANDER-Center-macos.zip`],
       ["linux", `${base}/download/ubuntu-preview-1835/wecommander-agent_0.1.1835_amd64.deb`],
+      ["android", `${base}/download/ubuntu-preview-1835/WECOMMANDER-android.apk`],
     ]);
-    assert.equal((await getDownloads()).assets.length, 3);
+    assert.equal((await getDownloads()).assets.length, 4);
     assert.equal(calls, 1, "download metadata must be cached");
   } finally { globalThis.fetch = original; }
 });

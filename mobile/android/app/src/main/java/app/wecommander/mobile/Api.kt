@@ -1,0 +1,225 @@
+package app.wecommander.mobile
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Base64
+
+/**
+ * The gateway as a Management Center sees it. Every call carries the center
+ * token; the gateway lets it reach only approvals, autonomous mode, the
+ * device list and /api/center/... (gateway/src/center-link.ts).
+ */
+class Api(base: String, private val token: String? = null) {
+    val base: String = base.trim().trimEnd('/')
+
+    sealed class Error(message: String) : Exception(message) {
+        /** Token revoked or expired, or the person lost access. */
+        object Unauthorized : Error("unauthorized")
+        class Http(val status: Int, val code: String) : Error(code.ifEmpty { "http_$status" })
+        class Network(detail: String) : Error(detail)
+    }
+
+    private fun request(method: String, path: String, body: JSONObject? = null): JSONObject {
+        val connection = try {
+            (URL(base + path).openConnection() as HttpURLConnection)
+        } catch (e: Exception) {
+            throw Error.Network(e.message ?: "invalid address")
+        }
+        try {
+            connection.requestMethod = method
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 20_000
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("User-Agent", "wecommander-mobile/${BuildConfig.VERSION_NAME}")
+            token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(body.toString().toByteArray()) }
+            }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val json = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+            if (status == 401) throw Error.Unauthorized
+            if (status !in 200..299) throw Error.Http(status, json.optString("error"))
+            return json
+        } catch (e: Error) {
+            throw e
+        } catch (e: IOException) {
+            throw Error.Network(e.message ?: e.javaClass.simpleName)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    // ---- sign-in (the same browser approval as the desktop apps) ----
+
+    fun linkStart(name: String): LinkStart {
+        val json = request("POST", "/api/center-link/start", JSONObject().put("name", name).put("platform", "android"))
+        return LinkStart(
+            json.getString("requestId"), json.getString("requestSecret"),
+            json.getString("approveUrl"), json.optLong("expiresInSeconds", 600),
+        )
+    }
+
+    /** "pending", "approved" (with the token), "expired" or "consumed". */
+    fun linkPoll(id: String, secret: String): Pair<String, String?> {
+        val json = request("POST", "/api/center-link/poll", JSONObject().put("requestId", id).put("requestSecret", secret))
+        return json.getString("status") to json.optString("centerToken").ifEmpty { null }
+    }
+
+    fun me(): Me {
+        val json = request("GET", "/api/center/me?platform=android&version=${BuildConfig.VERSION_NAME}")
+        return Me(
+            json.getString("name"), json.optString("email").ifEmpty { null },
+            json.optString("role"), json.optString("organizationName").ifEmpty { null },
+        )
+    }
+
+    fun disconnect() {
+        request("POST", "/api/center/disconnect", JSONObject())
+    }
+
+    fun registerPush(token: String) {
+        request("PUT", "/api/center/push", JSONObject().put("provider", "fcm").put("token", token))
+    }
+
+    // ---- approvals ----
+
+    fun pending(): List<Approval> =
+        items(request("GET", "/api/approval-requests?status=pending&limit=100")).map(Approval::from)
+
+    fun approval(id: String): Approval? {
+        requireId(id)
+        val item = request("GET", "/api/approval-requests/$id").optJSONObject("item") ?: return null
+        return Approval.from(item)
+    }
+
+    fun decide(id: String, approve: Boolean) {
+        requireId(id)
+        request("POST", "/api/approval-requests/$id/${if (approve) "approve" else "deny"}", JSONObject())
+    }
+
+    // ---- devices and autonomous mode ----
+
+    fun devices(): List<Device> =
+        items(request("GET", "/api/devices")).map(Device::from).filter { it.revokedAt == null }
+
+    fun autonomy(): List<AutonomyItem> =
+        items(request("GET", "/api/trust/autonomy")).map {
+            AutonomyItem(it.getString("id"), it.optString("name"), it.optNullable("trustFullUntil") ?: it.optNullable("trust_full_until"))
+        }
+
+    /** Starting needs the account password; stopping never does. */
+    fun setAutonomy(enable: Boolean, minutes: Int?, deviceIds: List<String>?, password: String?) {
+        val body = JSONObject().put("enable", enable)
+        if (enable) {
+            body.put("minutes", minutes ?: JSONObject.NULL)
+            body.put("currentPassword", password.orEmpty())
+        }
+        deviceIds?.let { body.put("deviceIds", JSONArray(it)) }
+        request("POST", "/api/trust/autonomy", body)
+    }
+
+    private fun items(json: JSONObject): List<JSONObject> {
+        val array = json.optJSONArray("items") ?: return emptyList()
+        return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+    }
+
+    private fun requireId(id: String) {
+        if (!ID.matches(id)) throw Error.Http(400, "invalid_request")
+    }
+
+    companion object {
+        val ID = Regex("^[0-9a-fA-F-]{36}$")
+        const val DEFAULT_SERVER = "https://wecommander.app"
+    }
+}
+
+data class LinkStart(val requestId: String, val requestSecret: String, val approveUrl: String, val expiresInSeconds: Long)
+
+data class Me(val name: String, val email: String?, val role: String, val organizationName: String?)
+
+data class Approval(
+    val id: String,
+    val deviceId: String,
+    val kind: String,
+    val summary: String,
+    val runAsRoot: Boolean,
+    val targetLabel: String?,
+    val status: String,
+    val expiresAt: Long,
+    val createdAt: Long,
+) {
+    companion object {
+        fun from(json: JSONObject): Approval {
+            val action = json.optJSONObject("action") ?: JSONObject()
+            return Approval(
+                id = json.getString("id"),
+                deviceId = json.optString("device_id", json.optString("deviceId")),
+                kind = json.optString("action_kind", json.optString("actionKind", action.optString("kind"))),
+                summary = summary(action),
+                runAsRoot = action.optString("runAs") == "root",
+                targetLabel = json.optNullable("target_label") ?: json.optNullable("targetLabel"),
+                status = json.optString("status", "pending"),
+                expiresAt = parseTime(json.optString("expires_at", json.optString("expiresAt"))),
+                createdAt = parseTime(json.optString("created_at", json.optString("createdAt"))),
+            )
+        }
+    }
+}
+
+data class Device(
+    val id: String,
+    val name: String,
+    val platform: String?,
+    val online: Boolean,
+    val trustLevel: String?,
+    val trustFullUntil: String?,
+    val revokedAt: String?,
+) {
+    companion object {
+        fun from(json: JSONObject) = Device(
+            id = json.getString("id"),
+            name = json.optString("name"),
+            platform = json.optNullable("platform"),
+            online = json.optBoolean("online"),
+            trustLevel = json.optNullable("trust_level") ?: json.optNullable("trustLevel"),
+            trustFullUntil = json.optNullable("trust_full_until") ?: json.optNullable("trustFullUntil"),
+            revokedAt = json.optNullable("revoked_at") ?: json.optNullable("revokedAt"),
+        )
+    }
+}
+
+data class AutonomyItem(val id: String, val name: String, val trustFullUntil: String?)
+
+fun JSONObject.optNullable(key: String): String? =
+    if (isNull(key)) null else optString(key).ifEmpty { null }
+
+fun parseTime(text: String): Long =
+    runCatching { java.time.Instant.parse(text).toEpochMilli() }
+        .recoverCatching { java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli() }
+        .getOrDefault(0L)
+
+/** The exact thing an approval allows: the command, path or name (as the desktop apps show it). */
+fun summary(action: JSONObject): String {
+    action.optNullable("dataBase64")?.let { return terminalInput(it) }
+    for (key in listOf("command", "path", "source", "name", "pid", "taskId", "sessionId")) {
+        val value = action.opt(key)
+        if (value is String && value.isNotEmpty()) return value
+        if (value is Number) return "$key $value"
+    }
+    return ""
+}
+
+/** Terminal keystrokes as one line: Enter shows as ⏎, other control keys as ·. */
+fun terminalInput(base64: String): String {
+    val bytes = runCatching { Base64.getDecoder().decode(base64) }.getOrNull() ?: return ""
+    return String(bytes, Charsets.UTF_8)
+        .replace(Regex("\r\n|\r|\n"), "⏎")
+        .replace(Regex("[\\u0000-\\u001f\\u007f]"), "·")
+}

@@ -11,7 +11,8 @@ import { centerMayUseScheduledTasks } from "./scheduled-tasks-api.js";
 
 const centerLinkTtlMinutes = 10;
 
-export type CenterPlatform = "macos" | "windows" | "linux";
+export type CenterPlatform = "macos" | "windows" | "linux" | "android" | "ios";
+export const CENTER_PLATFORMS = ["macos", "windows", "linux", "android", "ios"] as const;
 
 export async function createCenterLink(name: string, platform: CenterPlatform | null = null) {
   const secret = randomToken(32);
@@ -113,6 +114,8 @@ export function centerMayAccess(method: string, pathname: string) {
       pathname === "/api/approval-requests" || pathname === "/api/trust/autonomy")) return true;
   if (method === "GET" && /^\/api\/approval-requests\/[0-9a-f-]{36}$/i.test(pathname)) return true;
   if (method === "POST" && (pathname === "/api/trust/autonomy" || pathname === "/api/center/disconnect")) return true;
+  // Mobile: the phone registers (PUT) or forgets (DELETE) its push token.
+  if ((method === "PUT" || method === "DELETE") && pathname === "/api/center/push") return true;
   // A signed-in Center installs the agent on its own computer without a
   // second browser sign-in (one-time code, see /api/center/pairing-code).
   if (method === "POST" && pathname === "/api/center/pairing-code") return true;

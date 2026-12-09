@@ -613,6 +613,39 @@ const linuxCenter = doc({
   ],
 });
 
+const androidApp = doc({
+  slug: "android-app",
+  group: "Windows, macOS and Linux apps",
+  title: "Android app",
+  description: "WECOMMANDER for Android: approve or deny AI requests from the notification, manage autonomous mode and see your devices from the phone.",
+  intro: "The Android app is a Management Center for your phone: AI requests from all your devices reach it, and you approve or deny them with one tap. It is installed from an APK; it is not in Google Play yet.",
+  blocks: [
+    { h2: "Install" },
+    { ol: [
+      "On the phone, open https://wecommander.app/download/android. It downloads the newest verified APK.",
+      "Open the downloaded file. Android asks once to allow installs from your browser; allow it and install.",
+      "Open WECOMMANDER and tap Sign in. The browser opens: approve \u201cConnect this Management Center\u201d with an admin or owner account. No password reaches the app.",
+    ] },
+    { p: "Android 9 or newer. The APK is published with each platform preview release, together with its SHA-256 checksum." },
+    { h2: "Tabs" },
+    { ul: [
+      "Approvals: pending AI requests with what they would do, on which device, and how long they wait. Approve asks for your fingerprint, face or screen lock first; Deny does not.",
+      "Autonomous: turn off approvals for all or selected devices for 15 minutes, an hour, until morning and more (needs your account password), or stop it.",
+      "Devices: the workspace's devices and whether each is online.",
+      "Settings: the server, confirming approvals with biometrics, notifications and signing out.",
+    ] },
+    { h2: "Notifications" },
+    { p: "Each new request shows a notification with Approve and Deny buttons, and the notification goes away when the request is decided anywhere. The push message only wakes the phone: it carries the request's id, never the command or file it is about. The app then fetches the details over HTTPS with its own token." },
+    { h2: "Security" },
+    { ul: [
+      "The sign-in token is encrypted with a key kept in the Android Keystore and is left out of backups.",
+      "Approving from the notification needs the phone to be unlocked and, when the setting is on, a biometric or screen-lock confirmation.",
+      "Signing out, or revoking the phone under Management Centers in the web panel, ends its access at once.",
+    ] },
+    { see: ["/docs/approvals", "/docs/hybrid-access"] },
+  ],
+});
+
 // ---------------------------------------------------------------------------
 // Server management
 // ---------------------------------------------------------------------------
@@ -1693,7 +1726,7 @@ const glossary = doc({
 export const docPages: PublicPage[] = [
   gettingStarted, install, webDashboard,
   desktopApp, hosts, terminals, sftp, tunnels, protocols, keys, syncBackup, teamLibrary,
-  windowsDock, macosMenuBar, linuxCenter,
+  windowsDock, macosMenuBar, linuxCenter, androidApp,
   serverOverview, diskCleanup, processes, serverTimers, docker, scheduledTasks,
   mcp, connectClaude, connectChatgpt, connectOther, localMcp, agent, hybrid, mcpTools,
   aiPermissions, approvals, auditLog, secretMasking, securityModel,

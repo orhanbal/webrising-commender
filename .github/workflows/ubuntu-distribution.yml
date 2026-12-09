@@ -61,10 +61,14 @@ jobs:
           test -s dist/ci-desktop-windows/WECOMMANDER-Desktop-windows-x64-setup.exe
           cp dist/ci-desktop-windows/WECOMMANDER-Desktop-windows-x64-setup.exe dist/
           rm -rf dist/ci-desktop-windows
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n WECOMMANDER-android -D dist/ci-android
+          test -s dist/ci-android/WECOMMANDER-android.apk
+          cp dist/ci-android/WECOMMANDER-android.apk dist/
+          rm -rf dist/ci-android
       - name: Create shared integrity manifest
         run: |
           cd dist
-          sha256sum -- *.deb *.exe *.zip *.tar.gz > SHA256SUMS.txt
+          sha256sum -- *.deb *.exe *.zip *.tar.gz *.apk > SHA256SUMS.txt
       - name: Preserve verified installers and checksums as an Actions artifact
         uses: actions/upload-artifact@v4
         with:
@@ -74,6 +78,7 @@ jobs:
             dist/*.exe
             dist/*.zip
             dist/*.tar.gz
+            dist/*.apk
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
@@ -89,11 +94,11 @@ jobs:
           TAG="ubuntu-preview-${{ github.event.workflow_run.run_number }}"
           # The newest Windows "Yenilikler" entry (release-notes/notes.json, Turkish and English) under the fixed text.
           {
-            echo "Preview installers: Ubuntu AMD64 Debian, Windows x64 Setup, Windows Management Center (native WinUI 3 .zip; Tauri tray .exe kept as fallback), Linux Management Center (.tar.gz), WECOMMANDER Desktop preview (SSH terminals; Linux .deb, Windows setup .exe, unsigned). The macOS PKG is published separately (macos-preview-*) only after the macOS workflow passes. Checksums available. Must pass physical-device acceptance before production approval."
+            echo "Preview installers: Ubuntu AMD64 Debian, Windows x64 Setup, Windows Management Center (native WinUI 3 .zip; Tauri tray .exe kept as fallback), Linux Management Center (.tar.gz), WECOMMANDER Desktop preview (SSH terminals; Linux .deb, Windows setup .exe, unsigned), WECOMMANDER for Android (.apk, sideload). The macOS PKG is published separately (macos-preview-*) only after the macOS workflow passes. Checksums available. Must pass physical-device acceptance before production approval."
             echo
             python3 scripts/gen-release-notes.py --release-body windows || true
           } > release-body.md
-          gh release create "$TAG" dist/*.deb dist/*.exe dist/*.zip dist/*.tar.gz dist/SHA256SUMS.txt \
+          gh release create "$TAG" dist/*.deb dist/*.exe dist/*.zip dist/*.tar.gz dist/*.apk dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
             --target "${{ github.event.workflow_run.head_sha }}" \
             --title "WECOMMANDER platform preview #${{ github.event.workflow_run.run_number }}" \

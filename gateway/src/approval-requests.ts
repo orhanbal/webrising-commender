@@ -1,5 +1,6 @@
 import { takeApprovalBudget } from "./mcp-call-context.js";
 import { db } from "./db.js";
+import { pushNewApproval } from "./push.js";
 import type { AgentAction } from "./protocol.js";
 
 /**
@@ -47,6 +48,7 @@ export async function ensureApprovalRequest(
      returning id,expires_at`,
     [organizationId, deviceId, actor, action.kind, actionJson, targetLabel],
   );
+  pushNewApproval(organizationId, created.rows[0]!.id, created.rows[0]!.expires_at);
 
   return { ...created.rows[0]!, created: true };
 }

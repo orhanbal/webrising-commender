@@ -32,6 +32,7 @@ import { approvalUrl, managedCall, takeApprovalBudget } from "./mcp-call-context
 import crypto from "node:crypto";
 import { roleAtLeast, type Principal } from "./auth.js";
 import { db } from "./db.js";
+import { pushNewApproval } from "./push.js";
 import { redactSecrets } from "./security.js";
 import { safetyNetCheck } from "./safety-net.js";
 import { sshAllowlistMatch } from "./command-allowlist.js";
@@ -327,6 +328,7 @@ async function ensureSshApproval(orgId: string, actor: string, row: TargetRow, a
      returning id,expires_at`,
     [orgId, row.center_id, row.target_id, row.name, actor, String(action.kind), json],
   );
+  pushNewApproval(orgId, created.rows[0]!.id, created.rows[0]!.expires_at);
   return { ...created.rows[0]!, created: true };
 }
 

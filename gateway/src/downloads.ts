@@ -10,7 +10,7 @@ const releasesPage = "https://github.com/orhanbal/webrising-commender/releases";
 /** The GitHub releases API of the repository (the growth console reads download counts from it too). */
 export const githubReleasesApi = "https://api.github.com/repos/orhanbal/webrising-commender/releases";
 const githubEndpoint = `${githubReleasesApi}?per_page=40`;
-export type DownloadAsset = { name: string; size: number; url: string; platform: "windows" | "macos" | "linux" };
+export type DownloadAsset = { name: string; size: number; url: string; platform: "windows" | "macos" | "linux" | "android" };
 export type ReleaseInfo = { available: boolean; releaseUrl: string; tagName: string | null; assets: DownloadAsset[] };
 const noRelease: ReleaseInfo = { available: false, releaseUrl: releasesPage, tagName: null, assets: [] };
 let cache: { value: ReleaseInfo; expiresAt: number } | null = null;
@@ -24,6 +24,7 @@ const sources: Array<{ platform: DownloadAsset["platform"]; tag: RegExp; asset: 
   { platform: "windows", tag: /^ubuntu-preview-(\d+)$/, asset: /^WECOMMANDER-Center-windows-x64\.zip$/ },
   { platform: "macos", tag: /^macos-preview-(\d+)$/, asset: /^WECOMMANDER-Center-macos\.zip$/ },
   { platform: "linux", tag: /^ubuntu-preview-(\d+)$/, asset: /^wecommander-agent_[0-9.]+_amd64\.deb$/ },
+  { platform: "android", tag: /^ubuntu-preview-(\d+)$/, asset: /^WECOMMANDER-android\.apk$/ },
 ];
 
 function pick(releases: Release[], source: (typeof sources)[number]): { release: Release; asset: DownloadAsset } | null {
