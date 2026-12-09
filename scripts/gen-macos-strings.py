@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build center-macos/Sources/CenterCore/LStrings.swift.
 
-Every L.t / L.f key in the macOS sources is looked up first in the macOS-only
+Every L.t / L.f key in the macOS and iPhone sources is looked up first in the macOS-only
 translations (center-macos/Strings/<code>.json), then in the Windows tables
 (center-windows/Core/Strings/<code>.json). A key found in neither is listed
 and the script exits 1: translate it into center-macos/Strings and run again.
@@ -25,7 +25,10 @@ def unescape(s):
 
 def keys():
     found = set(EXTRA)
-    for f in glob.glob(os.path.join(MAC, "Sources", "*", "*.swift")):
+    # The iPhone app (mobile/ios) shares CenterCore and so this table.
+    sources = glob.glob(os.path.join(MAC, "Sources", "*", "*.swift"))
+    sources += glob.glob(os.path.join(ROOT, "mobile", "ios", "WECOMMANDER", "*.swift"))
+    for f in sources:
         if f == OUT:
             continue
         for m in CALL.finditer(open(f, encoding="utf-8").read()):

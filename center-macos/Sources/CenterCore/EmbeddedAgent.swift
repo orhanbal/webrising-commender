@@ -1,5 +1,8 @@
 import Foundation
 
+// Starts local processes: macOS only (the iPhone app shares the rest of CenterCore).
+#if os(macOS)
+
 /// A started agent process (real or, in tests, fake).
 public protocol AgentProcess: AnyObject {
     var isRunning: Bool { get }
@@ -406,3 +409,5 @@ public enum AppUpdate {
         """
     }
 }
+
+#endif

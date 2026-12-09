@@ -10,7 +10,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
@@ -29,10 +28,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,7 +48,10 @@ class MainActivity : FragmentActivity() {
     private val model: AppModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         setContent {
             WecommanderTheme {
@@ -66,19 +64,6 @@ class MainActivity : FragmentActivity() {
         runCatching { CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(url)) }
             .onFailure { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
     }
-}
-
-@Composable
-fun WecommanderTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val colors = when {
-        Build.VERSION.SDK_INT >= 31 && dark -> dynamicDarkColorScheme(context)
-        Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(colorScheme = colors, content = content)
 }
 
 enum class Tab { Approvals, Autonomy, Devices, Settings }
@@ -175,7 +160,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                     }
                 }
                 Tab.Autonomy -> AutonomyScreen(state, modifier, model::startAutonomy, model::stopAutonomy)
-                Tab.Devices -> DevicesScreen(state, modifier, onRefresh = { model.refresh() })
+                Tab.Devices -> DevicesScreen(state, modifier, model, onRefresh = { model.refresh() })
                 Tab.Settings -> SettingsScreen(
                     state, modifier, model,
                     biometricsAvailable = Biometric.available(activity),

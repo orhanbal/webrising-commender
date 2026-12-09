@@ -216,5 +216,9 @@
  "Son çağrı: {0} · {1} · {2}": "Última llamada: {0} · {1} · {2}",
  "Son bağlantı: {0}": "Último contacto: {0}",
  "Son hata: {0}": "Último error: {0}",
- "Süreli otonom yalnız bu bilgisayardaki yapay zekâlar için geçerlidir; uzak yapay zekânın komutları her seferinde onay ister.": "La autonomía temporal solo se aplica a las IA de este equipo; los comandos de la IA remota piden aprobación cada vez."
+ "Süreli otonom yalnız bu bilgisayardaki yapay zekâlar için geçerlidir; uzak yapay zekânın komutları her seferinde onay ister.": "La autonomía temporal solo se aplica a las IA de este equipo; los comandos de la IA remota piden aprobación cada vez.",
+ "Bu telefon tüm cihazlarındaki onay isteklerini alır; tek dokunuşla onaylar ya da reddeder, otonom modu yönetirsin. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "Este teléfono recibe las solicitudes de aprobación de todos tus dispositivos: apruébalas o recházalas con un toque y gestiona el modo autónomo. Tu contraseña nunca llega a esta app: inicias sesión en el navegador.",
+ "Onaylamadan önce Face ID iste": "Pedir Face ID antes de aprobar",
+ "Sistem": "Sistema",
+ "Yapay zekâ onay bekliyor": "La IA espera tu aprobación"
 }

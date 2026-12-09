@@ -88,6 +88,9 @@ class Api(base: String, private val token: String? = null) {
         request("PUT", "/api/center/push", JSONObject().put("provider", "fcm").put("token", token))
     }
 
+    /** "sent", or why the server could not send ("no_token", "push_off", "fcm_403_…"). */
+    fun testPush(): String = request("POST", "/api/center/push/test").optString("result", "error")
+
     // ---- approvals ----
 
     fun pending(): List<Approval> =
@@ -123,6 +126,30 @@ class Api(base: String, private val token: String? = null) {
         }
         deviceIds?.let { body.put("deviceIds", JSONArray(it)) }
         request("POST", "/api/trust/autonomy", body)
+    }
+
+    // ---- AI permissions of one device (docs/AI_PERMISSIONS.md); widening needs the account password ----
+
+    fun setTrust(deviceId: String, level: String, minutes: Int?, password: String?) {
+        requireId(deviceId)
+        val body = JSONObject().put("level", level)
+        minutes?.let { body.put("minutes", it) }
+        if (!password.isNullOrEmpty()) body.put("currentPassword", password)
+        request("PUT", "/api/devices/${deviceId.lowercase()}/trust", body)
+    }
+
+    fun setRunAs(deviceId: String, root: Boolean, password: String?) {
+        requireId(deviceId)
+        val body = JSONObject().put("runAs", if (root) "root" else "user")
+        if (!password.isNullOrEmpty()) body.put("currentPassword", password)
+        request("PUT", "/api/devices/${deviceId.lowercase()}/run-as", body)
+    }
+
+    fun setSafetyNet(deviceId: String, enabled: Boolean, password: String?) {
+        requireId(deviceId)
+        val body = JSONObject().put("enabled", enabled)
+        if (!password.isNullOrEmpty()) body.put("currentPassword", password)
+        request("PUT", "/api/devices/${deviceId.lowercase()}/safety-net", body)
     }
 
     private fun items(json: JSONObject): List<JSONObject> {
@@ -181,6 +208,12 @@ data class Device(
     val trustLevel: String?,
     val trustFullUntil: String?,
     val revokedAt: String?,
+    /** "root" when the AI's commands run as root there. */
+    val runAs: String? = null,
+    /** The machine's owner allowed root (only then can it be turned on). */
+    val rootCapable: Boolean = false,
+    /** Destructive commands are always refused (on unless turned off). */
+    val safetyNet: Boolean = true,
 ) {
     companion object {
         fun from(json: JSONObject) = Device(
@@ -191,6 +224,9 @@ data class Device(
             trustLevel = json.optNullable("trust_level") ?: json.optNullable("trustLevel"),
             trustFullUntil = json.optNullable("trust_full_until") ?: json.optNullable("trustFullUntil"),
             revokedAt = json.optNullable("revoked_at") ?: json.optNullable("revokedAt"),
+            runAs = json.optNullable("run_as") ?: json.optNullable("runAs"),
+            rootCapable = json.optBoolean("root_capable", json.optBoolean("rootCapable", false)),
+            safetyNet = json.optBoolean("safety_net", json.optBoolean("safetyNet", true)),
         )
     }
 }

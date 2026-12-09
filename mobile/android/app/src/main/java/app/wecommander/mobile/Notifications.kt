@@ -108,6 +108,29 @@ object Notifications {
         NotificationManagerCompat.from(context).cancel(id, notificationId(id))
     }
 
+    /** The test from Settings: arrives on the approvals channel, so it shows exactly as a request would. */
+    fun showTest(context: Context) {
+        if (!allowed(context)) return
+        val open = PendingIntent.getActivity(
+            context, 7,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_APPROVALS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.test_push_title))
+            .setContentText(context.getString(R.string.test_push_body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setTimeoutAfter(60_000)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify("test", 7, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
     /** A short result after deciding from a notification ("Onaylandı" / an error). */
     fun showResult(context: Context, id: String, text: String) {
         cancelApproval(context, id)

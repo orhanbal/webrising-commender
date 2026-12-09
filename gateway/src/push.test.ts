@@ -133,4 +133,19 @@ test("a center token may register and forget its push token only", () => {
   assert.ok(centerMayAccess("PUT", "/api/center/push"));
   assert.ok(centerMayAccess("DELETE", "/api/center/push"));
   assert.ok(!centerMayAccess("GET", "/api/center/push"));
+  assert.ok(centerMayAccess("POST", "/api/center/push/test"));
+});
+
+test("a failed send is named by FCM's error code, never the token", () => {
+  assert.equal(push.fcmErrorCode(JSON.stringify({
+    error: { status: "NOT_FOUND", details: [{ "@type": "x", errorCode: "UNREGISTERED" }] },
+  })), "UNREGISTERED");
+  assert.equal(push.fcmErrorCode(JSON.stringify({ error: { status: "PERMISSION_DENIED" } })), "PERMISSION_DENIED");
+  assert.equal(push.fcmErrorCode("<html>token abc</html>"), "UNKNOWN");
+});
+
+test("the phone's test notification says why it could not be sent", async () => {
+  const { deps: d } = deps([], []);
+  assert.equal(await push.pushTest("c1", d), "no_token");
+  assert.equal(await push.pushTest("c1", { ...d, serviceAccount: () => null }), "push_off");
 });

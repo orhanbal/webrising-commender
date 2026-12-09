@@ -1,5 +1,8 @@
 import Foundation
 
+// Starts local processes: macOS only (the iPhone app shares the rest of CenterCore).
+#if os(macOS)
+
 /// Talks to `wecommander-core`, the shared Rust app core (saved hosts,
 /// keyring, SSH terminals, SFTP, tunnels), over its JSON-lines protocol
 /// (docs/CORE_PROTOCOL.md). One process per app; requests run concurrently
@@ -149,6 +152,7 @@ public final class CoreClient: @unchecked Sendable {
         all.values.forEach { $0.resume(throwing: Failure.stopped) }
     }
 }
+#endif
 
 // MARK: - Models (docs/CORE_PROTOCOL.md)
 

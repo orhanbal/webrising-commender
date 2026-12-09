@@ -108,7 +108,7 @@ public struct GatewayClient: Sendable {
 
     public func linkStart(name: String) async throws -> LinkStart {
         try decode(LinkStart.self, try await send("POST", "/api/center-link/start", token: nil,
-                                                    body: ["name": name, "platform": "macos"]))
+                                                    body: ["name": name, "platform": Self.platform]))
     }
 
     public func linkPoll(id: String, secret: String) async throws -> LinkPoll {
@@ -122,6 +122,13 @@ public struct GatewayClient: Sendable {
         return try decode(CenterMe.self, try await send("GET", path, token: token, body: nil))
     }
 
+    /// Which app this is, for the gateway: the Mac app or the iPhone app.
+    #if os(iOS)
+    public static let platform = "ios"
+    #else
+    public static let platform = "macos"
+    #endif
+
     /// This app's version from its bundle; "dev" when it has none.
     public static var appVersion: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -133,19 +140,19 @@ public struct GatewayClient: Sendable {
         allowed.insert(charactersIn: "-._~")
         let v = version.addingPercentEncoding(withAllowedCharacters: allowed) ?? "dev"
         let lang = language.addingPercentEncoding(withAllowedCharacters: allowed) ?? "en"
-        return "/api/center/me?platform=macos&version=" + v + "&lang=" + lang
+        return "/api/center/me?platform=" + platform + "&version=" + v + "&lang=" + lang
     }
 
     /// The person's next marketing message or survey (nil: none).
     public func message(token: String) async throws -> InAppMessage? {
-        let json = try await send("GET", "/api/messages?platform=macos", token: token, body: nil)
+        let json = try await send("GET", "/api/messages?platform=" + Self.platform, token: token, body: nil)
         guard let m = (json as? [String: Any])?["message"], !(m is NSNull) else { return nil }
         return try decode(InAppMessage.self, m)
     }
 
     /// action: shown, answered (with a score), dismissed or clicked.
     public func respond(token: String, id: String, action: String, score: Int? = nil, comment: String? = nil) async throws {
-        var body: [String: Any] = ["id": id, "platform": "macos", "action": action]
+        var body: [String: Any] = ["id": id, "platform": Self.platform, "action": action]
         if let score { body["score"] = score }
         if let comment { body["comment"] = comment }
         _ = try await send("POST", "/api/messages/respond", token: token, body: body)
@@ -355,7 +362,7 @@ extension GatewayClient {
     /// without the user's folder name. Same contract as the Windows app.
     public func reportError(token: String, build: String, message: String, detail: String) async throws {
         _ = try await sendJSON("POST", "/api/center/errors", token: token, body: [
-            "platform": "macos",
+            "platform": Self.platform,
             "build": String(build.prefix(40)),
             "message": ErrorText.scrub(message, max: 2000),
             "detail": ErrorText.scrub(detail, max: 20000),

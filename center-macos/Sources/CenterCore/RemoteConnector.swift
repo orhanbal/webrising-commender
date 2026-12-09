@@ -41,7 +41,9 @@ public protocol ConnectorCore: Sendable {
     func call(_ method: String, _ params: [String: Any]) async throws -> Any?
 }
 
+#if os(macOS)
 extension CoreClient: ConnectorCore {}
+#endif
 
 /// One finished remote call, for the status line ("Son çağrı").
 public struct ConnectorCallRecord: Equatable, Sendable {

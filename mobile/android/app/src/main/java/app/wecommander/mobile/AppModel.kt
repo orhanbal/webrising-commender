@@ -211,6 +211,67 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Applies one device's changed AI permissions (level null = trust unchanged), narrowing
+     * first, as the desktop apps do: a refused widening then leaves nothing half-widened.
+     */
+    fun setDevicePermissions(
+        device: Device, level: String?, minutes: Int?, root: Boolean, safetyNet: Boolean, password: String?,
+        done: (Boolean) -> Unit,
+    ) {
+        val api = store.api() ?: return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            val ok = try {
+                io {
+                    val wasRoot = device.runAs == "root"
+                    val hadNet = device.safetyNet
+                    if (wasRoot && !root) api.setRunAs(device.id, false, null)
+                    if (!hadNet && safetyNet) api.setSafetyNet(device.id, true, null)
+                    if (level != null) api.setTrust(device.id, level, if (level == "full") minutes else null, password)
+                    if (!wasRoot && root) api.setRunAs(device.id, true, password)
+                    if (hadNet && !safetyNet) api.setSafetyNet(device.id, false, password)
+                }
+                _state.update { it.copy(message = app.getString(R.string.permissions_saved)) }
+                true
+            } catch (e: Exception) {
+                fail(e)
+                false
+            }
+            _state.update { it.copy(busy = false) }
+            sync(full = true)
+            done(ok)
+        }
+    }
+
+    /** Settings → "Send a test notification": re-saves this phone's token, then asks the server to push. */
+    fun testPush() {
+        if (!Notifications.allowed(app)) {
+            _state.update { it.copy(error = app.getString(R.string.test_push_blocked)) }
+            return
+        }
+        val api = store.api() ?: return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val result = io {
+                    if (!Push.registerNow(app)) "push_off" else api.testPush()
+                }
+                val text = when {
+                    result == "sent" -> app.getString(R.string.test_push_sent)
+                    result == "push_off" -> app.getString(R.string.test_push_off)
+                    result == "no_token" -> app.getString(R.string.test_push_no_token)
+                    else -> app.getString(R.string.test_push_failed, result)
+                }
+                _state.update { if (result == "sent") it.copy(message = text) else it.copy(error = text) }
+            } catch (e: Exception) {
+                if (e is Api.Error) fail(e)
+                else _state.update { it.copy(error = app.getString(R.string.test_push_failed, "firebase: ${e.javaClass.simpleName}")) }
+            }
+            _state.update { it.copy(busy = false) }
+        }
+    }
+
     fun stopAutonomy() {
         val api = store.api() ?: return
         _state.update { it.copy(busy = true, error = null) }
