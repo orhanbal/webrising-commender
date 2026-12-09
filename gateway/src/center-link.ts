@@ -116,6 +116,8 @@ export function centerMayAccess(method: string, pathname: string) {
   if (method === "POST" && (pathname === "/api/trust/autonomy" || pathname === "/api/center/disconnect")) return true;
   // Mobile: the phone registers (PUT) or forgets (DELETE) its push token.
   if ((method === "PUT" || method === "DELETE") && pathname === "/api/center/push") return true;
+  // Settings → "Send a test notification".
+  if (method === "POST" && pathname === "/api/center/push/test") return true;
   // A signed-in Center installs the agent on its own computer without a
   // second browser sign-in (one-time code, see /api/center/pairing-code).
   if (method === "POST" && pathname === "/api/center/pairing-code") return true;

@@ -133,6 +133,7 @@ test("a center token may register and forget its push token only", () => {
   assert.ok(centerMayAccess("PUT", "/api/center/push"));
   assert.ok(centerMayAccess("DELETE", "/api/center/push"));
   assert.ok(!centerMayAccess("GET", "/api/center/push"));
+  assert.ok(centerMayAccess("POST", "/api/center/push/test"));
 });
 
 test("a failed send is named by FCM's error code, never the token", () => {
