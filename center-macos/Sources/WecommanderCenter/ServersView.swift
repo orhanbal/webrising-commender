@@ -1005,6 +1005,9 @@ struct SettingsPage: View {
                 Section(L.t("Yenilikler")) {
                     Button(L.t("Yenilikler: bu sürümde neler değişti")) { WhatsNew.showAll(model: app) }
                 }
+                Section(L.t("Kayıtlar")) {
+                    AiLogSection(app: app, recorder: app.aiLog)
+                }
             }
             Section(L.t("Öğretici")) {
                 Toggle(L.t("Öğreticiyi göster"), isOn: Binding(get: { !model.tutorialOff }, set: { model.setTutorialOff(!$0) }))

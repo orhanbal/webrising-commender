@@ -13,6 +13,7 @@ mod hybrid;
 #[cfg(not(target_os = "linux"))]
 #[path = "hybrid_stub.rs"]
 mod hybrid;
+mod oplog;
 mod store;
 
 use api::{Api, ApiError, AutonomyItem, Device, Me};
@@ -74,6 +75,8 @@ struct Inner {
     agent_busy: bool,
     agent_version: Option<String>,
     agent_version_checked: Option<Instant>,
+    /// The local AI operation log: last write and its error, if any.
+    oplog: oplog::Status,
 }
 
 struct Menus {
@@ -95,6 +98,8 @@ struct AppState {
     tray: Mutex<Option<TrayIcon>>,
     menus: Mutex<Option<Menus>>,
     wake: tokio::sync::Notify,
+    /// Runs the local AI operation log now (enabled, folder changed).
+    oplog_wake: tokio::sync::Notify,
     /// Linux: saved SSH hosts shared with remote AI through this computer
     /// (Hybrid Access), and the connector loop that serves them.
     #[cfg(target_os = "linux")]
@@ -135,6 +140,10 @@ struct Snapshot {
     hybrid: bool,
     /// The agent inside the app is paired: its folders can be changed here.
     folders: bool,
+    /// The local AI operation log's last write or error.
+    oplog: oplog::Status,
+    /// Suggested log folder: <Documents>/WECOMMANDER Kayıtları.
+    oplog_suggested: String,
 }
 
 fn snapshot(app: &AppHandle) -> Snapshot {
@@ -170,6 +179,8 @@ fn snapshot(app: &AppHandle) -> Snapshot {
                 .agent
                 .as_ref()
                 .is_some_and(|a| a.state != "notInstalled"),
+        oplog: inner.oplog.clone(),
+        oplog_suggested: suggested_log_folder(app).display().to_string(),
     }
 }
 
@@ -1211,6 +1222,195 @@ fn wake(app: &AppHandle) {
     app.state::<AppState>().wake.notify_one();
 }
 
+// ---- local AI operation log ----
+
+const OPLOG_EVERY: Duration = Duration::from_secs(60);
+
+fn suggested_log_folder(app: &AppHandle) -> PathBuf {
+    app.path()
+        .document_dir()
+        .or_else(|_| app.path().home_dir())
+        .unwrap_or_default()
+        .join(oplog::DEFAULT_FOLDER_NAME)
+}
+
+/// Runs while the app runs: at once when switched on, then every minute.
+async fn oplog_loop(app: AppHandle) {
+    // The first pass shortly after start, then every minute.
+    let mut wait = Duration::from_secs(5);
+    loop {
+        let state = app.state::<AppState>();
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = state.oplog_wake.notified() => {}
+        }
+        oplog_run(&app).await;
+        wait = OPLOG_EVERY;
+    }
+}
+
+/// One pass: copy new operations, then retention.
+async fn oplog_run(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (settings, token, forbidden) = {
+        let inner = state.inner.lock().unwrap();
+        (
+            inner.settings.clone(),
+            inner.token.clone(),
+            inner.oplog.forbidden,
+        )
+    };
+    if !settings.oplog_enabled || settings.oplog_folder.is_empty() || forbidden {
+        return;
+    }
+    let Some(token) = token else { return };
+    let api = Api::new(&settings.server);
+    let root = PathBuf::from(&settings.oplog_folder);
+    let (written, error) =
+        oplog::sync_once(&api, &token, &state.dir, &settings.server, &root).await;
+    if !matches!(error, Some(oplog::RunError::Folder(_))) {
+        let dir = state.dir.clone();
+        let days = settings.oplog_retention_days;
+        let root = root.clone();
+        let _ =
+            tauri::async_runtime::spawn_blocking(move || oplog::run_retention(&dir, &root, days))
+                .await;
+    }
+    {
+        let mut inner = state.inner.lock().unwrap();
+        // Switched off, signed out or moved while this ran: nothing to report.
+        if !inner.settings.oplog_enabled
+            || inner.token.is_none()
+            || inner.settings.oplog_folder != settings.oplog_folder
+        {
+            return;
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        inner.oplog.last_check = Some(now.clone());
+        if written > 0 {
+            inner.oplog.last_write = Some(now);
+            inner.oplog.last_count = written;
+        }
+        inner.oplog.forbidden = matches!(error, Some(oplog::RunError::Forbidden));
+        inner.oplog.error = error.map(|e| e.message());
+    }
+    publish(app);
+}
+
+/// "Klasör seç…": the native folder picker for the log folder.
+#[tauri::command]
+async fn oplog_pick_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let current = app
+        .state::<AppState>()
+        .inner
+        .lock()
+        .unwrap()
+        .settings
+        .oplog_folder
+        .clone();
+    let suggested = suggested_log_folder(&app);
+    let start = [PathBuf::from(&current), suggested.clone()]
+        .into_iter()
+        .chain(suggested.parent().map(PathBuf::from))
+        .find(|p| !p.as_os_str().is_empty() && p.is_dir());
+    PICKING.store(true, Ordering::SeqCst);
+    let handle = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = handle
+            .dialog()
+            .file()
+            .set_title("Yapay zekâ işlem kayıtlarının yazılacağı klasörü seç");
+        if let Some(start) = start {
+            dialog = dialog.set_directory(start);
+        }
+        dialog.blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string());
+    PICKING.store(false, Ordering::SeqCst);
+    show_main(&app);
+    let Some(picked) = picked? else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|_| "Bu klasör kullanılamaz.".to_owned())?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// The "Kayıtlar" settings: on/off, folder and how long files are kept.
+#[tauri::command]
+fn set_oplog(
+    app: AppHandle,
+    enabled: bool,
+    folder: String,
+    retention_days: u32,
+) -> Result<Snapshot, String> {
+    if !oplog::RETENTION_CHOICES.contains(&retention_days) {
+        return Err("Geçersiz saklama süresi.".into());
+    }
+    let folder = folder.trim().to_owned();
+    if !folder.is_empty() && !std::path::Path::new(&folder).is_absolute() {
+        return Err("Klasör tam yol olmalı.".into());
+    }
+    if enabled && folder.is_empty() {
+        return Err("Önce kayıtların yazılacağı klasörü seç.".into());
+    }
+    if enabled {
+        std::fs::create_dir_all(&folder)
+            .map_err(|e| format!("Klasör oluşturulamadı: {}.", oplog::io_reason(&e)))?;
+    }
+    let run_now = {
+        let state = app.state::<AppState>();
+        let mut inner = state.inner.lock().unwrap();
+        let before = inner.settings.clone();
+        inner.settings.oplog_enabled = enabled;
+        inner.settings.oplog_folder = folder;
+        inner.settings.oplog_retention_days = retention_days;
+        store::save_settings(&state.dir, &inner.settings)?;
+        let turned_on = enabled && !before.oplog_enabled;
+        let moved = before.oplog_folder != inner.settings.oplog_folder;
+        if before.oplog_retention_days != retention_days {
+            // A new retention applies today, not tomorrow.
+            let mut log_state = oplog::load_state(&state.dir);
+            log_state.retention_day = None;
+            let _ = oplog::save_state(&state.dir, &log_state);
+        }
+        if turned_on || moved || !enabled {
+            // Re-enabling also retries after a 403.
+            inner.oplog = oplog::Status::default();
+        }
+        enabled && (turned_on || moved || before.oplog_retention_days != retention_days)
+    };
+    if run_now {
+        app.state::<AppState>().oplog_wake.notify_one();
+    }
+    publish(&app);
+    Ok(snapshot(&app))
+}
+
+/// "Klasörü aç": the log folder in the file manager.
+#[tauri::command]
+fn open_oplog_folder(app: AppHandle) -> Result<(), String> {
+    let folder = app
+        .state::<AppState>()
+        .inner
+        .lock()
+        .unwrap()
+        .settings
+        .oplog_folder
+        .clone();
+    if folder.is_empty() {
+        return Err("Henüz klasör seçilmedi.".into());
+    }
+    if !std::path::Path::new(&folder).is_dir() {
+        return Err("Klasör bulunamadı. Disk ya da ağ klasörü bağlı mı?".into());
+    }
+    app.opener()
+        .open_path(folder, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
 // ---- commands called by the window ----
 
 #[tauri::command]
@@ -1703,6 +1903,7 @@ fn main() {
                 tray: Mutex::new(None),
                 menus: Mutex::new(None),
                 wake: tokio::sync::Notify::new(),
+                oplog_wake: tokio::sync::Notify::new(),
             });
             #[cfg(windows)]
             register_toast_identity(app.handle());
@@ -1712,6 +1913,7 @@ fn main() {
                 show_main(app.handle());
             }
             tauri::async_runtime::spawn(background(app.handle().clone()));
+            tauri::async_runtime::spawn(oplog_loop(app.handle().clone()));
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -1746,6 +1948,9 @@ fn main() {
             allowed_folders,
             pick_folder,
             set_allowed_folders,
+            oplog_pick_folder,
+            set_oplog,
+            open_oplog_folder,
             refresh,
             hide_panel,
             default_name,

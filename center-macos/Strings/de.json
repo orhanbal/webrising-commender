@@ -220,5 +220,21 @@
  "Bu telefon tüm cihazlarındaki onay isteklerini alır; tek dokunuşla onaylar ya da reddeder, otonom modu yönetirsin. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "Dieses Telefon erhält die Freigabeanfragen all deiner Geräte: Du gibst sie mit einem Tippen frei oder lehnst sie ab und verwaltest den autonomen Modus. Dein Passwort gelangt nie in diese App: Du meldest dich im Browser an.",
  "Onaylamadan önce Face ID iste": "Vor dem Freigeben Face ID verlangen",
  "Sistem": "System",
- "Yapay zekâ onay bekliyor": "Die KI wartet auf Freigabe"
+ "Yapay zekâ onay bekliyor": "Die KI wartet auf Freigabe",
+ "Kayıtlar": "Protokolle",
+ "Yapay zekâ işlemlerini bu bilgisayara kaydet": "KI-Vorgänge auf diesem Computer speichern",
+ "Yapay zekânın cihazlarında yaptığı her işlem, kim onayladı ve sonucu, seçtiğin klasöre cihaz başına ayrı dosyalara yazılır. Kayıtlar WECOMMANDER sunucusuna gönderilmez.": "Jeder Vorgang, den die KI auf deinen Geräten ausführt, wer ihn freigegeben hat und das Ergebnis werden in den gewählten Ordner geschrieben, in eigene Dateien pro Gerät. Die Protokolle werden nicht an den WECOMMANDER-Server gesendet.",
+ "Klasör seç…": "Ordner wählen…",
+ "Klasörü aç": "Ordner öffnen",
+ "Sakla": "Aufbewahren",
+ "30 gün": "30 Tage",
+ "90 gün": "90 Tage",
+ "1 yıl": "1 Jahr",
+ "Son yazma: {0} · {1} yeni işlem": "Zuletzt geschrieben: {0} · {1} neue Vorgänge",
+ "Klasöre yazılamadı: {0}. Bağlantı gelince kaldığı yerden devam eder.": "Ordner nicht beschreibbar: {0}. Sobald er wieder erreichbar ist, geht es an derselben Stelle weiter.",
+ "Kayıt için yönetici ya da sahip rolü gerekir.": "Für die Protokolle ist die Rolle Administrator oder Inhaber nötig.",
+ "Klasör seçilmedi": "Kein Ordner gewählt",
+ "Yapay zekâ işlem kayıtlarının yazılacağı klasörü seç.": "Wähle den Ordner, in den die Protokolle der KI-Vorgänge geschrieben werden.",
+ "klasör bulunamadı ({0})": "Ordner nicht gefunden ({0})",
+ "İlk kayıtlar alınıyor…": "Erste Einträge werden abgerufen…"
 }

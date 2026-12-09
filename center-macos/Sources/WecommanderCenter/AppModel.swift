@@ -62,6 +62,8 @@ final class AppModel: ObservableObject {
     private var lastAgentCheck = Date.distantPast
 
     let notifier = Notifier()
+    /// Settings → Kayıtlar: the local AI operation log (AiLogRecorder.swift).
+    let aiLog = AiLogRecorder()
     var onChange: (() -> Void)?
     var showPanel: (() -> Void)?
 
@@ -120,6 +122,7 @@ final class AppModel: ObservableObject {
         now = Date()
         publish()
         if Date().timeIntervalSince(lastAgentCheck) >= 10 { await checkAgent() }
+        aiLog.tick(settings: settings, token: token, centerId: me?.centerId)
         guard !syncing else { return }
         syncing = true
         defer { syncing = false }

@@ -18,6 +18,12 @@ pub struct Settings {
     pub open_on_request: bool,
     /// "Ajan çalışsın" for the agent inside the app (Linux desktop).
     pub agent_keep_running: bool,
+    /// "Yapay zekâ işlemlerini bu bilgisayara kaydet": local to this computer.
+    pub oplog_enabled: bool,
+    /// The folder the log is written to ("" until chosen).
+    pub oplog_folder: String,
+    /// Days to keep log files; 0 keeps them forever.
+    pub oplog_retention_days: u32,
 }
 
 impl Default for Settings {
@@ -27,6 +33,9 @@ impl Default for Settings {
             notifications: true,
             open_on_request: true,
             agent_keep_running: true,
+            oplog_enabled: false,
+            oplog_folder: String::new(),
+            oplog_retention_days: crate::oplog::DEFAULT_RETENTION_DAYS,
         }
     }
 }
@@ -170,6 +179,12 @@ mod tests {
         let (loaded, existed) = load_settings(&dir);
         assert!(existed);
         assert!(!loaded.notifications && loaded.open_on_request);
+        assert!(!loaded.oplog_enabled && loaded.oplog_retention_days == 90);
+        // Settings saved before the log existed load with its defaults.
+        let old: Settings =
+            serde_json::from_str(r#"{"server":"https://x.y","notifications":false}"#).unwrap();
+        assert!(!old.oplog_enabled && old.oplog_folder.is_empty());
+        assert_eq!(old.oplog_retention_days, 90);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

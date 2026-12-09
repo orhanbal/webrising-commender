@@ -31,6 +31,9 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 tokio = { version = "1", features = ["time", "sync", "macros"] }
 url = "2"
 base64 = "0.22"
+# Local AI operation log: the local day of each operation (already in the
+# dependency tree through Tauri).
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 keyring = { version = "3", features = ["windows-native", "apple-native"] }

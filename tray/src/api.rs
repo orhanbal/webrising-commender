@@ -92,6 +92,45 @@ pub struct Outcome {
     pub decided_via: Option<DecidedVia>,
 }
 
+/// One AI operation from the audit trail (GET /api/audit/feed). Everything
+/// but the ids is kept as the server returns it, for the local log.
+#[derive(Clone, Debug, Deserialize)]
+pub struct AuditItem {
+    pub id: String,
+    #[serde(default)]
+    pub actor: Value,
+    #[serde(default)]
+    pub device_id: Option<String>,
+    #[serde(default)]
+    pub device_name: Option<String>,
+    #[serde(default)]
+    pub tool: Value,
+    #[serde(default)]
+    pub risk: Value,
+    #[serde(default)]
+    pub outcome: Value,
+    #[serde(default)]
+    pub detail: Value,
+    #[serde(default)]
+    pub via: Value,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+/// A page of the audit trail, oldest first.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditFeed {
+    #[serde(default)]
+    pub items: Vec<AuditItem>,
+    #[serde(default)]
+    pub more: bool,
+    /// The workspace the trail belongs to: the local cursor is kept per
+    /// server and organization, so a new sign-in does not copy it again.
+    #[serde(default)]
+    pub organization_id: Option<String>,
+}
+
 /// The kind of computer this center runs on, as the gateway stores it.
 pub const PLATFORM: &str = if cfg!(windows) {
     "windows"
@@ -306,6 +345,28 @@ impl Api {
                 status: 0,
                 code: "no_pairing_code".into(),
             })
+    }
+
+    /// The audit trail after `after` (a decimal id), oldest first. Needs the
+    /// admin or owner role (403 otherwise).
+    pub async fn audit_feed(
+        &self,
+        token: &str,
+        after: &str,
+        limit: u32,
+    ) -> Result<AuditFeed, ApiError> {
+        if after.is_empty() || !after.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(ApiError::Http {
+                status: 400,
+                code: "invalid_request".into(),
+            });
+        }
+        let path = format!(
+            "/api/audit/feed?after={after}&limit={}",
+            limit.clamp(1, 1000)
+        );
+        let body = self.send(self.get(token, &path)).await?;
+        serde_json::from_value(body).map_err(|e| ApiError::Network(e.to_string()))
     }
 
     // ---- Hybrid Access H3: this computer as the connector for its shared SSH hosts ----
@@ -549,5 +610,16 @@ mod tests {
             "centerId":"c","name":"Ofis-PC","email":"a@b.c","role":"owner","organizationName":"WebRising"
         })).unwrap();
         assert_eq!(me.name, "Ofis-PC");
+        let feed: AuditFeed = serde_json::from_value(json!({
+            "items": [{"id":"123","actor":"token:x","device_id":null,"device_name":null,
+                       "tool":"fs_delete","risk":"high","outcome":"denied","detail":{"path":"/a"},
+                       "via":null,"created_at":"2026-12-09T10:00:00.000Z"}],
+            "more": true, "retentionDays": 90, "organizationId": "org-1"
+        }))
+        .unwrap();
+        assert!(feed.more);
+        assert_eq!(feed.organization_id.as_deref(), Some("org-1"));
+        assert_eq!(feed.items[0].id, "123");
+        assert_eq!(feed.items[0].device_id, None);
     }
 }

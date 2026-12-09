@@ -1040,7 +1040,7 @@ export async function ready() {
   return result.rowCount === 1;
 }
 
-function auditRetentionDays() {
+export function auditRetentionDays() {
   const value = Number(process.env.AUDIT_RETENTION_DAYS ?? 90);
   if (!Number.isFinite(value) || value < 0) return 90;
   return Math.min(3650, Math.floor(value));

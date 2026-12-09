@@ -220,5 +220,21 @@
  "Bu telefon tüm cihazlarındaki onay isteklerini alır; tek dokunuşla onaylar ya da reddeder, otonom modu yönetirsin. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "Este telefone recebe os pedidos de aprovação de todos os seus dispositivos: aprove ou recuse com um toque e gerencie o modo autônomo. Sua senha nunca chega a este app: você entra pelo navegador.",
  "Onaylamadan önce Face ID iste": "Pedir Face ID antes de aprovar",
  "Sistem": "Sistema",
- "Yapay zekâ onay bekliyor": "A IA está aguardando aprovação"
+ "Yapay zekâ onay bekliyor": "A IA está aguardando aprovação",
+ "Kayıtlar": "Registros",
+ "Yapay zekâ işlemlerini bu bilgisayara kaydet": "Salvar as operações da IA neste computador",
+ "Yapay zekânın cihazlarında yaptığı her işlem, kim onayladı ve sonucu, seçtiğin klasöre cihaz başına ayrı dosyalara yazılır. Kayıtlar WECOMMANDER sunucusuna gönderilmez.": "Cada operação que a IA faz nos seus dispositivos, quem a aprovou e o resultado são gravados na pasta que você escolher, em arquivos separados por dispositivo. Os registros não são enviados ao servidor do WECOMMANDER.",
+ "Klasör seç…": "Escolher pasta…",
+ "Klasörü aç": "Abrir pasta",
+ "Sakla": "Manter",
+ "30 gün": "30 dias",
+ "90 gün": "90 dias",
+ "1 yıl": "1 ano",
+ "Son yazma: {0} · {1} yeni işlem": "Última gravação: {0} · {1} operações novas",
+ "Klasöre yazılamadı: {0}. Bağlantı gelince kaldığı yerden devam eder.": "Não foi possível gravar na pasta: {0}. Continua de onde parou quando a pasta voltar a ficar disponível.",
+ "Kayıt için yönetici ya da sahip rolü gerekir.": "Gravar os registros exige a função de administrador ou proprietário.",
+ "Klasör seçilmedi": "Nenhuma pasta escolhida",
+ "Yapay zekâ işlem kayıtlarının yazılacağı klasörü seç.": "Escolha a pasta onde os registros das operações da IA serão gravados.",
+ "klasör bulunamadı ({0})": "pasta não encontrada ({0})",
+ "İlk kayıtlar alınıyor…": "Buscando os primeiros registros…"
 }

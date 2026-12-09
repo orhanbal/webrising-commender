@@ -220,5 +220,21 @@
  "Bu telefon tüm cihazlarındaki onay isteklerini alır; tek dokunuşla onaylar ya da reddeder, otonom modu yönetirsin. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "Este teléfono recibe las solicitudes de aprobación de todos tus dispositivos: apruébalas o recházalas con un toque y gestiona el modo autónomo. Tu contraseña nunca llega a esta app: inicias sesión en el navegador.",
  "Onaylamadan önce Face ID iste": "Pedir Face ID antes de aprobar",
  "Sistem": "Sistema",
- "Yapay zekâ onay bekliyor": "La IA espera tu aprobación"
+ "Yapay zekâ onay bekliyor": "La IA espera tu aprobación",
+ "Kayıtlar": "Registros",
+ "Yapay zekâ işlemlerini bu bilgisayara kaydet": "Guardar las operaciones de la IA en este equipo",
+ "Yapay zekânın cihazlarında yaptığı her işlem, kim onayladı ve sonucu, seçtiğin klasöre cihaz başına ayrı dosyalara yazılır. Kayıtlar WECOMMANDER sunucusuna gönderilmez.": "Cada operación que la IA realiza en tus dispositivos, quién la aprobó y su resultado se escriben en la carpeta que elijas, en archivos separados por dispositivo. Los registros no se envían al servidor de WECOMMANDER.",
+ "Klasör seç…": "Elegir carpeta…",
+ "Klasörü aç": "Abrir carpeta",
+ "Sakla": "Conservar",
+ "30 gün": "30 días",
+ "90 gün": "90 días",
+ "1 yıl": "1 año",
+ "Son yazma: {0} · {1} yeni işlem": "Última escritura: {0} · {1} operaciones nuevas",
+ "Klasöre yazılamadı: {0}. Bağlantı gelince kaldığı yerden devam eder.": "No se pudo escribir en la carpeta: {0}. Continúa donde lo dejó cuando la carpeta vuelva a estar disponible.",
+ "Kayıt için yönetici ya da sahip rolü gerekir.": "Guardar los registros requiere el rol de administrador o propietario.",
+ "Klasör seçilmedi": "Ninguna carpeta elegida",
+ "Yapay zekâ işlem kayıtlarının yazılacağı klasörü seç.": "Elige la carpeta donde se escribirán los registros de las operaciones de la IA.",
+ "klasör bulunamadı ({0})": "carpeta no encontrada ({0})",
+ "İlk kayıtlar alınıyor…": "Obteniendo los primeros registros…"
 }

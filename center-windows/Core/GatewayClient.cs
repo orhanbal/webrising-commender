@@ -192,6 +192,10 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
         }
     }
 
+    /// <summary>The workspace's AI operation trail after <paramref name="after"/>, oldest first (admin or owner; 403 otherwise).</summary>
+    public async Task<AuditFeed> AuditFeedAsync(string token, long after, int limit = 1000, CancellationToken ct = default) =>
+        Read<AuditFeed>(await SendAsync(HttpMethod.Get, $"/api/audit/feed?after={after.ToString(System.Globalization.CultureInfo.InvariantCulture)}&limit={limit.ToString(System.Globalization.CultureInfo.InvariantCulture)}", token, null, ct).ConfigureAwait(false));
+
     public async Task<TeamState> TeamAsync(string token, CancellationToken ct = default) =>
         Read<TeamState>(await SendAsync(HttpMethod.Get, "/api/center/team", token, null, ct).ConfigureAwait(false));
 
