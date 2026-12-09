@@ -29,6 +29,14 @@ const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 const MAX_RECIPIENTS = 50;
 
 /** FCM_SERVICE_ACCOUNT: the service account JSON, as is or base64. */
+/** One log line about phone push, for the startup log (never the key itself). */
+export function pushStatus(raw = process.env.FCM_SERVICE_ACCOUNT): string {
+  if (!raw?.trim()) return "Phone push: off (FCM_SERVICE_ACCOUNT not set)";
+  const account = readServiceAccount(raw);
+  return account ? `Phone push: FCM on for project ${account.project_id}`
+    : "Phone push: off (FCM_SERVICE_ACCOUNT is set but is not a service account JSON, or base64 of one)";
+}
+
 export function readServiceAccount(raw = process.env.FCM_SERVICE_ACCOUNT): ServiceAccount | null {
   if (!raw?.trim()) return null;
   try {

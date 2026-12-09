@@ -47,7 +47,7 @@ import { campaignResults, campaignSchema, listCampaigns, nextMessage, PLATFORMS,
 import { installRoute } from "./install-scripts.js";
 import { createDeviceLink, getDeviceLinkStatus, approveDeviceLink } from "./device-link.js";
 import { CENTER_PLATFORMS, createCenterLink, getCenterLinkStatus, approveCenterLink, centerLinkName, centerMayAccess } from "./center-link.js";
-import { deletePushToken, pushApprovalDecided, savePushToken, validPushToken } from "./push.js";
+import { deletePushToken, pushApprovalDecided, pushStatus, savePushToken, validPushToken } from "./push.js";
 import { DeviceRouter } from "./device-router.js";
 import { reconcileRemoteSearchStops, recoverInterruptedSearches, setSearchPersistence } from "./search-sessions.js";
 import { PgSearchPersistence } from "./search-persistence.js";
@@ -5270,6 +5270,7 @@ server.listen(port, host, () => {
   process.stdout.write(
     `WECOMMANDER gateway listening on ${nativeTlsEnabled ? "https" : "http"}://${host}:${port}\n`,
   );
+  process.stdout.write(`${pushStatus()}\n`);
 });
 
 /** The same page in each interface language (the app reads ?lang=); English is the default. */

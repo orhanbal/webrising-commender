@@ -121,6 +121,12 @@ test("push tokens and the service account are validated", () => {
   assert.equal(push.readServiceAccount("{not json"), null);
   assert.equal(push.readServiceAccount(JSON.stringify(account))?.project_id, "wecommander-test");
   assert.equal(push.readServiceAccount(Buffer.from(JSON.stringify(account)).toString("base64"))?.client_email, account.client_email);
+  // As pasted from the downloaded file: pretty-printed over many lines.
+  assert.equal(push.readServiceAccount(JSON.stringify(account, null, 2))?.project_id, "wecommander-test");
+  assert.equal(push.pushStatus(""), "Phone push: off (FCM_SERVICE_ACCOUNT not set)");
+  assert.equal(push.pushStatus(JSON.stringify(account)), "Phone push: FCM on for project wecommander-test");
+  assert.match(push.pushStatus("{broken"), /is set but is not a service account/);
+  assert.ok(!push.pushStatus(JSON.stringify(account)).includes("PRIVATE KEY"));
 });
 
 test("a center token may register and forget its push token only", () => {
