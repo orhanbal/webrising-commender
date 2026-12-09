@@ -46,7 +46,8 @@ import { audienceSize, emailAudienceSchema, emailSchema, listEmails, saveEmail, 
 import { campaignResults, campaignSchema, listCampaigns, nextMessage, PLATFORMS, recordResponse, responseSchema, saveCampaign } from "./marketing.js";
 import { installRoute } from "./install-scripts.js";
 import { createDeviceLink, getDeviceLinkStatus, approveDeviceLink } from "./device-link.js";
-import { createCenterLink, getCenterLinkStatus, approveCenterLink, centerLinkName, centerMayAccess } from "./center-link.js";
+import { CENTER_PLATFORMS, createCenterLink, getCenterLinkStatus, approveCenterLink, centerLinkName, centerMayAccess } from "./center-link.js";
+import { deletePushToken, pushApprovalDecided, savePushToken, validPushToken } from "./push.js";
 import { DeviceRouter } from "./device-router.js";
 import { reconcileRemoteSearchStops, recoverInterruptedSearches, setSearchPersistence } from "./search-sessions.js";
 import { PgSearchPersistence } from "./search-persistence.js";
@@ -850,6 +851,13 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
     }
     if (req.method === "GET" && url.pathname === "/api/public/downloads") {
       return void json(res,200,await getDownloads());
+    }
+    // A short address to type on a phone: the newest verified Android APK.
+    if (req.method === "GET" && url.pathname === "/download/android") {
+      const downloads = await getDownloads();
+      const apk = downloads.assets.find(a => a.platform === "android");
+      res.writeHead(302, { ...securityHeaders(), "location": apk?.url ?? downloads.releaseUrl, "cache-control": "no-store" });
+      return void res.end();
     }
     if (req.method === "GET" && url.pathname === "/api/public/partner-program") {
       return void json(res,200,{program:publicProgram()});
@@ -1886,7 +1894,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const body = z.object({
         name: z.string().trim().min(1).max(80).regex(/^[^\u0000-\u001f<>]+$/),
-        platform: z.enum(["macos", "windows", "linux"]).optional(),
+        platform: z.enum(CENTER_PLATFORMS).optional(),
       }).parse(await readJson(req));
       const created = await createCenterLink(body.name, body.platform ?? null);
       return void json(res, 201, {
@@ -4043,10 +4051,24 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       }
       return void json(res, 405, { error: "method_not_allowed" });
     }
+    // Mobile: the phone's push token, so approvals reach it while the app sleeps.
+    if (url.pathname === "/api/center/push" && (req.method === "PUT" || req.method === "DELETE")) {
+      if (principal!.authKind !== "center" || !principal!.centerId) return void json(res, 403, { error: "center_token_required" });
+      if (req.method === "DELETE") {
+        await deletePushToken(principal!.centerId);
+        return void json(res, 200, { ok: true });
+      }
+      const body = z.object({
+        provider: z.enum(["fcm", "apns"]),
+        token: z.string().refine(validPushToken, "invalid_push_token"),
+      }).parse(await readJson(req));
+      await savePushToken(principal!.centerId, body.provider, body.token);
+      return void json(res, 200, { ok: true });
+    }
     if (req.method === "GET" && url.pathname === "/api/center/me") {
       if (principal!.authKind !== "center") return void json(res, 403, { error: "center_token_required" });
       // Centers linked before platforms were recorded report theirs here.
-      const platform = z.enum(["macos", "windows", "linux"]).safeParse(url.searchParams.get("platform"));
+      const platform = z.enum(CENTER_PLATFORMS).safeParse(url.searchParams.get("platform"));
       if (platform.success) {
         await db.query(
           "update management_centers set platform=$2 where id=$1 and platform is distinct from $2",
@@ -5019,6 +5041,8 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           ...(item.target_id ? { target: item.target_id, targetLabel: item.target_label } : {}),
         }),
       );
+      // Other phones close their notification for this request.
+      pushApprovalDecided(principal!.organizationId, requestId, nextStatus);
       return void json(res, 200, { ok: true, item });
     }
 

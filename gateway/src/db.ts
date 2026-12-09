@@ -698,6 +698,14 @@ export async function migrate() {
       updated_at timestamptz not null default now()
     );
     create index if not exists team_member_keys_org_idx on team_member_keys(organization_id);
+    -- Mobile: the phone's push token (FCM on Android, APNs on iOS). A push
+    -- carries only an approval id; the phone reads the request itself.
+    create table if not exists center_push_tokens (
+      center_id uuid primary key references management_centers(id) on delete cascade,
+      provider text not null check (provider in ('fcm','apns')),
+      token text not null unique,
+      updated_at timestamptz not null default now()
+    );
     create table if not exists team_library (
       organization_id uuid primary key references organizations(id) on delete cascade,
       revision bigint not null default 0,

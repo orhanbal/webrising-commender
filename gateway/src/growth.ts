@@ -117,7 +117,7 @@ export async function recordCenterSeen(centerId: string, platform: string | null
     `insert into center_daily(day,center_id,platform,app_version,language) values($1::date,$2,$3,$4,$5)
      on conflict (day,center_id) do update set platform=coalesce(excluded.platform,center_daily.platform),
        app_version=coalesce(excluded.app_version,center_daily.app_version),language=coalesce(excluded.language,center_daily.language)`,
-    [utcDay(), centerId, clean(platform, /^(windows|macos|linux)$/), clean(version, /^[0-9A-Za-z.+_-]{1,40}$/), clean(language, /^[a-z]{2}(-[A-Za-z]{2})?$/)],
+    [utcDay(), centerId, clean(platform, /^(windows|macos|linux|android|ios)$/), clean(version, /^[0-9A-Za-z.+_-]{1,40}$/), clean(language, /^[a-z]{2}(-[A-Za-z]{2})?$/)],
   );
 }
 
