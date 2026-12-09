@@ -33,6 +33,23 @@ pub struct Embedded {
     pub last_error: Option<String>,
 }
 
+/// Runs `run` again while Linux answers "Text file busy" (ETXTBSY): the agent
+/// file was just written (an update, or a test) and another thread's fork still
+/// holds it open for a moment.
+fn retry_busy<T>(mut run: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    const ETXTBSY: i32 = 26;
+    let mut attempt = 0;
+    loop {
+        match run() {
+            Err(e) if e.raw_os_error() == Some(ETXTBSY) && attempt < 20 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            other => return other,
+        }
+    }
+}
+
 impl Embedded {
     pub fn new(exe: PathBuf, config: PathBuf) -> Self {
         Self {
@@ -144,10 +161,12 @@ impl Embedded {
                 return fail(self, e.to_string());
             }
         }
-        let output = Command::new(&self.exe)
-            .args(self.enroll_args(server, code, root))
-            .stdin(Stdio::null())
-            .output();
+        let output = retry_busy(|| {
+            Command::new(&self.exe)
+                .args(self.enroll_args(server, code, root))
+                .stdin(Stdio::null())
+                .output()
+        });
         match output {
             Ok(out) if out.status.success() && self.paired() => {
                 self.last_error = None;
@@ -180,14 +199,15 @@ impl Embedded {
         if !self.paired() {
             return false;
         }
-        match Command::new(&self.exe)
-            .args(self.run_args())
-            .env(PARENT_ENV, std::process::id().to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
+        match retry_busy(|| {
+            Command::new(&self.exe)
+                .args(self.run_args())
+                .env(PARENT_ENV, std::process::id().to_string())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+        }) {
             Ok(child) => {
                 self.child = Some(child);
                 self.last_error = None;
@@ -268,11 +288,13 @@ impl Embedded {
         dry_run: bool,
     ) -> Result<Vec<AllowedFolder>, String> {
         let saving = !set.is_empty() && !dry_run;
-        let output = Command::new(&self.exe)
-            .args(self.allowed_folders_args(set, dry_run))
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("Klasörler kaydedilemedi: {e}"))?;
+        let output = retry_busy(|| {
+            Command::new(&self.exe)
+                .args(self.allowed_folders_args(set, dry_run))
+                .stdin(Stdio::null())
+                .output()
+        })
+        .map_err(|e| format!("Klasörler kaydedilemedi: {e}"))?;
         let text = String::from_utf8_lossy(&output.stdout).to_string()
             + &String::from_utf8_lossy(&output.stderr);
         let folders = match (output.status.success(), parse_allowed_folders(&text)) {
@@ -293,7 +315,7 @@ impl Embedded {
 
     /// `webrising-commender --version` of the bundled agent.
     pub fn version(&self) -> Option<String> {
-        let out = Command::new(&self.exe).arg("--version").output().ok()?;
+        let out = retry_busy(|| Command::new(&self.exe).arg("--version").output()).ok()?;
         out.status
             .success()
             .then(|| crate::agent::parse_version(&String::from_utf8_lossy(&out.stdout)))
