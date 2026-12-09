@@ -318,7 +318,7 @@ async fn agent_main() -> Result<()> {
                 parent_watch::exit_with(parent);
             }
             let config = AgentConfig::load(&config_path)?;
-            run(config).await
+            run(config, policy::private_paths(Some(&config_path))).await
         }
         Command::McpStdio {
             allowed_roots,
@@ -439,16 +439,17 @@ fn print_capabilities(capabilities: &config::DeviceCapabilities) {
     );
 }
 
-async fn run(config: AgentConfig) -> Result<()> {
+async fn run(config: AgentConfig, protected: Vec<PathBuf>) -> Result<()> {
     let (_shutdown_tx, shutdown_rx) = watch::channel(false);
-    run_until_shutdown(config, shutdown_rx).await
+    run_until_shutdown(config, protected, shutdown_rx).await
 }
 
 pub(crate) async fn run_until_shutdown(
     config: AgentConfig,
+    protected: Vec<PathBuf>,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
-    let policy = Arc::new(PathPolicy::new(&config.allowed_roots)?);
+    let policy = Arc::new(PathPolicy::new(&config.allowed_roots)?.with_protected(&protected));
     let terminals = TerminalManager::for_device(&config.device_id)?;
     let tasks = TaskManager::default();
     let active = Arc::new(Mutex::new(HashMap::<String, ActiveRequest>::new()));

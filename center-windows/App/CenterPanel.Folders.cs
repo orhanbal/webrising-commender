@@ -69,9 +69,50 @@ public sealed partial class CenterPanel
             row.Children.Add(remove);
             host.Children.Add(row);
         }
-        var add = new Button { Content = L.T("Klasör ekle…"), IsEnabled = !_foldersBusy, Margin = new Thickness(0, 4, 0, 0) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0) };
+        var add = new Button { Content = L.T("Klasör ekle…"), IsEnabled = !_foldersBusy };
         add.Click += async (_, _) => await AddFolderAsync();
-        host.Children.Add(add);
+        buttons.Children.Add(add);
+        var drives = WholeComputer();
+        if (drives.Any(d => !_folders.Any(f => string.Equals(f.Path, d, StringComparison.OrdinalIgnoreCase))))
+        {
+            var all = new Button { Content = L.T("Tüm bilgisayara izin ver"), IsEnabled = !_foldersBusy };
+            all.Click += async (_, _) => await AllowWholeComputerAsync(drives);
+            buttons.Children.Add(all);
+        }
+        host.Children.Add(buttons);
+    }
+
+    /// <summary>Every local disk that is ready (C:\, D:\ …): "the whole computer".</summary>
+    private static List<string> WholeComputer()
+    {
+        try
+        {
+            return System.IO.DriveInfo.GetDrives()
+                .Where(d => d.DriveType == System.IO.DriveType.Fixed && d.IsReady)
+                .Select(d => d.RootDirectory.FullName)
+                .ToList();
+        }
+        catch (Exception) { return []; }
+    }
+
+    private async Task AllowWholeComputerAsync(IReadOnlyList<string> drives)
+    {
+        if (_folders is null || drives.Count == 0) return;
+        if (!await ConfirmAsync(L.T("Tüm bilgisayara izin verilsin mi?"),
+                string.Join("  ", drives) + "\n\n" + L.T("Yapay zekâ bu disklerdeki tüm dosyaları okuyup değiştirebilir. WECOMMANDER'ın kendi ayarları ve anahtarları yine kapalı kalır; silme ve komut çalıştırma gibi işlemler yine onayına düşer."),
+                L.T("Tüm bilgisayara izin ver")))
+            return;
+        _foldersBusy = true;
+        BuildFolders();
+        try
+        {
+            var list = _folders.Select(f => f.Path)
+                .Concat(drives.Where(d => !_folders.Any(f => string.Equals(f.Path, d, StringComparison.OrdinalIgnoreCase))))
+                .ToList();
+            await SaveFoldersAsync(list);
+        }
+        finally { _foldersBusy = false; BuildFolders(); }
     }
 
     private static TextBlock Caption(string text) => new()

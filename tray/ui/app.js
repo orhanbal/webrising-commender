@@ -217,14 +217,17 @@ function renderFolders() {
       onclick: () => askFolder("remove", f),
     }, "Kaldır"))));
   $("folderAdd").disabled = folders === null;
+  $("folderAll").hidden = folders === null || list.some((f) => f.path === "/");
 }
 
 function askFolder(kind, folder) {
   folderAction = { kind, folder };
-  $("folderConfirmText").textContent = kind === "remove"
+  $("folderConfirmText").textContent = kind === "all"
+    ? "Tüm bilgisayara (/) izin verilsin mi? Yapay zekâ bu disklerdeki tüm dosyaları okuyup değiştirebilir. WECOMMANDER'ın kendi ayarları ve anahtarları yine kapalı kalır; silme ve komut çalıştırma gibi işlemler yine onayına düşer."
+    : kind === "remove"
     ? `${folder.path} kaldırılsın mı? Yapay zekâ bu klasöre artık erişemez. Klasörün kendisi ve içindekiler silinmez.`
     : `${folder.path} için izin verilsin mi? ${folderWarningText(folder.warnings)} Silme ve komut çalıştırma gibi işlemler yine onayına düşer.`;
-  $("folderConfirmYes").textContent = kind === "remove" ? "Kaldır" : "Yine de ekle";
+  $("folderConfirmYes").textContent = kind === "remove" ? "Kaldır" : kind === "all" ? "Tüm bilgisayara izin ver" : "Yine de ekle";
   $("folderConfirm").hidden = false;
 }
 
@@ -247,6 +250,7 @@ $("folderAdd").addEventListener("click", async () => {
   if (picked.warnings && picked.warnings.length) { askFolder("add", picked); return; }
   await saveFolders([...(folders || []).map((f) => f.path), picked.path]);
 });
+$("folderAll").addEventListener("click", () => askFolder("all", { path: "/" }));
 $("folderConfirmNo").addEventListener("click", () => { folderAction = null; $("folderConfirm").hidden = true; });
 $("folderConfirmYes").addEventListener("click", async () => {
   const action = folderAction;

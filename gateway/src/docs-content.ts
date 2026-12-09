@@ -1038,7 +1038,9 @@ const agent = doc({
     { h2: "Change the allowed folders" },
     { p: "On Windows, macOS and the Linux Management Center, change them in the app: Management Center \u2192 Devices \u2192 Folders the AI can use. Add folder\u2026 opens the system folder picker, Remove takes one off the list, and the agent restarts by itself so the change applies at once. Nothing is edited by hand." },
     { ul: [
+      "Allow the whole computer gives the AI every local disk (each fixed drive on Windows, / on macOS and Linux) after one more confirmation. Remove the disks again to go back.",
       "Before saving, the app warns about a whole disk (C:\\ or /), your whole user folder and operating system folders, and asks again.",
+      "WECOMMANDER's own settings and keys (the agent's config with the device credential, approval records, undo snapshots and the apps' sign-ins) are always refused, even with the whole computer allowed: they are left out of listings and searches and cannot be read, changed, moved or deleted by the AI.",
       "At least one folder must stay. Removing a folder only takes the AI's access away; the folder and its files are not deleted.",
       "A folder that no longer exists is marked; remove it, or the agent cannot start.",
       "Deleting files and running commands still need your approval, whatever folders are allowed.",
@@ -1477,6 +1479,7 @@ const securityModel = doc({
       "No listening port: the agent connects out over TLS. No SSH key on the machine is needed for it.",
       "Least privilege: a normal user by default (wecommander on Linux, your own user on Windows and macOS); root only with two keys, Linux only.",
       "Allowed folders: paths are resolved before they are checked, and symbolic links leading outside are refused.",
+      "WECOMMANDER's own settings and keys on the device are refused even inside an allowed folder, so an AI given the whole disk cannot read the device credential or change its own limits.",
       "Local switches (commands off, file writes off, root ceiling, redaction, system logs) live only in the agent's config; the gateway and the AI cannot change them.",
       "High-risk actions run only with an approval signed for that device and that exact action; the master signing secret never leaves the gateway, each device gets its own derived key.",
     ] },

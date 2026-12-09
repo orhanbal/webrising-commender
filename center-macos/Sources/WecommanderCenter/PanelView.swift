@@ -605,6 +605,7 @@ private struct FoldersCard: View {
     @ObservedObject var model: AppModel
     @State private var pendingAdd: (list: [String], folder: AllowedFolder, warning: String)?
     @State private var pendingRemove: String?
+    @State private var pendingWholeComputer = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -632,6 +633,10 @@ private struct FoldersCard: View {
                 HStack(spacing: 8) {
                     Button(L.t("Klasör ekle…")) { pick(current: folders) }
                         .disabled(model.foldersBusy)
+                    if !folders.contains(where: { $0.path == "/" }) {
+                        Button(L.t("Tüm bilgisayara izin ver")) { pendingWholeComputer = true }
+                            .disabled(model.foldersBusy)
+                    }
                     if model.foldersBusy { ProgressView().controlSize(.small) }
                 }
             } else {
@@ -650,6 +655,17 @@ private struct FoldersCard: View {
             Button(L.t("Vazgeç"), role: .cancel) { pendingAdd = nil }
         } message: {
             Text((pendingAdd?.folder.path ?? "") + "\n\n" + (pendingAdd?.warning ?? "") + L.t(" Silme ve komut çalıştırma gibi işlemler yine onayına düşer."))
+        }
+        .confirmationDialog(L.t("Tüm bilgisayara izin verilsin mi?"), isPresented: $pendingWholeComputer) {
+            Button(L.t("Tüm bilgisayara izin ver")) {
+                if let folders = model.allowedFolders {
+                    Task { await model.saveAllowedFolders(folders.map(\.path) + ["/"]) }
+                }
+                pendingWholeComputer = false
+            }
+            Button(L.t("Vazgeç"), role: .cancel) { pendingWholeComputer = false }
+        } message: {
+            Text("/\n\n" + L.t("Yapay zekâ bu disklerdeki tüm dosyaları okuyup değiştirebilir. WECOMMANDER'ın kendi ayarları ve anahtarları yine kapalı kalır; silme ve komut çalıştırma gibi işlemler yine onayına düşer."))
         }
         .confirmationDialog(L.t("Klasör kaldırılsın mı?"), isPresented: Binding(
             get: { pendingRemove != nil }, set: { if !$0 { pendingRemove = nil } })) {

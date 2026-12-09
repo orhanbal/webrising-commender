@@ -1435,5 +1435,8 @@
  "Yapay zekâ bu bilgisayarda yalnız bu klasörlerdeki dosyaları okuyup değiştirebilir ve komutları bu klasörlerde çalıştırır. Değiştirince ajan yeniden başlar.": "Sur cet ordinateur, l'IA ne peut lire et modifier des fichiers que dans ces dossiers, et y exécute les commandes. Modifier la liste redémarre l'agent.",
  "Yapay zekâ bu klasöre artık erişemez. Klasörün kendisi ve içindekiler silinmez.": "L'IA n'atteindra plus ce dossier. Le dossier et son contenu ne sont pas supprimés.",
  "Yapay zekâ bu klasöre artık erişemez.": "L'IA n'atteindra plus ce dossier.",
- "Yapay zekânın kullanabileceği klasörler": "Dossiers que l'IA peut utiliser"
+ "Yapay zekânın kullanabileceği klasörler": "Dossiers que l'IA peut utiliser",
+ "Tüm bilgisayara izin ver": "Autoriser tout l’ordinateur",
+ "Tüm bilgisayara izin verilsin mi?": "Autoriser tout l’ordinateur ?",
+ "Yapay zekâ bu disklerdeki tüm dosyaları okuyup değiştirebilir. WECOMMANDER'ın kendi ayarları ve anahtarları yine kapalı kalır; silme ve komut çalıştırma gibi işlemler yine onayına düşer.": "L’IA peut lire et modifier tous les fichiers de ces disques. Les réglages et les clés de WECOMMANDER lui restent fermés ; supprimer des fichiers et lancer des commandes attendent toujours votre approbation."
 }

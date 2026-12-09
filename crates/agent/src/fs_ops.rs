@@ -104,6 +104,9 @@ pub fn list(policy: &PathPolicy, raw: &str) -> Result<Value> {
     let mut items = Vec::new();
     for entry in fs::read_dir(&path)?.take(1000) {
         let entry = entry?;
+        if policy.is_protected(&entry.path()) {
+            continue;
+        }
         let metadata = entry.metadata()?;
         items.push(json!({
             "name": entry.file_name().to_string_lossy(),
@@ -136,6 +139,9 @@ pub fn tree(
     while let Some((dir, depth)) = stack.pop() {
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
+            if policy.is_protected(&entry.path()) {
+                continue;
+            }
             scanned += 1;
             if scanned > MAX_SCAN_ENTRIES || items.len() >= entry_limit {
                 truncated = true;
@@ -421,6 +427,9 @@ fn search_with_deadline_reporting(
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(error) => return Err(error.into()),
                 };
+                if policy.is_protected(&entry.path()) {
+                    continue;
+                }
                 scanned += 1;
                 if scanned > MAX_SCAN_ENTRIES {
                     truncated = true;
@@ -1540,6 +1549,9 @@ fn text_search_with_deadline_reporting(
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(error) => return Err(error.into()),
                 };
+                if policy.is_protected(&entry.path()) {
+                    continue;
+                }
                 scanned_entries += 1;
                 if scanned_entries > MAX_SCAN_ENTRIES {
                     truncated = true;
@@ -6694,6 +6706,7 @@ pub fn move_path(policy: &PathPolicy, source: &str, destination: &str) -> Result
     if policy.roots().iter().any(|root| root == &source_path) {
         return Err(anyhow!("refusing to move an allowed root"));
     }
+    policy.ensure_holds_nothing_protected(&source_path)?;
 
     let destination_path = policy.resolve_for_create(destination)?;
     // symlink_metadata detects dangling links as occupied too.
@@ -7204,6 +7217,7 @@ pub fn delete(policy: &PathPolicy, raw: &str, recursive: bool) -> Result<Value> 
     if policy.roots().iter().any(|root| root == &path) {
         return Err(anyhow!("refusing to delete an allowed root"));
     }
+    policy.ensure_holds_nothing_protected(&path)?;
 
     let metadata = fs::symlink_metadata(&path)?;
     if metadata.is_dir() {
@@ -7243,6 +7257,7 @@ pub fn delete_if_unchanged(policy: &PathPolicy, raw: &str, expected: &str) -> Re
     if policy.roots().iter().any(|root| root == &path) {
         return Err(anyhow!("refusing to delete an allowed root"));
     }
+    policy.ensure_holds_nothing_protected(&path)?;
     let lock = mutation_lock(&path)?;
     let _guard = lock
         .lock()
@@ -8807,6 +8822,43 @@ mod compare_delete_tests {
         assert!(
             delete_if_unchanged(&policy, root.join("target.txt").to_str().unwrap(), "zz").is_err()
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod protected_tests {
+    use super::*;
+
+    #[test]
+    fn listing_tree_and_searches_skip_protected_folders() {
+        let root = std::env::temp_dir().join(format!("wc-fs-protected-{}", uuid::Uuid::new_v4()));
+        let private = root.join("private");
+        fs::create_dir_all(&private).unwrap();
+        fs::write(private.join("agent.json"), b"deviceToken secret-marker").unwrap();
+        fs::write(root.join("open.txt"), b"secret-marker").unwrap();
+        let policy = PathPolicy::new(std::slice::from_ref(&root))
+            .unwrap()
+            .with_protected(std::slice::from_ref(&private));
+        let raw = root.to_str().unwrap();
+        let text = |v: Value| v.to_string();
+
+        assert!(!text(list(&policy, raw).unwrap()).contains("private"));
+        assert!(!text(tree(&policy, raw, None, None).unwrap()).contains("agent.json"));
+        let cancelled = AtomicBool::new(false);
+        let found =
+            text(search_cancellable(&policy, raw, "agent", false, None, &cancelled).unwrap());
+        assert!(!found.contains("agent.json"), "{found}");
+        let found = text(
+            text_search_cancellable(&policy, raw, "secret-marker", false, None, &cancelled)
+                .unwrap(),
+        );
+        assert!(
+            found.contains("open.txt") && !found.contains("agent.json"),
+            "{found}"
+        );
+        assert!(delete(&policy, private.to_str().unwrap(), true).is_err());
+        assert!(private.join("agent.json").exists());
         fs::remove_dir_all(root).unwrap();
     }
 }
