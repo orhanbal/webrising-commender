@@ -242,6 +242,55 @@ impl Embedded {
         Tick::Started
     }
 
+    pub fn allowed_folders_args(&self, set: &[String], dry_run: bool) -> Vec<String> {
+        let mut args = vec![
+            "--config".into(),
+            self.config.display().to_string(),
+            "allowed-roots".into(),
+            "--json".into(),
+        ];
+        if dry_run {
+            args.push("--dry-run".into());
+        }
+        for path in set {
+            args.push("--set".into());
+            args.push(path.clone());
+        }
+        args
+    }
+
+    /// Reads (empty `set`), checks (`dry_run`) or replaces the folders the
+    /// agent may use. A saved change restarts a running agent so it applies
+    /// at once. Nobody edits agent.json by hand.
+    pub fn allowed_folders(
+        &mut self,
+        set: &[String],
+        dry_run: bool,
+    ) -> Result<Vec<AllowedFolder>, String> {
+        let saving = !set.is_empty() && !dry_run;
+        let output = Command::new(&self.exe)
+            .args(self.allowed_folders_args(set, dry_run))
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Klasörler kaydedilemedi: {e}"))?;
+        let text = String::from_utf8_lossy(&output.stdout).to_string()
+            + &String::from_utf8_lossy(&output.stderr);
+        let folders = match (output.status.success(), parse_allowed_folders(&text)) {
+            (true, Some(folders)) => folders,
+            _ => {
+                let message = format!("Klasörler kaydedilemedi: {}", first_line(&text));
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        self.last_error = None;
+        if saving && self.running() {
+            self.stop();
+            self.start();
+        }
+        Ok(folders)
+    }
+
     /// `webrising-commender --version` of the bundled agent.
     pub fn version(&self) -> Option<String> {
         let out = Command::new(&self.exe).arg("--version").output().ok()?;
@@ -255,6 +304,45 @@ impl Embedded {
 impl Drop for Embedded {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// A folder the AI may use on this computer, with the agent's warnings about it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AllowedFolder {
+    pub path: String,
+    pub exists: bool,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+/// Reads the agent's `allowed-roots --json` answer.
+pub fn parse_allowed_folders(output: &str) -> Option<Vec<AllowedFolder>> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Answer {
+        allowed_roots: Vec<AllowedFolder>,
+    }
+    output
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with('{'))
+        .find_map(|l| serde_json::from_str::<Answer>(l).ok())
+        .map(|a| a.allowed_roots)
+}
+
+/// The agent's error without its backtrace.
+pub fn first_line(output: &str) -> String {
+    let line = output
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let line = line.strip_prefix("Error: ").unwrap_or(line);
+    match line.chars().count() {
+        0 => "bilinmeyen hata".into(),
+        n if n > 300 => line.chars().take(300).collect::<String>() + "…",
+        _ => line.into(),
     }
 }
 
@@ -410,6 +498,36 @@ mod tests {
             agent.tick(false, now + Duration::from_secs(1000)),
             Tick::None
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn allowed_folders_are_read_checked_and_saved_through_the_agent() {
+        let dir = temp();
+        let exe = dir.join(EXE_NAME);
+        let log = dir.join("calls.log");
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in *nope*) echo 'Error: folder does not exist: /nope' >&2; echo 'Stack backtrace:' >&2; exit 1;; esac\necho '{{\"allowedRoots\":[{{\"path\":\"/\",\"exists\":true,\"warnings\":[\"whole_disk\"]}}],\"saved\":false}}'\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut agent = Embedded::new(exe, dir.join("agent.json"));
+        let folders = agent.allowed_folders(&[], false).unwrap();
+        assert_eq!(folders[0].path, "/");
+        assert_eq!(folders[0].warnings, vec!["whole_disk"]);
+        agent.allowed_folders(&["/".into()], true).unwrap();
+        let err = agent.allowed_folders(&["/nope".into()], false).unwrap_err();
+        assert!(err.ends_with("folder does not exist: /nope"), "{err}");
+        assert!(!err.contains("backtrace"));
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let lines: Vec<&str> = calls.lines().collect();
+        assert!(lines[0].ends_with("allowed-roots --json"));
+        assert!(lines[1].ends_with("allowed-roots --json --dry-run --set /"));
+        assert!(lines[2].ends_with("allowed-roots --json --set /nope"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

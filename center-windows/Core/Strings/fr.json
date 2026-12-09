@@ -1418,5 +1418,22 @@
  "Terminali web panelinde aç": "Ouvrir le terminal dans le tableau de bord web",
  "Dosyaları web panelinde aç": "Ouvrir les fichiers dans le tableau de bord web",
  "Yapay zekâ yetkileri…": "Autorisations de l'IA…",
- "SSH sunucusu olarak ekle…": "Ajouter comme serveur SSH…"
+ "SSH sunucusu olarak ekle…": "Ajouter comme serveur SSH…",
+ " Silme ve komut çalıştırma gibi işlemler yine onayına düşer.": " La suppression de fichiers et l'exécution de commandes attendent toujours ton approbation.",
+ "Bu klasör artık yok; kaldırmazsan ajan başlayamaz.": "Ce dossier n'existe plus ; l'agent ne démarre pas tant que tu ne l'as pas retiré.",
+ "Bu klasör zaten listede.": "Ce dossier est déjà dans la liste.",
+ "Bu klasöre izin verilsin mi?": "Autoriser ce dossier ?",
+ "Bu, diskin tamamı: yapay zekâ bu diskteki her dosyaya ulaşabilir, parolaların ve anahtarların durduğu klasörler dahil.": "C'est le disque entier : l'IA peut atteindre chaque fichier, y compris les dossiers où sont gardés les mots de passe et les clés.",
+ "Bu, işletim sisteminin klasörü: içindeki bir değişiklik bilgisayarı bozabilir.": "C'est un dossier du système d'exploitation : une modification à l'intérieur peut casser l'ordinateur.",
+ "Bu, kullanıcı klasörünün tamamı: tarayıcı verileri, SSH anahtarları ve uygulama ayarları da içinde.": "C'est tout ton dossier utilisateur : les données du navigateur, les clés SSH et les réglages des applications y sont aussi.",
+ "En az bir klasör kalmalı.": "Au moins un dossier doit rester.",
+ "Kaldır": "Retirer",
+ "Klasör ekle…": "Ajouter un dossier…",
+ "Klasör kaldırılsın mı?": "Retirer ce dossier ?",
+ "Klasörler kaydedildi. Yapay zekâ artık yalnız bu klasörleri kullanabilir.": "Dossiers enregistrés. L'IA ne peut maintenant utiliser que ces dossiers.",
+ "Klasörler kaydedilemedi: ": "Impossible d'enregistrer les dossiers : ",
+ "Yapay zekâ bu bilgisayarda yalnız bu klasörlerdeki dosyaları okuyup değiştirebilir ve komutları bu klasörlerde çalıştırır. Değiştirince ajan yeniden başlar.": "Sur cet ordinateur, l'IA ne peut lire et modifier des fichiers que dans ces dossiers, et y exécute les commandes. Modifier la liste redémarre l'agent.",
+ "Yapay zekâ bu klasöre artık erişemez. Klasörün kendisi ve içindekiler silinmez.": "L'IA n'atteindra plus ce dossier. Le dossier et son contenu ne sont pas supprimés.",
+ "Yapay zekâ bu klasöre artık erişemez.": "L'IA n'atteindra plus ce dossier.",
+ "Yapay zekânın kullanabileceği klasörler": "Dossiers que l'IA peut utiliser"
 }

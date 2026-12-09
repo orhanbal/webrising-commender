@@ -153,6 +153,22 @@ public partial class App
 
     public bool Pairing => _pairing;
 
+    /// <summary>This computer's agent is in the app and paired: its folders can be managed here.</summary>
+    public bool CanManageFolders => Embedded && _embedded.Paired;
+    public Task<IReadOnlyList<AllowedFolder>?> AllowedFoldersAsync() => _embedded.AllowedFoldersAsync();
+    public Task<IReadOnlyList<AllowedFolder>?> CheckAllowedFoldersAsync(IReadOnlyList<string> paths) => _embedded.CheckAllowedFoldersAsync(paths);
+    public string? FoldersError => _embedded.LastError;
+
+    /// <summary>Saves the list through the agent and restarts it, so the AI sees the new folders at once.</summary>
+    public async Task<IReadOnlyList<AllowedFolder>?> SetAllowedFoldersAsync(IReadOnlyList<string> paths)
+    {
+        var folders = await _embedded.SetAllowedFoldersAsync(paths);
+        if (folders is not null) Toast(L.T("Klasörler kaydedildi. Yapay zekâ artık yalnız bu klasörleri kullanabilir."));
+        Agent = _embedded.Status(Settings.AgentKeepRunning);
+        Publish();
+        return folders;
+    }
+
     private async Task CheckEmbeddedAsync()
     {
         if (!_embeddedReady) return;

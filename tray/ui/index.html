@@ -92,6 +92,18 @@
         <button id="agentOffNo">Vazgeç</button>
       </div>
     </div>
+    <div id="foldersCard" class="card" hidden>
+      <strong>Yapay zekânın kullanabileceği klasörler</strong>
+      <p class="small muted">Yapay zekâ bu bilgisayarda yalnız bu klasörlerdeki dosyaları okuyup değiştirebilir ve komutları bu klasörlerde çalıştırır. Değiştirince ajan yeniden başlar.</p>
+      <ul id="folderList" class="plain folders"></ul>
+      <div id="folderConfirm" class="confirm" hidden>
+        <p id="folderConfirmText" class="small"></p>
+        <button id="folderConfirmYes" class="warnbtn"></button>
+        <button id="folderConfirmNo">Vazgeç</button>
+      </div>
+      <p id="folderNote" class="small muted" hidden></p>
+      <p><button id="folderAdd">Klasör ekle…</button></p>
+    </div>
     <ul id="deviceList" class="list"></ul>
     <p id="devicesEmpty" class="empty" hidden>Henüz cihaz yok.</p>
   </div>

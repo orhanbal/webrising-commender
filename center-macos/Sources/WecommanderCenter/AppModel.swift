@@ -439,6 +439,46 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: folders the AI may use on this Mac
+
+    /// The agent's allowed folders (nil until read).
+    @Published private(set) var allowedFolders: [AllowedFolder]?
+    @Published private(set) var foldersError: String?
+    @Published private(set) var foldersBusy = false
+    /// This app's agent is paired: its folders are managed here, never by editing agent.json.
+    var canManageFolders: Bool { isEmbedded && embedded.paired }
+
+    func loadAllowedFolders() async {
+        guard canManageFolders, !foldersBusy else { return }
+        foldersBusy = true
+        defer { foldersBusy = false }
+        let folders = await embedded.allowedFolders()
+        foldersError = folders == nil ? embedded.lastError : nil
+        allowedFolders = folders ?? []
+    }
+
+    /// The agent's view of a new list, without saving it (warnings for the confirmation).
+    func checkAllowedFolders(_ paths: [String]) async -> [AllowedFolder]? {
+        foldersBusy = true
+        defer { foldersBusy = false }
+        let folders = await embedded.checkAllowedFolders(paths)
+        foldersError = folders == nil ? embedded.lastError : nil
+        return folders
+    }
+
+    /// Saves the list through the agent and restarts it, so the AI sees the new folders at once.
+    func saveAllowedFolders(_ paths: [String]) async {
+        foldersBusy = true
+        defer { foldersBusy = false }
+        if let saved = await embedded.setAllowedFolders(paths) {
+            allowedFolders = saved
+            foldersError = nil
+        } else {
+            foldersError = embedded.lastError
+        }
+        agent = embedded.status(keepRunning: settings.agentKeepRunning)
+    }
+
     /// "Ajan çalışsın" in the panel and the menu.
     func setAgentEnabled(_ on: Bool) async {
         if isEmbedded { setEmbedded(on); return }

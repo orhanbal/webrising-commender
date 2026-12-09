@@ -1418,5 +1418,22 @@
  "Terminali web panelinde aç": "Abrir o terminal no painel web",
  "Dosyaları web panelinde aç": "Abrir arquivos no painel web",
  "Yapay zekâ yetkileri…": "Permissões de IA…",
- "SSH sunucusu olarak ekle…": "Adicionar como servidor SSH…"
+ "SSH sunucusu olarak ekle…": "Adicionar como servidor SSH…",
+ " Silme ve komut çalıştırma gibi işlemler yine onayına düşer.": " Excluir arquivos e executar comandos continuam esperando sua aprovação.",
+ "Bu klasör artık yok; kaldırmazsan ajan başlayamaz.": "Esta pasta não existe mais; o agente não inicia até você removê-la.",
+ "Bu klasör zaten listede.": "Esta pasta já está na lista.",
+ "Bu klasöre izin verilsin mi?": "Permitir esta pasta?",
+ "Bu, diskin tamamı: yapay zekâ bu diskteki her dosyaya ulaşabilir, parolaların ve anahtarların durduğu klasörler dahil.": "Este é o disco inteiro: a IA pode acessar todos os arquivos dele, incluindo as pastas onde ficam senhas e chaves.",
+ "Bu, işletim sisteminin klasörü: içindeki bir değişiklik bilgisayarı bozabilir.": "Esta é uma pasta do sistema operacional: uma alteração nela pode danificar o computador.",
+ "Bu, kullanıcı klasörünün tamamı: tarayıcı verileri, SSH anahtarları ve uygulama ayarları da içinde.": "Esta é a sua pasta de usuário inteira: dados do navegador, chaves SSH e configurações de apps também estão nela.",
+ "En az bir klasör kalmalı.": "Pelo menos uma pasta precisa ficar.",
+ "Kaldır": "Remover",
+ "Klasör ekle…": "Adicionar pasta…",
+ "Klasör kaldırılsın mı?": "Remover esta pasta?",
+ "Klasörler kaydedildi. Yapay zekâ artık yalnız bu klasörleri kullanabilir.": "Pastas salvas. A IA agora só pode usar estas pastas.",
+ "Klasörler kaydedilemedi: ": "Não foi possível salvar as pastas: ",
+ "Yapay zekâ bu bilgisayarda yalnız bu klasörlerdeki dosyaları okuyup değiştirebilir ve komutları bu klasörlerde çalıştırır. Değiştirince ajan yeniden başlar.": "Neste computador a IA só pode ler e alterar arquivos nestas pastas, e executa comandos nelas. Mudar a lista reinicia o agente.",
+ "Yapay zekâ bu klasöre artık erişemez. Klasörün kendisi ve içindekiler silinmez.": "A IA não vai mais acessar esta pasta. A pasta e o conteúdo dela não são excluídos.",
+ "Yapay zekâ bu klasöre artık erişemez.": "A IA não vai mais acessar esta pasta.",
+ "Yapay zekânın kullanabileceği klasörler": "Pastas que a IA pode usar"
 }

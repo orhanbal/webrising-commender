@@ -367,6 +367,14 @@ impl AgentConfig {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
+        let mut config = Self::load_unchecked_roots(path)?;
+        config.normalize_roots()?;
+        Ok(config)
+    }
+
+    /// Reads the config without requiring its allowed folders to exist, so a
+    /// folder that was deleted or renamed can still be removed from the list.
+    pub fn load_unchecked_roots(path: &Path) -> Result<Self> {
         // The final file can be regular while a symlinked parent redirects
         // credential reads outside the intended config directory.
         let parent = path
@@ -420,9 +428,7 @@ impl AgentConfig {
         if raw.len() as u64 > MAX_AGENT_CONFIG_BYTES {
             return Err(anyhow!("agent_config_too_large"));
         }
-        let mut config: Self = serde_json::from_slice(&raw).context("invalid agent config")?;
-        config.normalize_roots()?;
-        Ok(config)
+        serde_json::from_slice(&raw).context("invalid agent config")
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -603,6 +609,67 @@ impl AgentConfig {
     }
 }
 
+impl AgentConfig {
+    /// Replaces the allowed folders. Each must be an existing directory; the
+    /// list is stored canonical and without duplicates, and never empty.
+    pub fn set_allowed_roots(&mut self, roots: &[PathBuf]) -> Result<()> {
+        let mut normalized: Vec<PathBuf> = Vec::new();
+        for root in roots {
+            let canonical = fs::canonicalize(root)
+                .with_context(|| format!("folder does not exist: {}", root.display()))?;
+            if !canonical.is_dir() {
+                return Err(anyhow!("not a folder: {}", root.display()));
+            }
+            if !normalized.contains(&canonical) {
+                normalized.push(canonical);
+            }
+        }
+        if normalized.is_empty() {
+            return Err(anyhow!("at least one allowed folder is required"));
+        }
+        self.allowed_roots = normalized;
+        Ok(())
+    }
+}
+
+/// What the apps should warn about before a folder is allowed: the whole
+/// disk, the whole home folder, or a folder the operating system owns.
+pub fn root_warnings(root: &Path, home: Option<&Path>) -> Vec<&'static str> {
+    let mut notes = Vec::new();
+    let text = root.to_string_lossy().replace('\\', "/");
+    let text = text.strip_prefix("//?/").unwrap_or(&text).to_string();
+    let lower = text.to_ascii_lowercase();
+    if root.parent().is_none() {
+        notes.push("whole_disk");
+    }
+    if let Some(home) = home {
+        if root == home {
+            notes.push("home");
+        }
+    }
+    const SYSTEM: [&str; 12] = [
+        "/etc",
+        "/private/etc",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/boot",
+        "/system",
+        "/library",
+        "c:/windows",
+        "c:/program files",
+        "c:/program files (x86)",
+        "c:/programdata",
+    ];
+    if SYSTEM
+        .iter()
+        .any(|s| lower == *s || lower.starts_with(&format!("{s}/")))
+    {
+        notes.push("system");
+    }
+    notes
+}
+
 pub fn default_allowed_root() -> Result<PathBuf> {
     dirs::home_dir().ok_or_else(|| anyhow!("cannot determine home directory"))
 }
@@ -703,6 +770,76 @@ mod retarget_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allowed_folders_can_be_replaced_and_a_deleted_one_removed() {
+        let root = std::env::temp_dir().join(format!("wc-roots-{}", uuid::Uuid::new_v4()));
+        let (a, b, gone) = (root.join("a"), root.join("b"), root.join("gone"));
+        for dir in [&a, &b, &gone] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let path = root.join("private").join("agent.json");
+        let config = AgentConfig {
+            device_id: "device".into(),
+            device_token: "secret-token".into(),
+            approval_key: "secret-approval".into(),
+            gateway_ws_url: "wss://example.invalid/agent".into(),
+            control_url: "https://example.invalid".into(),
+            name: "test".into(),
+            allowed_roots: vec![a.clone(), gone.clone()],
+            capabilities: Default::default(),
+        };
+        config.save(&path).unwrap();
+        fs::remove_dir_all(&gone).unwrap();
+        // The strict reader refuses the missing folder; the settings reader does not.
+        assert!(AgentConfig::load(&path).is_err());
+        let mut loaded = AgentConfig::load_unchecked_roots(&path).unwrap();
+        assert_eq!(loaded.allowed_roots.len(), 2);
+        // Duplicates collapse, missing folders and files are refused, an empty list is refused.
+        loaded
+            .set_allowed_roots(&[a.clone(), b.clone(), a.join(".")])
+            .unwrap();
+        assert_eq!(
+            loaded.allowed_roots,
+            vec![fs::canonicalize(&a).unwrap(), fs::canonicalize(&b).unwrap()]
+        );
+        assert!(loaded
+            .clone()
+            .set_allowed_roots(std::slice::from_ref(&gone))
+            .is_err());
+        fs::write(root.join("file"), b"x").unwrap();
+        assert!(loaded
+            .clone()
+            .set_allowed_roots(&[root.join("file")])
+            .is_err());
+        assert!(loaded.clone().set_allowed_roots(&[]).is_err());
+        loaded.save(&path).unwrap();
+        let saved = AgentConfig::load(&path).unwrap();
+        assert_eq!(saved.allowed_roots.len(), 2);
+        assert_eq!(saved.device_token, "secret-token");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn broad_folders_carry_warnings() {
+        let home = Path::new("/home/alex");
+        assert_eq!(
+            root_warnings(Path::new("/"), Some(home)),
+            vec!["whole_disk"]
+        );
+        assert_eq!(root_warnings(home, Some(home)), vec!["home"]);
+        assert_eq!(
+            root_warnings(Path::new("/etc/nginx"), Some(home)),
+            vec!["system"]
+        );
+        assert!(root_warnings(Path::new("/home/alex/projects"), Some(home)).is_empty());
+        assert!(root_warnings(
+            Path::new("/var/lib/webrising-commender/workspace"),
+            Some(home)
+        )
+        .is_empty());
+        assert!(root_warnings(Path::new("/etcetera"), Some(home)).is_empty());
+    }
 
     #[test]
     fn config_save_is_atomic_and_roundtrips_credentials() {

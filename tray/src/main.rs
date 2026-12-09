@@ -19,6 +19,7 @@ use api::{Api, ApiError, AutonomyItem, Device, Me};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use store::Settings;
@@ -27,6 +28,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -87,6 +89,8 @@ struct AppState {
     dir: PathBuf,
     /// The agent inside the app (Linux desktop without the systemd service).
     embedded: Mutex<Option<embedded::Embedded>>,
+    /// The agent runs inside this app (set once at start).
+    has_embedded: bool,
     inner: Mutex<Inner>,
     tray: Mutex<Option<TrayIcon>>,
     menus: Mutex<Option<Menus>>,
@@ -129,6 +133,8 @@ struct Snapshot {
     agent_version: Option<String>,
     /// The window shows the SSH AI access tab (Linux).
     hybrid: bool,
+    /// The agent inside the app is paired: its folders can be changed here.
+    folders: bool,
 }
 
 fn snapshot(app: &AppHandle) -> Snapshot {
@@ -158,6 +164,9 @@ fn snapshot(app: &AppHandle) -> Snapshot {
         agent_busy: inner.agent_busy,
         agent_version: inner.agent_version.clone(),
         hybrid: cfg!(target_os = "linux"),
+        // Not read from `embedded`: that lock is held while pairing.
+        folders: state.has_embedded
+            && inner.agent.as_ref().is_some_and(|a| a.state != "notInstalled"),
     }
 }
 
@@ -1008,6 +1017,76 @@ async fn set_embedded(app: &AppHandle, on: bool) {
     publish(app);
 }
 
+// ---- folders the AI may use (the agent inside the app) ----
+
+/// The folder picker is open: losing the focus to it must not hide the panel.
+static PICKING: AtomicBool = AtomicBool::new(false);
+
+async fn run_allowed_folders(
+    app: &AppHandle,
+    set: Vec<String>,
+    dry_run: bool,
+) -> Result<Vec<embedded::AllowedFolder>, String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<AppState>();
+        let mut guard = state.embedded.lock().unwrap();
+        match guard.as_mut() {
+            Some(e) if e.paired() => e.allowed_folders(&set, dry_run),
+            _ => Ok(Vec::new()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// "Yapay zekânın kullanabileceği klasörler": the agent's current list.
+#[tauri::command]
+async fn allowed_folders(app: AppHandle) -> Result<Vec<embedded::AllowedFolder>, String> {
+    run_allowed_folders(&app, Vec::new(), false).await
+}
+
+/// "Klasör ekle…": the native folder picker, then the agent's check of the
+/// chosen folder (warnings for a whole disk, the home folder, system folders).
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Result<Option<embedded::AllowedFolder>, String> {
+    PICKING.store(true, Ordering::SeqCst);
+    let handle = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        handle
+            .dialog()
+            .file()
+            .set_title("Yapay zekânın kullanabileceği klasörü seç")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string());
+    PICKING.store(false, Ordering::SeqCst);
+    show_main(&app);
+    let Some(picked) = picked? else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|_| "Bu klasör kullanılamaz.".to_owned())?;
+    let checked = run_allowed_folders(&app, vec![path.display().to_string()], true).await?;
+    Ok(checked.into_iter().next())
+}
+
+/// Saves the list and restarts the agent so it applies at once.
+#[tauri::command]
+async fn set_allowed_folders(
+    app: AppHandle,
+    folders: Vec<String>,
+) -> Result<Vec<embedded::AllowedFolder>, String> {
+    if folders.is_empty() {
+        return Err("En az bir klasör kalmalı.".into());
+    }
+    let saved = run_allowed_folders(&app, folders, false).await?;
+    wake(&app);
+    Ok(saved)
+}
+
 /// "Ajanı güncelle": the official installer in a terminal window.
 /// With no agent yet and a signed-in Center, the installer gets a one-time
 /// pairing code (in a private file) and pairs without a browser sign-in.
@@ -1583,6 +1662,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--hidden"]),
@@ -1610,6 +1690,7 @@ fn main() {
                 #[cfg(target_os = "linux")]
                 hybrid: hybrid::Hybrid::new(&dir),
                 dir,
+                has_embedded: embedded.is_some(),
                 embedded: Mutex::new(embedded),
                 inner: Mutex::new(Inner {
                     settings,
@@ -1637,7 +1718,9 @@ fn main() {
                 let _ = window.hide();
             }
             // Like the notification center: clicking elsewhere closes it.
-            tauri::WindowEvent::Focused(false) if window.is_visible().unwrap_or(false) => {
+            tauri::WindowEvent::Focused(false)
+                if window.is_visible().unwrap_or(false) && !PICKING.load(Ordering::SeqCst) =>
+            {
                 *LAST_HIDDEN.lock().unwrap() = Some(Instant::now());
                 let _ = window.hide();
             }
@@ -1657,6 +1740,9 @@ fn main() {
             set_autostart,
             set_agent,
             update_agent,
+            allowed_folders,
+            pick_folder,
+            set_allowed_folders,
             refresh,
             hide_panel,
             default_name,

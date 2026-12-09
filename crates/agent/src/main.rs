@@ -119,6 +119,19 @@ enum Command {
         #[arg(long, value_parser = parse_on_off)]
         allow_root: Option<bool>,
     },
+    /// Show or replace the folders this device's agent may use. The desktop
+    /// apps call it from their settings; restart the agent to apply.
+    AllowedRoots {
+        /// The complete new list (repeatable). Without it the list is shown.
+        #[arg(long = "set")]
+        set: Vec<PathBuf>,
+        /// Check the new list and show its warnings without saving it.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print JSON: {"allowedRoots":[{"path","exists","warnings"}],"saved"}.
+        #[arg(long)]
+        json: bool,
+    },
     /// Point an enrolled device at a new gateway origin (domain change)
     /// without re-enrolling. Restart the service to apply.
     SetControlUrl {
@@ -150,6 +163,43 @@ enum Command {
     Service,
     PrintConfig,
     Doctor,
+}
+
+fn print_allowed_roots(roots: &[PathBuf], saved: bool, json: bool) -> Result<()> {
+    let home = dirs::home_dir().and_then(|h| std::fs::canonicalize(h).ok());
+    let items: Vec<serde_json::Value> = roots
+        .iter()
+        .map(|root| {
+            serde_json::json!({
+                "path": display_root(root),
+                "exists": root.is_dir(),
+                "warnings": config::root_warnings(root, home.as_deref()),
+            })
+        })
+        .collect();
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({ "allowedRoots": items, "saved": saved })
+        );
+    } else {
+        if saved {
+            println!("Saved. Restart the agent to apply.");
+        }
+        for item in &items {
+            println!("{}", item["path"].as_str().unwrap_or_default());
+        }
+    }
+    Ok(())
+}
+
+/// A canonical Windows path without its \\?\ prefix, as people know it.
+fn display_root(root: &std::path::Path) -> String {
+    let text = root.display().to_string();
+    match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+    }
 }
 
 fn main() -> Result<()> {
@@ -238,6 +288,17 @@ async fn agent_main() -> Result<()> {
             }
             print_capabilities(&config.capabilities);
             Ok(())
+        }
+        Command::AllowedRoots { set, dry_run, json } => {
+            let mut config = AgentConfig::load_unchecked_roots(&config_path)?;
+            if !set.is_empty() {
+                config.set_allowed_roots(&set)?;
+            }
+            let saved = !set.is_empty() && !dry_run;
+            if saved {
+                config.save(&config_path)?;
+            }
+            print_allowed_roots(&config.allowed_roots, saved, json)
         }
         Command::SetControlUrl { url } => {
             let mut config = AgentConfig::load(&config_path)?;

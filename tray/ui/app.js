@@ -167,6 +167,98 @@ function renderAgent() {
       : "Ajan kapalıyken yapay zekâ bu bilgisayara erişemez. Açmak yönetici şifresi ister.";
 }
 
+// ---- folders the AI may use (the agent inside the app, Linux) ----
+let folders = null;
+let foldersLoaded = false;
+let folderAction = null;
+
+const folderWarnings = {
+  whole_disk: "Bu, diskin tamamı: yapay zekâ bu diskteki her dosyaya ulaşabilir, parolaların ve anahtarların durduğu klasörler dahil.",
+  system: "Bu, işletim sisteminin klasörü: içindeki bir değişiklik bilgisayarı bozabilir.",
+  home: "Bu, kullanıcı klasörünün tamamı: tarayıcı verileri, SSH anahtarları ve uygulama ayarları da içinde.",
+};
+
+function folderWarningText(warnings) {
+  return (warnings || []).map((w) => folderWarnings[w] || w).join(" ");
+}
+
+async function folderCall(command, args) {
+  try {
+    const result = await invoke(command, args);
+    showError("");
+    return { ok: true, result };
+  } catch (error) {
+    showError(typeof error === "string" ? error : (error && error.message) || String(error));
+    return { ok: false };
+  }
+}
+
+async function loadFolders() {
+  foldersLoaded = true;
+  const answer = await folderCall("allowed_folders");
+  if (answer.ok) { folders = answer.result; renderFolders(); }
+}
+
+function renderFolders() {
+  const card = $("foldersCard");
+  card.hidden = !state || !state.folders;
+  if (card.hidden) { foldersLoaded = false; return; }
+  if (!foldersLoaded) { loadFolders(); }
+  const list = folders || [];
+  $("folderList").replaceChildren(...list.map((f) => el("li", { class: "folder" },
+    el("div", {},
+      el("code", {}, f.path),
+      !f.exists ? el("div", { class: "small warntext" }, "Bu klasör artık yok; kaldırmazsan ajan başlayamaz.") : null,
+      f.warnings && f.warnings.length ? el("div", { class: "small warntext" }, folderWarningText(f.warnings)) : null),
+    el("button", {
+      class: "ghost",
+      disabled: list.length <= 1,
+      title: list.length <= 1 ? "En az bir klasör kalmalı." : "",
+      onclick: () => askFolder("remove", f),
+    }, "Kaldır"))));
+  $("folderAdd").disabled = folders === null;
+}
+
+function askFolder(kind, folder) {
+  folderAction = { kind, folder };
+  $("folderConfirmText").textContent = kind === "remove"
+    ? `${folder.path} kaldırılsın mı? Yapay zekâ bu klasöre artık erişemez. Klasörün kendisi ve içindekiler silinmez.`
+    : `${folder.path} için izin verilsin mi? ${folderWarningText(folder.warnings)} Silme ve komut çalıştırma gibi işlemler yine onayına düşer.`;
+  $("folderConfirmYes").textContent = kind === "remove" ? "Kaldır" : "Yine de ekle";
+  $("folderConfirm").hidden = false;
+}
+
+async function saveFolders(paths) {
+  $("folderNote").hidden = true;
+  const answer = await folderCall("set_allowed_folders", { folders: paths });
+  if (!answer.ok) return;
+  folders = answer.result;
+  renderFolders();
+  $("folderNote").textContent = "Klasörler kaydedildi. Yapay zekâ artık yalnız bu klasörleri kullanabilir.";
+  $("folderNote").hidden = false;
+}
+
+$("folderAdd").addEventListener("click", async () => {
+  $("folderConfirm").hidden = true;
+  const answer = await folderCall("pick_folder");
+  const picked = answer.ok && answer.result;
+  if (!picked) return;
+  if ((folders || []).some((f) => f.path === picked.path)) { showError("Bu klasör zaten listede."); return; }
+  if (picked.warnings && picked.warnings.length) { askFolder("add", picked); return; }
+  await saveFolders([...(folders || []).map((f) => f.path), picked.path]);
+});
+$("folderConfirmNo").addEventListener("click", () => { folderAction = null; $("folderConfirm").hidden = true; });
+$("folderConfirmYes").addEventListener("click", async () => {
+  const action = folderAction;
+  folderAction = null;
+  $("folderConfirm").hidden = true;
+  if (!action) return;
+  const current = (folders || []).map((f) => f.path);
+  await saveFolders(action.kind === "remove"
+    ? current.filter((p) => p !== action.folder.path)
+    : [...current, action.folder.path]);
+});
+
 function render(next) {
   state = next;
   $("signedOut").hidden = state.phase !== "signedOut";
@@ -187,6 +279,7 @@ function render(next) {
     renderAutonomy();
     renderDevices();
     renderAgent();
+    renderFolders();
     $("setNotify").checked = state.settings.notifications;
     $("setOpen").checked = state.settings.openOnRequest;
     $("setAutostart").checked = state.autostart;
