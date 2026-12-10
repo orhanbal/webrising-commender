@@ -74,6 +74,7 @@ enum class Tab { Approvals, Autonomy, Monitor, Devices, Settings }
 fun Root(model: AppModel, activity: MainActivity) {
     val state by model.state.collectAsStateWithLifecycle()
     val monitor by model.monitor.collectAsStateWithLifecycle()
+    val live by model.live.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runWhileOpen() }
@@ -168,7 +169,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                     }
                 }
                 Tab.Autonomy -> AutonomyScreen(state, modifier, model::startAutonomy, model::stopAutonomy)
-                Tab.Monitor -> MonitorScreen(state, monitor, modifier, model)
+                Tab.Monitor -> MonitorScreen(state, monitor, live, modifier, model)
                 Tab.Devices -> DevicesScreen(state, modifier, model, onRefresh = { model.refresh() })
                 Tab.Settings -> SettingsScreen(
                     state, modifier, model,

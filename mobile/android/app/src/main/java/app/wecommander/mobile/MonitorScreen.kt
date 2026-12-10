@@ -26,6 +26,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -35,8 +40,10 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 
 private val MonitorGap = 16.dp
 
@@ -58,9 +66,62 @@ fun levelColor(level: Level): Color = when (level) {
     Level.Normal -> Brand.Accent
 }
 
-/** İzleme: one card per device; polls every 5 s only while this screen is shown and the app is in front. */
+enum class MonitorSegment { Devices, Live }
+
+/** İzleme: two segments, the device cards ("Cihazlar") and the live AI activity ("Canlı Akış"). */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MonitorScreen(state: UiState, monitor: MonitorState, modifier: Modifier, model: AppModel) {
+fun MonitorScreen(state: UiState, monitor: MonitorState, live: LiveState, modifier: Modifier, model: AppModel) {
+    var segment by rememberSaveable { mutableStateOf(MonitorSegment.Devices) }
+    val progress = mergedProgress(state.devices, monitor.items)
+    val running = runningUpdateCount(progress.values)
+    Column(modifier.fillMaxSize()) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = MonitorGap, vertical = 8.dp)) {
+            MonitorSegment.entries.forEachIndexed { index, value ->
+                SegmentedButton(
+                    selected = segment == value,
+                    onClick = { segment = value },
+                    shape = SegmentedButtonDefaults.itemShape(index, MonitorSegment.entries.size),
+                ) {
+                    Text(
+                        stringResource(
+                            if (value == MonitorSegment.Devices) R.string.monitor_segment_devices else R.string.monitor_segment_live,
+                        ),
+                    )
+                }
+            }
+        }
+        if (running > 0) {
+            Text(
+                if (running == 1) stringResource(R.string.update_running_one) else stringResource(R.string.updates_running, running),
+                color = Brand.Accent, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(horizontal = MonitorGap, vertical = 2.dp),
+            )
+        }
+        when (segment) {
+            MonitorSegment.Devices -> MonitorDevices(state, monitor, progress, Modifier.weight(1f), model)
+            MonitorSegment.Live -> LiveActivityScreen(state, monitor, live, Modifier.weight(1f), model)
+        }
+    }
+}
+
+/** The update progress of every device: the fresher of the device list and the last health poll. */
+fun mergedProgress(devices: List<Device>, items: List<FleetItem>): Map<String, UpdateProgress?> {
+    val fleet = items.associate { it.id to it.update }
+    val ids = devices.map { it.id } + items.map { it.id }
+    val byDevice = devices.associate { it.id to it.update }
+    return ids.distinct().associateWith { latestProgress(byDevice[it], fleet[it]) }
+}
+
+/** The device cards; polls every 5 s (3 s while an update runs) only while shown and the app is in front. */
+@Composable
+private fun MonitorDevices(
+    state: UiState,
+    monitor: MonitorState,
+    progress: Map<String, UpdateProgress?>,
+    modifier: Modifier,
+    model: AppModel,
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runMonitor() }
@@ -82,7 +143,7 @@ fun MonitorScreen(state: UiState, monitor: MonitorState, modifier: Modifier, mod
             }
             else -> LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(MonitorGap),
+                contentPadding = PaddingValues(start = MonitorGap, end = MonitorGap, top = 4.dp, bottom = MonitorGap),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (canUpdate && updatable.size >= 2) {
@@ -103,6 +164,7 @@ fun MonitorScreen(state: UiState, monitor: MonitorState, modifier: Modifier, mod
                     MonitorCard(
                         item, devices[item.id], monitor.rates[item.id],
                         canUpdate = canUpdate, updating = item.id in state.updating,
+                        progress = progress[item.id],
                         onUpdate = { confirm = it },
                     )
                 }
@@ -141,6 +203,7 @@ fun MonitorCard(
     rate: NetRate?,
     canUpdate: Boolean,
     updating: Boolean,
+    progress: UpdateProgress?,
     onUpdate: (Device) -> Unit,
 ) {
     Card(
@@ -161,7 +224,7 @@ fun MonitorCard(
                     Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            UpdateControls(device, device?.agentVersion ?: item.agentVersion, canUpdate, updating, onUpdate)
+            UpdateControls(device, device?.agentVersion ?: item.agentVersion, canUpdate, updating, progress, onUpdate)
             val health = item.health
             when {
                 !item.online -> Text(stringResource(R.string.monitor_offline), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -246,35 +309,106 @@ private fun InfoRow(label: String, value: String) {
     }
 }
 
-/** Agent version, "Update available" badge and the Update button (or "Update pending…"). */
+/**
+ * Agent version, "Update available" badge and the Update button ("Try again" after a failed
+ * update; hidden while one runs), then the update's progress bar and status line.
+ */
 @Composable
-fun UpdateControls(device: Device?, agentVersion: String?, canUpdate: Boolean, updating: Boolean, onUpdate: (Device) -> Unit) {
-    val pending = device?.updateRequestedAt != null
+fun UpdateControls(
+    device: Device?,
+    agentVersion: String?,
+    canUpdate: Boolean,
+    updating: Boolean,
+    progress: UpdateProgress?,
+    onUpdate: (Device) -> Unit,
+) {
+    val pending = progress == null && device?.updateRequestedAt != null
     val available = device?.updateAvailable == true
-    if (agentVersion == null && !available && !pending) return
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        agentVersion?.let {
-            Text(
-                stringResource(R.string.agent_version, it), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (available && !pending) UpdateBadge()
-        Spacer(Modifier.weight(1f))
-        when {
-            pending -> Text(
-                stringResource(R.string.update_pending), style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            device != null && available && canUpdate -> OutlinedButton(
-                onClick = { onUpdate(device) }, enabled = !updating,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                modifier = Modifier.height(34.dp),
-            ) {
-                if (updating) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                else Text(stringResource(R.string.update_button))
+    val showButton = device != null && canUpdate && showUpdateButton(device, progress)
+    if (agentVersion == null && !available && !pending && progress == null) return
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            agentVersion?.let {
+                Text(
+                    stringResource(R.string.agent_version, it), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (available && !pending && progress?.running != true) UpdateBadge()
+            Spacer(Modifier.weight(1f))
+            when {
+                pending -> Text(
+                    stringResource(R.string.update_pending), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                showButton -> OutlinedButton(
+                    onClick = { onUpdate(device) }, enabled = !updating,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    if (updating) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text(stringResource(if (progress?.failed == true) R.string.update_retry else R.string.update_button))
+                    }
+                }
             }
         }
+        progress?.let { UpdateProgressView(it) }
+    }
+}
+
+@Composable
+fun progressTexts() = ProgressTexts(
+    waitingApp = stringResource(R.string.progress_waiting_app),
+    starting = stringResource(R.string.progress_starting),
+    downloading = stringResource(R.string.progress_downloading),
+    installing = stringResource(R.string.progress_installing),
+    restarting = stringResource(R.string.progress_restarting),
+    done = stringResource(R.string.progress_done),
+    doneShort = stringResource(R.string.progress_done_short),
+    appNotResponding = stringResource(R.string.progress_app_not_responding),
+    timeout = stringResource(R.string.progress_timeout),
+    failed = stringResource(R.string.progress_failed),
+)
+
+/** The bar (indeterminate while the percent is unknown) and "Kuruluyor… %40 · 1 dk 20 sn". */
+@Composable
+fun UpdateProgressView(progress: UpdateProgress) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    if (progress.running) {
+        LaunchedEffect(progress) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(1_000)
+            }
+        }
+    }
+    val color = when {
+        progress.done -> Brand.Success
+        progress.failed -> Brand.Danger
+        else -> Brand.Accent
+    }
+    val units = ElapsedUnits(
+        stringResource(R.string.elapsed_hour), stringResource(R.string.elapsed_minute), stringResource(R.string.elapsed_second),
+    )
+    val status = updateStatusText(progress, progressTexts())
+    val elapsed = updateElapsedMillis(progress, now)?.let { formatElapsed(it, units) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val fraction = progressFraction(progress)
+        if (fraction == null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp), color = color, trackColor = Brand.Stroke)
+        } else {
+            LinearProgressIndicator(
+                progress = { fraction }, modifier = Modifier.fillMaxWidth().height(4.dp),
+                color = color, trackColor = Brand.Stroke,
+            )
+        }
+        Text(
+            if (elapsed == null) status else "$status · $elapsed",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (progress.failed) Brand.Danger else if (progress.done) Brand.Success else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

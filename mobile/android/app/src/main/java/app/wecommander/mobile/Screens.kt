@@ -43,6 +43,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -352,6 +355,10 @@ fun DevicesScreen(state: UiState, modifier: Modifier, model: AppModel, onRefresh
     var editing by remember { mutableStateOf<Device?>(null) }
     var confirmUpdate by remember { mutableStateOf<Device?>(null) }
     val canUpdate = canUpdateRole(state.me?.role)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runUpdateWatch() }
+    }
     confirmUpdate?.let { device ->
         AlertDialog(
             onDismissRequest = { confirmUpdate = null },
@@ -403,6 +410,7 @@ fun DevicesScreen(state: UiState, modifier: Modifier, model: AppModel, onRefresh
                             )
                             UpdateControls(
                                 device, device.agentVersion, canUpdate, device.id in state.updating,
+                                progress = device.update,
                                 onUpdate = { confirmUpdate = it },
                             )
                         }
