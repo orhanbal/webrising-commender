@@ -5,6 +5,12 @@ import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,12 +33,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +59,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -131,6 +141,9 @@ private fun MonitorDevices(
     val updatable = updatableDevices(state.devices)
     var confirm by remember { mutableStateOf<Device?>(null) }
     var confirmAll by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf(model.fleetFilter) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val visible = visibleFleet(monitor.items, filter, query)
 
     PullToRefreshBox(isRefreshing = monitor.refreshing, onRefresh = { model.refreshMonitor() }, modifier = modifier.fillMaxSize()) {
         when {
@@ -155,12 +168,23 @@ private fun MonitorDevices(
                         ) { Text(stringResource(R.string.update_all)) }
                     }
                 }
+                item(key = "filter") {
+                    FleetFilterBar(filter, query, onFilter = { filter = it; model.fleetFilter = it }, onQuery = { query = it })
+                }
                 monitor.error?.let { error ->
                     item(key = "error") {
                         Text(error, color = Brand.Warning, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                items(monitor.items, key = { it.id }) { item ->
+                if (visible.isEmpty()) {
+                    item(key = "no-match") {
+                        Text(
+                            stringResource(R.string.fleet_no_match), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        )
+                    }
+                }
+                items(visible, key = { it.id }) { item ->
                     MonitorCard(
                         item, devices[item.id], monitor.rates[item.id],
                         canUpdate = canUpdate, updating = item.id in state.updating,
@@ -196,6 +220,49 @@ private fun MonitorDevices(
     }
 }
 
+/** Tümü / Sorunlu / Çevrimiçi / Çevrimdışı and the search box (name, hostname or address). */
+@Composable
+private fun FleetFilterBar(filter: FleetFilter, query: String, onFilter: (FleetFilter) -> Unit, onQuery: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FleetFilter.entries.forEach { value ->
+                FilterChip(
+                    selected = filter == value, onClick = { onFilter(value) },
+                    label = {
+                        Text(
+                            stringResource(
+                                when (value) {
+                                    FleetFilter.All -> R.string.fleet_filter_all
+                                    FleetFilter.Problems -> R.string.fleet_filter_problems
+                                    FleetFilter.Online -> R.string.fleet_filter_online
+                                    FleetFilter.Offline -> R.string.fleet_filter_offline
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+        OutlinedTextField(
+            value = query, onValueChange = onQuery, singleLine = true,
+            placeholder = { Text(stringResource(R.string.fleet_search)) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+fun agoTexts() = AgoTexts(
+    justNow = stringResource(R.string.ago_just_now),
+    minutes = stringResource(R.string.ago_minutes),
+    hours = stringResource(R.string.ago_hours),
+    days = stringResource(R.string.ago_days),
+)
+
 @Composable
 fun MonitorCard(
     item: FleetItem,
@@ -214,7 +281,12 @@ fun MonitorCard(
     ) {
         Column(Modifier.padding(MonitorGap), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).background(if (item.online) Brand.Success else MaterialTheme.colorScheme.outline, CircleShape))
+                val dot = when (item.status) {
+                    FleetStatus.Online -> Brand.Success
+                    FleetStatus.Unresponsive -> Brand.Warning
+                    FleetStatus.Offline -> MaterialTheme.colorScheme.outline
+                }
+                Box(Modifier.size(10.dp).background(dot, CircleShape))
                 Spacer(Modifier.width(10.dp))
                 Text(
                     item.name, style = MaterialTheme.typography.titleMedium,
@@ -227,13 +299,33 @@ fun MonitorCard(
             UpdateControls(device, device?.agentVersion ?: item.agentVersion, canUpdate, updating, progress, onUpdate)
             val health = item.health
             when {
-                !item.online -> Text(stringResource(R.string.monitor_offline), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                item.status == FleetStatus.Offline -> {
+                    val ago = formatAgo(item.lastSeenAt?.let(::parseTime), System.currentTimeMillis(), agoTexts())
+                    Text(
+                        if (ago == null) stringResource(R.string.monitor_offline) else stringResource(R.string.monitor_last_seen, ago),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                item.status == FleetStatus.Unresponsive -> {
+                    val reason = if (item.error == "timeout") stringResource(R.string.monitor_timeout) else shortError(item.error)
+                    Text(
+                        listOfNotNull(stringResource(R.string.monitor_unresponsive), reason).joinToString(" · "),
+                        color = Brand.Warning, style = MaterialTheme.typography.bodyMedium,
+                    )
+                    CardFacts(item, null)
+                }
                 item.error != null -> Text(
                     if (item.error == "timeout") stringResource(R.string.monitor_timeout) else item.error,
                     color = Brand.Warning, style = MaterialTheme.typography.bodyMedium,
                 )
-                health == null -> Text(stringResource(R.string.monitor_no_data), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> HealthDetails(health, rate)
+                health == null -> {
+                    Text(stringResource(R.string.monitor_no_data), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CardFacts(item, null)
+                }
+                else -> {
+                    HealthDetails(health, rate)
+                    CardFacts(item, health)
+                }
             }
         }
     }
@@ -261,13 +353,53 @@ private fun HealthDetails(health: FleetHealth, rate: NetRate?) {
             stringResource(R.string.monitor_network),
             if (down == null && up == null) "" else "↓ ${down ?: "–"}   ↑ ${up ?: "–"}",
         )
-        health.load1?.let { InfoRow(stringResource(R.string.monitor_load), formatLoad(it)) }
+        if (health.load5 == null || health.load15 == null) {
+            health.load1?.let { InfoRow(stringResource(R.string.monitor_load), formatLoad(it)) }
+        }
         health.uptimeSeconds?.let { seconds ->
             val units = UptimeUnits(
                 stringResource(R.string.uptime_day), stringResource(R.string.uptime_hour), stringResource(R.string.uptime_minute),
             )
             InfoRow(stringResource(R.string.monitor_uptime), formatUptime(seconds, units))
         }
+    }
+}
+
+/**
+ * The compact secondary facts of a card, each only when known: swap (only with swap), load 1/5/15
+ * (not on Windows), the first address (tap to copy), latency and network errors (only when > 0).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CardFacts(item: FleetItem, health: FleetHealth?) {
+    val context = LocalContext.current
+    val copied = stringResource(R.string.copied)
+    val swap = health?.let(::swapPercentShown)
+    val load = health?.let { formatLoadTriple(it, item.platform) }
+    val errors = health?.let(::networkErrorsShown)
+    val facts = listOfNotNull(
+        if (swap != null) stringResource(R.string.monitor_swap, formatPercent(swap)) else null,
+        if (load != null) stringResource(R.string.monitor_load_triple, load) else null,
+        if (item.rttMs != null) stringResource(R.string.monitor_latency, item.rttMs) else null,
+        if (errors != null) stringResource(R.string.monitor_network_errors, errors) else null,
+    )
+    val address = health?.addresses?.firstOrNull()
+    if (facts.isEmpty() && address == null) return
+    val style = MaterialTheme.typography.bodySmall
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        address?.let { ip ->
+            val label = stringResource(R.string.monitor_copy_address, ip)
+            Text(
+                ip, style = style, color = Brand.Accent, fontFamily = FontFamily.Monospace,
+                modifier = Modifier.clickable(onClickLabel = label, role = Role.Button) {
+                    context.getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText("WECOMMANDER", ip))
+                    Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+        facts.forEach { Text(it, style = style, color = muted) }
     }
 }
 

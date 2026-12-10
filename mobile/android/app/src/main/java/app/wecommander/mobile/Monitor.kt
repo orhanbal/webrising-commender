@@ -23,6 +23,18 @@ data class FleetHealth(
     val uptimeSeconds: Long?,
     val processCount: Long?,
     val observedAt: String?,
+    /** null on Windows and from older gateways. */
+    val load5: Double? = null,
+    val load15: Double? = null,
+    val cpuCount: Int? = null,
+    /** null when the device has no swap. */
+    val swapPercent: Double? = null,
+    val swapTotalBytes: Long? = null,
+    /** rx + tx error totals since the interfaces came up; null when unknown. */
+    val networkErrors: Long? = null,
+    /** Up to 4 addresses of the real interfaces; may be empty. */
+    val addresses: List<String> = emptyList(),
+    val hostname: String? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = FleetHealth(
@@ -39,6 +51,14 @@ data class FleetHealth(
             uptimeSeconds = json.optLongOrNull("uptimeSeconds"),
             processCount = json.optLongOrNull("processCount"),
             observedAt = json.optNullable("observedAt"),
+            load5 = json.optDoubleOrNull("load5"),
+            load15 = json.optDoubleOrNull("load15"),
+            cpuCount = json.optDoubleOrNull("cpuCount")?.toInt(),
+            swapPercent = json.optDoubleOrNull("swapPercent"),
+            swapTotalBytes = json.optLongOrNull("swapTotalBytes"),
+            networkErrors = json.optLongOrNull("networkErrors"),
+            addresses = json.optStringList("addresses").take(4),
+            hostname = json.optNullable("hostname"),
         )
     }
 }
@@ -53,18 +73,31 @@ data class FleetItem(
     /** null, "timeout", "offline" or a short error text. */
     val error: String?,
     val update: UpdateProgress? = null,
+    /** online, unresponsive (connected, the snapshot failed) or offline; derived for older gateways. */
+    val status: FleetStatus = deriveFleetStatus(null, online, health != null),
+    /** The last WebSocket ping round trip, ms. */
+    val rttMs: Long? = null,
+    /** When the device was last connected (ISO time). */
+    val lastSeenAt: String? = null,
 ) {
     companion object {
-        fun from(json: JSONObject) = FleetItem(
-            id = json.getString("id"),
-            name = json.optString("name"),
-            platform = json.optNullable("platform"),
-            agentVersion = json.optNullable("agentVersion"),
-            online = json.optBoolean("online"),
-            health = json.optJSONObject("health")?.let(FleetHealth::from),
-            error = json.optNullable("error"),
-            update = json.optJSONObject("update")?.let(UpdateProgress::from),
-        )
+        fun from(json: JSONObject): FleetItem {
+            val online = json.optBoolean("online")
+            val health = json.optJSONObject("health")?.let(FleetHealth::from)
+            return FleetItem(
+                id = json.getString("id"),
+                name = json.optString("name"),
+                platform = json.optNullable("platform"),
+                agentVersion = json.optNullable("agentVersion"),
+                online = online,
+                health = health,
+                error = json.optNullable("error"),
+                update = json.optJSONObject("update")?.let(UpdateProgress::from),
+                status = deriveFleetStatus(json.optNullable("status"), online, health != null),
+                rttMs = json.optLongOrNull("rttMs"),
+                lastSeenAt = json.optNullable("lastSeenAt"),
+            )
+        }
     }
 }
 
@@ -86,6 +119,12 @@ fun JSONObject.optLongOrNull(key: String): Long? = optDoubleOrNull(key)?.toLong(
 fun JSONObject.optBooleanOrNull(key: String): Boolean? {
     if (!has(key) || isNull(key)) return null
     return opt(key) as? Boolean
+}
+
+/** The non-blank strings of an array; empty when missing or not an array. */
+fun JSONObject.optStringList(key: String): List<String> {
+    val array = optJSONArray(key) ?: return emptyList()
+    return (0 until array.length()).mapNotNull { (array.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty) }
 }
 
 // ---- network rate from the totals of two polls ----
@@ -192,11 +231,17 @@ fun formatUptime(seconds: Long, units: UptimeUnits): String {
 
 enum class Level { Normal, Warning, Danger }
 
+/** A bar turns red (and a device is "Sorunlu" with an alert) from this percent. */
+const val DANGER_PERCENT = 90.0
+
+/** A bar turns amber from this percent. */
+const val BAR_WARNING_PERCENT = 75.0
+
 /** ≥ 90 % danger, ≥ 75 % warning, else normal. */
 fun percentLevel(percent: Double?): Level = when {
     percent == null -> Level.Normal
-    percent >= 90.0 -> Level.Danger
-    percent >= 75.0 -> Level.Warning
+    percent >= DANGER_PERCENT -> Level.Danger
+    percent >= BAR_WARNING_PERCENT -> Level.Warning
     else -> Level.Normal
 }
 
