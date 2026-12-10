@@ -29,6 +29,7 @@ export type FleetDeviceRow = {
   agent_version: string | null;
   capabilities: unknown;
   root_capable: boolean;
+  last_seen_at?: Date | string | null;
 } & Partial<UpdateRow>;
 
 export type FleetHealth = {
@@ -42,6 +43,16 @@ export type FleetHealth = {
   networkReceivedBytes: number | null;
   networkTransmittedBytes: number | null;
   load1: number | null;
+  load5: number | null;
+  load15: number | null;
+  cpuCount: number | null;
+  swapPercent: number | null;
+  swapTotalBytes: number | null;
+  /** Receive + transmit errors of the real interfaces since they came up. */
+  networkErrors: number | null;
+  /** Up to 4 addresses of the real interfaces (no loopback, no link-local). */
+  addresses: string[];
+  hostname: string | null;
   uptimeSeconds: number | null;
   processCount: number | null;
   observedAt: string | null;
@@ -53,6 +64,14 @@ export type FleetItem = {
   platform: string | null;
   agentVersion: string | null;
   online: boolean;
+  /**
+   * online: answered just now; unresponsive: connected but the snapshot
+   * failed or timed out; offline: not connected.
+   */
+  status: "online" | "unresponsive" | "offline";
+  /** Last WebSocket ping round trip in ms (null when unknown). */
+  rttMs: number | null;
+  lastSeenAt: string | null;
   health: FleetHealth | null;
   error: string | null;
   update: UpdateProgress | null;
@@ -81,15 +100,27 @@ export function summarizeHealth(raw: unknown): FleetHealth {
   const real = disks.filter((d) => num(d?.totalBytes) && (d.totalBytes as number) >= 1_000_000_000);
   const system = real.find((d) => d.mount === "/" || /^[Cc]:\\?$/.test(String(d.mount ?? "")))
     ?? [...real].sort((a, b) => (num(b.usedPercent) ?? 0) - (num(a.usedPercent) ?? 0))[0];
-  let rx = 0, tx = 0, anyNet = false;
+  let rx = 0, tx = 0, anyNet = false, errors = 0, anyErrors = false;
+  const addresses: string[] = [];
   for (const n of network) {
     if (VIRTUAL_NET.test(String(n?.name ?? ""))) continue;
     const r = num(n?.receivedBytes), t = num(n?.transmittedBytes);
+    if (Array.isArray(n?.addresses)) {
+      for (const a of n.addresses) {
+        if (typeof a === "string" && a.length <= 45 && addresses.length < 4 && !addresses.includes(a)) addresses.push(a);
+      }
+    }
+    const re = num(n?.receiveErrors), te = num(n?.transmitErrors);
+    if (re !== null || te !== null) {
+      anyErrors = true;
+      errors += (re ?? 0) + (te ?? 0);
+    }
     if (r === null && t === null) continue;
     anyNet = true;
     rx += r ?? 0;
     tx += t ?? 0;
   }
+  const swapTotal = num(memory.swapTotalBytes), swapUsed = num(memory.swapUsedBytes);
   return {
     cpuPercent: num(cpu.usagePercent),
     memoryPercent: num(memory.usedPercent),
@@ -101,6 +132,14 @@ export function summarizeHealth(raw: unknown): FleetHealth {
     networkReceivedBytes: anyNet ? rx : null,
     networkTransmittedBytes: anyNet ? tx : null,
     load1: num(cpu.loadAverage?.one),
+    load5: num(cpu.loadAverage?.five),
+    load15: num(cpu.loadAverage?.fifteen),
+    cpuCount: num(cpu.count),
+    swapPercent: swapTotal && swapUsed !== null ? Math.round((swapUsed / swapTotal) * 1000) / 10 : null,
+    swapTotalBytes: swapTotal,
+    networkErrors: anyErrors ? errors : null,
+    addresses,
+    hostname: typeof s.hostname === "string" ? s.hostname.slice(0, 255) : null,
     uptimeSeconds: num(s.uptimeSeconds),
     processCount: num(s.processCount),
     observedAt: typeof s.observedAt === "string" ? s.observedAt.slice(0, 40) : null,
@@ -110,6 +149,7 @@ export function summarizeHealth(raw: unknown): FleetHealth {
 export type FleetDeps = {
   devices(organizationId: string): Promise<FleetDeviceRow[]>;
   online(ids: string[]): Promise<Set<string>>;
+  rttMs?(id: string): number | null;
   snapshot(deviceId: string, signal: AbortSignal): Promise<unknown>;
   now(): number;
 };
@@ -117,6 +157,12 @@ export type FleetDeps = {
 const CACHE_MS = 4_000;
 const SNAPSHOT_TIMEOUT_MS = 8_000;
 const cache = new Map<string, { at: number; value: Promise<FleetItem[]> }>();
+
+function isoOrNull(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
 
 function shortError(error: unknown) {
   const text = error instanceof Error ? error.message : String(error);
@@ -132,6 +178,8 @@ async function collect(organizationId: string, deps: FleetDeps): Promise<FleetIt
     const base = {
       id: row.id, name: row.name, platform: row.platform, agentVersion: row.agent_version,
       online: online.has(row.id),
+      rttMs: online.has(row.id) ? deps.rttMs?.(row.id) ?? null : null,
+      lastSeenAt: isoOrNull(row.last_seen_at),
       update: updateProgress({
         update_stage: row.update_stage ?? null, update_percent: row.update_percent ?? null,
         update_message: row.update_message ?? null, update_started_at: row.update_started_at ?? null,
@@ -139,14 +187,14 @@ async function collect(organizationId: string, deps: FleetDeps): Promise<FleetIt
         agent_version: row.agent_version,
       }),
     };
-    if (!base.online) return { ...base, health: null, error: null };
+    if (!base.online) return { ...base, status: "offline", health: null, error: null };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), SNAPSHOT_TIMEOUT_MS);
     try {
       const data = await deps.snapshot(row.id, controller.signal);
-      return { ...base, health: summarizeHealth(data), error: null };
+      return { ...base, status: "online", health: summarizeHealth(data), error: null };
     } catch (error) {
-      return { ...base, health: null, error: shortError(error) };
+      return { ...base, status: "unresponsive", health: null, error: shortError(error) };
     } finally {
       clearTimeout(timer);
     }

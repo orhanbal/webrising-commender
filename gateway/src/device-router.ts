@@ -12,6 +12,11 @@ import {
 export class DeviceRouter {
   constructor(private readonly hub: AgentHub) {}
 
+  /** Ping round trip of a device connected to this gateway (null through a regional relay). */
+  rttMs(deviceId: string): number | null {
+    return this.hub.rttMs(deviceId);
+  }
+
   async onlineStatuses(deviceIds: string[]) {
     const online = new Set<string>();
     for (const deviceId of deviceIds) {

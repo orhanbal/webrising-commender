@@ -101,12 +101,21 @@ pub fn health_snapshot(top: Option<usize>) -> Result<Value> {
     let net_items = group_networks(
         networks
             .iter()
-            .map(|(name, data)| {
-                (
-                    name.clone(),
-                    data.total_received(),
-                    data.total_transmitted(),
-                )
+            .map(|(name, data)| NetRow {
+                name: name.clone(),
+                rx: data.total_received(),
+                tx: data.total_transmitted(),
+                rx_packets: data.total_packets_received(),
+                tx_packets: data.total_packets_transmitted(),
+                rx_errors: data.total_errors_on_received(),
+                tx_errors: data.total_errors_on_transmitted(),
+                ips: data
+                    .ip_networks()
+                    .iter()
+                    .map(|n| n.addr)
+                    .filter(shown_ip)
+                    .map(|a| a.to_string())
+                    .collect(),
             })
             .collect(),
     );
@@ -219,32 +228,62 @@ fn is_virtual_interface(name: &str) -> bool {
     .any(|p| name.starts_with(p))
 }
 
-/// Real interfaces one by one; container and VM interfaces (veth*, br-*,
-/// docker0, ...) as one summed entry, so a busy Docker host stays readable.
-fn group_networks(mut rows: Vec<(String, u64, u64)>) -> Vec<Value> {
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
+struct NetRow {
+    name: String,
+    rx: u64,
+    tx: u64,
+    rx_packets: u64,
+    tx_packets: u64,
+    rx_errors: u64,
+    tx_errors: u64,
+    ips: Vec<String>,
+}
+
+/// Addresses worth showing on a card: not loopback, not IPv6 link-local.
+fn shown_ip(addr: &std::net::IpAddr) -> bool {
+    match addr {
+        std::net::IpAddr::V4(a) => !a.is_loopback() && !a.is_unspecified(),
+        std::net::IpAddr::V6(a) => {
+            !a.is_loopback() && !a.is_unspecified() && (a.segments()[0] & 0xffc0) != 0xfe80
+        }
+    }
+}
+
+/// Real interfaces one by one, with their addresses and packet and error
+/// totals; container and VM interfaces (veth*, br-*, docker0, ...) as one
+/// summed entry, so a busy Docker host stays readable.
+fn group_networks(mut rows: Vec<NetRow>) -> Vec<Value> {
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
     let (virtual_rows, real): (Vec<_>, Vec<_>) = rows
         .into_iter()
-        .partition(|(name, _, _)| is_virtual_interface(name));
+        .partition(|r| is_virtual_interface(&r.name));
     let mut items: Vec<Value> = real
         .into_iter()
         .take(31)
-        .map(|(name, rx, tx)| json!({ "name": name, "receivedBytes": rx, "transmittedBytes": tx }))
+        .map(|r| {
+            json!({
+                "name": r.name,
+                "receivedBytes": r.rx,
+                "transmittedBytes": r.tx,
+                "receivedPackets": r.rx_packets,
+                "transmittedPackets": r.tx_packets,
+                "receiveErrors": r.rx_errors,
+                "transmitErrors": r.tx_errors,
+                "addresses": r.ips.into_iter().take(4).collect::<Vec<_>>(),
+            })
+        })
         .collect();
     if !virtual_rows.is_empty() {
-        let rx: u64 = virtual_rows
-            .iter()
-            .map(|r| r.1)
-            .fold(0, u64::saturating_add);
-        let tx: u64 = virtual_rows
-            .iter()
-            .map(|r| r.2)
-            .fold(0, u64::saturating_add);
+        let sum = |f: fn(&NetRow) -> u64| virtual_rows.iter().map(f).fold(0, u64::saturating_add);
         items.push(json!({
             "name": "container/virtual interfaces",
             "interfaceCount": virtual_rows.len(),
-            "receivedBytes": rx,
-            "transmittedBytes": tx,
+            "receivedBytes": sum(|r| r.rx),
+            "transmittedBytes": sum(|r| r.tx),
+            "receivedPackets": sum(|r| r.rx_packets),
+            "transmittedPackets": sum(|r| r.tx_packets),
+            "receiveErrors": sum(|r| r.rx_errors),
+            "transmitErrors": sum(|r| r.tx_errors),
         }));
     }
     items
@@ -331,18 +370,41 @@ mod tests {
 
     #[test]
     fn container_interfaces_are_summed() {
+        let row = |name: &str, rx, tx, ips: &[&str]| NetRow {
+            name: name.into(),
+            rx,
+            tx,
+            rx_packets: rx / 10,
+            tx_packets: tx / 10,
+            rx_errors: 1,
+            tx_errors: 0,
+            ips: ips.iter().map(|s| s.to_string()).collect(),
+        };
         let items = group_networks(vec![
-            ("vethabc".into(), 10, 1),
-            ("eth0".into(), 1000, 500),
-            ("docker0".into(), 5, 5),
-            ("br-123".into(), 1, 1),
-            ("lo".into(), 7, 7),
+            row("vethabc", 10, 1, &[]),
+            row("eth0", 1000, 500, &["203.0.113.5", "2001:db8::5"]),
+            row("docker0", 5, 5, &["172.17.0.1"]),
+            row("br-123", 1, 1, &[]),
+            row("lo", 7, 7, &[]),
         ]);
         assert_eq!(items.len(), 3);
         assert_eq!(items[0]["name"], "eth0");
         assert_eq!(items[1]["name"], "lo");
         assert_eq!(items[2]["interfaceCount"], 3);
         assert_eq!(items[2]["receivedBytes"], 16);
+        assert_eq!(items[2]["receiveErrors"], 3);
+        assert_eq!(items[0]["addresses"][1], "2001:db8::5");
+        assert_eq!(items[0]["receivedPackets"], 100);
+    }
+
+    #[test]
+    fn card_addresses_skip_loopback_and_link_local() {
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        assert!(shown_ip(&ip("192.168.1.10")));
+        assert!(shown_ip(&ip("2001:db8::1")));
+        assert!(!shown_ip(&ip("127.0.0.1")));
+        assert!(!shown_ip(&ip("::1")));
+        assert!(!shown_ip(&ip("fe80::1")));
     }
 
     #[test]

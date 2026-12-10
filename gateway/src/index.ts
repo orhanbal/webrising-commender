@@ -4467,11 +4467,12 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       if (!requireRole(principal!, "viewer", res)) return;
       const items = await fleetHealth(principal!.organizationId, {
         devices: async (organizationId) => (await db.query(
-          `select id,name,platform,agent_version,capabilities,root_capable,${UPDATE_COLUMNS}
+          `select id,name,platform,agent_version,capabilities,root_capable,last_seen_at,${UPDATE_COLUMNS}
              from devices where organization_id=$1 and revoked_at is null order by name, created_at`,
           [organizationId],
         )).rows,
         online: (ids) => deviceRouter.onlineStatuses(ids),
+        rttMs: (id) => deviceRouter.rttMs(id),
         snapshot: (deviceId, signal) => deviceRouter.request(deviceId, { kind: "health_snapshot", top: 1 }, undefined, signal),
         now: () => Date.now(),
       });
