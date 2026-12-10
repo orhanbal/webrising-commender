@@ -44,10 +44,12 @@ public struct CenterSettings: Codable, Equatable {
     /// The last remote update request (its update_requested_at) this app acted
     /// on, so a request starts the update at most once (RemoteUpdate).
     public var remoteUpdateHandled: String?
+    /// İzleme's chosen chip (FleetFilter's raw value); nil: "Tümü".
+    public var fleetFilter: String?
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case server, notifications, notificationIntroShown, openPanelOnRequest, agentKeepRunning, language, watchedHosts, watchChosen, lastSeenNotes, tutorialStep, tutorialOff, aiLogEnabled, aiLogFolder, aiLogRetentionDays, monitorAlerts, monitorHistoryEnabled, remoteUpdateHandled }
+    enum CodingKeys: String, CodingKey { case server, notifications, notificationIntroShown, openPanelOnRequest, agentKeepRunning, language, watchedHosts, watchChosen, lastSeenNotes, tutorialStep, tutorialOff, aiLogEnabled, aiLogFolder, aiLogRetentionDays, monitorAlerts, monitorHistoryEnabled, remoteUpdateHandled, fleetFilter }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -68,6 +70,7 @@ public struct CenterSettings: Codable, Equatable {
         monitorAlerts = try c.decodeIfPresent(Bool.self, forKey: .monitorAlerts) ?? true
         monitorHistoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .monitorHistoryEnabled) ?? false
         remoteUpdateHandled = try c.decodeIfPresent(String.self, forKey: .remoteUpdateHandled)
+        fleetFilter = try c.decodeIfPresent(String.self, forKey: .fleetFilter)
     }
 }
 

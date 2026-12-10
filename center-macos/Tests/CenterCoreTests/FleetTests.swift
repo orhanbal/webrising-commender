@@ -351,4 +351,164 @@ final class FleetTests: XCTestCase {
         XCTAssertEqual(FleetMath.uptimeText(3 * 86400 + 4 * 3600), "3 gün 4 sa")
         XCTAssertNil(FleetMath.networkText(rx: nil, tx: nil))
     }
+
+    // MARK: status, details, order, chips and search
+
+    private func decodeItems(_ json: String) throws -> [FleetItem] {
+        try JSONDecoder().decode([FleetItem].self, from: Data(json.utf8))
+    }
+
+    func testNewFieldsDecode() throws {
+        let items = try decodeItems("""
+        [{"id":"d1","name":"web","platform":"linux","online":true,"status":"online","rttMs":42.4,
+          "lastSeenAt":"2026-12-10T10:00:00.000Z","error":null,
+          "health":{"cpuPercent":10,"load1":0.5,"load5":0.4,"load15":0.25,"cpuCount":8,"swapPercent":12.5,
+                    "swapTotalBytes":2147483648,"networkErrors":3,"addresses":["10.0.0.5","fe80::1",null,""],
+                    "hostname":"web-01"}},
+         {"id":"d2","name":"box","online":true,"status":"unresponsive","rttMs":null,"lastSeenAt":null,"health":null,"error":"timeout"},
+         {"id":"d3","name":"old","online":false,"status":"offline","lastSeenAt":"2026-12-10T09:55:00.000Z","health":null}]
+        """)
+        let h = try XCTUnwrap(items[0].health)
+        XCTAssertEqual(items[0].status, .online)
+        XCTAssertEqual(items[0].rttMs, 42.4)
+        XCTAssertEqual(items[0].lastSeenAt, "2026-12-10T10:00:00.000Z")
+        XCTAssertEqual(h.load5, 0.4)
+        XCTAssertEqual(h.load15, 0.25)
+        XCTAssertEqual(h.cpuCount, 8)
+        XCTAssertEqual(h.swapPercent, 12.5)
+        XCTAssertEqual(h.swapTotalBytes, 2147483648)
+        XCTAssertEqual(h.networkErrors, 3)
+        XCTAssertEqual(h.addresses, ["10.0.0.5", "fe80::1"])
+        XCTAssertEqual(h.hostname, "web-01")
+        XCTAssertEqual(items[1].status, .unresponsive)
+        XCTAssertNil(items[1].rttMs)
+        XCTAssertEqual(items[2].status, .offline)
+    }
+
+    func testOlderGatewayWithoutNewFields() throws {
+        let items = try decodeItems("""
+        [{"id":"a","name":"a","online":true,"health":{"cpuPercent":5,"load1":0.1}},
+         {"id":"b","name":"b","online":true,"health":null,"error":"timeout"},
+         {"id":"c","name":"c","online":false},
+         {"id":"d","name":"d","online":true,"status":"something-new","health":{"cpuPercent":"x","swapPercent":"y","addresses":"z"}}]
+        """)
+        XCTAssertEqual(items.map(\.status), [.online, .unresponsive, .offline, .online])
+        let h = try XCTUnwrap(items[0].health)
+        XCTAssertNil(h.load5); XCTAssertNil(h.load15); XCTAssertNil(h.swapPercent); XCTAssertNil(h.swapTotalBytes)
+        XCTAssertNil(h.networkErrors); XCTAssertNil(h.hostname); XCTAssertNil(h.cpuCount)
+        XCTAssertEqual(h.addresses, [])
+        XCTAssertNil(items[0].rttMs)
+        XCTAssertNil(items[0].lastSeenAt)
+        // A value of the wrong type is unknown, never 0, and does not drop the rest.
+        XCTAssertNotNil(items[3].health)
+        XCTAssertNil(items[3].health?.cpuPercent)
+        XCTAssertEqual(items[3].health?.addresses, [])
+        XCTAssertEqual(FleetItem(id: "x", name: "x", online: true).status, .unresponsive)
+        XCTAssertEqual(FleetItem(id: "x", name: "x", online: true, health: FleetHealth()).status, .online)
+        XCTAssertEqual(FleetItem(id: "x", name: "x", online: false).status, .offline)
+    }
+
+    func testStatusTexts() {
+        L.use("tr")
+        let now = GatewayDates.parse("2026-12-10T12:00:00.000Z")!
+        func offline(_ seen: String?) -> FleetItem { FleetItem(id: "o", name: "o", online: false, lastSeenAt: seen) }
+        XCTAssertEqual(offline(nil).statusText(now: now), "Çevrimdışı")
+        XCTAssertEqual(offline("not a date").statusText(now: now), "Çevrimdışı")
+        XCTAssertEqual(offline("2026-12-10T11:59:30.000Z").statusText(now: now), "Son görülme: az önce")
+        XCTAssertEqual(offline("2026-12-10T11:55:00.000Z").statusText(now: now), "Son görülme: 5 dk önce")
+        XCTAssertEqual(offline("2026-12-10T10:00:00.000Z").statusText(now: now), "Son görülme: 2 sa önce")
+        XCTAssertEqual(offline("2026-12-07T11:00:00.000Z").statusText(now: now), "Son görülme: 3 gün önce")
+        XCTAssertEqual(offline("2026-12-10T12:05:00.000Z").statusText(now: now), "Son görülme: az önce") // clock skew
+        XCTAssertEqual(FleetItem(id: "u", name: "u", online: true, error: "timeout").statusText(now: now), "Yanıt vermiyor")
+        XCTAssertEqual(item().statusText(now: now), "Çevrimiçi")
+        L.use("en")
+        XCTAssertEqual(offline("2026-12-10T11:55:00.000Z").statusText(now: now), "Last seen: 5 min ago")
+    }
+
+    func testDetailTexts() {
+        L.use("tr")
+        let full = FleetHealth(load1: 0.5, load5: 0.4, load15: 0.25, swapPercent: 12, swapTotalBytes: 1024,
+                               networkErrors: 7, addresses: ["10.0.0.5", "10.0.0.6"])
+        L.use("en")
+        XCTAssertEqual(FleetText.load(full, platform: "linux"), "Load 0.5 / 0.4 / 0.25")
+        XCTAssertNil(FleetText.load(full, platform: "windows"))
+        XCTAssertNil(FleetText.load(full, platform: "Win32"))
+        XCTAssertEqual(FleetText.load(FleetHealth(load1: 1.25), platform: "darwin"), "Load 1.25")
+        L.use("tr")
+        XCTAssertTrue(FleetText.load(full, platform: "linux")?.hasPrefix("Yük ") == true)
+        XCTAssertNil(FleetText.load(FleetHealth(), platform: "linux"))
+        XCTAssertEqual(FleetText.swap(full), "Takas " + Percent.text(12))
+        XCTAssertNil(FleetText.swap(FleetHealth(swapPercent: 0, swapTotalBytes: 0)))
+        XCTAssertNil(FleetText.swap(FleetHealth(swapTotalBytes: 1024)))
+        XCTAssertEqual(FleetText.latency(42.4), "Gecikme 42 ms")
+        XCTAssertNil(FleetText.latency(nil))
+        XCTAssertEqual(FleetText.networkErrors(7), "Ağ hatası: 7")
+        XCTAssertNil(FleetText.networkErrors(0))
+        XCTAssertNil(FleetText.networkErrors(nil))
+        XCTAssertEqual(FleetText.primaryAddress(full), "10.0.0.5")
+        XCTAssertNil(FleetText.primaryAddress(FleetHealth()))
+        XCTAssertNil(FleetText.primaryAddress(nil))
+    }
+
+    func testGroups() {
+        XCTAssertEqual(FleetSort.alertPercent, FleetAlertTracker.threshold)
+        XCTAssertEqual(FleetSort.group(item(cpu: 10, memory: 20, disk: 30)), .healthy)
+        XCTAssertEqual(FleetSort.group(item(disk: 90)), .critical)
+        XCTAssertEqual(FleetSort.group(item(memory: 95)), .critical)
+        XCTAssertEqual(FleetSort.group(item(cpu: 80)), .warning)
+        XCTAssertEqual(FleetSort.group(item(cpu: 79.9)), .healthy)
+        // Swap alone only warns, even when full.
+        let swapFull = FleetItem(id: "s", name: "s", online: true, health: FleetHealth(cpuPercent: 5, swapPercent: 99))
+        XCTAssertEqual(FleetSort.group(swapFull), .warning)
+        XCTAssertEqual(FleetSort.group(FleetItem(id: "u", name: "u", online: true, error: "timeout")), .critical)
+        XCTAssertEqual(FleetSort.group(item(online: false)), .offline)
+        // An offline device's old numbers do not count.
+        XCTAssertEqual(FleetSort.group(FleetItem(id: "o", name: "o", online: false, health: FleetHealth(cpuPercent: 99))), .offline)
+    }
+
+    func testSortByImportanceThenName() {
+        let list = [
+            item("1", name: "zeta", online: false),
+            item("2", name: "beta"),
+            item("3", name: "Alpha"),
+            item("4", name: "web", cpu: 85),
+            FleetItem(id: "5", name: "mute", online: true, error: "timeout"),
+            item("6", name: "disk", disk: 97),
+            item("7", name: "alpha", online: false),
+            item("8", name: "Beta"),
+        ]
+        XCTAssertEqual(FleetSort.sorted(list).map(\.id), ["6", "5", "4", "3", "2", "8", "7", "1"])
+    }
+
+    func testFilterAndSearch() {
+        let web = FleetItem(id: "w", name: "Web Sunucu", online: true,
+                            health: FleetHealth(cpuPercent: 10, addresses: ["10.0.0.5", "2001:db8::1"], hostname: "prod-web-01"))
+        let hot = item("h", name: "db", cpu: 92)
+        let warm = item("m", name: "cache", memory: 81)
+        let mute = FleetItem(id: "u", name: "mute", online: true, error: "timeout")
+        let gone = item("g", name: "old", online: false)
+        let all = [gone, web, hot, warm, mute]
+        XCTAssertEqual(FleetSort.visible(all, filter: .all, query: "").map(\.id), ["h", "u", "m", "w", "g"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .problems, query: "").map(\.id), ["h", "u", "m"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .online, query: "").map(\.id), ["h", "u", "m", "w"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .offline, query: "").map(\.id), ["g"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .all, query: "web sun").map(\.id), ["w"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .all, query: " PROD-WEB ").map(\.id), ["w"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .all, query: "0.0.5").map(\.id), ["w"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .all, query: "DB8::").map(\.id), ["w"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .offline, query: "web").map(\.id), [])
+        XCTAssertEqual(FleetFilter(saved: "problems"), .problems)
+        XCTAssertEqual(FleetFilter(saved: nil), .all)
+        XCTAssertEqual(FleetFilter(saved: "bogus"), .all)
+        L.use("tr")
+        XCTAssertEqual(FleetFilter.allCases.map(\.title), ["Tümü", "Sorunlu", "Çevrimiçi", "Çevrimdışı"])
+    }
+
+    func testFleetFilterSetting() throws {
+        XCTAssertNil(try JSONDecoder().decode(CenterSettings.self, from: Data("{}".utf8)).fleetFilter)
+        var s = CenterSettings()
+        s.fleetFilter = FleetFilter.offline.rawValue
+        let back = try JSONDecoder().decode(CenterSettings.self, from: try JSONEncoder().encode(s))
+        XCTAssertEqual(FleetFilter(saved: back.fleetFilter), .offline)
+    }
 }

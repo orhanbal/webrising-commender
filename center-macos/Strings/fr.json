@@ -301,5 +301,16 @@
  "Yeni sürüm indiriliyor… %{0}": "Téléchargement de la nouvelle version… {0} %",
  "{0} cihaz güncelleniyor": "{0} appareils en cours de mise à jour",
  "↓ Yeni satırlar": "↓ Nouvelles lignes",
- "↑ Yeni satırlar": "↑ Nouvelles lignes"
+ "↑ Yeni satırlar": "↑ Nouvelles lignes",
+ "Yanıt vermiyor": "Ne répond pas",
+ "Son görülme: {0}": "Vu pour la dernière fois : {0}",
+ "{0} gün önce": "il y a {0} j",
+ "Takas {0}": "Swap {0}",
+ "Gecikme {0} ms": "Latence {0} ms",
+ "Ağ hatası: {0}": "Erreurs réseau : {0}",
+ "Sorunlu": "Problèmes",
+ "Ad, ana makine adı veya IP ara": "Rechercher un nom, un nom d'hôte ou une IP",
+ "Eşleşen cihaz yok.": "Aucun appareil correspondant.",
+ "IP adresini kopyala": "Copier l'adresse IP",
+ "Filtre": "Filtre"
 }

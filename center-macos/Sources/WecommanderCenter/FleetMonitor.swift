@@ -47,6 +47,12 @@ final class FleetMonitor: ObservableObject {
     /// Devices whose update is running: the page is read every 3 seconds meanwhile.
     var updatingCount: Int { UpdateProgressText.runningCount(cards.map { $0.item }) }
 
+    /// The cards İzleme shows for a chip and a search, most important first (FleetSort).
+    func visibleCards(filter: FleetFilter, query: String) -> [FleetCard] {
+        let byId = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return FleetSort.visible(cards.map(\.item), filter: filter, query: query).compactMap { byId[$0.id] }
+    }
+
     /// The page is on screen in a visible window: poll every 5 seconds.
     var live: Bool { pageShown && windowVisible() }
 

@@ -32,6 +32,7 @@ enum FleetTab: Hashable { case devices, live }
 struct FleetView: View {
     @EnvironmentObject var model: AppModel
     @State private var tab = FleetTab.devices
+    @State private var query = ""
 
     var body: some View {
         NavigationStack {
@@ -81,8 +82,20 @@ struct FleetView: View {
                 }
             } else if model.fleet.isEmpty {
                 Text(L.t("Henüz cihaz yok.")).foregroundStyle(.secondary)
+            } else {
+                Picker(L.t("Filtre"), selection: $model.fleetFilter) {
+                    ForEach(FleetFilter.allCases, id: \.self) { filter in
+                        Text(filter.title).tag(filter)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                if visible.isEmpty {
+                    Text(L.t("Eşleşen cihaz yok.")).foregroundStyle(.secondary)
+                }
             }
-            ForEach(model.fleet) { item in
+            ForEach(visible) { item in
                 FleetCardRow(item: item, device: model.devices.first { $0.id == item.id })
                     .listRowBackground(
                         RoundedRectangle(cornerRadius: 18).fill(Brand.surfaceHigh)
@@ -94,7 +107,13 @@ struct FleetView: View {
             }
         }
         .brandScreen()
+        .searchable(text: $query, prompt: L.t("Ad, ana makine adı veya IP ara"))
         .refreshable { await model.refreshFleet() }
+    }
+
+    /// The cards for the chip and the search, most important first (FleetSort in CenterCore).
+    private var visible: [FleetItem] {
+        FleetSort.visible(model.fleet, filter: model.fleetFilter, query: query)
     }
 }
 
@@ -106,10 +125,12 @@ struct FleetCardRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Circle().fill(item.online ? Brand.success : Color.secondary).frame(width: 10, height: 10)
+                Circle().fill(statusColor).frame(width: 10, height: 10)
                 Text(item.name).font(.headline).lineLimit(1)
                 Spacer()
-                Text(item.online ? L.t("Çevrimiçi") : L.t("Çevrimdışı")).font(.caption).foregroundStyle(.secondary)
+                Text(item.statusText(now: model.now)).font(.caption)
+                    .foregroundStyle(item.status == .unresponsive ? Brand.warning : Color.secondary)
+                    .lineLimit(1)
             }
             if !subtitle.isEmpty {
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
@@ -119,7 +140,7 @@ struct FleetCardRow: View {
             } else if let progress = item.update {
                 UpdateProgressBar(progress: progress, now: model.now)
             }
-            if item.online, let health = item.health {
+            if item.status == .online, let health = item.health {
                 FleetBar(title: L.t("İşlemci"), value: health.cpuPercent)
                 FleetBar(title: L.t("Bellek"), value: health.memoryPercent)
                 FleetBar(title: L.t("Disk"), value: health.diskPercent)
@@ -129,23 +150,65 @@ struct FleetCardRow: View {
                 let rates = model.fleetRates[item.id]
                 let parts = [
                     FleetMath.networkText(rx: rates?.rx, tx: rates?.tx).map { L.f("Ağ {0}", $0) },
-                    health.load1.map { L.f("Yük {0}", Sizes.number($0, digits: 2)) },
+                    FleetText.load(health, platform: item.platform),
+                    FleetText.swap(health),
                     FleetMath.uptimeText(health.uptimeSeconds).map { L.f("Açık {0}", $0) },
+                    FleetText.latency(item.rttMs),
+                    FleetText.networkErrors(health.networkErrors),
                 ].compactMap { $0 }
                 if !parts.isEmpty {
                     Text(parts.joined(separator: "  ·  ")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-            } else if item.online, let error = item.errorText {
-                Text(error).font(.caption).foregroundStyle(Brand.warning)
+                if let address = FleetText.primaryAddress(health) {
+                    FleetAddressButton(address: address)
+                }
+            } else if item.status == .unresponsive {
+                Text(item.errorText ?? L.t("Yanıt vermiyor")).font(.caption).foregroundStyle(Brand.warning)
+                if let latency = FleetText.latency(item.rttMs) {
+                    Text(latency).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private var statusColor: Color {
+        switch item.status {
+        case .online: return Brand.success
+        case .unresponsive: return Brand.warning
+        case .offline: return Color.secondary
+        }
     }
 
     private var subtitle: String {
         let platform = AgentDevices.platformName(item.platform)
         let version = (item.agentVersion ?? device?.agentVersion).map { L.f("Sürüm {0}", $0) } ?? ""
         return [platform, version].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// The device's first address; a tap copies it.
+struct FleetAddressButton: View {
+    let address: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = address
+            copied = true
+            Task {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                copied = false
+            }
+        } label: {
+            Text(copied ? L.t("Kopyalandı") : address)
+                .font(.caption.monospacedDigit())
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .buttonStyle(.borderless)
+        .tint(Brand.accent)
+        .accessibilityHint(L.t("IP adresini kopyala"))
     }
 }
 
