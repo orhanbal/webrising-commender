@@ -561,7 +561,12 @@ pub fn update_outcome(
         Err(ApiError::Http { status: 422, code }) if !code.is_empty() => {
             fail(format!("{device}: güncelleme başlatılamadı ({code})."))
         }
-        Err(e) => fail(e.message()),
+        // Any other refusal: its text with the status and code, never silent.
+        Err(e @ ApiError::Http { status, code }) if !code.is_empty() => fail(format!(
+            "{device}: güncelleme isteği başarısız: {} (HTTP {status}, {code}).",
+            e.message()
+        )),
+        Err(e) => fail(format!("{device}: güncelleme isteği başarısız: {}", e.message())),
     }
 }
 
@@ -1210,5 +1215,21 @@ mod tests {
             "venture: güncelleme zaten sürüyor."
         );
         assert!(!update_outcome("v", &Err(ApiError::Network("x".into())), server).ok);
+        // Every other failure says what went wrong.
+        assert_eq!(
+            update_outcome("v", &http(429, "rate_limited"), server).message,
+            "v: güncelleme isteği başarısız: Çok fazla deneme. Biraz sonra yeniden dene. (HTTP 429, rate_limited)."
+        );
+        assert_eq!(
+            update_outcome("v", &http(500, ""), server).message,
+            "v: güncelleme isteği başarısız: Sunucu hatası (HTTP 500)."
+        );
+        assert_eq!(
+            update_outcome("v", &Err(ApiError::Network("timeout".into())), server).message,
+            "v: güncelleme isteği başarısız: Sunucuya ulaşılamıyor (timeout)."
+        );
+        assert!(update_outcome("v", &Err(ApiError::Unauthorized), server)
+            .message
+            .contains("Yeniden bağlan"));
     }
 }

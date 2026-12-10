@@ -198,9 +198,12 @@ function progressFor(id, fromCard) {
   return (fromCard.updatedAt || "") > (fromList.updatedAt || "") ? fromCard : fromList;
 }
 
-// The bar under a machine and its status line ("Yeni sürüm indiriliyor… %35 · 1 dk 20 sn").
+// The bar under a machine and its status line ("Yeni sürüm indiriliyor… %35 · 1 dk 20 sn")
+// while the update runs; after it, only the line ("Güncellendi: 1.0.1 → 1.0.2" in
+// green, or the failure in red).
 function progressNode(v) {
   if (!v) return null;
+  if (!v.running) return el("div", { class: "uprog" }, el("div", { class: "small utext " + v.tone }, v.text));
   const indeterminate = v.running && v.percent == null;
   return el("div", { class: "uprog" },
     el("div", { class: "ubar " + v.tone + (indeterminate ? " indeterminate" : ""), role: "progressbar",
@@ -215,34 +218,43 @@ function updateRunning(id) {
   return !!(v && v.running);
 }
 
-// Version badge, "Güncelle" (with an inline confirmation), or the progress
-// bar while an update runs ("Tekrar dene" after a failed one).
+// One control per machine: "Güncelleme var" (opens the same confirmation the
+// old "Güncelle" did), a muted "Güncel", or the progress bar while an update
+// runs. update_available comes from the server (Mac builds included); null
+// (unknown) shows nothing.
 function updateControls(d, view) {
   const progress = progressNode(view);
   if (view && view.running) return el("div", { class: "update" }, progress);
   const result = outcomeNode(updateResults[d.id]);
-  if (d.updateAvailable !== true) return progress || result ? el("div", { class: "update" }, progress, result) : null;
-  const failed = !!(view && view.stage === "failed");
-  // An older gateway without progress: the request is still open.
-  const pending = !view && !!d.updateRequestedAt;
   let action = null;
-  if (pending) {
-    action = el("button", { disabled: true }, "Güncelleme bekleniyor…");
-  } else if (canUpdate() && updateConfirm === d.id) {
-    action = el("div", { class: "confirm" },
-      el("p", { class: "small" }, `${d.name} güncellensin mi? Cihazdaki WECOMMANDER kısa bir süre yeniden başlayacak.`),
-      el("div", { class: "row" },
-        el("button", { class: "primary", onclick: () => updateDevice(d) }, "Güncelle"),
-        el("button", { class: "ghost", onclick: () => { updateConfirm = null; rerenderUpdates(); } }, "Vazgeç")));
-  } else if (canUpdate()) {
-    action = el("button", {
-      disabled: updateBusy.has(d.id),
-      onclick: () => { updateConfirm = d.id; rerenderUpdates(); },
-    }, updateBusy.has(d.id) ? "Gönderiliyor…" : failed ? "Tekrar dene" : "Güncelle");
+  if (d.updateAvailable === true) {
+    // An older gateway without progress: the request is still open.
+    const pending = !view && !!d.updateRequestedAt;
+    if (pending) {
+      action = el("button", { disabled: true }, "Güncelleme bekleniyor…");
+    } else if (canUpdate() && updateConfirm === d.id) {
+      action = el("div", { class: "confirm" },
+        el("p", { class: "small" }, `${d.name} güncellensin mi? Cihazdaki WECOMMANDER kısa bir süre yeniden başlayacak.`),
+        el("div", { class: "row" },
+          el("button", { class: "primary", onclick: () => updateDevice(d) }, "Güncelle"),
+          el("button", { class: "ghost", onclick: () => { updateConfirm = null; rerenderUpdates(); } }, "Vazgeç")));
+    } else if (canUpdate()) {
+      action = el("button", {
+        class: "primary",
+        disabled: updateBusy.has(d.id),
+        onclick: () => { updateConfirm = d.id; rerenderUpdates(); },
+      }, updateBusy.has(d.id) ? "Gönderiliyor…" : "Güncelleme var");
+    } else {
+      // No right to update: the same words, not clickable.
+      action = el("button", { disabled: true, title: "Güncellemek için yönetici veya sahip rolü gerekir." }, "Güncelleme var");
+    }
+  } else if (d.updateAvailable === false) {
+    action = el("button", { class: "ghost current", disabled: true }, "Güncel");
   }
+  if (!progress && !action && !result) return null;
   return el("div", { class: "update" },
     progress,
-    el("div", { class: "row" }, el("span", { class: "pill" }, "Güncelleme var"), action),
+    action ? el("div", { class: "row" }, action) : null,
     result);
 }
 
@@ -451,13 +463,14 @@ function liveLineNode(l) {
     el("span", { class: "t" }, l.time), "  ",
     el("span", { class: "d" }, l.device), "  ",
     el("span", { class: "m " + l.tone }, l.mark),
-    // Start lines: only ▶ in colour; finished lines in their outcome's colour.
-    el("span", { class: l.tone === "start" ? "" : l.tone }, " " + l.tool + (l.rest ? "  " + l.rest : "")));
+    // Start lines: only ▶ in colour; finished lines and update steps in their colour.
+    el("span", { class: l.tone === "start" ? "" : l.tone }, " " + [l.tool, l.rest].filter(Boolean).join("  ")));
 }
 
-function termAtBottom() {
-  const term = $("liveTerm");
-  return term.scrollHeight - term.scrollTop - term.clientHeight < 24;
+// The newest line is at the top; the view stays there unless the person
+// scrolled down.
+function termAtTop() {
+  return $("liveTerm").scrollTop < 24;
 }
 
 function renderLiveStatus() {
@@ -476,16 +489,21 @@ function renderLive() {
   renderLiveStatus();
   if (live.paused) return;
   const term = $("liveTerm");
-  const stick = termAtBottom();
+  const stick = termAtTop();
+  const before = term.scrollHeight;
   const lines = liveVisible();
   term.replaceChildren(...(lines.length
-    ? lines.map(liveLineNode)
+    ? lines.slice().reverse().map(liveLineNode)
     : [el("div", { class: "empty-line" }, live.lines.length
         ? "Bu filtreye uyan satır yok."
         : "Henüz satır yok. Yapay zekâ bir cihazda işlem yaptığında burada anında görünür.")]));
   live.waiting = 0;
-  if (stick) { term.scrollTop = term.scrollHeight; $("liveNew").hidden = true; }
-  else if (lines.length) $("liveNew").hidden = false;
+  if (stick) { term.scrollTop = 0; $("liveNew").hidden = true; }
+  else {
+    // Lines added above: keep what the person is reading in place.
+    term.scrollTop += term.scrollHeight - before;
+    if (lines.length && term.scrollHeight !== before) $("liveNew").hidden = false;
+  }
 }
 
 function renderLiveDevices() {
@@ -515,11 +533,11 @@ $("livePause").addEventListener("click", () => {
   renderLive();
 });
 $("liveClear").addEventListener("click", () => { live.lines = []; live.waiting = 0; $("liveTerm").replaceChildren(); $("liveNew").hidden = true; live.paused = false; $("livePause").textContent = "Duraklat"; renderLive(); });
-$("liveDevice").addEventListener("change", () => { $("liveTerm").scrollTop = $("liveTerm").scrollHeight; renderLive(); });
-$("liveErrors").addEventListener("change", () => { $("liveTerm").scrollTop = $("liveTerm").scrollHeight; renderLive(); });
+$("liveDevice").addEventListener("change", () => { $("liveTerm").scrollTop = 0; renderLive(); });
+$("liveErrors").addEventListener("change", () => { $("liveTerm").scrollTop = 0; renderLive(); });
 $("liveCopy").addEventListener("click", (e) => copyText(liveVisible().map((l) => l.text).join("\n"), e.currentTarget));
-$("liveNew").addEventListener("click", () => { const term = $("liveTerm"); term.scrollTop = term.scrollHeight; $("liveNew").hidden = true; });
-$("liveTerm").addEventListener("scroll", () => { if (termAtBottom()) $("liveNew").hidden = true; });
+$("liveNew").addEventListener("click", () => { $("liveTerm").scrollTop = 0; $("liveNew").hidden = true; });
+$("liveTerm").addEventListener("scroll", () => { if (termAtTop()) $("liveNew").hidden = true; });
 
 function renderAgent() {
   const a = state.agent;

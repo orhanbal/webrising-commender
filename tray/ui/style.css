@@ -140,6 +140,7 @@ legend { font-size: 13px; padding: 0; margin-bottom: 6px; }
 .utext { margin-top: 4px; }
 .utext.ok { color: var(--ok); }
 .utext.danger { color: var(--danger); }
+button.current:disabled { color: var(--muted); }
 .updating { margin: 0 0 8px; color: var(--accent); font-weight: 600; }
 
 /* İzleme: Cihazlar / Canlı Akış. */
@@ -161,10 +162,11 @@ legend { font-size: 13px; padding: 0; margin-bottom: 6px; }
 .term .ok { color: #4ADE80; }
 .term .error { color: #FF6B7A; }
 .term .pending { color: #FBBF24; }
+.term .update { color: #60CDFF; }
 .term .muted { color: #9AA3B2; }
 .term .empty-line { color: #9AA3B2; white-space: normal; }
 .term::-webkit-scrollbar-thumb { background: #2A303C; }
-.newlines { position: absolute; right: 12px; bottom: 10px; height: 28px; border-radius: 14px; border-color: transparent; background: #60CDFF; color: #0B0D11; font-size: 12px; }
+.newlines { position: absolute; right: 12px; top: 10px; height: 28px; border-radius: 14px; border-color: transparent; background: #60CDFF; color: #0B0D11; font-size: 12px; }
 .newlines:hover:not(:disabled) { background: #5abce8 !important; }
 .update > .uprog:first-child { margin-top: 0; }
 .uprog + .row { margin-top: 8px; }
