@@ -214,6 +214,17 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
     }
 
     /// <summary>
+    /// How this app was installed, for "Güncelleme var" on its own device:
+    /// <c>{"store":true|false,"storeUpdateAvailable":true|false|null}</c>
+    /// (null: not a Store copy, or the Store could not be asked). Callers ignore failures.
+    /// </summary>
+    public async Task ReportAppInfoAsync(string token, string deviceId, bool store, bool? storeUpdateAvailable, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["store"] = store, ["storeUpdateAvailable"] = storeUpdateAvailable };
+        await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/app-info", token, body, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Canlı Akış (admin or owner): the lines after <paramref name="after"/>.
     /// With <paramref name="wait"/> the server holds the call up to ~25 s until
     /// a line comes, so the HttpClient's timeout must be longer (LiveFormat.HttpTimeout).

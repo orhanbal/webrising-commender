@@ -388,8 +388,8 @@ public enum RemoteUpdateStep
     CheckReleases,
     /// <summary>Install the update now, without asking (an admin confirmed it remotely).</summary>
     Start,
-    /// <summary>A Store copy cannot update itself: ask the person to update from the Store.</summary>
-    AskStore,
+    /// <summary>A Store copy: install the Store's update now (Windows.Services.Store, App.StoreUpdate.cs).</summary>
+    StoreUpdate,
 }
 
 /// <summary>
@@ -406,7 +406,7 @@ public static class RemoteUpdate
         var own = devices.FirstOrDefault(d => string.Equals(d.Id, ownDeviceId, StringComparison.OrdinalIgnoreCase));
         var key = own?.UpdateRequestedAt;
         if (string.IsNullOrEmpty(key) || key == handledKey) return (RemoteUpdateStep.None, key);
-        if (packaged) return (RemoteUpdateStep.AskStore, key);
+        if (packaged) return (RemoteUpdateStep.StoreUpdate, key);
         return (updateAvailable ? RemoteUpdateStep.Start : RemoteUpdateStep.CheckReleases, key);
     }
 

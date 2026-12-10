@@ -1543,5 +1543,8 @@
  "Yeni sürüm indiriliyor… %{0}": "Downloading the new version… {0}%",
  "{0} cihaz güncelleniyor": "{0} devices updating",
  "{0} dk {1} sn": "{0} min {1} s",
- "↑ Yeni satırlar": "↑ New lines"
+ "↑ Yeni satırlar": "↑ New lines",
+ "Store'da henüz yeni sürüm yok": "No new version in the Store yet",
+ "Store güncellemesi tamamlanamadı: {0}": "Store update couldn't be completed: {0}",
+ "Microsoft Store'a ulaşılamadı": "Couldn't reach the Microsoft Store"
 }

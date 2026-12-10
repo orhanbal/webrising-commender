@@ -95,7 +95,7 @@ public partial class App : Application
     /// </summary>
     public async void UpdateAgent()
     {
-        if (Packaging.IsPackaged) { Packaging.OpenStorePage(); return; } // the Store updates it
+        if (Packaging.IsPackaged) { StoreUpdate(remote: false); return; } // the Store's update, installed from here (App.StoreUpdate.cs)
         if (Embedded) { UpdateApp(); return; }
         if (InstallerRunning) return;
         try
@@ -514,6 +514,8 @@ public partial class App : Application
             try { PollAuditLog(); } catch (Exception e) { LogCrash(e); }
             // Monitoring history (App.Fleet.cs): in the background, never awaited here.
             try { PollMonitorHistory(); } catch (Exception e) { LogCrash(e); }
+            // How this copy was installed, for "Güncelleme var" on its own device (App.StoreUpdate.cs).
+            try { ReportAppInfoIfDue(); } catch (Exception e) { LogCrash(e); }
             if (_link is not null) await PollLinkAsync();
             // On every tick (2 s; the bars want at least every 3 s) while a device updates, so its progress bar moves.
             else if (Token is not null && DateTime.UtcNow - _lastSync >= (UpdateProgress.AnyRunning(Devices) ? UpdatingSyncEvery : SyncEvery)) await SyncAsync();

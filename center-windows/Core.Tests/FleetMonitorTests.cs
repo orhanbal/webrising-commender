@@ -307,7 +307,7 @@ public class FleetMonitorTests
         Assert.Equal((RemoteUpdateStep.Start, "2026-12-10T11:00:00Z"), RemoteUpdate.Decide(devices, "aaaa-1", null, packaged: false, updateAvailable: true));
         Assert.Equal(RemoteUpdateStep.None, RemoteUpdate.Decide(devices, "aaaa-1", "2026-12-10T11:00:00Z", false, true).Step);
         Assert.Equal(RemoteUpdateStep.CheckReleases, RemoteUpdate.Decide(devices, "aaaa-1", null, false, updateAvailable: false).Step);
-        Assert.Equal(RemoteUpdateStep.AskStore, RemoteUpdate.Decide(devices, "aaaa-1", null, packaged: true, updateAvailable: false).Step);
+        Assert.Equal(RemoteUpdateStep.StoreUpdate, RemoteUpdate.Decide(devices, "aaaa-1", null, packaged: true, updateAvailable: false).Step);
         // A new request (another time) is acted on again.
         mine.UpdateRequestedAt = "2026-12-10T12:00:00Z";
         Assert.Equal(RemoteUpdateStep.Start, RemoteUpdate.Decide(devices, "aaaa-1", "2026-12-10T11:00:00Z", false, true).Step);
