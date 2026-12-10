@@ -220,6 +220,32 @@ fun showUpdateButton(device: Device, progress: UpdateProgress? = device.update):
     }
 }
 
+/** What a device card shows on the right of the version (one control instead of a badge and a button). */
+enum class UpdateButton {
+    /** Unknown (update_available null), an update runs, or a request waits: nothing. */
+    Hidden,
+    /** "Güncelleme var": clickable for admins/owners, it starts the update. */
+    Available,
+    /** After a failed update whose newer build is not known for sure: "Tekrar dene". */
+    Retry,
+    /** "Güncel": muted, not clickable. */
+    UpToDate,
+}
+
+/**
+ * The single update control of a card or row. Always the server's update_available
+ * (it knows the Mac build series), never a local comparison with latestAgentBuild.
+ */
+fun updateButton(device: Device?, progress: UpdateProgress? = device?.update): UpdateButton = when {
+    device == null -> UpdateButton.Hidden
+    progress != null && progress.running -> UpdateButton.Hidden
+    progress == null && device.updateRequestedAt != null -> UpdateButton.Hidden
+    device.updateAvailable == true -> UpdateButton.Available
+    device.updateAvailable == false -> UpdateButton.UpToDate
+    progress?.failed == true -> UpdateButton.Retry
+    else -> UpdateButton.Hidden
+}
+
 /** "Update all": devices with an update that are online and have no update running. */
 fun updatableDevices(devices: List<Device>): List<Device> = devices.filter { showUpdateButton(it) && it.online }
 
@@ -240,6 +266,22 @@ fun updateOutcome(error: Api.Error): UpdateOutcome = when {
         UpdateOutcome.Forbidden
     else -> UpdateOutcome.Failed
 }
+
+/**
+ * Why an update request failed, for the error message: "HTTP 422 · <code>", "HTTP 500",
+ * a network error's text, else the exception's message or class.
+ */
+fun updateFailureReason(error: Throwable): String = when (error) {
+    is Api.Error.Http -> if (error.code.isEmpty()) "HTTP ${error.status}" else "HTTP ${error.status} · ${error.code}"
+    is Api.Error.Unauthorized -> "HTTP 401"
+    else -> error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+}
+
+/** A 2xx reply whose status the app does not know (neither "requested" nor "started"). */
+fun unexpectedUpdateReply(status: String?): String = "HTTP 200 · status=${status ?: "null"}"
+
+/** The result of one update request: the outcome and, for [UpdateOutcome.Failed], why. */
+data class UpdateResult(val outcome: UpdateOutcome, val reason: String? = null)
 
 /** The one command that gives a Linux agent root once, so later updates run from the apps. */
 const val ROOT_INSTALL_COMMAND = "curl -fsSL https://wecommander.app/install.sh | sudo bash"

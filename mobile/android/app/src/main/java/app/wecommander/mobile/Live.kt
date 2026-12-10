@@ -14,7 +14,7 @@ import java.time.format.DateTimeFormatter
 data class LiveLine(
     val seq: Long,
     val at: String?,
-    /** "start" or "done". */
+    /** "start" or "done" (an AI tool call), "event" (a remote update step); unknown kinds show as plain lines. */
     val kind: String,
     val callId: String?,
     val deviceId: String?,
@@ -101,7 +101,7 @@ class LiveCursor(private val max: Int = LIVE_MAX_LINES) {
 
 // ---- line format ----
 
-enum class LiveTone { Start, Success, Danger, Warning, Muted }
+enum class LiveTone { Start, Success, Danger, Warning, Muted, Update }
 
 /** One line: [prefix] (time and device, muted), [marker] (coloured) and [body]. */
 data class LiveRow(val seq: Long, val prefix: String, val marker: String, val body: String, val tone: LiveTone) {
@@ -135,8 +135,23 @@ fun formatLiveLine(
 ): LiveRow {
     val prefix = liveTime(line.at, zone) + "  " + padDevice(liveDeviceLabel(line.deviceId, names))
     val summary = line.summary.orEmpty()
-    if (line.kind != "done") {
-        return LiveRow(line.seq, prefix, "▶", "${line.tool}  $summary".trimEnd(), LiveTone.Start)
+    when (line.kind) {
+        "start" -> return LiveRow(line.seq, prefix, "▶", "${line.tool}  $summary".trimEnd(), LiveTone.Start)
+        "done" -> {}
+        // A remote update step: the gateway's ready sentence ("venture: yeni sürüm indiriliyor · %34").
+        "event" -> return LiveRow(
+            line.seq, prefix, "⬇",
+            summary.ifEmpty { "${line.tool} ${line.outcome ?: ""}".trimEnd() },
+            when (line.outcome) {
+                "success" -> LiveTone.Success
+                "error" -> LiveTone.Danger
+                else -> LiveTone.Update
+            },
+        )
+        else -> return LiveRow(
+            line.seq, prefix, "•", listOf(line.tool, line.outcome.orEmpty(), summary).filter { it.isNotEmpty() }.joinToString("  "),
+            LiveTone.Muted,
+        )
     }
     return when (line.outcome) {
         "success" -> LiveRow(
@@ -152,8 +167,12 @@ fun formatLiveLine(
     }
 }
 
-/** An error the "Sadece hatalar" filter keeps. */
-fun isLiveError(line: LiveLine): Boolean = line.kind == "done" && (line.outcome == "error" || line.outcome == "denied")
+/** An error the "Sadece hatalar" filter keeps (a failed tool call or a failed update). */
+fun isLiveError(line: LiveLine): Boolean =
+    (line.kind == "done" && (line.outcome == "error" || line.outcome == "denied")) || (line.kind == "event" && line.outcome == "error")
+
+/** The screen shows the newest line at the top; the cursor keeps them oldest first. */
+fun newestFirst(rows: List<LiveRow>): List<LiveRow> = rows.reversed()
 
 /** [deviceId] null: every device. */
 fun filterLive(lines: List<LiveLine>, deviceId: String?, errorsOnly: Boolean): List<LiveLine> = lines.filter {

@@ -191,4 +191,32 @@ class MonitorTest {
         val start = parseTime("2026-12-10T10:00:00Z")
         assertEquals(10_000L, updateElapsedMillis(progress("downloading"), start + 10_000))
     }
+
+    @Test
+    fun oneUpdateControlFromTheServersFlag() {
+        val base = Device.from(JSONObject("""{"id":"a","name":"mac","platform":"macos","agent_version":"1.0.5","online":true}"""))
+        assertEquals(UpdateButton.Available, updateButton(base.copy(updateAvailable = true)))
+        assertEquals(UpdateButton.UpToDate, updateButton(base.copy(updateAvailable = false)))
+        assertEquals(UpdateButton.Hidden, updateButton(base.copy(updateAvailable = null)))
+        assertEquals(UpdateButton.Hidden, updateButton(null))
+        // Running: no button (the bar shows); a request without progress yet: "waiting" text.
+        assertEquals(UpdateButton.Hidden, updateButton(base.copy(updateAvailable = true, update = progress("downloading", 40))))
+        assertEquals(UpdateButton.Hidden, updateButton(base.copy(updateAvailable = true, updateRequestedAt = "2026-12-10T10:00:00Z")))
+        // Done: back to the server's flag.
+        assertEquals(UpdateButton.UpToDate, updateButton(base.copy(updateAvailable = false, update = progress("done"))))
+        // Failed: "Güncelleme var" when a newer build is known, else "Tekrar dene".
+        assertEquals(UpdateButton.Available, updateButton(base.copy(updateAvailable = true, update = progress("failed", message = "x"))))
+        assertEquals(UpdateButton.Retry, updateButton(base.copy(updateAvailable = null, update = progress("failed", message = "x"))))
+    }
+
+    @Test
+    fun updateFailuresAlwaysHaveAReason() {
+        assertEquals("HTTP 422 · disk full", updateFailureReason(Api.Error.Http(422, "disk full")))
+        assertEquals("HTTP 500", updateFailureReason(Api.Error.Http(500, "")))
+        assertEquals("HTTP 401", updateFailureReason(Api.Error.Unauthorized))
+        assertEquals("connect timed out", updateFailureReason(Api.Error.Network("connect timed out")))
+        assertEquals("IllegalStateException", updateFailureReason(IllegalStateException()))
+        assertEquals("HTTP 200 · status=queued", unexpectedUpdateReply("queued"))
+        assertEquals("HTTP 200 · status=null", unexpectedUpdateReply(null))
+    }
 }

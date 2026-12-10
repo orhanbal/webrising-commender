@@ -129,7 +129,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 lastFull = now
                 _state.update { it.copy(me = me, devices = devices, autonomy = autonomy) }
             }
-            _state.update { it.copy(pending = pending, loaded = true, error = null) }
+            // Only the error a failed sync left is cleared here: an action's error (an update
+            // request, a decision) must stay until the snackbar has shown it.
+            _state.update {
+                it.copy(pending = pending, loaded = true, error = if (it.error != null && it.error == syncError) null else it.error)
+            }
+            syncError = null
             // A request decided elsewhere leaves this phone's notifications too.
             pending.map { it.id }.toSet().let { open ->
                 previousPending.filter { it !in open }.forEach { Notifications.cancelApproval(app, it) }
@@ -137,8 +142,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
         } catch (e: Exception) {
             fail(e)
+            syncError = _state.value.error
         }
     }
+
+    /** The error text the last failed sync showed (cleared by the next successful one). */
+    @Volatile
+    private var syncError: String? = null
 
     private var previousPending: Set<String> = emptySet()
 
@@ -445,19 +455,25 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** One device (after the person confirmed). */
     fun updateDevice(device: Device) {
-        val api = store.api() ?: return
+        val api = store.api()
+        if (api == null) {
+            _state.update { it.copy(error = app.getString(R.string.update_failed_reason, device.name, "not signed in")) }
+            return
+        }
         if (device.id in _state.value.updating) return
         _state.update { it.copy(updating = it.updating + device.id, error = null) }
         viewModelScope.launch {
-            val outcome = sendUpdate(api, device)
-            when (outcome) {
+            val result = sendUpdate(api, device)
+            when (result.outcome) {
                 UpdateOutcome.Requested -> _state.update { it.copy(message = app.getString(R.string.update_requested, device.name)) }
                 UpdateOutcome.Started -> _state.update { it.copy(message = app.getString(R.string.update_started, device.name)) }
                 UpdateOutcome.NeedsRoot -> _state.update { it.copy(needsRoot = listOf(device.name)) }
                 UpdateOutcome.Offline -> _state.update { it.copy(error = app.getString(R.string.update_offline, device.name)) }
                 UpdateOutcome.Running -> _state.update { it.copy(message = app.getString(R.string.update_already_running)) }
                 UpdateOutcome.Forbidden -> _state.update { it.copy(error = app.getString(R.string.error_role)) }
-                UpdateOutcome.Failed -> {}
+                UpdateOutcome.Failed -> _state.update {
+                    if (it.phase != Phase.SignedIn) it else it.copy(error = app.getString(R.string.update_failed_reason, device.name, result.reason ?: "?"))
+                }
             }
             _state.update { it.copy(updating = it.updating - device.id) }
             sync(full = true)
@@ -471,15 +487,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (devices.isEmpty()) return
         _state.update { it.copy(updating = it.updating + devices.map(Device::id), error = null) }
         viewModelScope.launch {
-            val results = devices.map { it to sendUpdate(api, it, report = false) }
+            val results = devices.map { it to sendUpdate(api, it) }
             val ok = results.count {
-                it.second == UpdateOutcome.Requested || it.second == UpdateOutcome.Started || it.second == UpdateOutcome.Running
+                val outcome = it.second.outcome
+                outcome == UpdateOutcome.Requested || outcome == UpdateOutcome.Started || outcome == UpdateOutcome.Running
             }
-            val needsRoot = results.filter { it.second == UpdateOutcome.NeedsRoot }.map { it.first.name }
-            val failed = results.filter {
-                it.second == UpdateOutcome.Failed || it.second == UpdateOutcome.Offline
-            }.map { it.first.name }
-            val forbidden = results.any { it.second == UpdateOutcome.Forbidden }
+            val needsRoot = results.filter { it.second.outcome == UpdateOutcome.NeedsRoot }.map { it.first.name }
+            val offline = app.getString(R.string.update_reason_offline)
+            val failed = results.mapNotNull { (device, result) ->
+                when (result.outcome) {
+                    UpdateOutcome.Failed -> "${device.name} (${result.reason ?: "?"})"
+                    UpdateOutcome.Offline -> "${device.name} ($offline)"
+                    else -> null
+                }
+            }
+            val forbidden = results.any { it.second.outcome == UpdateOutcome.Forbidden }
             _state.update {
                 it.copy(
                     updating = it.updating - devices.map(Device::id).toSet(),
@@ -496,15 +518,20 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun sendUpdate(api: Api, device: Device, report: Boolean = true): UpdateOutcome = try {
-        updateOutcome(io { api.updateDevice(device.id) })
+    /** Never throws (except cancellation); a failure comes back with its reason for the message. */
+    private suspend fun sendUpdate(api: Api, device: Device): UpdateResult = try {
+        val status = io { api.updateDevice(device.id) }
+        val outcome = updateOutcome(status)
+        UpdateResult(outcome, if (outcome == UpdateOutcome.Failed) unexpectedUpdateReply(status) else null)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Api.Error.Unauthorized) {
+        fail(e)
+        UpdateResult(UpdateOutcome.Failed, updateFailureReason(e))
     } catch (e: Api.Error) {
-        val outcome = updateOutcome(e)
-        if (e is Api.Error.Unauthorized || (outcome == UpdateOutcome.Failed && report)) fail(e)
-        outcome
+        UpdateResult(updateOutcome(e), updateFailureReason(e))
     } catch (e: Exception) {
-        if (report) fail(e)
-        UpdateOutcome.Failed
+        UpdateResult(UpdateOutcome.Failed, updateFailureReason(e))
     }
 
     fun dismissNeedsRoot() = _state.update { it.copy(needsRoot = emptyList()) }

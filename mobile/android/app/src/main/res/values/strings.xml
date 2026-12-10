@@ -149,6 +149,9 @@
     <string name="update_all_done">Update sent to %1$d devices.</string>
     <string name="update_all_failed">Could not update: %1$s</string>
     <string name="update_retry">Try again</string>
+    <string name="update_up_to_date">Up to date</string>
+    <string name="update_failed_reason">Could not update %1$s: %2$s</string>
+    <string name="update_reason_offline">offline</string>
     <string name="update_already_running">An update is already running.</string>
     <string name="updates_running">%1$d devices updating</string>
     <string name="update_running_one">1 device updating</string>
@@ -168,7 +171,7 @@
     <string name="monitor_segment_devices">Devices</string>
     <string name="monitor_segment_live">Live activity</string>
     <string name="live_forbidden">Live activity needs the admin or owner role.</string>
-    <string name="live_new_lines">↓ New lines</string>
+    <string name="live_new_lines">↑ New lines</string>
     <string name="live_pause">Pause</string>
     <string name="live_resume">Resume</string>
     <string name="live_clear">Clear</string>
