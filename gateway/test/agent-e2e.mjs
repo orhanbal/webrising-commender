@@ -163,6 +163,11 @@ try {
   assert.match(health.observedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
   assert.ok(health.memory.totalBytes > 0 && health.cpu.count >= 1, JSON.stringify(health).slice(0, 300));
   assert.ok(health.topProcesses.byCpu.length <= 3 && health.topProcesses.byMemory.length <= 3);
+  // Canlı Akış: the tool call above shows as a start line and a done line.
+  const liveFeed = await jsonFetch("/api/live/activity?after=0", { headers: authHeaders });
+  const healthLines = liveFeed.items.filter((line) => line.tool === "health_snapshot" && line.deviceId === deviceId);
+  assert.ok(healthLines.some((line) => line.kind === "start"), JSON.stringify(liveFeed).slice(0, 400));
+  assert.ok(healthLines.some((line) => line.kind === "done" && line.outcome === "success" && line.durationMs >= 0));
   // İzleme: the apps' fleet view summarizes the same snapshot for every device.
   const fleet = await jsonFetch("/api/fleet/health", { headers: authHeaders });
   const mine = fleet.items.find((item) => item.id === deviceId);

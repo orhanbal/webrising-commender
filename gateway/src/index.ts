@@ -41,6 +41,8 @@ import { auditRetentionDays, db, housekeeping, migrate, ready } from "./db.js";
 import { getPublicPlans, publicPaddleConfig, createPaddleCheckout, createPaddlePortal, consumePaddleWebhook, syncPlanCatalog } from "./paddle.js";
 import { getDownloads, peekReleaseTag } from "./downloads.js";
 import { fleetHealth, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
+import { appReport, UPDATE_COLUMNS, updateProgress, updateRunning } from "./device-update.js";
+import { readLive } from "./live-activity.js";
 import { scrubUserPaths } from "./scrub.js";
 import { appErrorFingerprint, recordAppErrorKind } from "./app-error-alerts.js";
 import { audienceSize, emailAudienceSchema, emailSchema, listEmails, saveEmail, sendEmail, sendTestEmail, setMarketingConsent, validUnsubscribe } from "./marketing-email.js";
@@ -4424,8 +4426,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
                      then 'standard' else trust_level end as trust_level,
                 trust_full_until,run_as,root_capable,safety_net,safety_net_allow_power,
                 capabilities ? 'agent-root' as agent_root,
-                case when update_requested_at > now() - interval '1 hour' then update_requested_at end
-                  as update_requested_at
+                update_requested_at,${UPDATE_COLUMNS}
            from devices
           where organization_id=$1
           order by created_at desc`,
@@ -4434,12 +4435,21 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       const online = await deviceRouter.onlineStatuses(result.rows.map((row) => row.id));
       const latest = releaseBuild(peekReleaseTag());
       return void json(res, 200, {
-        items: result.rows.map((row) => ({
-          ...row,
-          online: online.has(row.id),
-          update_available: updateAvailable(row.agent_version, latest),
-          update_via: updateVia(row),
-        })),
+        items: result.rows.map(({ update_stage: _s, update_percent: _p, update_message: _m, update_started_at: _a,
+          update_progress_at: _g, update_from_version: _f, ...row }) => {
+          const update = updateProgress({ ...row, update_stage: _s, update_percent: _p, update_message: _m,
+            update_started_at: _a, update_progress_at: _g, update_from_version: _f });
+          const running = update !== null && update.stage !== "done" && update.stage !== "failed";
+          return {
+            ...row,
+            online: online.has(row.id),
+            update_available: updateAvailable(row.agent_version, latest),
+            update_via: updateVia(row),
+            // Older apps show "waiting" while this is set: only while an update runs.
+            update_requested_at: running ? row.update_requested_at : null,
+            update,
+          };
+        }),
         latestAgentBuild: latest,
       });
     }
@@ -4449,7 +4459,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       if (!requireRole(principal!, "viewer", res)) return;
       const items = await fleetHealth(principal!.organizationId, {
         devices: async (organizationId) => (await db.query(
-          `select id,name,platform,agent_version,capabilities,root_capable
+          `select id,name,platform,agent_version,capabilities,root_capable,${UPDATE_COLUMNS}
              from devices where organization_id=$1 and revoked_at is null order by name, created_at`,
           [organizationId],
         )).rows,
@@ -4466,7 +4476,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       if (!requireRole(principal!, "admin", res)) return;
       const deviceId = updateMatch[1]!.toLowerCase();
       const found = await db.query(
-        `select id,platform,agent_version,capabilities,root_capable from devices
+        `select id,platform,agent_version,capabilities,root_capable,${UPDATE_COLUMNS} from devices
           where id=$1 and organization_id=$2 and revoked_at is null`,
         [deviceId, principal!.organizationId],
       );
@@ -4477,26 +4487,66 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         await auditControl(principal!, deviceId, "device.update", "high", "denied", "needs_root");
         return void json(res, 409, { error: "needs_root", via });
       }
+      if (updateRunning(device)) return void json(res, 409, { error: "update_running", via, update: updateProgress(device) });
+      const begin = (stage: "waiting_app" | "starting") => db.query(
+        `update devices set update_requested_at=now(), update_stage=$2, update_percent=5, update_message=null,
+                update_started_at=now(), update_progress_at=now(), update_from_version=agent_version
+          where id=$1`,
+        [deviceId, stage],
+      );
+      const setStage = (stage: string, percent: number | null, message: string | null) => db.query(
+        `update devices set update_stage=$2, update_percent=$3, update_message=$4, update_progress_at=now()
+          where id=$1 and update_stage in ('starting','installing')`,
+        [deviceId, stage, percent, message],
+      );
       if (via === "app") {
-        await db.query("update devices set update_requested_at=now() where id=$1", [deviceId]);
+        await begin("waiting_app");
         await auditControl(principal!, deviceId, "device.update", "high", "success", "requested_from_app");
         return void json(res, 200, { ok: true, status: "requested", via });
       }
       if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline", via });
+      await begin("starting");
       try {
         // The admin's click in the app is the approval of this one fixed command.
         const action = installerAction(process.env.PUBLIC_BASE_URL || "", Date.now());
         await deviceRouter.request(deviceId, action, issueApproval(deviceId, action, 60).token,
           undefined, undefined, undefined, undefined,
           { organizationId: principal!.organizationId, actor: principal!.actor });
-        await db.query("update devices set update_requested_at=now() where id=$1", [deviceId]);
+        await setStage("installing", 30, null);
         await auditControl(principal!, deviceId, "device.update", "high", "success", "installer_started");
         return void json(res, 200, { ok: true, status: "started", via });
       } catch (error) {
         const detail = redact(error instanceof Error ? error.message : error);
+        await setStage("failed", null, detail.slice(0, 200));
         await auditControl(principal!, deviceId, "device.update", "high", "error", detail);
         return void json(res, 422, { ok: false, error: detail, via });
       }
+    }
+
+    // The desktop app on that computer reports how its own update is going.
+    const progressMatch = /^\/api\/devices\/([0-9a-f-]{36})\/update-progress$/i.exec(url.pathname);
+    if (req.method === "POST" && progressMatch) {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const report = appReport(z.object({
+        stage: z.string().max(40), percent: z.number().optional(), message: z.string().max(500).optional(),
+      }).parse(await readJson(req)));
+      if (!report) return void json(res, 400, { error: "invalid_stage" });
+      const updated = await db.query(
+        `update devices set update_stage=$3, update_percent=$4, update_message=$5, update_progress_at=now()
+          where id=$1 and organization_id=$2 and revoked_at is null
+            and update_stage in ('waiting_app','downloading','installing','restarting')`,
+        [progressMatch[1]!.toLowerCase(), principal!.organizationId, report.stage, report.percent, report.message],
+      );
+      return void json(res, 200, { ok: true, recorded: (updated.rowCount ?? 0) > 0 });
+    }
+
+    // Canlı Akış: what the AI is doing right now, line by line (long poll; live-activity.ts).
+    if (req.method === "GET" && url.pathname === "/api/live/activity") {
+      if (!requireRole(principal!, "admin", res)) return;
+      const after = Math.max(0, Math.floor(Number(url.searchParams.get("after") ?? 0)) || 0);
+      const waitMs = url.searchParams.get("wait") === "1" ? 25_000 : 0;
+      const result = await readLive(principal!.organizationId, after, 200, waitMs);
+      return void json(res, 200, result);
     }
 
     // Per-device trust level. Only an admin browser session may change it;

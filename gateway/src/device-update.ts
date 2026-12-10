@@ -1,0 +1,110 @@
+// Progress of a remote agent update, per device, for the progress bar under
+// each machine in the apps.
+//
+// Stages (percent shown in the apps):
+//   waiting_app  5   the request waits for the desktop app on that computer
+//   starting     5   the gateway is starting the Linux installer
+//   downloading  10–60  the app reports its download (percent from the app)
+//   installing   30–85  the installer / app is putting the new version in place
+//   restarting   85   the agent disconnected to restart
+//   done         100  the agent came back with a different version
+//   failed       –    with a reason (message)
+//
+// Timeouts are applied when read: an app that never answers within 3 min
+// ("app_not_responding": the app on that computer is too old or closed), and
+// any update still running after 15 min ("timeout"). A finished update shows
+// for 30 min, then disappears.
+
+export type UpdateStage =
+  | "waiting_app" | "starting" | "downloading" | "installing" | "restarting" | "done" | "failed";
+
+export type UpdateRow = {
+  update_stage: string | null;
+  update_percent: number | null;
+  update_message: string | null;
+  update_started_at: Date | string | null;
+  update_progress_at: Date | string | null;
+  update_from_version: string | null;
+  agent_version?: string | null;
+};
+
+export type UpdateProgress = {
+  stage: UpdateStage;
+  percent: number | null;
+  message: string | null;
+  startedAt: string;
+  updatedAt: string;
+  fromVersion: string | null;
+  toVersion: string | null;
+};
+
+export const APP_STAGES = new Set(["downloading", "installing", "restarting", "failed"]);
+const ACTIVE = new Set(["waiting_app", "starting", "downloading", "installing", "restarting"]);
+const STAGES = new Set([...ACTIVE, "done", "failed"]);
+
+const APP_WAIT_MS = 3 * 60_000;
+const RUN_LIMIT_MS = 15 * 60_000;
+const SHOW_DONE_MS = 30 * 60_000;
+
+function ms(value: Date | string | null | undefined) {
+  if (!value) return null;
+  const t = value instanceof Date ? value.getTime() : Date.parse(value);
+  return Number.isFinite(t) ? t : null;
+}
+
+/** What the apps show for this device's update, or null when there is nothing to show. */
+export function updateProgress(row: UpdateRow, now = Date.now()): UpdateProgress | null {
+  const stage = row.update_stage;
+  const started = ms(row.update_started_at);
+  if (!stage || !STAGES.has(stage) || started === null) return null;
+  const updated = ms(row.update_progress_at) ?? started;
+  const base = {
+    startedAt: new Date(started).toISOString(),
+    updatedAt: new Date(updated).toISOString(),
+    fromVersion: row.update_from_version,
+    toVersion: stage === "done" ? row.agent_version ?? null : null,
+  };
+  if (!ACTIVE.has(stage)) {
+    if (now - updated > SHOW_DONE_MS) return null;
+    return {
+      ...base, stage: stage as UpdateStage,
+      percent: stage === "done" ? 100 : null,
+      message: row.update_message,
+    };
+  }
+  if (stage === "waiting_app" && now - started > APP_WAIT_MS) {
+    return { ...base, stage: "failed", percent: null, message: "app_not_responding" };
+  }
+  if (now - started > RUN_LIMIT_MS) {
+    return { ...base, stage: "failed", percent: null, message: "timeout" };
+  }
+  const fallback: Record<string, number> = { waiting_app: 5, starting: 5, downloading: 10, installing: 40, restarting: 85 };
+  const percent = typeof row.update_percent === "number" ? Math.max(0, Math.min(99, Math.round(row.update_percent))) : fallback[stage]!;
+  return { ...base, stage: stage as UpdateStage, percent, message: row.update_message };
+}
+
+/** True while an update is running (so a second request is refused). */
+export function updateRunning(row: UpdateRow, now = Date.now()) {
+  const progress = updateProgress(row, now);
+  return progress !== null && ACTIVE.has(progress.stage);
+}
+
+/** Map an app's progress report to stored values; null when the report is invalid. */
+export function appReport(body: { stage?: unknown; percent?: unknown; message?: unknown }) {
+  const stage = typeof body.stage === "string" ? body.stage : "";
+  if (!APP_STAGES.has(stage)) return null;
+  let percent: number | null = null;
+  if (typeof body.percent === "number" && Number.isFinite(body.percent)) {
+    const p = Math.max(0, Math.min(100, body.percent));
+    // Keep the bar inside its stage's band so it never jumps back.
+    if (stage === "downloading") percent = Math.round(10 + p * 0.5);
+    else if (stage === "installing") percent = Math.round(60 + p * 0.25);
+  }
+  if (stage === "restarting") percent = 85;
+  const message = typeof body.message === "string" ? body.message.replace(/[\r\n]+/g, " ").slice(0, 200) : null;
+  return { stage, percent, message };
+}
+
+/** SQL fragments used by index.ts and relay.ts. */
+export const UPDATE_COLUMNS =
+  "update_stage,update_percent,update_message,update_started_at,update_progress_at,update_from_version";
