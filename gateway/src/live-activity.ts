@@ -114,7 +114,9 @@ export async function readLive(organizationId: string, after: number, limit = 20
     });
     items = pick();
   }
-  const last = r.lines.length ? r.lines[r.lines.length - 1]!.seq : 0;
+  // `last` is the cursor for the next call: the last line returned (so a
+  // reply capped at `limit` never skips lines), or the newest line held.
+  const last = items.length ? items[items.length - 1]!.seq : (r.lines.length ? r.lines[r.lines.length - 1]!.seq : 0);
   return { items, last, bootId: liveBootId };
 }
 

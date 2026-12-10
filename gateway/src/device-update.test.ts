@@ -58,6 +58,10 @@ test("Canlı Akış: lines in order, cursor, long poll wakes up, restart resets 
   assert.equal(woke.items[0]!.kind, "done");
   assert.equal((await live.readLive("other-org", 0)).items.length, 0, "accounts never see each other's lines");
   assert.equal((await live.readLive("org", 10 ** 9)).items.length, 2, "a cursor from an earlier gateway starts over");
+  for (let i = 0; i < 5; i++) live.publishLive("org", { ...base, kind: "start", summary: String(i) });
+  const capped = await live.readLive("org", 0, 3);
+  assert.equal(capped.items.length, 3);
+  assert.equal(capped.last, capped.items[2]!.seq, "a capped reply's cursor is its last line, never past unread lines");
   assert.equal(live.summarizeArgs({ command: "ls -la" }), "ls -la");
   assert.equal(live.summarizeArgs({ paths: ["/a", "/b"] }), "/a, /b");
   assert.equal(live.summarizeDetail(JSON.stringify({ error: "denied" })), "denied");
