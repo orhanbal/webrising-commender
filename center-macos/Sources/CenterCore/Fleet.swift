@@ -300,6 +300,33 @@ public enum FleetUpdate {
         return device.updateAvailable == true ? .available : .upToDate
     }
 
+    /// The one update button on a device card or row.
+    public enum Action: Equatable, Sendable {
+        /// Nothing: the update is running (its bar is shown) or the server does not know.
+        case hidden
+        /// "Güncelleme var": clicking it asks to update (what "Güncelle" did).
+        case update
+        /// "Güncel": muted, not clickable.
+        case upToDate
+        /// "Güncelleme bekleniyor…": requested, no progress reported yet.
+        case waiting
+    }
+
+    /// Which button a device shows. `progress` is the freshest report of its
+    /// update (İzleme and the device list are read separately). Always the
+    /// server's `update_available`: the app never compares builds itself.
+    public static func action(_ device: Device, progress: DeviceUpdateProgress?) -> Action {
+        if progress?.isRunning == true || device.update?.isRunning == true { return .hidden }
+        if progress == nil && device.update == nil, let requested = device.updateRequestedAt, !requested.isEmpty {
+            return .waiting
+        }
+        switch device.updateAvailable {
+        case true?: return .update
+        case false?: return .upToDate
+        case nil: return .hidden
+        }
+    }
+
     /// The button is shown to admins and owners; while the role is not known yet
     /// it is shown too (the server answers 403 otherwise).
     public static func canUpdate(role: String?) -> Bool {
@@ -337,6 +364,14 @@ public enum FleetUpdate {
         (error as? GatewayError).map { $0.status == 409 && $0.code == "needs_root" } ?? false
     }
 
+    /// Never empty: the message, else the code, else the HTTP status.
+    static func detail(_ e: GatewayError) -> String {
+        let message = e.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !message.isEmpty { return message }
+        if !e.code.isEmpty { return e.status > 0 ? "\(e.code) (HTTP \(e.status))" : e.code }
+        return e.status > 0 ? "HTTP \(e.status)" : L.t("Güncelleme başarısız")
+    }
+
     public static func errorText(_ error: Error, name: String) -> String {
         guard let e = error as? GatewayError else { return name + ": " + error.localizedDescription }
         switch (e.status, e.code) {
@@ -345,7 +380,7 @@ public enum FleetUpdate {
         case (409, "update_running"): return name + ": " + L.t("Güncelleme zaten sürüyor")
         case (403, _): return L.t("Bunun için yönetici veya sahip rolü gerekir")
         case (422, let code) where !code.isEmpty: return L.f("{0}: güncelleme başlatılamadı ({1}).", name, code)
-        default: return name + ": " + e.message
+        default: return name + ": " + detail(e)
         }
     }
 }

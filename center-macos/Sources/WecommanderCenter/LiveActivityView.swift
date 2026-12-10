@@ -136,17 +136,21 @@ struct LiveActivityView: View {
     /// "" = every device; otherwise a lowercased device id.
     @State private var deviceFilter = ""
     @State private var errorsOnly = false
-    @State private var atBottom = true
+    @State private var atTop = true
     @State private var unseen = false
     @State private var copied = false
 
-    private static let bottomId = "live-bottom"
+    private static let topId = "live-top"
 
     private var names: [String: String] { LiveFormat.names(app.devices) }
 
+    /// Oldest first, as received ("Kopyala" keeps this order).
     private var shownLines: [LiveLine] {
         LiveFormat.filter(live.lines, deviceId: deviceFilter.isEmpty ? nil : deviceFilter, errorsOnly: errorsOnly)
     }
+
+    /// What the screen lists: the newest line at the top.
+    private var screenLines: [LiveLine] { LiveFormat.newestFirst(shownLines) }
 
     private var pausedText: String? {
         guard live.paused else { return nil }
@@ -199,10 +203,18 @@ struct LiveActivityView: View {
     private var terminal: some View {
         let names = self.names
         let width = LiveFormat.padWidth(names)
-        let rows = shownLines
+        let rows = screenLines
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
+                    Color.clear
+                        .frame(height: 1)
+                        .id(Self.topId)
+                        .onAppear {
+                            atTop = true
+                            unseen = false
+                        }
+                        .onDisappear { atTop = false }
                     if rows.isEmpty {
                         Text(L.t("Henüz satır yok. Yapay zekâ bir araç kullandığında burada anında görünür."))
                             .font(.system(size: 12, design: .monospaced))
@@ -211,14 +223,6 @@ struct LiveActivityView: View {
                     ForEach(rows) { line in
                         LiveLineText(row: LiveFormat.row(line, names: names, width: width))
                     }
-                    Color.clear
-                        .frame(height: 20)
-                        .id(Self.bottomId)
-                        .onAppear {
-                            atBottom = true
-                            unseen = false
-                        }
-                        .onDisappear { atBottom = false }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -226,19 +230,19 @@ struct LiveActivityView: View {
             .background(LiveColors.background)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(LiveColors.stroke, lineWidth: 1))
-            .overlay(alignment: .bottomTrailing) {
-                if unseen && !atBottom {
-                    Button(L.t("↓ Yeni satırlar")) {
-                        proxy.scrollTo(Self.bottomId, anchor: .bottom)
+            .overlay(alignment: .topTrailing) {
+                if unseen && !atTop {
+                    Button(L.t("↑ Yeni satırlar")) {
+                        proxy.scrollTo(Self.topId, anchor: .top)
                         unseen = false
                     }
                     .padding(12)
                 }
             }
-            .onAppear { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
-            .onChange(of: rows.last?.seq) { _ in
-                if atBottom {
-                    proxy.scrollTo(Self.bottomId, anchor: .bottom)
+            .onAppear { proxy.scrollTo(Self.topId, anchor: .top) }
+            .onChange(of: rows.first?.seq) { _ in
+                if atTop {
+                    proxy.scrollTo(Self.topId, anchor: .top)
                 } else {
                     unseen = true
                 }
@@ -272,7 +276,8 @@ struct LiveLineText: View {
     }
 }
 
-/// The progress bar under a machine and its status line with the elapsed time.
+/// The progress bar under a machine and its status line with the elapsed time
+/// while the update runs; afterwards only a short green or red line.
 struct FleetProgressBar: View {
     let progress: DeviceUpdateProgress
     let now: Date
@@ -287,12 +292,25 @@ struct FleetProgressBar: View {
 
     private var status: String { UpdateProgressText.line(progress, now: now) }
 
+    private var showsBar: Bool { UpdateProgressText.showsBar(progress) }
+
+    /// Running: muted under the bar; finished: green; failed: red.
+    private var statusColor: Color {
+        switch UpdateProgressText.tone(progress) {
+        case .done: return LiveColors.success
+        case .failed: return LiveColors.danger
+        case .running: return Color.secondary
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            bar
+            if showsBar {
+                bar
+            }
             Text(status)
                 .font(.caption)
-                .foregroundStyle(progress.isFailed ? LiveColors.danger : Color.secondary)
+                .foregroundStyle(statusColor)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

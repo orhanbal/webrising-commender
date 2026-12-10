@@ -251,16 +251,15 @@ struct DevicesView: View {
                 ErrorBanner()
                 if model.devices.isEmpty { Text(L.t("Henüz cihaz yok.")).foregroundStyle(.secondary) }
                 ForEach(model.devices) { d in
-                    Button { editing = d } label: {
-                        DeviceListRow(device: d)
-                    }
-                    .buttonStyle(.plain)
-                    .swipeActions(edge: .trailing) {
-                        if FleetUpdate.state(d) == .available && model.canUpdateDevices {
-                            Button(d.update?.isFailed == true ? L.t("Tekrar dene") : L.t("Güncelle")) { model.askUpdate(d) }
-                                .tint(Brand.accent)
+                    DeviceListRow(device: d)
+                        .onTapGesture { editing = d }
+                        .accessibilityAddTraits(.isButton)
+                        .swipeActions(edge: .trailing) {
+                            if FleetUpdate.action(d, progress: d.update) == .update && model.canUpdateDevices {
+                                Button(L.t("Güncelle")) { model.askUpdate(d) }
+                                    .tint(Brand.accent)
+                            }
                         }
-                    }
                 }
             }
             .navigationTitle(L.t("Cihazlar"))
@@ -302,20 +301,18 @@ struct DeviceListRow: View {
         .contentShape(Rectangle())
     }
 
+    /// The version and the one update button ("Güncelleme var", "Güncel" or nothing).
     @ViewBuilder
     private var updateState: some View {
-        switch FleetUpdate.state(device) {
-        case .available:
-            Text(L.t("Güncelleme var")).font(.caption.weight(.semibold)).foregroundStyle(Brand.warning)
-        case .pending:
-            if device.update == nil {
-                Text(L.t("Güncelleme bekleniyor…")).font(.caption).foregroundStyle(.secondary)
-            }
-        case .upToDate:
-            if let version = device.agentVersion, !version.isEmpty {
-                Text(L.f("Sürüm {0}", version)).font(.caption).foregroundStyle(.secondary)
-            }
+        if let version = versionText {
+            Text(version).font(.caption).foregroundStyle(.secondary)
         }
+        UpdateActionButton(device: device, action: FleetUpdate.action(device, progress: device.update))
+    }
+
+    private var versionText: String? {
+        guard let version = device.agentVersion, !version.isEmpty else { return nil }
+        return L.f("Sürüm {0}", version)
     }
 }
 

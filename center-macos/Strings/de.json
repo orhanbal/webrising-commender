@@ -300,5 +300,6 @@
  "Yeni sürüm indiriliyor…": "Neue Version wird heruntergeladen…",
  "Yeni sürüm indiriliyor… %{0}": "Neue Version wird heruntergeladen… {0} %",
  "{0} cihaz güncelleniyor": "{0} Geräte werden aktualisiert",
- "↓ Yeni satırlar": "↓ Neue Zeilen"
+ "↓ Yeni satırlar": "↓ Neue Zeilen",
+ "↑ Yeni satırlar": "↑ Neue Zeilen"
 }

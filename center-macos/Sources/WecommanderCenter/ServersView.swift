@@ -434,7 +434,7 @@ struct HostsPage: View {
                                         app.openURL(AgentDevices.filesURL(server: app.settings.server, deviceId: device.id))
                                     }
                                     Button(L.t("Yapay zekâ yetkileri…")) { app.openDevicePermissions(device.id) }
-                                    if FleetUpdate.state(device) == .available && app.canUpdateDevices {
+                                    if FleetUpdate.action(device, progress: device.update) == .update && app.canUpdateDevices {
                                         Button(L.t("Güncelle")) { app.askUpdate(device) }
                                     }
                                     if !saved {
@@ -572,9 +572,7 @@ struct AgentDeviceCard: View {
                 if let version = device.agentVersion, !version.isEmpty {
                     Text(L.f("Sürüm {0}", version)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
-                if FleetUpdate.state(device) != .upToDate || device.update != nil {
-                    FleetUpdateRow(app: app, device: device)
-                }
+                FleetUpdateRow(app: app, device: device)
             }
             Spacer(minLength: 0)
         }
