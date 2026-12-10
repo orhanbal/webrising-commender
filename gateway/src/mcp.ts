@@ -71,7 +71,7 @@ export const tools = [
     pid: integer(), name: { type: "string", description: "The process name from server_processes." },
     action: { type: "string", enum: ["reap", "term", "kill"] }, confirm_database: bool(),
   }, ["pid", "name", "action"]),
-  tool("server_restart_owner", "Restarts the Docker container or systemd service that a process runs in (from server_processes zombie owners); its zombies go with the old process. SSH, Docker, containerd, journald, logind, D-Bus and WECOMMANDER itself are refused. Needs a human approval for this exact call.", {
+  tool("server_restart_owner", "Restarts the Docker container or systemd service that a process runs in (from server_processes zombie owners); its zombies go with the old process. SSH, Docker, containerd, journald, logind, D-Bus and WECOMMANDER's own services and containers (looked up by name) are refused. Needs a human approval for this exact call.", {
     owner_kind: { type: "string", enum: ["container", "service"] }, id: { type: "string", description: "Container id (12+ hex) or unit name ending in .service." },
   }, ["owner_kind", "id"]),
   tool("docker_containers_list", "Linux Docker containers, read-only, per daemon: the system daemon and each user's rootless one (daemon id system or u<uid>, the same daemons as server_cleanup_scan). Each container has id (the full 64-hex id), name, image, state, status, created, ports and restart count. A daemon that cannot be read carries its error instead. daemon limits the list to one daemon. Works on agent devices and SSH targets.", {
@@ -203,7 +203,7 @@ export const tools = [
     { command: str(), cwd: str(), timeout_ms: integer(), approval_token: str() },
     ["command"],
   ),
-  tool("process_list", "List visible processes.", {}),
+  tool("process_list", "Lists visible processes: pid, name, exe, cpu (percent of the whole machine over one ~250 ms sample), memory (bytes), user and startTime (Unix seconds).", {}),
   tool(
     "process_kill",
     "Terminate a process. HIGH risk. Omit approval_token to create a human approval request, then retry after approval.",

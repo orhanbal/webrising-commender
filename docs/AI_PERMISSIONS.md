@@ -184,6 +184,31 @@ Turning it off (`PUT /api/devices/:id/safety-net {enabled:false,
 currentPassword}`) or allowing power commands (`allowPower: true`) needs the
 password; turning it back on does not.
 
+### What the safety net does not read
+
+The safety net reads command text only. The server and Docker tools build
+their own fixed commands and have their own guards in place of it:
+
+| Tool | Guard instead of the safety net |
+|---|---|
+| `server_cleanup_run` | fixed cleanup commands per category, Docker's own prune; human approval every call |
+| `server_process_signal` | name must still match the PID; processes that keep the server reachable refused; databases need `confirm_database`; approval every call |
+| `server_restart_owner` | SSH, Docker, containerd, D-Bus, journald, logind and `wecommander*` services refused; containers looked up by name and `wecommander*` refused; approval every call |
+| `docker_container_action` | never removes anything; `wecommander*` containers never stopped or restarted; approval every call unless trust is full |
+
+Turning the safety net off does not loosen these guards, and turning it on
+does not add any.
+
+### Known exception: `server_disk_usage` reads any folder
+
+`server_disk_usage` is read-only and returns folder names and sizes, never file
+contents, but it runs `du` as root on whatever absolute `path` it is given and
+does not apply the agent's allowed roots (`policy_info`). On a device with
+narrow folder limits it can still show the names and sizes of folders outside
+them. This is intended for finding what fills a disk; whether it should follow
+the allowed roots is an open owner decision
+(`plans/INFRASTRUCTURE_OPERATIONS_AUDIT.md`, F3 / question 6).
+
 ## SSH targets (Hybrid Access)
 
 Saved SSH servers that a person shares with remote AI through WECOMMANDER on

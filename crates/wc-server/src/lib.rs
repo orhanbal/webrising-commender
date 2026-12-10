@@ -1145,6 +1145,35 @@ pub fn valid_owner(kind: &str, id: &str) -> Result<(), String> {
 /// with the old process).
 pub async fn restart_owner<S: Shell>(sh: &S, kind: String, id: String) -> Result<String, String> {
     valid_owner(&kind, &id)?;
+    if kind == "container" {
+        // The id alone does not say whose container it is: look its name up
+        // and refuse WECOMMANDER's own, as docker_container_action does.
+        let s = sections(
+            &run(
+                sh,
+                &format!("[ \"$R\" ] || {{ echo @@noroot; exit 0; }}\nn=$(r timeout 30 docker inspect --format '{{{{.Name}}}}' {id} 2>&1); c=$?\necho @@name; printf '%s\\n' \"$n\" | tail -1; echo @@code; echo $c\n"),
+                40,
+            )
+            .await?,
+        );
+        if s.contains_key("noroot") {
+            return Err(NEEDS_ROOT.into());
+        }
+        let name = first(&s, "name");
+        if first(&s, "code") != "0" {
+            return Err(if name.is_empty() {
+                format!("Konteyner bulunamadı: {id}")
+            } else {
+                name.to_string()
+            });
+        }
+        if is_protected_container(name) {
+            return Err(format!(
+                "WECOMMANDER'ın kendi konteynerleri buradan yeniden başlatılamaz: {}",
+                name.trim_start_matches('/')
+            ));
+        }
+    }
     let command = if kind == "container" {
         format!("docker restart {id}")
     } else {
@@ -1171,6 +1200,60 @@ pub async fn restart_owner<S: Shell>(sh: &S, kind: String, id: String) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Answers each script with the next canned output and keeps the scripts.
+    struct Canned {
+        out: std::sync::Mutex<Vec<&'static str>>,
+        seen: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Shell for Canned {
+        async fn run_script(&self, script: &str, _secs: u64) -> Result<String, String> {
+            self.seen.lock().unwrap().push(script.to_owned());
+            Ok(self.out.lock().unwrap().remove(0).to_owned())
+        }
+    }
+
+    fn block_on_any<F: std::future::Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                return v;
+            }
+        }
+    }
+
+    #[test]
+    fn restart_owner_refuses_wecommander_containers_by_name() {
+        let id = "a".repeat(64);
+        let sh = Canned {
+            out: std::sync::Mutex::new(vec!["@@name\n/wecommander-gateway\n@@code\n0\n"]),
+            seen: std::sync::Mutex::new(Vec::new()),
+        };
+        let err = block_on_any(restart_owner(&sh, "container".into(), id.clone())).unwrap_err();
+        assert!(err.contains("wecommander-gateway"), "{err}");
+        let seen = sh.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "no restart after the refusal");
+        assert!(!seen[0].contains("docker restart"));
+
+        let sh = Canned {
+            out: std::sync::Mutex::new(vec!["@@name\n/web\n@@code\n0\n", "@@out\nok\n@@code\n0\n"]),
+            seen: std::sync::Mutex::new(Vec::new()),
+        };
+        assert_eq!(
+            block_on_any(restart_owner(&sh, "container".into(), id.clone())),
+            Ok(String::new())
+        );
+        assert!(sh.seen.lock().unwrap()[1].contains(&format!("docker restart {id}")));
+
+        let sh = Canned {
+            out: std::sync::Mutex::new(vec!["@@name\nError: No such object\n@@code\n1\n"]),
+            seen: std::sync::Mutex::new(Vec::new()),
+        };
+        assert!(block_on_any(restart_owner(&sh, "container".into(), id)).is_err());
+        assert_eq!(sh.seen.lock().unwrap().len(), 1);
+    }
 
     fn lines(s: &str) -> Vec<String> {
         s.lines().map(str::to_owned).collect()

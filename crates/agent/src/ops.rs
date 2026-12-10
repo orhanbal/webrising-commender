@@ -568,7 +568,7 @@ async fn execute_unredacted(context: ExecutionContext<'_>, action: AgentAction) 
             )
             .await
         }
-        AgentAction::ProcessList => process_ops::list(),
+        AgentAction::ProcessList => tokio::task::spawn_blocking(process_ops::list).await?,
         AgentAction::ProcessKill { pid } => process_ops::kill(pid),
         AgentAction::TaskStart {
             command,

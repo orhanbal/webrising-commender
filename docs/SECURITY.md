@@ -309,6 +309,28 @@ Management Centers, or "Bağlantıyı kes" in the app; a disabled user's centers
 stop working at once.
 
 
+### Coolify zombie fix: token made on the server
+
+The desktop app's zombie fix for a Coolify-managed container
+(`crates/wc-app-core/src/server.rs`, `coolify_init`) adds `--init` to the
+Coolify app through Coolify's API. When no Coolify API key is saved, it makes
+one itself over the person's own SSH connection, as root:
+`docker exec coolify php artisan tinker` creates a token (abilities read,
+write, deploy) for the first owner or admin of the team that owns the app, and
+turns Coolify's API on if it was off. The plain token is kept only in the
+app's local vault; Coolify stores its hash.
+
+- **Who can start it:** only the person, by pressing the button in their own
+  desktop app. It is not an MCP tool, so remote AI cannot call it, and it does
+  not pass through the gateway's approval or audit log.
+- **What it leaves behind:** a token named `WECOMMANDER (zombie fix)` in
+  Coolify (Keys & Tokens), and possibly Coolify's API turned on. The app says
+  when it turned the API on. Revoking the token in Coolify removes the access;
+  the app then asks again or makes a new one.
+- **Why it is accepted:** the person already has root over SSH on that server,
+  which is more than the token grants. Making the token is a convenience, not
+  new access.
+
 ## Hybrid Access: SSH targets for AI clients (local MCP, H2)
 
 Plan and contract: [HYBRID_ACCESS.md](HYBRID_ACCESS.md). AI clients on the
