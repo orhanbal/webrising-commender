@@ -64,6 +64,17 @@ final class AppModel: ObservableObject {
     let notifier = Notifier()
     /// Settings → Kayıtlar: the local AI operation log (AiLogRecorder.swift).
     let aiLog = AiLogRecorder()
+    /// İzleme: live health of the account's devices, alerts and history (FleetMonitor.swift).
+    let fleet = FleetMonitor()
+    /// "Güncelle" (FleetPage.swift): the device(s) waiting for confirmation, the
+    /// last result, and the devices whose request is being sent.
+    @Published var updateConfirm: FleetUpdateTarget?
+    @Published var updateOutcome: FleetUpdateOutcome?
+    @Published var updatesInFlight = Set<String>()
+    /// This Mac's own device id (the embedded agent's agent.json), read once per pairing.
+    private var ownDeviceId: String?
+    private var lastRemoteReleaseCheck = Date.distantPast
+    private var remoteReleaseChecking = false
     var onChange: (() -> Void)?
     var showPanel: (() -> Void)?
 
@@ -123,6 +134,7 @@ final class AppModel: ObservableObject {
         publish()
         if Date().timeIntervalSince(lastAgentCheck) >= 10 { await checkAgent() }
         aiLog.tick(settings: settings, token: token, centerId: me?.centerId)
+        fleet.tick(settings: settings, token: token, notifier: notifier)
         guard !syncing else { return }
         syncing = true
         defer { syncing = false }
@@ -150,6 +162,7 @@ final class AppModel: ObservableObject {
             autonomy = newAutonomy
             error = nil
             lastSync = Date()
+            checkRemoteUpdate()
 
             // Decided elsewhere (panel, dashboard, another center) or expired:
             // the request notification goes, and a short one says where it
@@ -296,6 +309,8 @@ final class AppModel: ObservableObject {
         autonomy = []
         seen.removeAll()
         decidedHere.removeAll()
+        updateConfirm = nil
+        fleet.reset()
         error = message
         notifier.removeAllApprovals()
         publish()
@@ -609,6 +624,7 @@ extension AppModel {
         do {
             let code = try await gateway.pairingCode(token: token)
             if await embedded.pair(server: settings.server, pairingCode: code) {
+                ownDeviceId = nil // a new pairing is a new device
                 settings.agentKeepRunning = true
                 saveSettings()
                 embedded.resetWatchdog()
@@ -656,6 +672,44 @@ extension AppModel {
             }
         }
         if before != agent { publish() }
+    }
+
+    /// A remote "Güncelle" for this Mac (an admin confirmed it in another app):
+    /// when /api/devices shows a request on this Mac's own device and a newer
+    /// app is published, the update starts without asking, once per request.
+    /// The request is remembered before the update starts, so an update that
+    /// fails or a crash cannot start it again.
+    fileprivate func checkRemoteUpdate() {
+        guard isEmbedded, embedded.paired, !updating, !remoteReleaseChecking else { return }
+        if ownDeviceId == nil, let data = FileManager.default.contents(atPath: embedded.configPath) {
+            // Only the deviceId is taken from agent.json; nothing of it is logged.
+            ownDeviceId = RemoteUpdate.deviceId(agentConfig: data)
+        }
+        guard let request = RemoteUpdate.pendingRequest(ownDeviceId: ownDeviceId, devices: devices),
+              request != settings.remoteUpdateHandled else { return }
+        guard appBuild != nil else {
+            // A developer build has no version to compare: it can not update itself.
+            settings.remoteUpdateHandled = request
+            saveSettings()
+            notifier.showPlain("WECOMMANDER", L.t("Uzaktan güncelleme istendi, ama bu kurulum kendini güncelleyemiyor. WECOMMANDER'ın yeni sürümünü kur."))
+            return
+        }
+        if RemoteUpdate.shouldStart(request: request, handled: settings.remoteUpdateHandled, newerAvailable: agentUpdateAvailable) {
+            settings.remoteUpdateHandled = request
+            saveSettings()
+            notifier.showPlain("WECOMMANDER", L.t("Uzaktan güncelleme isteği: WECOMMANDER güncelleniyor"))
+            Task { await updateApp() }
+            return
+        }
+        // No newer version known yet: look at the releases now (at most every ten minutes).
+        guard Date().timeIntervalSince(lastRemoteReleaseCheck) >= 600 else { return }
+        lastRemoteReleaseCheck = Date()
+        remoteReleaseChecking = true
+        Task {
+            if let data = await releasesJSON(), let latest = AppUpdate.latest(data) { latestApp = latest }
+            remoteReleaseChecking = false
+            checkRemoteUpdate()
+        }
     }
 
     private func releasesJSON() async -> Data? {

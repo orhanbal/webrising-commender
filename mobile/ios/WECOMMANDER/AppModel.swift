@@ -35,6 +35,25 @@ final class AppModel: ObservableObject {
         didSet { Self.defaults.set(language, forKey: "language") }
     }
 
+    // İzleme (FleetView.swift): read every 5 seconds while that tab is on screen.
+    @Published private(set) var fleet: [FleetItem] = []
+    @Published private(set) var fleetRates: [String: (rx: Double?, tx: Double?)] = [:]
+    @Published private(set) var fleetLoaded = false
+    @Published private(set) var fleetError: String?
+    /// The İzleme tab is on screen (set by the tab); the loop runs only in the foreground.
+    var fleetVisible = false {
+        didSet { if fleetVisible && !oldValue { lastFleet = .distantPast } }
+    }
+    private var lastFleet = Date.distantPast
+    private var fleetFetching = false
+    private var fleetRateTracker = FleetRateTracker()
+    private static let fleetEvery: TimeInterval = 5
+
+    // "Güncelle": the device(s) waiting for confirmation, the last result, the requests being sent.
+    @Published var updateConfirm: FleetUpdateTarget?
+    @Published var updateOutcome: FleetUpdateOutcome?
+    @Published private(set) var updatesInFlight = Set<String>()
+
     let notifier = Notifier()
     private var seen = Set<String>()
     private var decidedHere = Set<String>()
@@ -71,6 +90,14 @@ final class AppModel: ObservableObject {
 
     private func tick() async {
         now = Date()
+        if fleetVisible, token != nil, !fleetFetching, Date().timeIntervalSince(lastFleet) >= Self.fleetEvery {
+            lastFleet = Date()
+            fleetFetching = true
+            Task {
+                await refreshFleet()
+                fleetFetching = false
+            }
+        }
         if link != nil {
             if Date().timeIntervalSince(lastSync ?? .distantPast) >= 2 { lastSync = Date(); await pollLink() }
         } else if token != nil, Date().timeIntervalSince(lastSync ?? .distantPast) >= Self.syncEvery {
@@ -195,6 +222,12 @@ final class AppModel: ObservableObject {
         autonomy = []
         seen.removeAll()
         decidedHere.removeAll()
+        fleet = []
+        fleetRates = [:]
+        fleetLoaded = false
+        fleetError = nil
+        fleetRateTracker = FleetRateTracker()
+        updateConfirm = nil
         error = message
         notifier.removeAll()
         notifier.setBadge(0)
@@ -267,6 +300,77 @@ final class AppModel: ObservableObject {
         guard let token else { return }
         try await gateway.setAutonomy(token: token, enable: false, minutes: nil, deviceIds: nil, password: nil)
         lastSync = nil
+    }
+
+    // MARK: İzleme and "Güncelle"
+
+    func refreshFleet() async {
+        guard let token else { return }
+        let polled = Date()
+        do {
+            let items = try await gateway.fleetHealth(token: token)
+            var rates: [String: (rx: Double?, tx: Double?)] = [:]
+            for item in items {
+                rates[item.id] = fleetRateTracker.update(id: item.id, health: item.online ? item.health : nil, at: polled)
+            }
+            fleetRateTracker.keep(only: Set(items.map(\.id)))
+            fleet = items
+            fleetRates = rates
+            fleetLoaded = true
+            fleetError = nil
+        } catch let e as GatewayError where e.kind == .unauthorized {
+            signOutLocally(message: e.message)
+        } catch let e as GatewayError {
+            fleetError = e.message
+        } catch {
+            fleetError = error.localizedDescription
+        }
+    }
+
+    /// Admins and owners see "Güncelle"; until the role is known it is shown too (the server answers 403 otherwise).
+    var canUpdateDevices: Bool { FleetUpdate.canUpdate(role: me?.role) }
+
+    func askUpdate(_ device: Device) {
+        updateConfirm = FleetUpdateTarget(devices: [(id: device.id, name: device.name)], all: false)
+    }
+
+    /// "Tümünü güncelle": every online device with an update, confirmed once.
+    func askUpdateAll() {
+        let targets = FleetUpdate.updateAllTargets(devices, inFlight: updatesInFlight)
+        guard !targets.isEmpty else {
+            updateOutcome = FleetUpdateOutcome(text: L.t("Güncellenecek çevrimiçi cihaz yok."), needsRoot: false)
+            return
+        }
+        updateConfirm = FleetUpdateTarget(devices: targets.map { (id: $0.id, name: $0.name) }, all: true)
+    }
+
+    /// Posts the update for each device, one request per device at a time, then refreshes the list.
+    func runUpdate(_ target: FleetUpdateTarget) async {
+        guard let token else {
+            updateOutcome = FleetUpdateOutcome(text: L.t("Önce oturum aç."), needsRoot: false)
+            return
+        }
+        let gateway = self.gateway
+        var lines: [String] = []
+        var needsRoot = false
+        for device in target.devices {
+            guard updatesInFlight.insert(device.id).inserted else { continue }
+            do {
+                let result = try await gateway.requestAgentUpdate(token: token, deviceId: device.id)
+                lines.append(FleetUpdate.resultText(result, name: device.name))
+            } catch {
+                if FleetUpdate.needsRoot(error) {
+                    needsRoot = true
+                    lines.append(device.name + ": " + FleetUpdate.errorText(error, name: device.name))
+                } else {
+                    lines.append(FleetUpdate.errorText(error, name: device.name))
+                }
+            }
+            updatesInFlight.remove(device.id)
+        }
+        await sync()
+        guard !lines.isEmpty else { return }
+        updateOutcome = FleetUpdateOutcome(text: lines.joined(separator: "\n"), needsRoot: needsRoot)
     }
 
     // MARK: helpers

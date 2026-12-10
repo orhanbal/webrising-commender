@@ -79,9 +79,12 @@ struct MainTabs: View {
                 .tabItem { Label(L.t("Otonom mod"), systemImage: "bolt.shield") }
             DevicesView()
                 .tabItem { Label(L.t("Cihazlar"), systemImage: "desktopcomputer") }
+            FleetView()
+                .tabItem { Label(L.t("İzleme"), systemImage: "waveform.path.ecg") }
             SettingsView()
                 .tabItem { Label(L.t("Ayarlar"), systemImage: "gearshape") }
         }
+        .modifier(FleetUpdateDialogs(model: model))
     }
 }
 
@@ -261,12 +264,25 @@ struct DevicesView: View {
                         VStack(alignment: .trailing) {
                             Text(d.online ? L.t("çevrimiçi") : L.t("çevrimdışı")).font(.caption).foregroundStyle(.secondary)
                             Text(trustLabel(d)).font(.caption).foregroundStyle(d.trustLevel == "full" ? Brand.warning : Color.secondary)
+                            switch FleetUpdate.state(d) {
+                            case .available: Text(L.t("Güncelleme var")).font(.caption.weight(.semibold)).foregroundStyle(Brand.warning)
+                            case .pending: Text(L.t("Güncelleme bekleniyor…")).font(.caption).foregroundStyle(.secondary)
+                            case .upToDate:
+                                if let version = d.agentVersion, !version.isEmpty {
+                                    Text(L.f("Sürüm {0}", version)).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
                         }
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
                     .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing) {
+                        if FleetUpdate.state(d) == .available && model.canUpdateDevices {
+                            Button(L.t("Güncelle")) { model.askUpdate(d) }.tint(Brand.accent)
+                        }
+                    }
                 }
             }
             .navigationTitle(L.t("Cihazlar"))

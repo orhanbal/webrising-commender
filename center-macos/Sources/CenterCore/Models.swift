@@ -72,9 +72,21 @@ public struct Device: Decodable, Identifiable, Equatable {
     public let safetyNet: Bool?
     /// The machine's own host name, reported by the agent.
     public let hostname: String?
+    /// The agent's version ("1.0.2146"), as it last reported it.
+    public let agentVersion: String?
+    /// A newer agent is published (nil: not known).
+    public let updateAvailable: Bool?
+    /// How "Güncelle" updates it: "installer", "app" or "needs_root".
+    public let updateVia: String?
+    /// An update was requested less than an hour ago (ISO 8601, as the server sent it); nil: none pending.
+    public let updateRequestedAt: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, platform, online, hostname
+        case agentVersion = "agent_version"
+        case updateAvailable = "update_available"
+        case updateVia = "update_via"
+        case updateRequestedAt = "update_requested_at"
         case trustLevel = "trust_level"
         case trustFullUntil = "trust_full_until"
         case revokedAt = "revoked_at"
@@ -96,6 +108,10 @@ public struct Device: Decodable, Identifiable, Equatable {
         rootCapable = try c.decodeIfPresent(Bool.self, forKey: .rootCapable)
         safetyNet = try c.decodeIfPresent(Bool.self, forKey: .safetyNet)
         hostname = try c.decodeIfPresent(String.self, forKey: .hostname)
+        agentVersion = try? c.decodeIfPresent(String.self, forKey: .agentVersion)
+        updateAvailable = try? c.decodeIfPresent(Bool.self, forKey: .updateAvailable)
+        updateVia = try? c.decodeIfPresent(String.self, forKey: .updateVia)
+        updateRequestedAt = try? c.decodeIfPresent(String.self, forKey: .updateRequestedAt)
     }
 }
 

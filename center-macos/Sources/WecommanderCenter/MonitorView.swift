@@ -121,8 +121,10 @@ private struct Meter: View {
     }
 }
 
-private struct Sparkline: View {
+/// A 0–100 history line (newest last); also on the İzleme page.
+struct Sparkline: View {
     let values: [Double]
+    var color: Color = .accentColor
     var body: some View {
         GeometryReader { geo in
             Path { p in
@@ -132,7 +134,7 @@ private struct Sparkline: View {
                     if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
                 }
             }
-            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+            .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
         }
     }
 }

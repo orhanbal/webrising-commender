@@ -1,0 +1,360 @@
+import AppKit
+import CenterCore
+import SwiftUI
+
+/// "Güncelle" waiting for the person's confirmation: one device or "Tümünü güncelle".
+struct FleetUpdateTarget: Identifiable {
+    let devices: [(id: String, name: String)]
+    let all: Bool
+    var id: String { devices.map { $0.id }.joined(separator: ",") }
+
+    var question: String {
+        if !all, let only = devices.first { return FleetUpdate.confirmText(only.name) }
+        return L.f("{0} cihaz güncellensin mi? Cihazlardaki WECOMMANDER kısa bir süre yeniden başlayacak.", devices.count)
+    }
+}
+
+/// What the server answered, shown after "Güncelle".
+struct FleetUpdateOutcome: Identifiable {
+    let id = UUID()
+    let text: String
+    /// A Linux agent without root: show the one-time sudo command with a copy button.
+    let needsRoot: Bool
+}
+
+extension AppModel {
+    /// Admins and owners see "Güncelle"; until the role is known it is shown too (the server answers 403 otherwise).
+    var canUpdateDevices: Bool { FleetUpdate.canUpdate(role: me?.role) }
+
+    func askUpdate(_ device: Device) {
+        updateConfirm = FleetUpdateTarget(devices: [(id: device.id, name: device.name)], all: false)
+    }
+
+    /// "Tümünü güncelle": every online device with an update, confirmed once.
+    func askUpdateAll() {
+        let targets = FleetUpdate.updateAllTargets(devices, inFlight: updatesInFlight)
+        guard !targets.isEmpty else {
+            updateOutcome = FleetUpdateOutcome(text: L.t("Güncellenecek çevrimiçi cihaz yok."), needsRoot: false)
+            return
+        }
+        updateConfirm = FleetUpdateTarget(devices: targets.map { (id: $0.id, name: $0.name) }, all: true)
+    }
+
+    /// Posts the update for each device (one request per device at a time), then refreshes the device list.
+    func runUpdate(_ target: FleetUpdateTarget) async {
+        guard let token else {
+            updateOutcome = FleetUpdateOutcome(text: L.t("Önce oturum aç."), needsRoot: false)
+            return
+        }
+        let gateway = self.gateway
+        var lines: [String] = []
+        var needsRoot = false
+        for device in target.devices {
+            guard updatesInFlight.insert(device.id).inserted else { continue }
+            do {
+                let result = try await gateway.requestAgentUpdate(token: token, deviceId: device.id)
+                lines.append(FleetUpdate.resultText(result, name: device.name))
+            } catch {
+                if FleetUpdate.needsRoot(error) {
+                    needsRoot = true
+                    lines.append(device.name + ": " + FleetUpdate.errorText(error, name: device.name))
+                } else {
+                    lines.append(FleetUpdate.errorText(error, name: device.name))
+                }
+            }
+            updatesInFlight.remove(device.id)
+        }
+        requestSync()
+        guard !lines.isEmpty else { return }
+        updateOutcome = FleetUpdateOutcome(text: lines.joined(separator: "\n"), needsRoot: needsRoot)
+    }
+
+    /// "İzleme geçmişini kaydet"; with no folder yet the picker opens first (the AI log's folder).
+    func setMonitorHistoryEnabled(_ on: Bool) {
+        if on && (settings.aiLogFolder ?? "").isEmpty {
+            guard let path = AiLogRecorder.pickFolder(current: nil) else { return }
+            update { $0.aiLogFolder = path }
+            aiLog.restart()
+        }
+        update { $0.monitorHistoryEnabled = on }
+        fleet.restartHistory()
+    }
+
+    func setMonitorAlerts(_ on: Bool) {
+        update { $0.monitorAlerts = on }
+    }
+}
+
+/// The confirmation and the result of "Güncelle", for the İzleme page and the Servers list.
+struct FleetUpdateDialogs: ViewModifier {
+    @ObservedObject var app: AppModel
+
+    func body(content: Content) -> some View {
+        content
+            .alert(L.t("Güncelle"), isPresented: Binding(get: { app.updateConfirm != nil }, set: { if !$0 { app.updateConfirm = nil } }),
+                   presenting: app.updateConfirm) { target in
+                Button(L.t("Güncelle")) { Task { await app.runUpdate(target) } }
+                Button(L.t("Vazgeç"), role: .cancel) {}
+            } message: { target in
+                Text(target.question)
+            }
+            .sheet(item: $app.updateOutcome) { outcome in
+                FleetUpdateResultSheet(outcome: outcome) { app.updateOutcome = nil }
+            }
+    }
+}
+
+struct FleetUpdateResultSheet: View {
+    let outcome: FleetUpdateOutcome
+    let close: () -> Void
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L.t("Güncelle")).font(.headline)
+            Text(outcome.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            if outcome.needsRoot {
+                Text(L.t("O sunucuda bir kez bu komutu çalıştır; sonraki güncellemeler buradan yapılır:"))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(FleetUpdate.rootCommand)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                Button(copied ? L.t("Kopyalandı") : L.t("Komutu kopyala")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(FleetUpdate.rootCommand, forType: .string)
+                    copied = true
+                }
+            }
+            HStack {
+                Spacer()
+                Button(L.t("Tamam")) { close() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+}
+
+// MARK: - the page
+
+/// İzleme: a card per device with live CPU, memory, disk, network, load and
+/// uptime, ten minutes of CPU and memory, and "Güncelle".
+struct FleetPage: View {
+    @ObservedObject var app: AppModel
+    @ObservedObject var fleet: FleetMonitor
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                header
+                if let error = fleet.errorText {
+                    Text(error).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                }
+                if app.phase != .signedIn {
+                    Text(L.t("Önce oturum aç.")).foregroundStyle(.secondary)
+                } else if !fleet.loaded {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(L.t("Cihazlar okunuyor…")).foregroundStyle(.secondary)
+                    }
+                } else if fleet.cards.isEmpty {
+                    Text(L.t("Henüz cihaz yok.")).foregroundStyle(.secondary)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
+                        ForEach(fleet.cards) { card in
+                            FleetCardView(app: app, card: card, device: app.devices.first { $0.id == card.id })
+                        }
+                    }
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .navigationTitle(L.t("İzleme"))
+        .onAppear { fleet.setShown(true) }
+        .onDisappear { fleet.setShown(false) }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L.t("İzleme")).font(.title2.weight(.semibold))
+                Text(L.t("Canlı · 5 saniyede bir")).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle(L.t("İzleme uyarıları"), isOn: Binding(get: { app.settings.monitorAlerts }, set: { app.setMonitorAlerts($0) }))
+                .toggleStyle(.switch)
+                .help(L.t("İşlemci, bellek ya da disk 3 ölçüm boyunca %90'ın üstünde kalırsa ya da bir cihaz çevrimdışı olursa bir bildirim gelir."))
+            if app.canUpdateDevices && FleetUpdate.showsUpdateAll(app.devices) {
+                Button(L.t("Tümünü güncelle")) { app.askUpdateAll() }
+            }
+        }
+    }
+}
+
+struct FleetCardView: View {
+    @ObservedObject var app: AppModel
+    let card: FleetCard
+    let device: Device?
+
+    private var item: FleetItem { card.item }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Circle().fill(item.online ? Color.green : Color.gray).frame(width: 8, height: 8)
+                Text(item.name).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 4)
+                Text(item.online ? L.t("Çevrimiçi") : L.t("Çevrimdışı"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            let platform = AgentDevices.platformName(item.platform)
+            let version = item.agentVersion ?? device?.agentVersion
+            let subtitle = [platform, version.map { L.f("Sürüm {0}", $0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            if !subtitle.isEmpty {
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if let device { FleetUpdateRow(app: app, device: device) }
+            if item.online, let health = item.health {
+                FleetMeter(title: L.t("İşlemci"), value: health.cpuPercent)
+                FleetMeter(title: L.t("Bellek"), value: health.memoryPercent)
+                FleetMeter(title: L.t("Disk"), value: health.diskPercent)
+                if let disk = FleetMath.diskText(health) {
+                    Text(disk).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                if card.cpuHistory.count > 1 || card.memoryHistory.count > 1 {
+                    HStack(spacing: 10) {
+                        history(L.t("İşlemci"), card.cpuHistory, .accentColor)
+                        history(L.t("Bellek"), card.memoryHistory, .purple)
+                    }
+                }
+                details(health)
+            } else if item.online, let error = item.errorText {
+                Text(error).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            } else if !item.online {
+                Text(L.t("Çevrimdışı")).font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(L.t("ölçülüyor")).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func history(_ title: String, _ values: [Double], _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Sparkline(values: values, color: color).frame(height: 26)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(L.f("{0} geçmişi", title))
+    }
+
+    @ViewBuilder
+    private func details(_ health: FleetHealth) -> some View {
+        let parts = [
+            FleetMath.networkText(rx: card.rx, tx: card.tx).map { L.f("Ağ {0}", $0) },
+            health.load1.map { L.f("Yük {0}", Sizes.number($0, digits: 2)) },
+            FleetMath.uptimeText(health.uptimeSeconds).map { L.f("Açık {0}", $0) },
+        ].compactMap { $0 }
+        if !parts.isEmpty {
+            Text(parts.joined(separator: "  ·  ")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// The agent's update state on a device card: "Güncelleme var" with "Güncelle", or "Güncelleme bekleniyor…".
+struct FleetUpdateRow: View {
+    @ObservedObject var app: AppModel
+    let device: Device
+
+    var body: some View {
+        switch FleetUpdate.state(device) {
+        case .upToDate:
+            EmptyView()
+        case .available:
+            HStack(spacing: 8) {
+                Text(L.t("Güncelleme var"))
+                    .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.15), in: Capsule())
+                Spacer(minLength: 0)
+                if app.canUpdateDevices {
+                    Button(L.t("Güncelle")) { app.askUpdate(device) }
+                        .controlSize(.small)
+                        .disabled(app.updatesInFlight.contains(device.id))
+                }
+            }
+        case .pending:
+            HStack(spacing: 8) {
+                Button(L.t("Güncelleme bekleniyor…")) {}
+                    .controlSize(.small)
+                    .disabled(true)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+private struct FleetMeter: View {
+    let title: String
+    let value: Double?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).font(.caption).lineLimit(1).truncationMode(.tail).frame(width: 64, alignment: .leading)
+            ProgressView(value: min(max(value ?? 0, 0), 100), total: 100)
+                .tint(Self.color(value))
+            Text(value.map { Percent.text($0) } ?? "–")
+                .font(.caption.monospacedDigit()).frame(width: 48, alignment: .trailing)
+        }
+    }
+
+    static func color(_ value: Double?) -> Color {
+        switch FleetMath.level(value) {
+        case .danger: return .red
+        case .warning: return .orange
+        case .normal: return .accentColor
+        }
+    }
+}
+
+// MARK: - settings
+
+/// Settings → Kayıtlar: the monitoring history, in the same folder as the AI log.
+struct MonitorHistorySection: View {
+    @ObservedObject var app: AppModel
+    @ObservedObject var fleet: FleetMonitor
+
+    var body: some View {
+        Toggle(L.t("İzleme geçmişini kaydet"), isOn: Binding(
+            get: { app.settings.monitorHistoryEnabled }, set: { app.setMonitorHistoryEnabled($0) }))
+        Text(L.t("Her dakika, çevrimiçi her cihazın işlemci, bellek, disk ve ağ değerleri yukarıdaki klasöre cihaz başına günlük bir CSV dosyasına yazılır. Kayıtlar WECOMMANDER sunucusuna gönderilmez."))
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if app.settings.monitorHistoryEnabled {
+            if let error = fleet.historyError {
+                Text(error).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            } else if let last = fleet.lastHistoryWrite {
+                Text(L.f("Son yazma: {0}", last.formatted(date: .abbreviated, time: .shortened)))
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                Text(L.t("İlk kayıtlar alınıyor…")).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Settings → İzleme.
+struct MonitorAlertsSection: View {
+    @ObservedObject var app: AppModel
+
+    var body: some View {
+        Toggle(L.t("İzleme uyarıları"), isOn: Binding(get: { app.settings.monitorAlerts }, set: { app.setMonitorAlerts($0) }))
+        Text(L.t("İşlemci, bellek ya da disk 3 ölçüm boyunca %90'ın üstünde kalırsa ya da bir cihaz çevrimdışı olursa bir bildirim gelir."))
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}

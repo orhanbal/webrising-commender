@@ -35,10 +35,19 @@ public struct CenterSettings: Codable, Equatable {
     public var aiLogFolder: String?
     /// Days the daily log files are kept; 0 keeps them forever ("Süresiz").
     public var aiLogRetentionDays: Int = AiOperationLog.defaultRetentionDays
+    /// İzleme: one notification when a device's CPU, memory or disk stays at
+    /// 90 % or above, or it goes offline (FleetAlertTracker). On by default.
+    public var monitorAlerts: Bool = true
+    /// İzleme history: a CSV line a minute per device in `aiLogFolder`
+    /// (FleetHistory). Off by default; local to this computer.
+    public var monitorHistoryEnabled: Bool = false
+    /// The last remote update request (its update_requested_at) this app acted
+    /// on, so a request starts the update at most once (RemoteUpdate).
+    public var remoteUpdateHandled: String?
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case server, notifications, notificationIntroShown, openPanelOnRequest, agentKeepRunning, language, watchedHosts, watchChosen, lastSeenNotes, tutorialStep, tutorialOff, aiLogEnabled, aiLogFolder, aiLogRetentionDays }
+    enum CodingKeys: String, CodingKey { case server, notifications, notificationIntroShown, openPanelOnRequest, agentKeepRunning, language, watchedHosts, watchChosen, lastSeenNotes, tutorialStep, tutorialOff, aiLogEnabled, aiLogFolder, aiLogRetentionDays, monitorAlerts, monitorHistoryEnabled, remoteUpdateHandled }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -56,6 +65,9 @@ public struct CenterSettings: Codable, Equatable {
         aiLogEnabled = try c.decodeIfPresent(Bool.self, forKey: .aiLogEnabled) ?? false
         aiLogFolder = try c.decodeIfPresent(String.self, forKey: .aiLogFolder)
         aiLogRetentionDays = try c.decodeIfPresent(Int.self, forKey: .aiLogRetentionDays) ?? AiOperationLog.defaultRetentionDays
+        monitorAlerts = try c.decodeIfPresent(Bool.self, forKey: .monitorAlerts) ?? true
+        monitorHistoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .monitorHistoryEnabled) ?? false
+        remoteUpdateHandled = try c.decodeIfPresent(String.self, forKey: .remoteUpdateHandled)
     }
 }
 
