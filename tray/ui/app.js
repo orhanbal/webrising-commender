@@ -385,7 +385,7 @@ function renderAgent() {
   $("agentUpdate").disabled = state.agentBusy;
   $("agentVersion").textContent = state.agentVersion ? "Kurulu sürüm: " + state.agentVersion : "";
   $("agentHelp").textContent = a.state === "notInstalled"
-    ? "Bu bilgisayarda WECOMMANDER ajanı kurulu değil. Kurmak için wecommander.app panelindeki Cihazlar sayfasındaki Ubuntu komutunu kullan."
+    ? "Bu bilgisayarda WECOMMANDER ajanı kurulu değil. Kurmak için «Ajanı kur» düğmesine bas."
     : a.state === "running"
       ? "Ajan bir sistem hizmeti; durursa sistem onu yeniden başlatır. Kapatıp açmak yönetici şifresi ister."
       : "Ajan kapalıyken yapay zekâ bu bilgisayara erişemez. Açmak yönetici şifresi ister.";
