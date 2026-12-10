@@ -142,12 +142,236 @@ function renderDevices() {
   $("devicesEmpty").hidden = state.devices.length > 0;
   list.replaceChildren(...state.devices.map((d) => el("li", { class: "item device" },
     el("span", { class: d.online ? "dot on" : "dot", title: d.online ? "Çevrimiçi" : "Çevrimdışı" }),
-    el("div", {},
+    el("div", { class: "grow" },
       el("strong", {}, d.name),
       el("div", { class: "small muted" },
         [platformName(d.platform), d.online ? "çevrimiçi" : "çevrimdışı",
+         d.agentVersion ? "sürüm " + d.agentVersion : null,
          d.trustLevel === "full" ? `otonom (${until(d.trustFullUntil)})` : d.trustLevel === "strict" ? "sıkı" : "standart"]
-          .filter(Boolean).join(" · "))))));
+          .filter(Boolean).join(" · ")),
+      updateControls(d)))));
+}
+
+// ---- remote agent update ("Güncelle") ----
+let updateConfirm = null;   // device id awaiting "Evet"
+const updateBusy = new Set();
+const updateResults = {};   // device id → { ok, message, command }
+
+function canUpdate() {
+  const role = state && state.me && state.me.role;
+  return role === "admin" || role === "owner";
+}
+
+function copyText(text, button) {
+  const done = () => { button.textContent = "Kopyalandı"; setTimeout(() => { button.textContent = "Kopyala"; }, 1500); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text) && done());
+  } else if (fallbackCopy(text)) done();
+}
+
+function fallbackCopy(text) {
+  const area = el("textarea", { class: "offscreen" });
+  area.value = text;
+  document.body.append(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
+  area.remove();
+  return ok;
+}
+
+function outcomeNode(outcome) {
+  if (!outcome) return null;
+  return el("div", { class: "small " + (outcome.ok ? "oktext" : "warntext") },
+    el("div", {}, outcome.message),
+    outcome.command ? el("div", { class: "cmd" },
+      el("code", {}, outcome.command),
+      el("button", { onclick: (e) => copyText(outcome.command, e.currentTarget) }, "Kopyala")) : null);
+}
+
+// Version badge, "Güncelle" (with an inline confirmation) or "bekleniyor".
+function updateControls(d) {
+  const result = outcomeNode(updateResults[d.id]);
+  if (d.updateAvailable !== true) return result;
+  const pending = !!d.updateRequestedAt;
+  let action = null;
+  if (pending) {
+    action = el("button", { disabled: true }, "Güncelleme bekleniyor…");
+  } else if (canUpdate() && updateConfirm === d.id) {
+    action = el("div", { class: "confirm" },
+      el("p", { class: "small" }, `${d.name} güncellensin mi? Cihazdaki WECOMMANDER kısa bir süre yeniden başlayacak.`),
+      el("div", { class: "row" },
+        el("button", { class: "primary", onclick: () => updateDevice(d) }, "Güncelle"),
+        el("button", { class: "ghost", onclick: () => { updateConfirm = null; rerenderUpdates(); } }, "Vazgeç")));
+  } else if (canUpdate()) {
+    action = el("button", {
+      disabled: updateBusy.has(d.id),
+      onclick: () => { updateConfirm = d.id; rerenderUpdates(); },
+    }, updateBusy.has(d.id) ? "Gönderiliyor…" : "Güncelle");
+  }
+  return el("div", { class: "update" },
+    el("div", { class: "row" }, el("span", { class: "pill" }, "Güncelleme var"), action),
+    result);
+}
+
+function rerenderUpdates() {
+  if (!state || state.phase !== "signedIn") return;
+  renderDevices();
+  renderMonitor();
+}
+
+async function postUpdate(d) {
+  updateBusy.add(d.id);
+  try {
+    updateResults[d.id] = await invoke("device_update", { id: d.id });
+  } catch (error) {
+    updateResults[d.id] = { ok: false, message: typeof error === "string" ? error : String(error), command: null };
+  } finally {
+    updateBusy.delete(d.id);
+  }
+  return updateResults[d.id];
+}
+
+async function updateDevice(d) {
+  updateConfirm = null;
+  rerenderUpdates();
+  await postUpdate(d);
+  rerenderUpdates();
+}
+
+function updatableDevices() {
+  return state.devices.filter((d) => d.updateAvailable === true && !d.updateRequestedAt);
+}
+
+$("monUpdateAll").addEventListener("click", () => {
+  const all = updatableDevices();
+  const offline = all.filter((d) => !d.online).length;
+  $("monAllText").textContent = `${all.length} cihaz güncellensin mi? Cihazlardaki WECOMMANDER kısa bir süre yeniden başlayacak.`
+    + (offline ? ` Çevrimdışı ${offline} cihaz atlanır.` : "");
+  $("monAllConfirm").hidden = false;
+});
+$("monAllNo").addEventListener("click", () => { $("monAllConfirm").hidden = true; });
+$("monAllYes").addEventListener("click", async () => {
+  $("monAllConfirm").hidden = true;
+  const targets = updatableDevices().filter((d) => d.online);
+  const box = $("monAllResult");
+  box.hidden = false;
+  box.replaceChildren(el("p", { class: "small muted" }, "Güncelleme istekleri gönderiliyor…"));
+  rerenderUpdates();
+  const lines = [];
+  for (const d of targets) lines.push(await postUpdate(d));
+  const ok = lines.filter((o) => o.ok).length;
+  box.replaceChildren(
+    el("p", { class: "small" }, `${ok} / ${targets.length} cihaz için güncelleme başlatıldı ya da istendi.`),
+    ...lines.filter((o) => !o.ok).map(outcomeNode));
+  rerenderUpdates();
+});
+
+// ---- İzleme ----
+let fleet = null;
+
+function pct(v) { return v == null ? "—" : "%" + Math.round(v); }
+function level(v) { return v == null ? "" : v >= 90 ? "danger" : v >= 75 ? "warn" : ""; }
+
+function bytes(n) {
+  if (n == null) return "";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
+  return n.toLocaleString("tr-TR", { maximumFractionDigits: n < 10 && i > 0 ? 1 : 0 }) + " " + units[i];
+}
+
+function rate(n) { return n == null ? "–" : bytes(n) + "/sn"; }
+
+function uptime(seconds) {
+  if (seconds == null) return "";
+  const d = Math.floor(seconds / 86400), h = Math.floor((seconds % 86400) / 3600), m = Math.floor((seconds % 3600) / 60);
+  return d > 0 ? `${d} g ${h} sa` : h > 0 ? `${h} sa ${m} dk` : `${m} dk`;
+}
+
+function meter(label, value, extra) {
+  return el("div", { class: "meter" },
+    el("div", { class: "meter-head" }, el("span", {}, label), el("strong", { class: level(value) }, pct(value))),
+    el("div", { class: "bar" }, el("span", { class: level(value), style: `width:${Math.max(0, Math.min(100, value || 0))}%` })),
+    extra ? el("div", { class: "small muted ellipsis" }, extra) : null);
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+function sparkline(cpu, memory) {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 120 28");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("class", "spark");
+  const n = Math.max(cpu.length, memory.length);
+  for (const [values, cls] of [[memory, "mem"], [cpu, "cpu"]]) {
+    // Gaps (no reading) split the line.
+    let d = "", pen = false;
+    values.forEach((v, i) => {
+      if (v == null) { pen = false; return; }
+      const x = n <= 1 ? 120 : (i / (n - 1)) * 120;
+      const y = 27 - Math.max(0, Math.min(100, v)) * 0.26;
+      d += `${pen ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)} `;
+      pen = true;
+    });
+    if (!d) continue;
+    const path = document.createElementNS(SVG, "path");
+    path.setAttribute("d", d.trim());
+    path.setAttribute("class", cls);
+    svg.append(path);
+  }
+  return svg;
+}
+
+function monitorCard(c) {
+  const device = state.devices.find((d) => d.id === c.id) || {};
+  const h = c.health;
+  const mine = state.ownDeviceId && state.ownDeviceId === c.id;
+  const head = el("div", { class: "meta" },
+    el("span", { class: c.online ? "dot on" : "dot", title: c.online ? "Çevrimiçi" : "Çevrimdışı" }),
+    el("strong", {}, c.name + (mine ? " (bu bilgisayar)" : "")),
+    el("span", { class: "badge" }, [platformName(c.platform), c.agentVersion].filter(Boolean).join(" · ")),
+    c.online ? null : el("span", { class: "time" }, "Çevrimdışı"));
+  const body = [];
+  if (c.online && c.error) {
+    body.push(el("p", { class: "small warntext" }, c.error === "timeout" ? "Yanıt vermedi" : c.error === "offline" ? "Çevrimdışı" : c.error));
+  }
+  if (c.online && h) {
+    const disk = [h.diskMount, h.diskAvailableBytes != null ? bytes(h.diskAvailableBytes) + " boş" : null].filter(Boolean).join(" · ");
+    body.push(el("div", { class: "meters" },
+      meter("İşlemci", h.cpuPercent),
+      meter("Bellek", h.memoryPercent, h.memoryTotalBytes ? bytes(h.memoryTotalBytes) : null),
+      meter("Disk", h.diskPercent, disk)));
+    if ((c.cpuHistory || []).some((v) => v != null)) {
+      body.push(el("div", { class: "sparkrow" }, sparkline(c.cpuHistory, c.memoryHistory),
+        el("div", { class: "small muted legend" }, el("span", { class: "k cpu" }, "İşlemci"), el("span", { class: "k mem" }, "Bellek"), " · son 10 dk")));
+    }
+    body.push(el("div", { class: "small muted" },
+      [`↓ ${rate(c.rxRate)}  ↑ ${rate(c.txRate)}`,
+       h.load1 != null ? "Yük " + h.load1.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) : null,
+       h.uptimeSeconds != null ? "Açık " + uptime(h.uptimeSeconds) : null].filter(Boolean).join(" · ")));
+  }
+  return el("li", { class: "item mon" }, head, ...body,
+    updateControls(Object.assign({ id: c.id, name: c.name, online: c.online }, device)));
+}
+
+function renderMonitor() {
+  if (!state || state.phase !== "signedIn") return;
+  const all = updatableDevices();
+  $("monUpdateAll").hidden = !canUpdate() || all.length < 2;
+  const view = fleet;
+  const cards = view ? view.cards : [];
+  $("monList").replaceChildren(...cards.map(monitorCard));
+  $("monEmpty").hidden = !view || view.loading || cards.length > 0;
+  $("monStatus").classList.toggle("warntext", !!(view && view.error));
+  $("monStatus").textContent = !view || view.loading
+    ? "Cihazlar okunuyor…"
+    : view.error
+      ? view.error
+      : view.observedAt ? "Son ölçüm: " + new Date(view.observedAt).toLocaleTimeString("tr-TR") : "";
+}
+
+function setMonitorOpen(open) {
+  invoke("set_monitor_open", { open }).then((view) => { fleet = view; renderMonitor(); }).catch(() => {});
 }
 
 function renderAgent() {
@@ -288,6 +512,45 @@ function renderOplog() {
         : "Kayıtlar okunuyor…";
 }
 
+function renderMonitorSettings() {
+  const s = state.settings;
+  const log = state.monitorLog || {};
+  $("setMonitorAlerts").checked = s.monitorAlerts;
+  $("monHistorySwitch").checked = s.monitorHistory;
+  const status = $("monHistoryStatus");
+  status.hidden = !s.monitorHistory;
+  status.classList.toggle("warntext", !!log.error);
+  status.classList.toggle("muted", !log.error);
+  status.textContent = log.error
+    ? log.error
+    : log.lastWrite
+      ? `Son yazma: ${localTime(log.lastWrite)} · ${log.lastCount} cihaz`
+      : log.lastCheck
+        ? `Son kontrol: ${localTime(log.lastCheck)} · çevrimiçi cihaz yok`
+        : "İlk kayıt bir dakika içinde yazılır.";
+}
+
+function setMonitor(changes) {
+  const s = state.settings;
+  return call("set_monitor", Object.assign({
+    alerts: s.monitorAlerts,
+    history: s.monitorHistory,
+    folder: s.oplogFolder,
+  }, changes));
+}
+
+$("setMonitorAlerts").addEventListener("change", () => setMonitor({ alerts: $("setMonitorAlerts").checked }));
+$("monHistorySwitch").addEventListener("change", async () => {
+  const on = $("monHistorySwitch").checked;
+  if (!on) { await setMonitor({ history: false }); renderMonitorSettings(); return; }
+  let folder = state.settings.oplogFolder;
+  // Same folder as the AI log; none yet opens the picker first.
+  if (!folder) folder = await pickLogFolder();
+  if (!folder) { $("monHistorySwitch").checked = false; return; }
+  await setMonitor({ history: true, folder });
+  renderMonitorSettings();
+});
+
 function setOplog(changes) {
   const s = state.settings;
   return call("set_oplog", Object.assign({
@@ -326,8 +589,15 @@ $("oplogRetention").addEventListener("change", async () => {
   renderOplog();
 });
 
+let lastPhase = null;
+
 function render(next) {
   state = next;
+  // A new sign-in starts with İzleme closed on the app side: say again.
+  if (state.phase !== lastPhase) {
+    lastPhase = state.phase;
+    if (state.phase === "signedIn" && tab === "monitor") setMonitorOpen(true);
+  }
   $("signedOut").hidden = state.phase !== "signedOut";
   $("linking").hidden = state.phase !== "linking";
   $("signedIn").hidden = state.phase !== "signedIn";
@@ -351,6 +621,8 @@ function render(next) {
     $("setOpen").checked = state.settings.openOnRequest;
     $("setAutostart").checked = state.autostart;
     renderOplog();
+    renderMonitorSettings();
+    renderMonitor();
     $("about").textContent = `Sürüm ${state.version}${me ? " · bu merkez: " + me.name : ""} · ${state.server}`;
   } else {
     $("banner").hidden = true;
@@ -365,6 +637,7 @@ function selectTab(name) {
   for (const button of document.querySelectorAll(".tabs button")) button.classList.toggle("active", button.dataset.tab === name);
   for (const panel of document.querySelectorAll(".tab")) panel.hidden = panel.id !== "tab-" + name;
   if (name === "ssh" && window.hybridShow) window.hybridShow();
+  setMonitorOpen(name === "monitor");
 }
 
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab)));
@@ -423,4 +696,5 @@ setInterval(() => {
   $("centerName").value = await invoke("default_name");
   render(await invoke("get_state"));
   await listen("state", (event) => render(event.payload));
+  await listen("fleet", (event) => { fleet = event.payload; renderMonitor(); });
 })();

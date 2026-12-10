@@ -8,6 +8,7 @@
 mod agent;
 mod api;
 mod embedded;
+mod fleet;
 #[cfg(target_os = "linux")]
 mod hybrid;
 #[cfg(not(target_os = "linux"))]
@@ -77,6 +78,15 @@ struct Inner {
     agent_version_checked: Option<Instant>,
     /// The local AI operation log: last write and its error, if any.
     oplog: oplog::Status,
+    /// İzleme: rates, sparklines, alerts and the last answer.
+    monitor: fleet::Monitor,
+    /// The İzleme tab is the one on screen.
+    monitor_open: bool,
+    /// The monitoring history (CSV) writer's last write or error.
+    monitor_log: oplog::Status,
+    /// This computer's own agent id (agent.json), read at most every minute.
+    own_device_id: Option<String>,
+    own_device_read: Option<Instant>,
 }
 
 struct Menus {
@@ -100,6 +110,8 @@ struct AppState {
     wake: tokio::sync::Notify,
     /// Runs the local AI operation log now (enabled, folder changed).
     oplog_wake: tokio::sync::Notify,
+    /// Polls the fleet now (İzleme opened, history switched on).
+    monitor_wake: tokio::sync::Notify,
     /// Linux: saved SSH hosts shared with remote AI through this computer
     /// (Hybrid Access), and the connector loop that serves them.
     #[cfg(target_os = "linux")]
@@ -144,6 +156,10 @@ struct Snapshot {
     oplog: oplog::Status,
     /// Suggested log folder: <Documents>/WECOMMANDER Kayıtları.
     oplog_suggested: String,
+    /// The İzleme history writer's last write or error.
+    monitor_log: oplog::Status,
+    /// This computer's own device id, to mark its card.
+    own_device_id: Option<String>,
 }
 
 fn snapshot(app: &AppHandle) -> Snapshot {
@@ -181,6 +197,8 @@ fn snapshot(app: &AppHandle) -> Snapshot {
                 .is_some_and(|a| a.state != "notInstalled"),
         oplog: inner.oplog.clone(),
         oplog_suggested: suggested_log_folder(app).display().to_string(),
+        monitor_log: inner.monitor_log.clone(),
+        own_device_id: inner.own_device_id.clone(),
     }
 }
 
@@ -747,7 +765,62 @@ async fn sync(app: &AppHandle) {
             show_main(app);
         }
     }
+    remote_update_pickup(app);
     publish(app);
+}
+
+/// This computer's agent id from the embedded agent's config; only the
+/// `deviceId` field is read. Cached for a minute.
+fn own_device_id(app: &AppHandle) -> Option<String> {
+    let state = app.state::<AppState>();
+    if !state.has_embedded {
+        return None;
+    }
+    {
+        let inner = state.inner.lock().unwrap();
+        if inner
+            .own_device_read
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(60))
+        {
+            return inner.own_device_id.clone();
+        }
+    }
+    // The embedded lock is held while pairing: try again next time.
+    let config = match state.embedded.try_lock() {
+        Ok(guard) => guard.as_ref().map(|e| e.config.clone()),
+        Err(_) => return state.inner.lock().unwrap().own_device_id.clone(),
+    };
+    let id = config.as_deref().and_then(fleet::read_device_id);
+    let mut inner = state.inner.lock().unwrap();
+    inner.own_device_id = id.clone();
+    inner.own_device_read = Some(Instant::now());
+    id
+}
+
+/// An admin asked (from any app) to update this computer's agent: the app
+/// carries the agent, so it installs its own update, without asking again,
+/// once per request.
+fn remote_update_pickup(app: &AppHandle) {
+    let Some(own) = own_device_id(app) else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let server = {
+        let mut inner = state.inner.lock().unwrap();
+        let Some(requested) =
+            fleet::pending_self_update(&own, &inner.devices, &inner.settings.remote_update_handled)
+        else {
+            return;
+        };
+        // Remembered before starting, so a crash loop cannot repeat it.
+        inner.settings.remote_update_handled = requested;
+        let _ = store::save_settings(&state.dir, &inner.settings);
+        inner.settings.server.clone()
+    };
+    notify(app, "WECOMMANDER", fleet::REMOTE_UPDATE_NOTICE);
+    if let Err(e) = agent::open_app_update_terminal(&server) {
+        notify(app, "WECOMMANDER", &e);
+    }
 }
 
 async fn poll_link(app: &AppHandle) {
@@ -1220,6 +1293,205 @@ async fn background(app: AppHandle) {
 
 fn wake(app: &AppHandle) {
     app.state::<AppState>().wake.notify_one();
+}
+
+// ---- İzleme: live monitoring ----
+
+fn window_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
+/// Polls GET /api/fleet/health every 5 s while the İzleme tab is on screen,
+/// every 60 s while history recording is on, and never otherwise.
+async fn monitor_loop(app: AppHandle) {
+    let visible_every = Duration::from_secs(fleet::VISIBLE_EVERY_SECS);
+    // A little early, so a 5 s poll near the minute still counts.
+    let history_every = Duration::from_secs(fleet::HISTORY_EVERY_SECS - 2);
+    let mut last_poll: Option<Instant> = None;
+    let mut last_history: Option<Instant> = None;
+    loop {
+        let state = app.state::<AppState>();
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            _ = state.monitor_wake.notified() => { last_poll = None; }
+        }
+        let (token, server, open, history_on, folder, alerts_on, retention) = {
+            let inner = state.inner.lock().unwrap();
+            (
+                inner.token.clone(),
+                inner.settings.server.clone(),
+                inner.monitor_open,
+                inner.settings.monitor_history,
+                inner.settings.oplog_folder.clone(),
+                inner.settings.monitor_alerts,
+                inner.settings.oplog_retention_days,
+            )
+        };
+        let Some(token) = token else {
+            last_history = None;
+            continue;
+        };
+        let history_due = history_on
+            && !folder.is_empty()
+            && last_history.is_none_or(|t| t.elapsed() >= history_every);
+        let poll_due =
+            open && window_visible(&app) && last_poll.is_none_or(|t| t.elapsed() >= visible_every);
+        if !poll_due && !history_due {
+            continue;
+        }
+        last_poll = Some(Instant::now());
+        let response = match Api::new(&server).fleet_health(&token).await {
+            Ok(response) => response,
+            Err(e) => {
+                // A revoked token signs out through the regular sync; the
+                // history row for this minute is skipped (a gap, no retry loop).
+                if history_due {
+                    last_history = Some(Instant::now());
+                }
+                state.inner.lock().unwrap().monitor.failed(e.message());
+                emit_fleet(&app);
+                continue;
+            }
+        };
+        let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
+        let alerts = state.inner.lock().unwrap().monitor.ingest(&response, now);
+        if alerts_on {
+            for text in alerts.iter().take(5) {
+                notify(&app, "WECOMMANDER İzleme", text);
+            }
+        }
+        if history_due {
+            last_history = Some(Instant::now());
+            let root = PathBuf::from(&folder);
+            let time = chrono::Local::now().fixed_offset();
+            let rows = state
+                .inner
+                .lock()
+                .unwrap()
+                .monitor
+                .csv_rows(&response, &root, &time, now);
+            let dir = state.dir.clone();
+            let (written, error) = tauri::async_runtime::spawn_blocking(move || {
+                // Missing folder (unplugged disk, offline share): skip, never recreate.
+                if !root.is_dir() {
+                    return (0, Some("klasör bulunamadı".to_owned()));
+                }
+                let result = fleet::write_rows(&rows);
+                oplog::run_retention(&dir, &root, retention);
+                result
+            })
+            .await
+            .unwrap_or_else(|e| (0, Some(e.to_string())));
+            {
+                let mut inner = state.inner.lock().unwrap();
+                if inner.settings.monitor_history && inner.settings.oplog_folder == folder {
+                    let stamp = chrono::Utc::now().to_rfc3339();
+                    inner.monitor_log.last_check = Some(stamp.clone());
+                    if written > 0 {
+                        inner.monitor_log.last_write = Some(stamp);
+                        inner.monitor_log.last_count = written;
+                    }
+                    inner.monitor_log.error = error.map(|reason| {
+                        format!("Klasöre yazılamadı: {reason}. Bağlantı gelince devam eder.")
+                    });
+                }
+            }
+            publish(&app);
+        }
+        emit_fleet(&app);
+    }
+}
+
+fn emit_fleet(app: &AppHandle) {
+    let view = app
+        .state::<AppState>()
+        .inner
+        .lock()
+        .unwrap()
+        .monitor
+        .snapshot();
+    let _ = app.emit("fleet", view);
+}
+
+/// The İzleme tab opened or closed (polling runs only while it is open).
+#[tauri::command]
+fn set_monitor_open(app: AppHandle, open: bool) -> fleet::View {
+    let state = app.state::<AppState>();
+    let view = {
+        let mut inner = state.inner.lock().unwrap();
+        inner.monitor_open = open;
+        inner.monitor.snapshot()
+    };
+    if open {
+        state.monitor_wake.notify_one();
+    }
+    view
+}
+
+/// "Güncelle" on a device card: asks the gateway, then refreshes the list.
+#[tauri::command]
+async fn device_update(app: AppHandle, id: String) -> Result<fleet::UpdateOutcome, String> {
+    let (api, token) = session(&app)?;
+    let (name, server) = {
+        let state = app.state::<AppState>();
+        let inner = state.inner.lock().unwrap();
+        (
+            inner
+                .devices
+                .iter()
+                .find(|d| d.id == id)
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| "Cihaz".into()),
+            inner.settings.server.clone(),
+        )
+    };
+    let result = api.update_device(&token, &id).await;
+    let outcome = fleet::update_outcome(&name, &result, &server);
+    sync(&app).await;
+    Ok(outcome)
+}
+
+/// "İzleme uyarıları" and "İzleme geçmişini kaydet" (into the log folder).
+#[tauri::command]
+fn set_monitor(
+    app: AppHandle,
+    alerts: bool,
+    history: bool,
+    folder: String,
+) -> Result<Snapshot, String> {
+    let folder = folder.trim().to_owned();
+    if !folder.is_empty() && !std::path::Path::new(&folder).is_absolute() {
+        return Err("Klasör tam yol olmalı.".into());
+    }
+    if history && folder.is_empty() {
+        return Err("Önce kayıtların yazılacağı klasörü seç.".into());
+    }
+    if history {
+        std::fs::create_dir_all(&folder)
+            .map_err(|e| format!("Klasör oluşturulamadı: {}.", oplog::io_reason(&e)))?;
+    }
+    let run_now = {
+        let state = app.state::<AppState>();
+        let mut inner = state.inner.lock().unwrap();
+        let before = inner.settings.clone();
+        inner.settings.monitor_alerts = alerts;
+        inner.settings.monitor_history = history;
+        inner.settings.oplog_folder = folder;
+        store::save_settings(&state.dir, &inner.settings)?;
+        let turned_on = history && !before.monitor_history;
+        let moved = before.oplog_folder != inner.settings.oplog_folder;
+        if turned_on || moved || !history {
+            inner.monitor_log = oplog::Status::default();
+        }
+        history && (turned_on || moved)
+    };
+    if run_now {
+        app.state::<AppState>().monitor_wake.notify_one();
+    }
+    publish(&app);
+    Ok(snapshot(&app))
 }
 
 // ---- local AI operation log ----
@@ -1904,6 +2176,7 @@ fn main() {
                 menus: Mutex::new(None),
                 wake: tokio::sync::Notify::new(),
                 oplog_wake: tokio::sync::Notify::new(),
+                monitor_wake: tokio::sync::Notify::new(),
             });
             #[cfg(windows)]
             register_toast_identity(app.handle());
@@ -1914,6 +2187,7 @@ fn main() {
             }
             tauri::async_runtime::spawn(background(app.handle().clone()));
             tauri::async_runtime::spawn(oplog_loop(app.handle().clone()));
+            tauri::async_runtime::spawn(monitor_loop(app.handle().clone()));
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -1951,6 +2225,9 @@ fn main() {
             oplog_pick_folder,
             set_oplog,
             open_oplog_folder,
+            set_monitor_open,
+            device_update,
+            set_monitor,
             refresh,
             hide_panel,
             default_name,
