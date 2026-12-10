@@ -1751,6 +1751,22 @@ fn set_monitor(
     Ok(snapshot(&app))
 }
 
+/// The İzleme filter chip (Tümü / Sorunlu / Çevrimiçi / Çevrimdışı),
+/// remembered in the settings.
+#[tauri::command]
+fn set_monitor_filter(app: AppHandle, filter: String) -> Result<(), String> {
+    if !matches!(filter.as_str(), "all" | "problem" | "online" | "offline") {
+        return Err("Bilinmeyen filtre.".into());
+    }
+    let state = app.state::<AppState>();
+    let mut inner = state.inner.lock().unwrap();
+    if inner.settings.monitor_filter != filter {
+        inner.settings.monitor_filter = filter;
+        store::save_settings(&state.dir, &inner.settings)?;
+    }
+    Ok(())
+}
+
 // ---- local AI operation log ----
 
 const OPLOG_EVERY: Duration = Duration::from_secs(60);
@@ -2488,6 +2504,7 @@ fn main() {
             set_live_open,
             device_update,
             set_monitor,
+            set_monitor_filter,
             refresh,
             hide_panel,
             default_name,

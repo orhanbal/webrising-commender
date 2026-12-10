@@ -162,8 +162,8 @@ function canUpdate() {
   return role === "admin" || role === "owner";
 }
 
-function copyText(text, button) {
-  const done = () => { button.textContent = "Kopyalandı"; setTimeout(() => { button.textContent = "Kopyala"; }, 1500); };
+function copyText(text, button, label = "Kopyala") {
+  const done = () => { button.textContent = "Kopyalandı"; setTimeout(() => { button.textContent = label; }, 1500); };
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text) && done());
   } else if (fallbackCopy(text)) done();
@@ -367,20 +367,21 @@ function sparkline(cpu, memory) {
   return svg;
 }
 
+// The card's status, order, details and search text come from the app
+// (fleet.rs); the window only filters on them.
 function monitorCard(c) {
   const device = state.devices.find((d) => d.id === c.id) || {};
   const h = c.health;
   const mine = state.ownDeviceId && state.ownDeviceId === c.id;
+  const stateName = c.state || (c.online ? "online" : "offline");
+  const dot = { online: ["dot on", "Çevrimiçi"], unresponsive: ["dot warn", "Yanıt vermiyor"], offline: ["dot", "Çevrimdışı"] }[stateName] || ["dot", ""];
   const head = el("div", { class: "meta" },
-    el("span", { class: c.online ? "dot on" : "dot", title: c.online ? "Çevrimiçi" : "Çevrimdışı" }),
+    el("span", { class: dot[0], title: dot[1] }),
     el("strong", {}, c.name + (mine ? " (bu bilgisayar)" : "")),
     el("span", { class: "badge" }, [platformName(c.platform), c.agentVersion].filter(Boolean).join(" · ")),
-    c.online ? null : el("span", { class: "time" }, "Çevrimdışı"));
+    c.statusText ? el("span", { class: stateName === "unresponsive" ? "time warntext" : "time", title: c.error || null }, c.statusText) : null);
   const body = [];
-  if (c.online && c.error) {
-    body.push(el("p", { class: "small warntext" }, c.error === "timeout" ? "Yanıt vermedi" : c.error === "offline" ? "Çevrimdışı" : c.error));
-  }
-  if (c.online && h) {
+  if (stateName === "online" && h) {
     const disk = [h.diskMount, h.diskAvailableBytes != null ? bytes(h.diskAvailableBytes) + " boş" : null].filter(Boolean).join(" · ");
     body.push(el("div", { class: "meters" },
       meter("İşlemci", h.cpuPercent),
@@ -392,8 +393,13 @@ function monitorCard(c) {
     }
     body.push(el("div", { class: "small muted" },
       [`↓ ${rate(c.rxRate)}  ↑ ${rate(c.txRate)}`,
-       h.load1 != null ? "Yük " + h.load1.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) : null,
        h.uptimeSeconds != null ? "Açık " + uptime(h.uptimeSeconds) : null].filter(Boolean).join(" · ")));
+  }
+  const details = c.details || [];
+  if (details.length || c.address) {
+    body.push(el("div", { class: "small muted details" },
+      c.address ? el("button", { class: "addr", title: "Kopyala", onclick: (e) => copyText(c.address, e.currentTarget, c.address) }, c.address) : null,
+      ...details.map((d) => el("span", {}, d))));
   }
   return el("li", { class: "item mon" }, head, ...body,
     updateControls(Object.assign({ id: c.id, name: c.name, online: c.online }, device), progressFor(c.id, c.updateView)));
@@ -407,15 +413,55 @@ function renderUpdating() {
   $("monUpdating").textContent = ids.size ? `${ids.size} cihaz güncelleniyor` : "";
 }
 
+// Filter chips (remembered in the settings) and the search box.
+let monFilter = null;
+const MON_FILTERS = ["all", "problem", "online", "offline"];
+
+function currentMonFilter() {
+  const saved = state && state.settings && state.settings.monitorFilter;
+  return monFilter || (MON_FILTERS.includes(saved) ? saved : "all");
+}
+
+function cardShown(c, filter, query) {
+  const stateName = c.state || (c.online ? "online" : "offline");
+  const chip = filter === "problem" ? !!c.problem
+    : filter === "online" ? stateName !== "offline"
+    : filter === "offline" ? stateName === "offline"
+    : true;
+  return chip && (!query || (c.searchText || (c.name || "").toLowerCase()).includes(query));
+}
+
+function renderMonChips() {
+  const filter = currentMonFilter();
+  for (const b of document.querySelectorAll("#monChips .chip")) {
+    const on = b.dataset.filter === filter;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  }
+}
+
+document.querySelectorAll("#monChips .chip").forEach((b) => b.addEventListener("click", () => {
+  monFilter = b.dataset.filter;
+  if (state && state.settings) state.settings.monitorFilter = monFilter;
+  invoke("set_monitor_filter", { filter: monFilter }).catch(() => {});
+  renderMonitor();
+}));
+$("monSearch").addEventListener("input", () => renderMonitor());
+
 function renderMonitor() {
   if (!state || state.phase !== "signedIn") return;
   const all = updatableDevices();
   $("monUpdateAll").hidden = !canUpdate() || all.length < 2;
   renderUpdating();
+  renderMonChips();
   const view = fleet;
   const cards = view ? view.cards : [];
-  $("monList").replaceChildren(...cards.map(monitorCard));
+  const filter = currentMonFilter();
+  const query = $("monSearch").value.trim().toLowerCase();
+  const shown = cards.filter((c) => cardShown(c, filter, query));
+  $("monList").replaceChildren(...shown.map(monitorCard));
   $("monEmpty").hidden = !view || view.loading || cards.length > 0;
+  $("monNoMatch").hidden = !view || view.loading || cards.length === 0 || shown.length > 0;
   $("monStatus").classList.toggle("warntext", !!(view && view.error));
   $("monStatus").textContent = !view || view.loading
     ? "Cihazlar okunuyor…"
