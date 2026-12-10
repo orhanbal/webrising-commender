@@ -23,6 +23,20 @@ public sealed class FleetHealth
     [JsonPropertyName("processCount")] public double? ProcessCount { get; set; }
     /// <summary>When the agent took the sample (ISO, as sent).</summary>
     [JsonPropertyName("observedAt")] public string? ObservedAt { get; set; }
+    // Newer gateways only; missing from older ones (null / empty, never a false 0).
+    /// <summary>null on Windows.</summary>
+    [JsonPropertyName("load5")] public double? Load5 { get; set; }
+    /// <summary>null on Windows.</summary>
+    [JsonPropertyName("load15")] public double? Load15 { get; set; }
+    [JsonPropertyName("cpuCount")] public double? CpuCount { get; set; }
+    /// <summary>null when the device has no swap.</summary>
+    [JsonPropertyName("swapPercent")] public double? SwapPercent { get; set; }
+    [JsonPropertyName("swapTotalBytes")] public double? SwapTotalBytes { get; set; }
+    /// <summary>Receive and send errors since the interfaces came up (null: not known).</summary>
+    [JsonPropertyName("networkErrors")] public double? NetworkErrors { get; set; }
+    /// <summary>Up to four IP addresses (may be empty).</summary>
+    [JsonPropertyName("addresses")] public List<string>? Addresses { get; set; }
+    [JsonPropertyName("hostname")] public string? Hostname { get; set; }
 }
 
 /// <summary>One device of the account on the İzleme page.</summary>
@@ -38,6 +52,12 @@ public sealed class FleetItem
     [JsonPropertyName("error")] public string? Error { get; set; }
     /// <summary>The running or just finished update (null: none).</summary>
     [JsonPropertyName("update")] public DeviceUpdate? Update { get; set; }
+    /// <summary>"online", "unresponsive" or "offline"; older gateways omit it (<see cref="FleetView.StatusOf"/> derives it).</summary>
+    [JsonPropertyName("status")] public string? Status { get; set; }
+    /// <summary>The last WebSocket ping round trip to the gateway, in ms (null: not known).</summary>
+    [JsonPropertyName("rttMs")] public double? RttMs { get; set; }
+    /// <summary>When the device was last connected (ISO, as sent; null: never or not known).</summary>
+    [JsonPropertyName("lastSeenAt")] public string? LastSeenAt { get; set; }
 }
 
 public sealed class FleetReply
@@ -432,5 +452,182 @@ public static class RemoteUpdate
                 && id.GetString() is { Length: > 0 } value ? value : null;
         }
         catch (JsonException) { return null; }
+    }
+}
+
+/// <summary>A device's state on the İzleme page.</summary>
+public enum FleetStatus { Online, Unresponsive, Offline }
+
+/// <summary>The order of the İzleme cards: the most important first.</summary>
+public enum FleetGroup
+{
+    /// <summary>Unresponsive, or online with CPU, memory or disk at the alert level (90 %).</summary>
+    Problem = 0,
+    /// <summary>Online with CPU, memory, disk or swap at 80 % or more.</summary>
+    Warning = 1,
+    Healthy = 2,
+    Offline = 3,
+}
+
+/// <summary>The chips over the İzleme cards ("Sorunlu" is <see cref="FleetGroup.Problem"/> and <see cref="FleetGroup.Warning"/>).</summary>
+public enum FleetFilter { All, Problems, Online, Offline }
+
+/// <summary>
+/// The İzleme cards' status, order, filter and search, as pure functions
+/// (the page only shows what these return).
+/// </summary>
+public static class FleetView
+{
+    /// <summary>The alert level: the same as the İzleme alerts (<see cref="FleetAlerts.RaiseAt"/>).</summary>
+    public const double AlertAt = FleetAlerts.RaiseAt;
+    /// <summary>A device with any value from here on sorts before the healthy ones.</summary>
+    public const double WarnAt = 80;
+
+    /// <summary>The gateway's status; for an older gateway: online with numbers, connected without, or offline.</summary>
+    public static FleetStatus StatusOf(FleetItem item) => item.Status switch
+    {
+        "online" => FleetStatus.Online,
+        "unresponsive" => FleetStatus.Unresponsive,
+        "offline" => FleetStatus.Offline,
+        _ => item.Online ? (item.Health is not null ? FleetStatus.Online : FleetStatus.Unresponsive) : FleetStatus.Offline,
+    };
+
+    private static bool AtLeast(double? value, double limit) => value is { } v && !double.IsNaN(v) && v >= limit;
+
+    public static FleetGroup GroupOf(FleetItem item)
+    {
+        var status = StatusOf(item);
+        if (status == FleetStatus.Offline) return FleetGroup.Offline;
+        if (status == FleetStatus.Unresponsive) return FleetGroup.Problem;
+        if (item.Health is not { } h) return FleetGroup.Healthy;
+        if (AtLeast(h.CpuPercent, AlertAt) || AtLeast(h.MemoryPercent, AlertAt) || AtLeast(h.DiskPercent, AlertAt)) return FleetGroup.Problem;
+        if (AtLeast(h.CpuPercent, WarnAt) || AtLeast(h.MemoryPercent, WarnAt) || AtLeast(h.DiskPercent, WarnAt) || AtLeast(h.SwapPercent, WarnAt))
+            return FleetGroup.Warning;
+        return FleetGroup.Healthy;
+    }
+
+    /// <summary>By importance, then by name (ignoring case), then by id so the order never jumps.</summary>
+    public static List<FleetItem> Sort(IEnumerable<FleetItem> items) =>
+        items.OrderBy(GroupOf)
+            .ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(i => i.Id, StringComparer.Ordinal)
+            .ToList();
+
+    public static bool Matches(FleetItem item, FleetFilter filter)
+    {
+        var group = GroupOf(item);
+        return filter switch
+        {
+            FleetFilter.Problems => group is FleetGroup.Problem or FleetGroup.Warning,
+            // Connected: online and unresponsive devices.
+            FleetFilter.Online => group != FleetGroup.Offline,
+            FleetFilter.Offline => group == FleetGroup.Offline,
+            _ => true,
+        };
+    }
+
+    /// <summary>The search box: part of the name, the host name or any address, ignoring case. Empty matches all.</summary>
+    public static bool Matches(FleetItem item, string? query)
+    {
+        var q = query?.Trim();
+        if (string.IsNullOrEmpty(q)) return true;
+        bool Has(string? text) => !string.IsNullOrEmpty(text) && text.Contains(q, StringComparison.OrdinalIgnoreCase);
+        return Has(item.Name) || Has(item.Health?.Hostname) || (item.Health?.Addresses?.Any(Has) ?? false);
+    }
+
+    /// <summary>The cards to show, in order.</summary>
+    public static List<FleetItem> Apply(IEnumerable<FleetItem> items, FleetFilter filter, string? query) =>
+        Sort(items.Where(i => Matches(i, filter) && Matches(i, query)));
+
+    /// <summary>The setting's text for a chip ("all", "problems", "online", "offline").</summary>
+    public static string Key(FleetFilter filter) => filter switch
+    {
+        FleetFilter.Problems => "problems",
+        FleetFilter.Online => "online",
+        FleetFilter.Offline => "offline",
+        _ => "all",
+    };
+
+    /// <summary>A saved chip; anything unknown is "Tümü".</summary>
+    public static FleetFilter ParseFilter(string? key) => key switch
+    {
+        "problems" => FleetFilter.Problems,
+        "online" => FleetFilter.Online,
+        "offline" => FleetFilter.Offline,
+        _ => FleetFilter.All,
+    };
+
+    public static string FilterName(FleetFilter filter) => filter switch
+    {
+        FleetFilter.Problems => L.T("Sorunlu"),
+        FleetFilter.Online => L.T("Çevrimiçi"),
+        FleetFilter.Offline => L.T("Çevrimdışı"),
+        _ => L.T("Tümü"),
+    };
+
+    /// <summary>"Yanıt vermiyor", "Son görülme: 5 dk önce", "Çevrimdışı" or "" for an online device.</summary>
+    public static string StatusText(FleetItem item, DateTimeOffset now) => StatusOf(item) switch
+    {
+        FleetStatus.Unresponsive => L.T("Yanıt vermiyor"),
+        FleetStatus.Offline => LastSeen(item.LastSeenAt, now),
+        _ => "",
+    };
+
+    /// <summary>Why an unresponsive device did not answer, short ("zaman aşımı", or the gateway's text cut to 60 characters).</summary>
+    public static string UnresponsiveReason(string? error) => error switch
+    {
+        null or "" or "offline" => "",
+        "timeout" => L.T("zaman aşımı"),
+        _ => error.Length > 60 ? error[..59].TrimEnd() + "…" : error,
+    };
+
+    /// <summary>"Son görülme: 5 dk önce", or "Çevrimdışı" when the time is not known.</summary>
+    public static string LastSeen(string? lastSeenAt, DateTimeOffset now) =>
+        DateTimeOffset.TryParse(lastSeenAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
+            ? L.F("Son görülme: {0}", Ago(at, now))
+            : L.T("Çevrimdışı");
+
+    /// <summary>"az önce", "5 dk önce", "2 sa önce", "3 gün önce".</summary>
+    public static string Ago(DateTimeOffset when, DateTimeOffset now)
+    {
+        var d = now - when;
+        if (d < TimeSpan.FromMinutes(1)) return L.T("az önce");
+        if (d < TimeSpan.FromHours(1)) return L.F("{0} dk önce", (int)d.TotalMinutes);
+        if (d < TimeSpan.FromDays(1)) return L.F("{0} sa önce", (int)d.TotalHours);
+        return L.F("{0} gün önce", (int)d.TotalDays);
+    }
+
+    /// <summary>"0.52 / 0.40 / 0.33" with all three, the 1-minute value alone otherwise, "" without (Windows).</summary>
+    public static string Load(FleetHealth h, CultureInfo? culture = null)
+    {
+        culture ??= L.Culture;
+        static bool Known(double? v) => v is { } x && !double.IsNaN(x);
+        if (!Known(h.Load1)) return "";
+        if (!Known(h.Load5) || !Known(h.Load15)) return h.Load1!.Value.ToString("0.00", culture);
+        return string.Join(" / ", new[] { h.Load1, h.Load5, h.Load15 }.Select(v => v!.Value.ToString("0.00", culture)));
+    }
+
+    /// <summary>The first IP address, or null.</summary>
+    public static string? FirstAddress(FleetHealth? h) => h?.Addresses?.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a));
+
+    /// <summary>
+    /// The card's small details, each only when known: swap (only with swap),
+    /// load (not on Windows), latency, and network errors above zero. The
+    /// address is shown on its own (it copies on click).
+    /// </summary>
+    public static List<string> Details(FleetItem item, CultureInfo? culture = null)
+    {
+        var parts = new List<string>();
+        var h = StatusOf(item) == FleetStatus.Offline ? null : item.Health;
+        if (h is not null)
+        {
+            if (h.SwapTotalBytes is > 0 && h.SwapPercent is { } swap && !double.IsNaN(swap)) parts.Add(L.F("Takas {0}", FleetText.Percent(swap)));
+            if (Load(h, culture) is { Length: > 0 } load) parts.Add(L.F("Yük: {0}", load));
+        }
+        if (StatusOf(item) != FleetStatus.Offline && item.RttMs is { } rtt && !double.IsNaN(rtt) && rtt >= 0)
+            parts.Add(L.F("Gecikme {0} ms", Math.Round(rtt, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture)));
+        if (h?.NetworkErrors is { } errors && errors > 0)
+            parts.Add(L.F("Ağ hatası: {0}", Math.Round(errors).ToString("0", CultureInfo.InvariantCulture)));
+        return parts;
     }
 }

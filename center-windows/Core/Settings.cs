@@ -117,6 +117,8 @@ public sealed class Settings
     [JsonPropertyName("monitorAlerts")] public bool MonitorAlerts { get; set; } = true;
     /// <summary>"İzleme geçmişini kaydet": a CSV row per device every minute in <see cref="AuditLogFolder"/> (this computer only, off by default).</summary>
     [JsonPropertyName("monitorHistory")] public bool MonitorHistory { get; set; }
+    /// <summary>The İzleme chip last chosen (<see cref="Core.FleetView.Key"/>: "all", "problems", "online", "offline").</summary>
+    [JsonPropertyName("monitorFilter")] public string? MonitorFilter { get; set; }
     /// <summary>The last remote update request (its time) this app acted on, so it is never acted on twice.</summary>
     [JsonPropertyName("remoteUpdateHandled")] public string? RemoteUpdateHandled { get; set; }
 }

@@ -1546,5 +1546,18 @@
  "↑ Yeni satırlar": "↑ New lines",
  "Store'da henüz yeni sürüm yok": "No new version in the Store yet",
  "Store güncellemesi tamamlanamadı: {0}": "Store update couldn't be completed: {0}",
- "Microsoft Store'a ulaşılamadı": "Couldn't reach the Microsoft Store"
+ "Microsoft Store'a ulaşılamadı": "Couldn't reach the Microsoft Store",
+ "Yanıt vermiyor": "Not responding",
+ "zaman aşımı": "timed out",
+ "Son görülme: {0}": "Last seen: {0}",
+ "{0} gün önce": "{0} days ago",
+ "Takas {0}": "Swap {0}",
+ "Gecikme {0} ms": "Latency {0} ms",
+ "Ağ hatası: {0}": "Network errors: {0}",
+ "Sorunlu": "Issues",
+ "Çevrimiçi": "Online",
+ "Ad, ana makine adı veya IP ara": "Search name, hostname or IP",
+ "Eşleşen cihaz yok.": "No matching devices.",
+ "IP adresini kopyala": "Copy IP address",
+ "{0} kopyalandı": "{0} copied"
 }

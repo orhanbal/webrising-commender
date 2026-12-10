@@ -3,6 +3,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Wecommander.Center.Core;
@@ -15,8 +16,10 @@ namespace Wecommander.Center;
 /// while the page is on screen; paused while the window is hidden or
 /// minimized (every 3 s while an update runs). The agent version, the one
 /// update button ("Güncelleme var" / "Güncel") and a running update's bar
-/// are on each card. The second
-/// tab, "Canlı Akış", is in ServersWindow.Live.cs.
+/// are on each card. Cards are sorted by importance (FleetView: problems,
+/// warnings, healthy, offline), with chips (Tümü / Sorunlu / Çevrimiçi /
+/// Çevrimdışı, remembered in the settings) and a search box over them. The
+/// second tab, "Canlı Akış", is in ServersWindow.Live.cs.
 /// </summary>
 public sealed partial class ServersWindow
 {
@@ -30,6 +33,9 @@ public sealed partial class ServersWindow
     /// <summary>"2 cihaz güncelleniyor" under the page title while updates run.</summary>
     private TextBlock? _monitorUpdatesText;
     private bool _monitorAnyUpdate;
+    /// <summary>The chip chosen over the cards (saved in Settings.MonitorFilter) and the search box's text (kept in memory).</summary>
+    private FleetFilter _monitorFilter;
+    private string _monitorQuery = "";
 
     // The brand palette of the phone apps: accent, success, warning, danger.
     private static readonly Windows.UI.Color FleetAccent = ColorHelper.FromArgb(255, 0x60, 0xCD, 0xFF);
@@ -74,6 +80,7 @@ public sealed partial class ServersWindow
         _monitorUpdatesText = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(FleetAccent), FontWeight = FontWeights.SemiBold, Visibility = Visibility.Collapsed };
         _monitorGrid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 340, ItemHeight = MonitorCardHeight(false) };
         var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(MonitorFilterBar());
         body.Children.Add(_monitorUpdatesText);
         body.Children.Add(_monitorStatus);
         body.Children.Add(_monitorGrid);
@@ -164,7 +171,54 @@ public sealed partial class ServersWindow
     }
 
     /// <summary>A card's height: taller while an update's bar and status line are on it.</summary>
-    private static double MonitorCardHeight(bool withUpdate) => withUpdate ? 322 : 262;
+    private static double MonitorCardHeight(bool withUpdate) => withUpdate ? 344 : 284;
+
+    /// <summary>The chips (Tümü / Sorunlu / Çevrimiçi / Çevrimdışı) and the search box over the cards.</summary>
+    private Grid MonitorFilterBar()
+    {
+        var settings = App.Current.Settings;
+        _monitorFilter = FleetView.ParseFilter(settings.MonitorFilter);
+        _monitorQuery = "";
+        var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var all = new List<(ToggleButton Chip, FleetFilter Filter)>();
+        foreach (var filter in Enum.GetValues<FleetFilter>())
+        {
+            var chip = new ToggleButton { Content = FleetView.FilterName(filter), IsChecked = filter == _monitorFilter, Padding = new Thickness(12, 4, 12, 5) };
+            all.Add((chip, filter));
+            chips.Children.Add(chip);
+            chip.Click += (_, _) =>
+            {
+                try
+                {
+                    // One chip is always on: pressing the chosen one keeps it.
+                    foreach (var (c, f) in all) c.IsChecked = f == filter;
+                    if (_monitorFilter == filter) return;
+                    _monitorFilter = filter;
+                    settings.MonitorFilter = FleetView.Key(filter);
+                    App.Current.SaveSettings();
+                    RenderMonitor();
+                }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+        }
+        var search = new TextBox { PlaceholderText = L.T("Ad, ana makine adı veya IP ara"), MinWidth = 200, MaxWidth = 320, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        search.TextChanged += (_, _) =>
+        {
+            try
+            {
+                _monitorQuery = search.Text ?? "";
+                RenderMonitor();
+            }
+            catch (Exception e) { App.LogCrash(e); }
+        };
+        var bar = new Grid { ColumnSpacing = 12 };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.Children.Add(chips);
+        Grid.SetColumn(search, 1);
+        bar.Children.Add(search);
+        return bar;
+    }
 
     private async Task MonitorRefresh(int visit)
     {
@@ -180,13 +234,15 @@ public sealed partial class ServersWindow
         var app = App.Current;
         var fleet = app.Fleet;
         var devices = app.Devices.ToDictionary(d => d.Id, StringComparer.OrdinalIgnoreCase);
+        // The cards shown: the chip and the search, the most important first.
+        var visible = FleetView.Apply(fleet, _monitorFilter, _monitorQuery);
         _monitorStatus.Foreground = app.FleetError is null ? Secondary : new SolidColorBrush(FleetDanger);
         _monitorStatus.Text = app.FleetError
             ?? (fleet.Count == 0 ? L.T("Bu hesapta henüz cihaz yok.")
-            : app.FleetReadAt is { } at ? L.F("{0} cihaz · {1} çevrimiçi · son okuma {2}", fleet.Count, fleet.Count(f => f.Online), at.ToString("T", L.Culture))
-            : "");
-        // Cards are kept per device and only updated, so the lines keep their place.
-        var ids = fleet.Select(f => f.Id).ToList();
+            : (app.FleetReadAt is { } at ? L.F("{0} cihaz · {1} çevrimiçi · son okuma {2}", fleet.Count, fleet.Count(f => f.Online), at.ToString("T", L.Culture)) : "")
+                + (visible.Count == 0 ? " · " + L.T("Eşleşen cihaz yok.") : ""));
+        // Cards are kept per device and only updated (and moved when the order changes), so the lines keep their place.
+        var ids = visible.Select(f => f.Id).ToList();
         if (!ids.SequenceEqual(_monitorCards.Keys) || _monitorGrid.Children.Count != ids.Count)
         {
             var kept = new Dictionary<string, MonitorCard>(_monitorCards);
@@ -202,6 +258,8 @@ public sealed partial class ServersWindow
         var canUpdate = FleetMonitor.CanUpdate(app.Me?.Role);
         // The update of each device from the fresher of the two reads (fleet and device list).
         var updates = fleet.Select(f => UpdateProgress.Latest(f.Update, devices.GetValueOrDefault(f.Id)?.Update)).ToList();
+        var updateOf = new Dictionary<string, DeviceUpdate?>();
+        for (var i = 0; i < fleet.Count; i++) updateOf[fleet[i].Id] = updates[i];
         var running = UpdateProgress.CountRunning(updates);
         _monitorAnyUpdate = running > 0 || UpdateProgress.AnyRunning(app.Devices);
         if (_monitorUpdatesText is not null)
@@ -209,13 +267,11 @@ public sealed partial class ServersWindow
             _monitorUpdatesText.Text = running > 0 ? L.F("{0} cihaz güncelleniyor", running) : "";
             _monitorUpdatesText.Visibility = running > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        var height = MonitorCardHeight(updates.Any(u => u is not null));
+        var height = MonitorCardHeight(visible.Any(f => updateOf.GetValueOrDefault(f.Id) is not null));
         if (_monitorGrid.ItemHeight != height) _monitorGrid.ItemHeight = height;
-        for (var i = 0; i < fleet.Count; i++)
-        {
-            var item = fleet[i];
-            _monitorCards[item.Id].Update(item, devices.GetValueOrDefault(item.Id), updates[i], app.FleetRate(item.Id), app.FleetHistory, canUpdate);
-        }
+        var now = DateTimeOffset.Now;
+        foreach (var item in visible)
+            _monitorCards[item.Id].Update(item, devices.GetValueOrDefault(item.Id), updateOf.GetValueOrDefault(item.Id), app.FleetRate(item.Id), app.FleetHistory, canUpdate, now);
         if (_monitorUpdateAll is not null)
             _monitorUpdateAll.Visibility = !_monitorLiveTab && canUpdate && !_monitorUpdating && FleetMonitor.OfferUpdateAll(app.Devices) ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -280,7 +336,10 @@ public sealed partial class ServersWindow
         private readonly LiveMeter _disk = new("Disk", width: 140, height: 30, level: FleetColor);
         private readonly TextBlock _diskText = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 140 };
         private readonly TextBlock _net = new() { FontSize = 12 };
-        private readonly TextBlock _extra = new() { FontSize = 12 };
+        // Swap, load, latency and network errors (each only when known), and the first IP address (click: copy).
+        private readonly TextBlock _details = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        private readonly HyperlinkButton _address = new() { FontSize = 12, Padding = new Thickness(0), MinHeight = 0, VerticalAlignment = VerticalAlignment.Center };
+        private readonly StackPanel _detailsRow = new() { Orientation = Orientation.Horizontal, Spacing = 10 };
         private readonly TextBlock _version = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         // One button: "Güncelleme var" (press to update), a muted "Güncel", or nothing (unknown, or running: the bar shows).
         private readonly Button _update = new() { Padding = new Thickness(10, 3, 10, 4), FontSize = 12, Visibility = Visibility.Collapsed };
@@ -300,7 +359,23 @@ public sealed partial class ServersWindow
             _diskText.Foreground = secondary;
             _version.Foreground = secondary;
             _waiting.Foreground = secondary;
+            _details.Foreground = secondary;
             _error.Foreground = new SolidColorBrush(FleetDanger);
+            ToolTipService.SetToolTip(_address, L.T("IP adresini kopyala"));
+            _address.Click += (_, _) =>
+            {
+                try
+                {
+                    if (_address.Content is not string ip || ip.Length == 0) return;
+                    var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                    package.SetText(ip);
+                    Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+                    _owner.Show(L.F("{0} kopyalandı", ip), InfoBarSeverity.Success);
+                }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            _detailsRow.Children.Add(_address);
+            _detailsRow.Children.Add(_details);
             _disk.SetLine(false);
             var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             head.Children.Add(_dot);
@@ -312,7 +387,6 @@ public sealed partial class ServersWindow
             right.Children.Add(_disk.Root);
             right.Children.Add(_diskText);
             right.Children.Add(_net);
-            right.Children.Add(_extra);
             _meters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
             _meters.Children.Add(left);
             _meters.Children.Add(right);
@@ -331,6 +405,7 @@ public sealed partial class ServersWindow
             content.Children.Add(_info);
             content.Children.Add(_error);
             content.Children.Add(_meters);
+            content.Children.Add(_detailsRow);
             content.Children.Add(foot);
             content.Children.Add(_progress.Root);
             Root = new Border
@@ -345,20 +420,34 @@ public sealed partial class ServersWindow
             };
         }
 
-        public void Update(FleetItem item, Device? device, DeviceUpdate? update, (double? Rx, double? Tx) rate, FleetHistory history, bool canUpdate)
+        public void Update(FleetItem item, Device? device, DeviceUpdate? update, (double? Rx, double? Tx) rate, FleetHistory history, bool canUpdate, DateTimeOffset now)
         {
             _id = item.Id;
             _deviceName = item.Name;
             _name.Text = item.Name;
-            _dot.Fill = item.Online ? new SolidColorBrush(FleetSuccess) : (Brush)Application.Current.Resources["ControlStrongFillColorDisabledBrush"];
+            var status = FleetView.StatusOf(item);
+            _dot.Fill = status switch
+            {
+                FleetStatus.Online => new SolidColorBrush(FleetSuccess),
+                FleetStatus.Unresponsive => new SolidColorBrush(FleetWarning),
+                _ => (Brush)Application.Current.Resources["ControlStrongFillColorDisabledBrush"],
+            };
             var platform = AgentDevices.PlatformName(item.Platform);
-            var h = item.Online ? item.Health : null;
+            var h = status == FleetStatus.Offline ? null : item.Health;
             var info = new List<string>();
             if (platform.Length > 0) info.Add(platform);
-            info.Add(item.Online ? L.T("çevrimiçi") : L.T("Çevrimdışı"));
+            // "çevrimiçi", or "Son görülme: 5 dk önce" / "Çevrimdışı"; "Yanıt vermiyor" is the amber line below.
+            if (status != FleetStatus.Unresponsive) info.Add(status == FleetStatus.Online ? L.T("çevrimiçi") : FleetView.StatusText(item, now));
             if (h?.UptimeSeconds is { } up) info.Add(L.T("açık: ") + FleetText.Uptime(up));
             _info.Text = string.Join(" · ", info);
-            var error = item.Online ? FleetText.Error(item.Error) : "";
+            // Unresponsive: "Yanıt vermiyor · zaman aşımı" in amber; online: the gateway's error, in red.
+            var error = status switch
+            {
+                FleetStatus.Unresponsive => string.Join(" · ", new[] { FleetView.StatusText(item, now), FleetView.UnresponsiveReason(item.Error) }.Where(t => t.Length > 0)),
+                FleetStatus.Online => FleetText.Error(item.Error),
+                _ => "",
+            };
+            _error.Foreground = new SolidColorBrush(status == FleetStatus.Unresponsive ? FleetWarning : FleetDanger);
             _error.Text = error;
             _error.Visibility = error.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             _meters.Visibility = h is null ? Visibility.Collapsed : Visibility.Visible;
@@ -371,9 +460,13 @@ public sealed partial class ServersWindow
                 var rx = FleetText.Rate(rate.Rx);
                 var tx = FleetText.Rate(rate.Tx);
                 _net.Text = rx.Length == 0 && tx.Length == 0 ? L.T("Ağ: ölçülüyor…") : $"↓ {rx}   ↑ {tx}";
-                _extra.Text = h.Load1 is { } load ? L.F("Yük: {0}", load.ToString("0.00", L.Culture)) : "";
-                _extra.Visibility = _extra.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             }
+            var address = FleetView.FirstAddress(h);
+            _address.Content = address ?? "";
+            _address.Visibility = address is null ? Visibility.Collapsed : Visibility.Visible;
+            _details.Text = string.Join(" · ", FleetView.Details(item));
+            _details.Visibility = _details.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _detailsRow.Visibility = address is null && _details.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             var version = item.AgentVersion ?? device?.AgentVersion;
             _version.Text = string.IsNullOrEmpty(version) ? "" : L.F("Ajan {0}", version);
             // "Güncelleme bekleniyor…" only from a server without progress; otherwise the bar says it.
