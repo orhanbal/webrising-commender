@@ -112,6 +112,19 @@ class Api(base: String, private val token: String? = null) {
     fun devices(): List<Device> =
         items(request("GET", "/api/devices")).map(Device::from).filter { it.revokedAt == null }
 
+    /** İzleme: live health of every device (the server caches it a few seconds). */
+    fun fleetHealth(): List<FleetItem> = parseFleetHealth(request("GET", "/api/fleet/health"))
+
+    /**
+     * Asks a device to update its agent. Returns the reply's status ("requested": the desktop app
+     * there updates itself; "started": the Linux installer runs). 409 needs_root / device_offline
+     * and 403 come as [Error.Http].
+     */
+    fun updateDevice(deviceId: String): String? {
+        requireId(deviceId)
+        return request("POST", "/api/devices/${deviceId.lowercase()}/update", JSONObject()).optNullable("status")
+    }
+
     fun autonomy(): List<AutonomyItem> =
         items(request("GET", "/api/trust/autonomy")).map {
             AutonomyItem(it.getString("id"), it.optString("name"), it.optNullable("trustFullUntil") ?: it.optNullable("trust_full_until"))
@@ -214,6 +227,13 @@ data class Device(
     val rootCapable: Boolean = false,
     /** Destructive commands are always refused (on unless turned off). */
     val safetyNet: Boolean = true,
+    val agentVersion: String? = null,
+    /** null: the server does not know. */
+    val updateAvailable: Boolean? = null,
+    /** "installer", "app" or "needs_root". */
+    val updateVia: String? = null,
+    /** An update asked for less than an hour ago. */
+    val updateRequestedAt: String? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = Device(
@@ -227,6 +247,10 @@ data class Device(
             runAs = json.optNullable("run_as") ?: json.optNullable("runAs"),
             rootCapable = json.optBoolean("root_capable", json.optBoolean("rootCapable", false)),
             safetyNet = json.optBoolean("safety_net", json.optBoolean("safetyNet", true)),
+            agentVersion = json.optNullable("agent_version") ?: json.optNullable("agentVersion"),
+            updateAvailable = json.optBooleanOrNull("update_available") ?: json.optBooleanOrNull("updateAvailable"),
+            updateVia = json.optNullable("update_via") ?: json.optNullable("updateVia"),
+            updateRequestedAt = json.optNullable("update_requested_at") ?: json.optNullable("updateRequestedAt"),
         )
     }
 }

@@ -350,6 +350,19 @@ fun DevicesScreen(state: UiState, modifier: Modifier, model: AppModel, onRefresh
     val forever = stringResource(R.string.forever)
     var refreshing by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Device?>(null) }
+    var confirmUpdate by remember { mutableStateOf<Device?>(null) }
+    val canUpdate = canUpdateRole(state.me?.role)
+    confirmUpdate?.let { device ->
+        AlertDialog(
+            onDismissRequest = { confirmUpdate = null },
+            title = { Text(stringResource(R.string.update_confirm_title, device.name)) },
+            text = { Text(stringResource(R.string.update_confirm_body)) },
+            confirmButton = {
+                TextButton(onClick = { confirmUpdate = null; model.updateDevice(device) }) { Text(stringResource(R.string.update_button)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmUpdate = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     editing?.let { device ->
         PermissionsDialog(device, busy = state.busy, onDismiss = { editing = null }) { level, minutes, root, net, password ->
             model.setDevicePermissions(device, level, minutes, root, net, password) { ok -> if (ok) editing = null }
@@ -387,6 +400,10 @@ fun DevicesScreen(state: UiState, modifier: Modifier, model: AppModel, onRefresh
                                     },
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            UpdateControls(
+                                device, device.agentVersion, canUpdate, device.id in state.updating,
+                                onUpdate = { confirmUpdate = it },
                             )
                         }
                         TextButton(onClick = { editing = device }) { Text(stringResource(R.string.permissions)) }

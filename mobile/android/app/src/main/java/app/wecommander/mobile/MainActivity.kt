@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Badge
@@ -66,12 +67,13 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-enum class Tab { Approvals, Autonomy, Devices, Settings }
+enum class Tab { Approvals, Autonomy, Monitor, Devices, Settings }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Root(model: AppModel, activity: MainActivity) {
     val state by model.state.collectAsStateWithLifecycle()
+    val monitor by model.monitor.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runWhileOpen() }
@@ -99,6 +101,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                         state.phase != Phase.SignedIn -> stringResource(R.string.app_name)
                         tab == Tab.Approvals -> stringResource(R.string.tab_approvals)
                         tab == Tab.Autonomy -> stringResource(R.string.tab_autonomy)
+                        tab == Tab.Monitor -> stringResource(R.string.tab_monitor)
                         tab == Tab.Devices -> stringResource(R.string.tab_devices)
                         else -> stringResource(R.string.tab_settings)
                     },
@@ -124,6 +127,11 @@ fun Root(model: AppModel, activity: MainActivity) {
                             BadgedBox(badge = { if (state.autonomy.isNotEmpty()) Badge() }) { Icon(Icons.Outlined.Bolt, null) }
                         },
                         label = { Text(stringResource(R.string.tab_autonomy)) },
+                    )
+                    NavigationBarItem(
+                        selected = tab == Tab.Monitor, onClick = { tab = Tab.Monitor },
+                        icon = { Icon(Icons.Outlined.MonitorHeart, null) },
+                        label = { Text(stringResource(R.string.tab_monitor)) },
                     )
                     NavigationBarItem(
                         selected = tab == Tab.Devices, onClick = { tab = Tab.Devices },
@@ -160,6 +168,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                     }
                 }
                 Tab.Autonomy -> AutonomyScreen(state, modifier, model::startAutonomy, model::stopAutonomy)
+                Tab.Monitor -> MonitorScreen(state, monitor, modifier, model)
                 Tab.Devices -> DevicesScreen(state, modifier, model, onRefresh = { model.refresh() })
                 Tab.Settings -> SettingsScreen(
                     state, modifier, model,
@@ -168,6 +177,9 @@ fun Root(model: AppModel, activity: MainActivity) {
                 )
             }
         }
+    }
+    if (state.phase == Phase.SignedIn && state.needsRoot.isNotEmpty()) {
+        NeedsRootDialog(state.needsRoot, onDismiss = model::dismissNeedsRoot)
     }
     // The browser opens by itself once a sign-in starts.
     LaunchedEffect(state.approveUrl) { state.approveUrl?.let(activity::openInBrowser) }
