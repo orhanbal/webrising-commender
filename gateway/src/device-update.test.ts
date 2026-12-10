@@ -91,3 +91,13 @@ test("a Center may report update progress and read the live feed", () => {
   assert.equal(centerMayAccess("POST", "/api/devices/73314900-c094-45d9-a488-d169fcca5ae6/update-progress"), true);
   assert.equal(centerMayAccess("GET", "/api/live/activity"), true);
 });
+
+test("Microsoft Store copies: the Store's answer, while fresh", () => {
+  assert.equal(u.storeUpdateAvailable(true, new Date(now - 60_000), now), true);
+  assert.equal(u.storeUpdateAvailable(false, new Date(now - 60_000), now), false);
+  assert.equal(u.storeUpdateAvailable(true, new Date(now - 25 * 60 * 60_000), now), null, "an old check is unknown");
+  assert.equal(u.storeUpdateAvailable(null, new Date(now), now), null);
+  assert.equal(u.storeUpdateAvailable(true, null, now), null);
+  assert.equal(centerMayAccess("POST", "/api/devices/0f0e0d0c-0b0a-0908-0706-050403020100/app-info"), true);
+  assert.equal(centerMayAccess("GET", "/api/devices/0f0e0d0c-0b0a-0908-0706-050403020100/app-info"), false);
+});

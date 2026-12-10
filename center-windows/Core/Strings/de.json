@@ -1543,5 +1543,8 @@
  "Yeni sürüm indiriliyor… %{0}": "Neue Version wird heruntergeladen… {0} %",
  "{0} cihaz güncelleniyor": "{0} Geräte werden aktualisiert",
  "{0} dk {1} sn": "{0} Min. {1} Sek.",
- "↑ Yeni satırlar": "↑ Neue Zeilen"
+ "↑ Yeni satırlar": "↑ Neue Zeilen",
+ "Store'da henüz yeni sürüm yok": "Im Store gibt es noch keine neue Version",
+ "Store güncellemesi tamamlanamadı: {0}": "Store-Aktualisierung konnte nicht abgeschlossen werden: {0}",
+ "Microsoft Store'a ulaşılamadı": "Microsoft Store nicht erreichbar"
 }

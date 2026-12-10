@@ -202,12 +202,11 @@ public partial class App
                 _releaseCheckRequestedFor = key;
                 _lastReleaseCheck = DateTime.MinValue;
                 break;
-            case RemoteUpdateStep.AskStore when key is not null:
+            case RemoteUpdateStep.StoreUpdate when key is not null && !_storeUpdateBusy:
+                // The Store copy installs the Store's update itself (App.StoreUpdate.cs).
                 MarkRemoteUpdateHandled(key);
-                Toast(L.T("Uzaktan güncelleme istendi. Bu kopya Microsoft Store'dan güncellenir: Store'da WECOMMANDER'ı güncelle."));
-                // Say so at once instead of leaving the other app waiting for minutes.
-                BeginUpdateReport();
-                ReportUpdate(UpdateProgress.Failed, message: L.T("Bu kopya Microsoft Store'dan güncellenir."));
+                Toast(L.T("Uzaktan güncelleme isteği: WECOMMANDER güncelleniyor"));
+                StoreUpdate(remote: true);
                 break;
         }
     }

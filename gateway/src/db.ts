@@ -338,6 +338,10 @@ export async function migrate() {
     alter table devices add column if not exists update_started_at timestamptz;
     alter table devices add column if not exists update_progress_at timestamptz;
     alter table devices add column if not exists update_from_version text;
+    -- Microsoft Store copies: the Store, not the GitHub release, says whether an update exists.
+    alter table devices add column if not exists app_store boolean not null default false;
+    alter table devices add column if not exists store_update_available boolean;
+    alter table devices add column if not exists store_checked_at timestamptz;
     do $$ begin
       if not exists (select 1 from pg_constraint where conname='devices_run_as_check') then
         alter table devices add constraint devices_run_as_check check (run_as in ('user','root'));

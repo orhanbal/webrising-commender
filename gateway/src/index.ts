@@ -41,7 +41,7 @@ import { auditRetentionDays, db, housekeeping, migrate, ready } from "./db.js";
 import { getPublicPlans, publicPaddleConfig, createPaddleCheckout, createPaddlePortal, consumePaddleWebhook, syncPlanCatalog } from "./paddle.js";
 import { getDownloads, peekMacosBuild, peekReleaseTag } from "./downloads.js";
 import { fleetHealth, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
-import { appReport, UPDATE_COLUMNS, updateProgress, updateRunning, publishUpdateLine } from "./device-update.js";
+import { appReport, UPDATE_COLUMNS, updateProgress, updateRunning, publishUpdateLine, storeUpdateAvailable } from "./device-update.js";
 import { readLive } from "./live-activity.js";
 import { scrubUserPaths } from "./scrub.js";
 import { appErrorFingerprint, recordAppErrorKind } from "./app-error-alerts.js";
@@ -4426,7 +4426,8 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
                      then 'standard' else trust_level end as trust_level,
                 trust_full_until,run_as,root_capable,safety_net,safety_net_allow_power,
                 capabilities ? 'agent-root' as agent_root,
-                update_requested_at,${UPDATE_COLUMNS}
+                update_requested_at,${UPDATE_COLUMNS},
+                app_store,store_update_available,store_checked_at
            from devices
           where organization_id=$1
           order by created_at desc`,
@@ -4437,7 +4438,8 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       const latestMac = peekMacosBuild();
       return void json(res, 200, {
         items: result.rows.map(({ update_stage: _s, update_percent: _p, update_message: _m, update_started_at: _a,
-          update_progress_at: _g, update_from_version: _f, ...row }) => {
+          update_progress_at: _g, update_from_version: _f,
+          app_store: appStore, store_update_available: storeUpdate, store_checked_at: storeChecked, ...row }) => {
           const update = updateProgress({ ...row, update_stage: _s, update_percent: _p, update_message: _m,
             update_started_at: _a, update_progress_at: _g, update_from_version: _f });
           const running = update !== null && update.stage !== "done" && update.stage !== "failed";
@@ -4445,7 +4447,10 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
             ...row,
             online: online.has(row.id),
             // Mac apps and their agent number their own builds (macos-preview-N).
-            update_available: updateAvailable(row.agent_version, row.platform === "macos" ? latestMac : latest),
+            update_available: appStore
+              ? storeUpdateAvailable(storeUpdate, storeChecked)
+              : updateAvailable(row.agent_version, row.platform === "macos" ? latestMac : latest),
+            app_store: appStore === true,
             update_via: updateVia(row),
             // Older apps show "waiting" while this is set: only while an update runs.
             update_requested_at: running ? row.update_requested_at : null,
@@ -4531,6 +4536,23 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         await auditControl(principal!, deviceId, "device.update", "high", "error", detail);
         return void json(res, 422, { ok: false, error: detail, via });
       }
+    }
+
+    // The desktop app on that computer says how it was installed (Microsoft Store or
+    // not) and, for a Store copy, whether the Store has an update for it.
+    const appInfoMatch = /^\/api\/devices\/([0-9a-f-]{36})\/app-info$/i.exec(url.pathname);
+    if (req.method === "POST" && appInfoMatch) {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const body = z.object({ store: z.boolean(), storeUpdateAvailable: z.boolean().nullable().optional() })
+        .parse(await readJson(req));
+      const updated = await db.query(
+        `update devices set app_store=$3, store_update_available=$4,
+                store_checked_at=case when $3 then now() else null end
+          where id=$1 and organization_id=$2 and revoked_at is null`,
+        [appInfoMatch[1]!.toLowerCase(), principal!.organizationId, body.store,
+          body.store ? body.storeUpdateAvailable ?? null : null],
+      );
+      return void json(res, 200, { ok: true, recorded: (updated.rowCount ?? 0) > 0 });
     }
 
     // The desktop app on that computer reports how its own update is going.

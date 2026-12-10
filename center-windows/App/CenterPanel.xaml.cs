@@ -169,7 +169,7 @@ public sealed partial class CenterPanel : UserControl
             if (Packaging.IsPackaged)
             {
                 AgentVersionText.Text = L.T("Sürüm: ") + current + L.T(" · güncellemeler Microsoft Store'dan gelir");
-                AgentUpdateButton.Content = L.T("Microsoft Store'da aç");
+                AgentUpdateButton.Content = L.T("Güncellemeleri denetle");
                 update = false;
             }
         }

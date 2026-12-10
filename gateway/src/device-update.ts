@@ -150,3 +150,16 @@ export function publishUpdateLine(
     via: null,
   });
 }
+
+/** A Store check older than this is not trusted (the app checks every 6 h). */
+const STORE_CHECK_FRESH_MS = 24 * 60 * 60_000;
+
+/**
+ * "Update available" for a Microsoft Store copy: what the app last read from
+ * the Store (GitHub releases reach the Store only after certification).
+ */
+export function storeUpdateAvailable(available: boolean | null | undefined, checkedAt: Date | string | null | undefined, now = Date.now()) {
+  const at = ms(checkedAt);
+  if (typeof available !== "boolean" || at === null || now - at > STORE_CHECK_FRESH_MS) return null;
+  return available;
+}
