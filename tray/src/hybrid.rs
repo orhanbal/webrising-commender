@@ -715,6 +715,7 @@ mod tests {
             trust_level: None,
             trust_full_until: None,
             revoked_at: None,
+            ..Default::default()
         };
         let list = [d("d1", "web-1", "linux"), d("w", "web-2", "windows")];
         assert_eq!(

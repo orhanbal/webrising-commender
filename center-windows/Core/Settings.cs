@@ -111,6 +111,14 @@ public sealed class Settings
     [JsonPropertyName("auditLogOrganizations")] public Dictionary<string, string> AuditLogOrganizations { get; set; } = [];
     /// <summary>When old files were last deleted (at most once a day).</summary>
     [JsonPropertyName("auditLogPrunedAt")] public DateTime? AuditLogPrunedAt { get; set; }
+
+    // ---- İzleme (FleetMonitor) ----
+    /// <summary>"İzleme uyarıları": a notification when a device stays at 90 % or goes offline (on by default).</summary>
+    [JsonPropertyName("monitorAlerts")] public bool MonitorAlerts { get; set; } = true;
+    /// <summary>"İzleme geçmişini kaydet": a CSV row per device every minute in <see cref="AuditLogFolder"/> (this computer only, off by default).</summary>
+    [JsonPropertyName("monitorHistory")] public bool MonitorHistory { get; set; }
+    /// <summary>The last remote update request (its time) this app acted on, so it is never acted on twice.</summary>
+    [JsonPropertyName("remoteUpdateHandled")] public string? RemoteUpdateHandled { get; set; }
 }
 
 public sealed class SettingsStore(string directory)

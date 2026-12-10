@@ -218,8 +218,10 @@ public enum AiOperationLog {
     }
 
     /// Which of `fileNames` (in one device folder) retention deletes: log files
-    /// whose day is more than `days` days before `now`'s local day. 0 days
-    /// ("Süresiz") deletes nothing; any other file is never touched.
+    /// ("YYYY-MM-DD ai-operations.jsonl") and monitoring history files
+    /// ("YYYY-MM-DD izleme.csv", FleetHistory) whose day is more than `days`
+    /// days before `now`'s local day. 0 days ("Süresiz") deletes nothing; any
+    /// other file is never touched.
     public static func expired(_ fileNames: [String], days: Int, now: Date, timeZone: TimeZone = .current) -> [String] {
         guard days > 0 else { return [] }
         var calendar = Calendar(identifier: .gregorian)
@@ -227,7 +229,9 @@ public enum AiOperationLog {
         guard let cutoffDate = calendar.date(byAdding: .day, value: -days, to: now) else { return [] }
         let cutoff = dayString(cutoffDate, timeZone: timeZone)
         // "YYYY-MM-DD" sorts as text.
-        return fileNames.filter { name in logDay(fileName: name).map { $0 < cutoff } ?? false }
+        return fileNames.filter { name in
+            (logDay(fileName: name) ?? FleetHistory.day(fileName: name)).map { $0 < cutoff } ?? false
+        }
     }
 
     /// Deletes the expired log files in the device subfolders of `folder`

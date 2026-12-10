@@ -50,6 +50,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         model.onChange = { [weak self] in self?.updateStatusItem() }
         model.onLanguageChange = { [weak self] in DispatchQueue.main.async { self?.languageChanged() } }
         model.showPanel = { [weak self] in self?.showPanel() }
+        // İzleme polls every 5 seconds only while the main window is on screen.
+        model.fleet.windowVisible = { [weak self] in
+            guard let window = self?.serversWindow else { return false }
+            return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+        }
         model.start()
         ErrorReporter.startCrashGuard(model: model)
         servers.start()

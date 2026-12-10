@@ -18,7 +18,7 @@ pub struct Approval {
     pub target_label: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct Device {
     pub id: String,
@@ -33,6 +33,17 @@ pub struct Device {
     pub trust_full_until: Option<String>,
     #[serde(default)]
     pub revoked_at: Option<String>,
+    #[serde(default)]
+    pub agent_version: Option<String>,
+    /// A newer agent build is published; None when unknown.
+    #[serde(default)]
+    pub update_available: Option<bool>,
+    /// "installer", "app" or "needs_root".
+    #[serde(default)]
+    pub update_via: Option<String>,
+    /// A remote update was asked for less than an hour ago.
+    #[serde(default)]
+    pub update_requested_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -274,6 +285,35 @@ impl Api {
     pub async fn devices(&self, token: &str) -> Result<Vec<Device>, ApiError> {
         let all: Vec<Device> = self.items(token, "/api/devices").await?;
         Ok(all.into_iter().filter(|d| d.revoked_at.is_none()).collect())
+    }
+
+    /// İzleme: live health of every device in the account. Generic over the
+    /// reply type so the desktop app can share this file without `fleet.rs`.
+    pub async fn fleet_health<T: serde::de::DeserializeOwned>(
+        &self,
+        token: &str,
+    ) -> Result<T, ApiError> {
+        let body = self.send(self.get(token, "/api/fleet/health")).await?;
+        serde_json::from_value(body).map_err(|e| ApiError::Network(e.to_string()))
+    }
+
+    /// "Güncelle": asks the gateway to update one device's agent. Returns
+    /// the status the gateway answered ("requested" or "started").
+    pub async fn update_device(&self, token: &str, id: &str) -> Result<String, ApiError> {
+        if !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') || id.len() != 36 {
+            return Err(ApiError::Http {
+                status: 404,
+                code: "device_not_found".into(),
+            });
+        }
+        let body = self
+            .send(self.post(Some(token), &format!("/api/devices/{id}/update"), json!({})))
+            .await?;
+        Ok(body
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("requested")
+            .to_owned())
     }
 
     pub async fn autonomy(&self, token: &str) -> Result<Vec<AutonomyItem>, ApiError> {
@@ -606,6 +646,17 @@ mod tests {
         }))
         .unwrap();
         assert!(device.online);
+        assert_eq!(device.update_available, None);
+        let device: Device = serde_json::from_value(json!({
+            "id":"d","name":"venture","platform":"linux","online":true,"agent_version":"1.0.2146",
+            "update_available":true,"update_via":"installer","update_requested_at":"2026-12-10T10:00:00.000Z"
+        }))
+        .unwrap();
+        assert_eq!(device.update_available, Some(true));
+        assert_eq!(device.update_via.as_deref(), Some("installer"));
+        let shown = serde_json::to_value(&device).unwrap();
+        assert_eq!(shown["agentVersion"], "1.0.2146");
+        assert_eq!(shown["updateRequestedAt"], "2026-12-10T10:00:00.000Z");
         let me: Me = serde_json::from_value(json!({
             "centerId":"c","name":"Ofis-PC","email":"a@b.c","role":"owner","organizationName":"WebRising"
         })).unwrap();

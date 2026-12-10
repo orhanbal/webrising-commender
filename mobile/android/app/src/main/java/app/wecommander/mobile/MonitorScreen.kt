@@ -1,0 +1,319 @@
+package app.wecommander.mobile
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+
+private val MonitorGap = 16.dp
+
+fun levelColor(level: Level): Color = when (level) {
+    Level.Danger -> Brand.Danger
+    Level.Warning -> Brand.Warning
+    Level.Normal -> Brand.Accent
+}
+
+/** İzleme: one card per device; polls every 5 s only while this screen is shown and the app is in front. */
+@Composable
+fun MonitorScreen(state: UiState, monitor: MonitorState, modifier: Modifier, model: AppModel) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runMonitor() }
+    }
+    val devices = state.devices.associateBy { it.id }
+    val canUpdate = canUpdateRole(state.me?.role)
+    val updatable = updatableDevices(state.devices)
+    var confirm by remember { mutableStateOf<Device?>(null) }
+    var confirmAll by remember { mutableStateOf(false) }
+
+    PullToRefreshBox(isRefreshing = monitor.refreshing, onRefresh = { model.refreshMonitor() }, modifier = modifier.fillMaxSize()) {
+        when {
+            !monitor.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            monitor.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    monitor.error ?: stringResource(R.string.devices_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            else -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(MonitorGap),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (canUpdate && updatable.size >= 2) {
+                    item(key = "update-all") {
+                        Button(
+                            onClick = { confirmAll = true },
+                            enabled = updatable.any { it.id !in state.updating },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.update_all)) }
+                    }
+                }
+                monitor.error?.let { error ->
+                    item(key = "error") {
+                        Text(error, color = Brand.Warning, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                items(monitor.items, key = { it.id }) { item ->
+                    MonitorCard(
+                        item, devices[item.id], monitor.rates[item.id],
+                        canUpdate = canUpdate, updating = item.id in state.updating,
+                        onUpdate = { confirm = it },
+                    )
+                }
+            }
+        }
+    }
+
+    confirm?.let { device ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(stringResource(R.string.update_confirm_title, device.name)) },
+            text = { Text(stringResource(R.string.update_confirm_body)) },
+            confirmButton = {
+                TextButton(onClick = { confirm = null; model.updateDevice(device) }) { Text(stringResource(R.string.update_button)) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    if (confirmAll) {
+        AlertDialog(
+            onDismissRequest = { confirmAll = false },
+            title = { Text(stringResource(R.string.update_all_confirm_title, updatable.size)) },
+            text = { Text(stringResource(R.string.update_all_confirm_body)) },
+            confirmButton = {
+                TextButton(onClick = { confirmAll = false; model.updateAll() }) { Text(stringResource(R.string.update_all)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmAll = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+@Composable
+fun MonitorCard(
+    item: FleetItem,
+    device: Device?,
+    rate: NetRate?,
+    canUpdate: Boolean,
+    updating: Boolean,
+    onUpdate: (Device) -> Unit,
+) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(MonitorGap), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).background(if (item.online) Brand.Success else MaterialTheme.colorScheme.outline, CircleShape))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    item.name, style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                platformName(item.platform)?.let {
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            UpdateControls(device, device?.agentVersion ?: item.agentVersion, canUpdate, updating, onUpdate)
+            val health = item.health
+            when {
+                !item.online -> Text(stringResource(R.string.monitor_offline), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                item.error != null -> Text(
+                    if (item.error == "timeout") stringResource(R.string.monitor_timeout) else item.error,
+                    color = Brand.Warning, style = MaterialTheme.typography.bodyMedium,
+                )
+                health == null -> Text(stringResource(R.string.monitor_no_data), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> HealthDetails(health, rate)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HealthDetails(health: FleetHealth, rate: NetRate?) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MetricBar(stringResource(R.string.monitor_cpu), health.cpuPercent, null)
+        MetricBar(
+            stringResource(R.string.monitor_memory), health.memoryPercent,
+            health.memoryTotalBytes?.let { formatBytes(it) },
+        )
+        val free = health.diskAvailableBytes?.let { formatBytes(it) }
+        MetricBar(
+            stringResource(R.string.monitor_disk), health.diskPercent,
+            when {
+                health.diskMount != null && free != null -> stringResource(R.string.monitor_disk_free, health.diskMount, free)
+                else -> health.diskMount
+            },
+        )
+        val down = formatRate(rate?.rxPerSecond)
+        val up = formatRate(rate?.txPerSecond)
+        InfoRow(
+            stringResource(R.string.monitor_network),
+            if (down == null && up == null) "" else "↓ ${down ?: "–"}   ↑ ${up ?: "–"}",
+        )
+        health.load1?.let { InfoRow(stringResource(R.string.monitor_load), formatLoad(it)) }
+        health.uptimeSeconds?.let { seconds ->
+            val units = UptimeUnits(
+                stringResource(R.string.uptime_day), stringResource(R.string.uptime_hour), stringResource(R.string.uptime_minute),
+            )
+            InfoRow(stringResource(R.string.monitor_uptime), formatUptime(seconds, units))
+        }
+    }
+}
+
+@Composable
+private fun MetricBar(label: String, percent: Double?, detail: String?) {
+    val color = levelColor(percentLevel(percent))
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            detail?.let {
+                Text(
+                    it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 8.dp),
+                )
+            }
+            Text(
+                percent?.let(::formatPercent) ?: "–",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (percent == null) MaterialTheme.colorScheme.onSurfaceVariant else if (color == Brand.Accent) Brand.Text else color,
+            )
+        }
+        Box(
+            Modifier.fillMaxWidth().height(6.dp)
+                .background(Brand.Stroke, RoundedCornerShape(3.dp)),
+        ) {
+            Box(
+                Modifier.fillMaxWidth(barFraction(percent)).height(6.dp)
+                    .background(color, RoundedCornerShape(3.dp)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Agent version, "Update available" badge and the Update button (or "Update pending…"). */
+@Composable
+fun UpdateControls(device: Device?, agentVersion: String?, canUpdate: Boolean, updating: Boolean, onUpdate: (Device) -> Unit) {
+    val pending = device?.updateRequestedAt != null
+    val available = device?.updateAvailable == true
+    if (agentVersion == null && !available && !pending) return
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        agentVersion?.let {
+            Text(
+                stringResource(R.string.agent_version, it), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (available && !pending) UpdateBadge()
+        Spacer(Modifier.weight(1f))
+        when {
+            pending -> Text(
+                stringResource(R.string.update_pending), style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            device != null && available && canUpdate -> OutlinedButton(
+                onClick = { onUpdate(device) }, enabled = !updating,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                modifier = Modifier.height(34.dp),
+            ) {
+                if (updating) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                else Text(stringResource(R.string.update_button))
+            }
+        }
+    }
+}
+
+@Composable
+fun UpdateBadge() {
+    Surface(color = Brand.Warning.copy(alpha = 0.16f), shape = MaterialTheme.shapes.extraSmall) {
+        Text(
+            stringResource(R.string.update_available), color = Brand.Warning,
+            style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+/** A Linux agent without root: the one sudo command to run there, with a copy button. */
+@Composable
+fun NeedsRootDialog(names: List<String>, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val copied = stringResource(R.string.copied)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.update_needs_root_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.update_needs_root, names.joinToString(", ")))
+                Surface(color = MaterialTheme.colorScheme.background, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        ROOT_INSTALL_COMMAND, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                context.getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("WECOMMANDER", ROOT_INSTALL_COMMAND))
+                Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+            }) { Text(stringResource(R.string.copy)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
+}

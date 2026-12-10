@@ -39,7 +39,8 @@ import {
 } from "./billing.js";
 import { auditRetentionDays, db, housekeeping, migrate, ready } from "./db.js";
 import { getPublicPlans, publicPaddleConfig, createPaddleCheckout, createPaddlePortal, consumePaddleWebhook, syncPlanCatalog } from "./paddle.js";
-import { getDownloads } from "./downloads.js";
+import { getDownloads, peekReleaseTag } from "./downloads.js";
+import { fleetHealth, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
 import { scrubUserPaths } from "./scrub.js";
 import { appErrorFingerprint, recordAppErrorKind } from "./app-error-alerts.js";
 import { audienceSize, emailAudienceSchema, emailSchema, listEmails, saveEmail, sendEmail, sendTestEmail, setMarketingConsent, validUnsubscribe } from "./marketing-email.js";
@@ -4422,19 +4423,80 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
                 case when trust_level='full' and trust_full_until is not null and trust_full_until<=now()
                      then 'standard' else trust_level end as trust_level,
                 trust_full_until,run_as,root_capable,safety_net,safety_net_allow_power,
-                capabilities ? 'agent-root' as agent_root
+                capabilities ? 'agent-root' as agent_root,
+                case when update_requested_at > now() - interval '1 hour' then update_requested_at end
+                  as update_requested_at
            from devices
           where organization_id=$1
           order by created_at desc`,
         [orgId],
       );
       const online = await deviceRouter.onlineStatuses(result.rows.map((row) => row.id));
+      const latest = releaseBuild(peekReleaseTag());
       return void json(res, 200, {
         items: result.rows.map((row) => ({
           ...row,
           online: online.has(row.id),
+          update_available: updateAvailable(row.agent_version, latest),
+          update_via: updateVia(row),
         })),
+        latestAgentBuild: latest,
       });
+    }
+
+    // İzleme: live health of every device in the account (the apps poll it while the screen is open).
+    if (req.method === "GET" && url.pathname === "/api/fleet/health") {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const items = await fleetHealth(principal!.organizationId, {
+        devices: async (organizationId) => (await db.query(
+          `select id,name,platform,agent_version,capabilities,root_capable
+             from devices where organization_id=$1 and revoked_at is null order by name, created_at`,
+          [organizationId],
+        )).rows,
+        online: (ids) => deviceRouter.onlineStatuses(ids),
+        snapshot: (deviceId, signal) => deviceRouter.request(deviceId, { kind: "health_snapshot", top: 1 }, undefined, signal),
+        now: () => Date.now(),
+      });
+      return void json(res, 200, { items, observedAt: new Date().toISOString() });
+    }
+
+    // Remote agent update from the apps (see fleet.ts for the two routes).
+    const updateMatch = /^\/api\/devices\/([0-9a-f-]{36})\/update$/i.exec(url.pathname);
+    if (req.method === "POST" && updateMatch) {
+      if (!requireRole(principal!, "admin", res)) return;
+      const deviceId = updateMatch[1]!.toLowerCase();
+      const found = await db.query(
+        `select id,platform,agent_version,capabilities,root_capable from devices
+          where id=$1 and organization_id=$2 and revoked_at is null`,
+        [deviceId, principal!.organizationId],
+      );
+      const device = found.rows[0];
+      if (!device) return void json(res, 404, { error: "device_not_found" });
+      const via = updateVia(device);
+      if (via === "needs_root") {
+        await auditControl(principal!, deviceId, "device.update", "high", "denied", "needs_root");
+        return void json(res, 409, { error: "needs_root", via });
+      }
+      if (via === "app") {
+        await db.query("update devices set update_requested_at=now() where id=$1", [deviceId]);
+        await auditControl(principal!, deviceId, "device.update", "high", "success", "requested_from_app");
+        return void json(res, 200, { ok: true, status: "requested", via });
+      }
+      if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline", via });
+      try {
+        // The admin's click in the app is the approval of this one fixed command.
+        const action = installerAction(process.env.PUBLIC_BASE_URL || "", Date.now());
+        await deviceRouter.request(deviceId, action, issueApproval(deviceId, action, 60).token,
+          undefined, undefined, undefined, undefined,
+          { organizationId: principal!.organizationId, actor: principal!.actor });
+        await db.query("update devices set update_requested_at=now() where id=$1", [deviceId]);
+        await auditControl(principal!, deviceId, "device.update", "high", "success", "installer_started");
+        return void json(res, 200, { ok: true, status: "started", via });
+      } catch (error) {
+        const detail = redact(error instanceof Error ? error.message : error);
+        await auditControl(principal!, deviceId, "device.update", "high", "error", detail);
+        return void json(res, 422, { ok: false, error: detail, via });
+      }
     }
 
     // Per-device trust level. Only an admin browser session may change it;

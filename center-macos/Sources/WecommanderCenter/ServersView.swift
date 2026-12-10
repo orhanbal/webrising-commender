@@ -20,6 +20,7 @@ struct ServersView: View {
     static let terminalsPage = "page:terminals"
     static let scheduledPage = "page:scheduled"
     static let aiPage = "page:ai"
+    static let fleetPage = "page:fleet"
     static let settingsPage = "page:settings"
 
     var body: some View {
@@ -59,6 +60,7 @@ struct ServersView: View {
                 ? L.t("Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici web panelinde root'u açar.")
                 : L.t("Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner."))
         }
+        .modifier(FleetUpdateDialogs(app: app))
         .frame(minWidth: 900, minHeight: 540)
         .onAppear { if model.selection == nil { model.selection = Self.hostsPage } }
     }
@@ -69,6 +71,7 @@ struct ServersView: View {
             Section {
                 Label(L.t("Sunucular"), icon: .server, active: model.selection == Self.hostsPage).tag(Self.hostsPage)
                 Label(L.t("Terminaller"), icon: .terminal, active: model.selection == Self.terminalsPage).tag(Self.terminalsPage)
+                Label(L.t("İzleme"), icon: .activity, active: model.selection == Self.fleetPage).tag(Self.fleetPage)
                 Label(L.t("Anahtarlar"), icon: .key, active: model.selection == "page:keys").tag("page:keys")
                 Label(L.t("Kimlikler"), icon: .identity, active: model.selection == "page:identities").tag("page:identities")
                 Label(L.t("Parçacıklar"), icon: .snippet, active: model.selection == "page:snippets").tag("page:snippets")
@@ -210,6 +213,7 @@ struct ServersView: View {
             case "page:known": KnownHostsPage(model: model)
             case "page:history": HistoryPage(model: model)
             case "page:terminals": TerminalsPage(model: model)
+            case "page:fleet": FleetPage(app: app, fleet: app.fleet)
             case "page:scheduled":
                 if let scheduled = model.scheduled { ScheduledTasksPage(model: scheduled) }
             case "page:ai":
@@ -420,7 +424,7 @@ struct HostsPage: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 10)], spacing: 10) {
                         ForEach(agents) { device in
                             let saved = AgentDevices.hasSavedHost(device, hosts: model.hosts)
-                            AgentDeviceCard(device: device, saved: saved)
+                            AgentDeviceCard(device: device, saved: saved, app: app)
                                 .onTapGesture { app.openURL(AgentDevices.terminalURL(server: app.settings.server, deviceId: device.id)) }
                                 .contextMenu {
                                     Button(L.t("Terminali web panelinde aç")) {
@@ -430,6 +434,9 @@ struct HostsPage: View {
                                         app.openURL(AgentDevices.filesURL(server: app.settings.server, deviceId: device.id))
                                     }
                                     Button(L.t("Yapay zekâ yetkileri…")) { app.openDevicePermissions(device.id) }
+                                    if FleetUpdate.state(device) == .available && app.canUpdateDevices {
+                                        Button(L.t("Güncelle")) { app.askUpdate(device) }
+                                    }
                                     if !saved {
                                         Divider()
                                         Button(L.t("SSH sunucusu olarak ekle…")) { addAgent(device) }
@@ -548,6 +555,7 @@ struct HostCard: View {
 struct AgentDeviceCard: View {
     let device: Device
     let saved: Bool
+    @ObservedObject var app: AppModel
     var body: some View {
         let platform = AgentDevices.platformName(device.platform)
         let state = device.online ? L.t("çevrimiçi") : L.t("çevrimdışı")
@@ -561,6 +569,12 @@ struct AgentDeviceCard: View {
                 Text(platform.isEmpty ? state : "\(platform) · \(state)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Text(saved ? L.t("SSH sunucusu olarak da kayıtlı") : (device.hostname ?? ""))
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                if let version = device.agentVersion, !version.isEmpty {
+                    Text(L.f("Sürüm {0}", version)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if FleetUpdate.state(device) != .upToDate {
+                    FleetUpdateRow(app: app, device: device)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -1007,6 +1021,10 @@ struct SettingsPage: View {
                 }
                 Section(L.t("Kayıtlar")) {
                     AiLogSection(app: app, recorder: app.aiLog)
+                    MonitorHistorySection(app: app, fleet: app.fleet)
+                }
+                Section(L.t("İzleme")) {
+                    MonitorAlertsSection(app: app)
                 }
             }
             Section(L.t("Öğretici")) {

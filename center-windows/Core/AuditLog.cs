@@ -51,7 +51,7 @@ public static class AuditLog
     /// <summary>Pages read in one round at most; the rest follows on the next round.</summary>
     public const int MaxPagesPerRound = 50;
 
-    private static readonly Regex DatedFile = new(@"^(\d{4}-\d{2}-\d{2}) ai-operations\.jsonl$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex DatedFile = new(@"^(\d{4}-\d{2}-\d{2}) (?:ai-operations\.jsonl|izleme\.csv)$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>A device name as a folder name: no path or reserved characters, no leading/trailing spaces or dots, at most 80 characters.</summary>
     public static string SanitizeFolder(string? name)
@@ -145,7 +145,8 @@ public static class AuditLog
 
     /// <summary>
     /// Of these file names, the ones retention deletes: only names exactly
-    /// <c>YYYY-MM-DD ai-operations.jsonl</c> dated more than <paramref name="days"/>
+    /// <c>YYYY-MM-DD ai-operations.jsonl</c> (or the monitoring history's
+    /// <c>YYYY-MM-DD izleme.csv</c>) dated more than <paramref name="days"/>
     /// days before <paramref name="today"/>. 0 days (forever) deletes nothing.
     /// </summary>
     public static IEnumerable<string> Expired(IEnumerable<string> fileNames, DateOnly today, int days)

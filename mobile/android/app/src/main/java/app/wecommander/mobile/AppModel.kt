@@ -31,6 +31,19 @@ data class UiState(
     val message: String? = null,
     /** Approvals being sent, so their buttons stay disabled. */
     val deciding: Set<String> = emptySet(),
+    /** Devices whose update request is being sent. */
+    val updating: Set<String> = emptySet(),
+    /** Linux devices that need sudo once before they can update (shown with the command to copy). */
+    val needsRoot: List<String> = emptyList(),
+)
+
+/** The İzleme screen: the last /api/fleet/health reply and the network rates computed from it. */
+data class MonitorState(
+    val items: List<FleetItem> = emptyList(),
+    val rates: Map<String, NetRate> = emptyMap(),
+    val loaded: Boolean = false,
+    val refreshing: Boolean = false,
+    val error: String? = null,
 )
 
 class AppModel(application: Application) : AndroidViewModel(application) {
@@ -47,6 +60,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
+    private val _monitor = MutableStateFlow(MonitorState())
+    val monitor: StateFlow<MonitorState> = _monitor.asStateFlow()
+    private val rateTracker = RateTracker()
     private var linkJob: Job? = null
     private var lastFull = 0L
 
@@ -161,6 +177,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun signedOut(message: String?) {
+        _monitor.value = MonitorState()
         Push.forget(app)
         store.token = null
         store.link = null
@@ -286,6 +303,113 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             sync(full = true)
         }
     }
+
+    // ---- İzleme: polled every 5 s only while the screen is shown and the app is in front ----
+
+    suspend fun runMonitor() {
+        while (true) {
+            if (_state.value.phase == Phase.SignedIn) pollMonitor()
+            delay(5_000)
+        }
+    }
+
+    fun refreshMonitor() = viewModelScope.launch {
+        _monitor.update { it.copy(refreshing = true) }
+        pollMonitor()
+        sync(full = true)
+        _monitor.update { it.copy(refreshing = false) }
+    }
+
+    private suspend fun pollMonitor() {
+        val api = store.api() ?: return
+        try {
+            val items = io { api.fleetHealth() }
+            val now = System.currentTimeMillis()
+            val rates = mutableMapOf<String, NetRate>()
+            synchronized(rateTracker) {
+                rateTracker.retain(items.map { it.id }.toSet())
+                for (item in items) {
+                    val health = item.health
+                    if (!item.online || health == null) {
+                        rateTracker.forget(item.id)
+                        continue
+                    }
+                    val at = health.observedAt?.let(::parseTime)?.takeIf { it > 0 } ?: now
+                    rateTracker.update(item.id, health.networkReceivedBytes, health.networkTransmittedBytes, at)
+                        ?.let { rates[item.id] = it }
+                }
+            }
+            _monitor.update { it.copy(items = items, rates = rates, loaded = true, error = null) }
+        } catch (e: Exception) {
+            if (e is Api.Error.Unauthorized) fail(e)
+            else _monitor.update { it.copy(loaded = true, error = errorText(app, e)) }
+        }
+    }
+
+    // ---- remote agent update ----
+
+    /** One device (after the person confirmed). */
+    fun updateDevice(device: Device) {
+        val api = store.api() ?: return
+        if (device.id in _state.value.updating) return
+        _state.update { it.copy(updating = it.updating + device.id, error = null) }
+        viewModelScope.launch {
+            val outcome = sendUpdate(api, device)
+            when (outcome) {
+                UpdateOutcome.Requested -> _state.update { it.copy(message = app.getString(R.string.update_requested, device.name)) }
+                UpdateOutcome.Started -> _state.update { it.copy(message = app.getString(R.string.update_started, device.name)) }
+                UpdateOutcome.NeedsRoot -> _state.update { it.copy(needsRoot = listOf(device.name)) }
+                UpdateOutcome.Offline -> _state.update { it.copy(error = app.getString(R.string.update_offline, device.name)) }
+                UpdateOutcome.Forbidden -> _state.update { it.copy(error = app.getString(R.string.error_role)) }
+                UpdateOutcome.Failed -> {}
+            }
+            _state.update { it.copy(updating = it.updating - device.id) }
+            sync(full = true)
+        }
+    }
+
+    /** "Update all": every online device with an update, after one confirmation. */
+    fun updateAll() {
+        val api = store.api() ?: return
+        val devices = updatableDevices(_state.value.devices).filter { it.id !in _state.value.updating }
+        if (devices.isEmpty()) return
+        _state.update { it.copy(updating = it.updating + devices.map(Device::id), error = null) }
+        viewModelScope.launch {
+            val results = devices.map { it to sendUpdate(api, it, report = false) }
+            val ok = results.count { it.second == UpdateOutcome.Requested || it.second == UpdateOutcome.Started }
+            val needsRoot = results.filter { it.second == UpdateOutcome.NeedsRoot }.map { it.first.name }
+            val failed = results.filter {
+                it.second == UpdateOutcome.Failed || it.second == UpdateOutcome.Offline
+            }.map { it.first.name }
+            val forbidden = results.any { it.second == UpdateOutcome.Forbidden }
+            _state.update {
+                it.copy(
+                    updating = it.updating - devices.map(Device::id).toSet(),
+                    needsRoot = needsRoot,
+                    message = if (ok > 0) app.getString(R.string.update_all_done, ok) else it.message,
+                    error = when {
+                        forbidden -> app.getString(R.string.error_role)
+                        failed.isNotEmpty() -> app.getString(R.string.update_all_failed, failed.joinToString(", "))
+                        else -> null
+                    },
+                )
+            }
+            sync(full = true)
+        }
+    }
+
+    private suspend fun sendUpdate(api: Api, device: Device, report: Boolean = true): UpdateOutcome = try {
+        updateOutcome(io { api.updateDevice(device.id) })
+    } catch (e: Api.Error) {
+        val outcome = updateOutcome(e)
+        if (e is Api.Error.Unauthorized || (outcome == UpdateOutcome.Failed && report)) fail(e)
+        outcome
+    } catch (e: Exception) {
+        if (report) fail(e)
+        UpdateOutcome.Failed
+    }
+
+    fun dismissNeedsRoot() = _state.update { it.copy(needsRoot = emptyList()) }
 
     // ---- settings ----
 

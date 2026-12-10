@@ -163,6 +163,14 @@ try {
   assert.match(health.observedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
   assert.ok(health.memory.totalBytes > 0 && health.cpu.count >= 1, JSON.stringify(health).slice(0, 300));
   assert.ok(health.topProcesses.byCpu.length <= 3 && health.topProcesses.byMemory.length <= 3);
+  // İzleme: the apps' fleet view summarizes the same snapshot for every device.
+  const fleet = await jsonFetch("/api/fleet/health", { headers: authHeaders });
+  const mine = fleet.items.find((item) => item.id === deviceId);
+  assert.ok(mine?.online && mine.health, JSON.stringify(fleet).slice(0, 400));
+  assert.equal(typeof mine.health.cpuPercent, "number");
+  assert.ok(mine.health.memoryPercent >= 0 && mine.health.memoryPercent <= 100);
+  const listed = await jsonFetch("/api/devices", { headers: authHeaders });
+  assert.ok(["installer", "app", "needs_root"].includes(listed.items.find((item) => item.id === deviceId).update_via));
   assert.ok(Array.isArray(health.disks) && Array.isArray(health.limitations));
 
   // 9B: Run the availability harness against the actual isolated Gateway

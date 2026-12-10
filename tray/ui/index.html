@@ -40,6 +40,7 @@
     <button data-tab="approvals" class="active" role="tab">Onaylar <span id="pendingCount" class="count" hidden></span></button>
     <button data-tab="autonomy" role="tab">Otonom mod</button>
     <button data-tab="devices" role="tab">Cihazlar</button>
+    <button data-tab="monitor" role="tab">İzleme</button>
     <button data-tab="ssh" role="tab" id="sshTabButton" hidden>SSH</button>
     <button data-tab="settings" role="tab">Ayarlar</button>
   </nav>
@@ -108,6 +109,21 @@
     <p id="devicesEmpty" class="empty" hidden>Henüz cihaz yok.</p>
   </div>
 
+  <!-- İzleme: live health of every device (polled only while this tab is on screen). -->
+  <div id="tab-monitor" class="tab" hidden>
+    <div class="row monhead">
+      <span id="monStatus" class="small muted"></span>
+      <button id="monUpdateAll" hidden>Tümünü güncelle</button>
+    </div>
+    <div id="monAllConfirm" class="confirm card warn" hidden>
+      <p id="monAllText" class="small"></p>
+      <div class="row"><button id="monAllYes" class="primary">Tümünü güncelle</button><button id="monAllNo" class="ghost">Vazgeç</button></div>
+    </div>
+    <div id="monAllResult" class="card" hidden></div>
+    <ul id="monList" class="list"></ul>
+    <p id="monEmpty" class="empty" hidden>Henüz cihaz yok.</p>
+  </div>
+
   <!-- Linux: SSH servers shared with remote AI through this computer (hybrid.js). -->
   <div id="tab-ssh" class="tab" hidden></div>
 
@@ -115,6 +131,8 @@
     <label class="switch"><input type="checkbox" id="setNotify"> Yeni onay isteğinde bildirim göster</label>
     <label class="switch"><input type="checkbox" id="setOpen"> Bildirimler kapalıyken yeni istekte paneli aç</label>
     <label class="switch"><input type="checkbox" id="setAutostart"> Oturum açılışında başlat</label>
+    <label class="switch"><input type="checkbox" id="setMonitorAlerts"> İzleme uyarıları</label>
+    <p class="small muted">Bir cihazın işlemcisi, belleği ya da diski art arda üç ölçümde %90'ın üstünde kalırsa ya da çevrimiçi bir cihaz çevrimdışı olursa tek bir bildirim gösterilir. Uyarılar İzleme sekmesi açıkken ya da izleme geçmişi kaydedilirken çalışır.</p>
     <div id="oplogCard" class="card">
       <strong>Kayıtlar</strong>
       <label class="switch"><input type="checkbox" id="oplogSwitch"> Yapay zekâ işlemlerini bu bilgisayara kaydet</label>
@@ -130,6 +148,9 @@
         <option value="365">1 yıl</option>
       </select>
       <p id="oplogStatus" class="small muted" hidden></p>
+      <label class="switch"><input type="checkbox" id="monHistorySwitch"> İzleme geçmişini kaydet</label>
+      <p class="small muted">Her dakika çevrimiçi cihazların işlemci, bellek, disk ve ağ değerleri aynı klasöre cihaz başına günlük CSV dosyalarına (“YYYY-AA-GG izleme.csv”) yazılır. Çevrimdışı cihazlar için satır yazılmaz. Yalnız bu bilgisayar tutar; aynı saklama süresi geçerlidir.</p>
+      <p id="monHistoryStatus" class="small muted" hidden></p>
     </div>
     <div class="row">
       <button id="openDashboard">Paneli tarayıcıda aç</button>

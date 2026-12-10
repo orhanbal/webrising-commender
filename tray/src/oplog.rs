@@ -15,8 +15,11 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Name of every log file after its date; retention deletes only these.
+/// Name of every log file after its date; retention deletes only these
+/// and the monitoring history files (`<YYYY-MM-DD> izleme.csv`).
 pub const FILE_SUFFIX: &str = " ai-operations.jsonl";
+/// The İzleme history file after its date (see fleet.rs).
+pub const MONITOR_SUFFIX: &str = " izleme.csv";
 /// "Sakla": Süresiz (0), 30 gün, 90 gün, 1 yıl.
 pub const RETENTION_CHOICES: [u32; 4] = [0, 30, 90, 365];
 pub const DEFAULT_RETENTION_DAYS: u32 = 90;
@@ -223,9 +226,12 @@ pub fn append_file(path: &Path, text: &str) -> std::io::Result<()> {
         .write_all(text.as_bytes())
 }
 
-/// The day of a log file named exactly `YYYY-MM-DD ai-operations.jsonl`.
+/// The day of a log file named exactly `YYYY-MM-DD ai-operations.jsonl`
+/// or `YYYY-MM-DD izleme.csv`.
 pub fn log_file_day(name: &str) -> Option<NaiveDate> {
-    let date = name.strip_suffix(FILE_SUFFIX)?;
+    let date = name
+        .strip_suffix(FILE_SUFFIX)
+        .or_else(|| name.strip_suffix(MONITOR_SUFFIX))?;
     if date.len() != 10 {
         return None;
     }
@@ -737,6 +743,13 @@ mod tests {
         assert!(!expired("notes 2020-01-01 ai-operations.jsonl", today, 30));
         assert!(!expired("2020-02-30 ai-operations.jsonl", today, 30));
         assert!(!expired("2020-01-01.txt", today, 30));
+        // The İzleme history files, by the same rule.
+        assert!(expired("2026-11-08 izleme.csv", today, 30));
+        assert!(!expired("2026-11-09 izleme.csv", today, 30));
+        assert!(!expired("2020-01-01 izleme.csv.bak", today, 30));
+        assert!(!expired("2020-01-01 İzleme.csv", today, 30));
+        assert!(!expired("2020-01-01 izleme.tsv", today, 30));
+        assert!(!expired("x 2020-01-01 izleme.csv", today, 30));
 
         let root = temp("retention");
         let ev = root.join("Ev");
@@ -745,6 +758,8 @@ mod tests {
             "2025-01-01 ai-operations.jsonl",
             "2026-12-01 ai-operations.jsonl",
             "2025-01-01 notlarım.txt",
+            "2025-01-01 izleme.csv",
+            "2026-12-01 izleme.csv",
         ] {
             std::fs::write(ev.join(name), "x").unwrap();
         }
@@ -756,7 +771,10 @@ mod tests {
         std::fs::write(root.join("2025-01-01 ai-operations.jsonl"), "x").unwrap();
         assert_eq!(
             retention_victims(&root, today, 90),
-            vec![ev.join("2025-01-01 ai-operations.jsonl")]
+            vec![
+                ev.join("2025-01-01 ai-operations.jsonl"),
+                ev.join("2025-01-01 izleme.csv")
+            ]
         );
         assert!(retention_victims(&root, today, 0).is_empty());
         assert_eq!(retention_victims(&root, today, 3650), Vec::<PathBuf>::new());
