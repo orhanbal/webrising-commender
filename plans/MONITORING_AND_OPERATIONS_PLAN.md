@@ -1,0 +1,71 @@
+# WECOMMANDER İzleme ve Operasyon Planı (kanonik)
+
+Tarih: 10 Aralık 2026 · Durum: **kanonik**, owner kararıyla (“teknik birleştirme ve
+sorumluluk Claude'da”) kabul edildi.
+
+Bu belge izleme, alarm ve uzak sunucu yönetimi için **tek** yol haritasıdır. Şu
+kaynakları birleştirir ve onların yerine geçer:
+
+| Kaynak | Ne alındı | Durumu |
+|---|---|---|
+| `plans/INFRASTRUCTURE_OPERATIONS_DEVELOPMENT_PLAN.md` (INF-01..25) | Özellik listesi | Girdi belgesi; kararlar burada |
+| `plans/INFRASTRUCTURE_OPERATIONS_AUDIT.md` | Kod kanıtı, paketler P0–P6, sıra | Kanıt belgesi; güncel kalır |
+| PR #218 `WECOMMANDER_AHEAD_OF_TERMIUS_PLAN.md`, Aşama 4 “İzleme derinliği” | Alarm kuralları, bildirim, pano, öneri, `alerts_list`, AI etkinlik raporu, kabul ölçütleri | Bu plana taşındı (aşağıda P3/P5/P6) |
+| PR #218, Aşama 1–3, 5, 6 | Marketplace V1, mobil, güvenlik sayfası, self-hosted, talebe bağlı işler | Kendi planlarında kalır; bu plan yalnızca izleme/operasyonu kapsar |
+
+Strateji (PR #218'den, değişmeden): klasik SSH istemcisi olarak Termius'la
+yarışmıyoruz; **yapay zekâ ile kontrollü sunucu yönetimi** kategorisini
+büyütüyoruz. Sıra ilkesi (denetimden): **önce düzelt, sonra göster, sonra uyar,
+en son dokun.**
+
+## Owner kararları
+
+| # | Konu | Karar |
+|---|---|---|
+| 1 | PR #218 ile birleştirme | Bu belge kanonik; PR #218'in izleme bölümü buraya taşındı, PR #218 kapatıldı. V2 M0 (B01–B03) yalnızca P6'nın önünde. |
+| 5 | User Mode / Agent Mode | Ürün arayüzünde ad değişikliği yok. Terimler V2 tanımıyla kalır (`WECOMMANDER_V2_MASTER_PLAN.md:6`). Bu planda “insan arayüzü” (uygulamalar) ve “AI arayüzü” (MCP) denir; `policy_info.agentMode` ve Windows `AgentMode` ayrı kavramlardır, karıştırılmaz. |
+| 8 | Windows/macOS çalışma zamanı testi | P1'in parçası: CI'a Windows ajan e2e işi eklenir ve sürüm kapısına girer. macOS ajan e2e işi eklenir ama Mac koşucu kuyruğu yüzünden kapıya girmez (bilgi amaçlı). |
+| 6 | `server_disk_usage` kök sınırı | Açık. Şimdilik bilinçli istisna (`docs/AI_PERMISSIONS.md`). |
+| 7 | Windows/macOS servis ve log önceliği | Açık; P2'den önce. |
+| 3 | Metrik geçmişi | Açık; P3'ten önce. |
+| 4 | Self-hosting | Açık; hiçbir paketi bloke etmez. |
+| 2 | Tam güven + AI düzeltme | Açık; P6'dan önce. |
+
+## Paketler ve durum
+
+| Paket | İçerik | Durum |
+|---|---|---|
+| **P0 Düzeltmeler** | F1 süreç CPU'su, F2 korunan konteynerler, F3–F5 belgeler | **BİTTİ**: PR #237, canlıda a5a8c42 |
+| **P1 Filo temeli** | INF-01 bayat/filtre, INF-02 swap/load + SSH anlık görüntüsü, INF-03 IP/sayaç/RTT, INF-04 öneme göre sıralama + karttan terminal/dosya/süreç, INF-05 süreç ekranı, INF-21 tepsi + telefon, `health_snapshot` sürüm/yetenek; Windows ajan e2e (karar 8) | **SIRADAKİ** |
+| P2 Konteyner, log, servis görünürlüğü | INF-09, INF-10, INF-11, INF-08 (Linux önce; karar 7) | Bekliyor |
+| P3 Sunucu tarafı alarmlar + bildirim | INF-12 tek değerlendirici + `alert_events`, INF-24 asgari; istemcilerdeki alarm kopyaları kaldırılır | Bekliyor (karar 3) |
+| P4 Güvenli kontrol | INF-13 tipli yeniden başlatma + geri geldi kontrolü, servis restart | Bekliyor |
+| P5 Derinlik | INF-22 `incident_context` → INF-16 → INF-17 → INF-20 → INF-14 → INF-15 | Bekliyor |
+| P6 Düzeltme iş akışı | INF-23 | Bekliyor (V2 B03, karar 2) |
+| Ertele | INF-18 (yalnız Compose gruplaması P2'ye), INF-19 | — |
+| Reddet (şimdilik) | INF-25 | — |
+
+Ayrıntılı kanıt, maliyet, risk ve ticari değer: `INFRASTRUCTURE_OPERATIONS_AUDIT.md` §2–§8.
+
+## PR #218'den taşınan kabul ölçütleri
+
+P3 (alarmlar) şu ölçütlerle kapanır:
+
+- Varsayılan kurallar hazır gelir: disk doluluğu, CPU/RAM eşiği, cihaz çevrimdışı,
+  servis veya konteyner durması, zombi süreç artışı. Sertifika süresi P5'te
+  (INF-16), yedek başarısızlığı talebe bağlı.
+- Disk eşiği aşılınca **2 dakika içinde** telefona ve masaüstüne bildirim gelir.
+- Alarmlar MCP'den okunur (`alerts_list`); AI yalnızca profil ve onaya göre işlem yapar.
+- Alarmdan tetiklenen hiçbir işlem onaysız çalışmaz.
+- Pano **50 sunucuda** akıcı çalışır (P1'de ölçülür; 1/10/100 cihaz yük ölçümü P3'ten önce zorunlu).
+- Tüm ayarlar uygulamalardan yapılır; kullanıcı web sitesine gitmek zorunda kalmaz.
+
+P5/P6'ya taşınanlar: her alarm için önerilen düzeltme (ör. “disk %92 → temizlik
+taraması”, “zombiler → `--init`”), tek tıkla onay ekranından uygulama; günlük
+ve haftalık AI etkinlik raporu (denetim kaydından).
+
+## Her paketin kabul ölçütü
+
+Tipli sözleşme, platform/SSH matrisi, UI + MCP kararı, RBAC/onay testi,
+izolasyon ve negatif testler, yeniden bağlanma ve kısmi sonuç davranışı, sınırlı
+kaynak kullanımı ve tam-SHA CI.
