@@ -80,3 +80,12 @@ export async function getDownloads(): Promise<ReleaseInfo> {
     return noRelease;
   } finally { clearTimeout(timeout); }
 }
+
+/**
+ * The newest release tag without waiting: the cached value when there is one;
+ * a stale or missing cache is refreshed in the background for the next call.
+ */
+export function peekReleaseTag(): string | null {
+  if (!cache || cache.expiresAt <= Date.now()) void getDownloads().catch(() => undefined);
+  return cache?.value.tagName ?? null;
+}

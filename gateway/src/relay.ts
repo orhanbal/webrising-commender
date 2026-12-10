@@ -165,6 +165,7 @@ export class AgentHub {
          update devices
             set hostname=$2,
                 platform=$3,
+                update_requested_at=case when agent_version is distinct from $4 then null else update_requested_at end,
                 agent_version=$4,
                 capabilities=$5::jsonb,
                 root_capable=$6,

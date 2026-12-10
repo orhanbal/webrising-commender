@@ -1,0 +1,210 @@
+// Fleet view for the apps: live health of every device in the account
+// (İzleme screen) and remote agent updates (Güncelle button).
+//
+// Health: one read-only health_snapshot per online device, in parallel,
+// trimmed to the numbers a dashboard card needs. Not audited (the apps poll
+// it every few seconds while the screen is open); cached briefly per
+// account so several open apps share one round of requests.
+//
+// Updates have two routes:
+// - "installer": a Linux server running the agent as a systemd service with
+//   root allowed by the machine owner. The gateway starts the official
+//   installer in its own transient systemd unit (systemd-run), so the
+//   agent's restart does not cut the update off. The installer verifies
+//   the package checksum and keeps the device identity and root setting.
+// - "app": the agent belongs to a WECOMMANDER desktop app (Windows, macOS,
+//   Linux tray). The gateway records the request on the device; the app on
+//   that computer sees it in /api/devices and installs its own update. The
+//   request clears itself when the device reconnects with a new version.
+// - "needs_root": a standalone Linux agent without root; the machine owner
+//   has to run the installer there (or allow root once).
+
+import type { AgentAction } from "./protocol.js";
+
+export type FleetDeviceRow = {
+  id: string;
+  name: string;
+  platform: string | null;
+  agent_version: string | null;
+  capabilities: unknown;
+  root_capable: boolean;
+};
+
+export type FleetHealth = {
+  cpuPercent: number | null;
+  memoryPercent: number | null;
+  memoryTotalBytes: number | null;
+  diskPercent: number | null;
+  diskMount: string | null;
+  diskTotalBytes: number | null;
+  diskAvailableBytes: number | null;
+  networkReceivedBytes: number | null;
+  networkTransmittedBytes: number | null;
+  load1: number | null;
+  uptimeSeconds: number | null;
+  processCount: number | null;
+  observedAt: string | null;
+};
+
+export type FleetItem = {
+  id: string;
+  name: string;
+  platform: string | null;
+  agentVersion: string | null;
+  online: boolean;
+  health: FleetHealth | null;
+  error: string | null;
+};
+
+export type UpdateVia = "installer" | "app" | "needs_root";
+
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function capabilityList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
+const VIRTUAL_NET = /^(lo|lo0|loopback.*|container\/virtual interfaces)$/i;
+
+/** The dashboard numbers from a health_snapshot reply. */
+export function summarizeHealth(raw: unknown): FleetHealth {
+  const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
+  const cpu = s.cpu ?? {};
+  const memory = s.memory ?? {};
+  const disks: any[] = Array.isArray(s.disks) ? s.disks : [];
+  const network: any[] = Array.isArray(s.network) ? s.network : [];
+  // The system disk: "/" on Linux and macOS, C:\ on Windows; else the fullest real disk.
+  const real = disks.filter((d) => num(d?.totalBytes) && (d.totalBytes as number) >= 1_000_000_000);
+  const system = real.find((d) => d.mount === "/" || /^[Cc]:\\?$/.test(String(d.mount ?? "")))
+    ?? [...real].sort((a, b) => (num(b.usedPercent) ?? 0) - (num(a.usedPercent) ?? 0))[0];
+  let rx = 0, tx = 0, anyNet = false;
+  for (const n of network) {
+    if (VIRTUAL_NET.test(String(n?.name ?? ""))) continue;
+    const r = num(n?.receivedBytes), t = num(n?.transmittedBytes);
+    if (r === null && t === null) continue;
+    anyNet = true;
+    rx += r ?? 0;
+    tx += t ?? 0;
+  }
+  return {
+    cpuPercent: num(cpu.usagePercent),
+    memoryPercent: num(memory.usedPercent),
+    memoryTotalBytes: num(memory.totalBytes),
+    diskPercent: system ? num(system.usedPercent) : null,
+    diskMount: system && typeof system.mount === "string" ? system.mount.slice(0, 200) : null,
+    diskTotalBytes: system ? num(system.totalBytes) : null,
+    diskAvailableBytes: system ? num(system.availableBytes) : null,
+    networkReceivedBytes: anyNet ? rx : null,
+    networkTransmittedBytes: anyNet ? tx : null,
+    load1: num(cpu.loadAverage?.one),
+    uptimeSeconds: num(s.uptimeSeconds),
+    processCount: num(s.processCount),
+    observedAt: typeof s.observedAt === "string" ? s.observedAt.slice(0, 40) : null,
+  };
+}
+
+export type FleetDeps = {
+  devices(organizationId: string): Promise<FleetDeviceRow[]>;
+  online(ids: string[]): Promise<Set<string>>;
+  snapshot(deviceId: string, signal: AbortSignal): Promise<unknown>;
+  now(): number;
+};
+
+const CACHE_MS = 4_000;
+const SNAPSHOT_TIMEOUT_MS = 8_000;
+const cache = new Map<string, { at: number; value: Promise<FleetItem[]> }>();
+
+function shortError(error: unknown) {
+  const text = error instanceof Error ? error.message : String(error);
+  if (/abort|cancel/i.test(text)) return "timeout";
+  if (/offline/i.test(text)) return "offline";
+  return text.replace(/[\r\n]+/g, " ").slice(0, 160);
+}
+
+async function collect(organizationId: string, deps: FleetDeps): Promise<FleetItem[]> {
+  const rows = await deps.devices(organizationId);
+  const online = await deps.online(rows.map((r) => r.id));
+  return Promise.all(rows.map(async (row): Promise<FleetItem> => {
+    const base = {
+      id: row.id, name: row.name, platform: row.platform, agentVersion: row.agent_version,
+      online: online.has(row.id),
+    };
+    if (!base.online) return { ...base, health: null, error: null };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), SNAPSHOT_TIMEOUT_MS);
+    try {
+      const data = await deps.snapshot(row.id, controller.signal);
+      return { ...base, health: summarizeHealth(data), error: null };
+    } catch (error) {
+      return { ...base, health: null, error: shortError(error) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }));
+}
+
+/** Live health of every (not revoked) device in the account. */
+export function fleetHealth(organizationId: string, deps: FleetDeps): Promise<FleetItem[]> {
+  const now = deps.now();
+  for (const [key, entry] of cache) if (now - entry.at > 60_000) cache.delete(key);
+  const hit = cache.get(organizationId);
+  if (hit && now - hit.at < CACHE_MS) return hit.value;
+  const value = collect(organizationId, deps);
+  cache.set(organizationId, { at: now, value });
+  value.catch(() => cache.delete(organizationId));
+  return value;
+}
+
+export function resetFleetCache() {
+  cache.clear();
+}
+
+/** The build number of an agent version ("1.0.2146" → 2146, "0.1.2052" → 2052). */
+export function agentBuild(version: string | null | undefined): number | null {
+  const match = /(\d+)\s*$/.exec(version ?? "");
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/** The build of the newest published release tag ("ubuntu-preview-2146" → 2146). */
+export function releaseBuild(tag: string | null | undefined): number | null {
+  const match = /^ubuntu-preview-(\d+)$/.exec(tag ?? "");
+  return match ? Number(match[1]) : null;
+}
+
+export function updateAvailable(version: string | null | undefined, latest: number | null): boolean | null {
+  const build = agentBuild(version);
+  if (build === null || latest === null) return null;
+  return build < latest;
+}
+
+/** How this device's agent can be updated from the apps. */
+export function updateVia(row: Pick<FleetDeviceRow, "platform" | "capabilities" | "root_capable">): UpdateVia {
+  const caps = capabilityList(row.capabilities);
+  if (caps.includes("app-managed")) return "app";
+  if (row.platform === "linux") return row.root_capable ? "installer" : "needs_root";
+  return "app";
+}
+
+/** The fixed command that updates a Linux agent: the official installer, detached from the agent's service. */
+export function installerCommand(baseUrl: string, now: number): string {
+  let origin = "https://wecommander.app";
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol === "https:" && /^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(parsed.host)) origin = parsed.origin;
+  } catch {
+    // keep the default
+  }
+  const unit = `wecommander-agent-update-${Math.floor(now / 1000)}`;
+  const script = "/run/wecommander-agent-update.sh";
+  const inner = `curl --proto =https --tlsv1.2 --fail --silent --show-error --max-time 120 ` +
+    `-o ${script} ${origin}/install/ubuntu.sh && exec bash ${script}`;
+  return `systemd-run --quiet --collect --unit=${unit} /bin/bash -c '${inner}'`;
+}
+
+export function installerAction(baseUrl: string, now: number): AgentAction {
+  return { kind: "process_exec", command: installerCommand(baseUrl, now), timeoutMs: 30_000, runAs: "root" };
+}

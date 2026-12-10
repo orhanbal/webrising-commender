@@ -329,6 +329,8 @@ export async function migrate() {
     alter table devices add column if not exists root_capable boolean not null default false;
     alter table devices add column if not exists safety_net boolean not null default true;
     alter table devices add column if not exists safety_net_allow_power boolean not null default false;
+    -- Remote agent update asked from an app; cleared when the device reconnects with a new version.
+    alter table devices add column if not exists update_requested_at timestamptz;
     do $$ begin
       if not exists (select 1 from pg_constraint where conname='devices_run_as_check') then
         alter table devices add constraint devices_run_as_check check (run_as in ('user','root'));

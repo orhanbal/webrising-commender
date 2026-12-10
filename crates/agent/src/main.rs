@@ -636,6 +636,11 @@ async fn connected_loop(
     if agent_root {
         hello_capabilities.push("agent-root".into());
     }
+    // Started by a WECOMMANDER desktop app: that app installs agent updates
+    // (the gateway's remote update asks the app, not the installer).
+    if parent_watch::parent_from_env().is_some() {
+        hello_capabilities.push("app-managed".into());
+    }
 
     let (writer, mut reader) = stream.split();
     let writer = Arc::new(Mutex::new(writer));
