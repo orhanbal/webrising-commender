@@ -393,9 +393,24 @@ public sealed partial class CenterPanel : UserControl
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                 Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
             });
+            // The agent's version and update state; "Güncelle" asks the device to update (İzleme has the same).
+            var version = FleetUpdateUi.VersionLine(d.AgentVersion, d);
+            if (version.Length > 0)
+                text.Children.Add(new TextBlock
+                {
+                    Text = version,
+                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                    Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                });
             row.Children.Add(text);
             // AI permissions (trust, run as root, safety net) are changed right here; widening asks for the password.
             var device = d;
+            if (FleetUpdateUi.Offer(device))
+            {
+                var update = new HyperlinkButton { Content = L.T("Güncelle"), VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 2, 6, 2) };
+                update.Click += async (_, _) => await UpdateDeviceAsync(device);
+                row.Children.Add(update);
+            }
             var permissions = new HyperlinkButton { Content = L.T("Agent Yetkilendirme"), VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 2, 6, 2) };
             permissions.Click += async (_, _) => await EditPermissionsAsync(device);
             row.Children.Add(permissions);
@@ -409,6 +424,35 @@ public sealed partial class CenterPanel : UserControl
                 Child = row,
             });
         }
+    }
+
+    /// <summary>"Güncelle" on a device: confirm, request, and say what happened (success as a notification, an error in a dialog).</summary>
+    private async Task UpdateDeviceAsync(Device device)
+    {
+        if (_dialogOpen) return;
+        async Task<ContentDialogResult> Show(ContentDialog dialog)
+        {
+            _dialogOpen = true;
+            try { return await dialog.ShowAsync(); }
+            finally { _dialogOpen = false; }
+        }
+        try
+        {
+            var result = await FleetUpdateUi.ConfirmAndRequestAsync(Root.XamlRoot, Show, device.Id, device.Name);
+            if (result is not { } r) return;
+            if (r.Severity == InfoBarSeverity.Success) Center.Toast(r.Text);
+            // Warning: the sudo command was just shown. An error gets its own dialog (the panel's bar clears on the next sync).
+            else if (r.Severity == InfoBarSeverity.Error)
+                await Show(new ContentDialog
+                {
+                    XamlRoot = Root.XamlRoot,
+                    Title = L.T("Güncelleme başlatılamadı"),
+                    Content = new TextBlock { Text = r.Text, TextWrapping = TextWrapping.Wrap },
+                    CloseButtonText = L.T("Kapat"),
+                });
+            Center.RequestSync();
+        }
+        catch (Exception e) { App.LogCrash(e); }
     }
 
     private static readonly int?[] TrustDurations = [60, 8 * 60, 24 * 60, 7 * 24 * 60, null];

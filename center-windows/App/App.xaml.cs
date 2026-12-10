@@ -511,6 +511,8 @@ public partial class App : Application
             try { EnsureRemoteConnector(); } catch (Exception e) { LogCrash(e); }
             // Local AI operation log (App.AuditLog.cs): in the background, never awaited here.
             try { PollAuditLog(); } catch (Exception e) { LogCrash(e); }
+            // Monitoring history (App.Fleet.cs): in the background, never awaited here.
+            try { PollMonitorHistory(); } catch (Exception e) { LogCrash(e); }
             if (_link is not null) await PollLinkAsync();
             else if (Token is not null && DateTime.UtcNow - _lastSync >= SyncEvery) await SyncAsync();
             if (DateTime.UtcNow - _lastAgentCheck >= TimeSpan.FromSeconds(10)) await CheckAgentAsync();
@@ -714,6 +716,8 @@ public partial class App : Application
             Autonomy = autonomy.Result;
             Error = null;
             _lastSync = DateTime.UtcNow;
+            // "Güncelle" pressed for this computer in another app (App.Fleet.cs).
+            try { CheckRemoteUpdateRequest(); } catch (Exception e) { LogCrash(e); }
 
             // Requests decided elsewhere (panel, dashboard, another center) or
             // expired: take their notification away, and say where one was

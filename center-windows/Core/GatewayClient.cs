@@ -196,6 +196,14 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
     public async Task<AuditFeed> AuditFeedAsync(string token, long after, int limit = 1000, CancellationToken ct = default) =>
         Read<AuditFeed>(await SendAsync(HttpMethod.Get, $"/api/audit/feed?after={after.ToString(System.Globalization.CultureInfo.InvariantCulture)}&limit={limit.ToString(System.Globalization.CultureInfo.InvariantCulture)}", token, null, ct).ConfigureAwait(false));
 
+    /// <summary>İzleme: live health of every device in the account (viewer and up).</summary>
+    public async Task<FleetReply> FleetHealthAsync(string token, CancellationToken ct = default) =>
+        Read<FleetReply>(await SendAsync(HttpMethod.Get, "/api/fleet/health", token, null, ct).ConfigureAwait(false));
+
+    /// <summary>Asks a device's agent to update (admin or owner). 409 needs_root / device_offline, 403 role, 422 failed.</summary>
+    public async Task<DeviceUpdateReply> RequestDeviceUpdateAsync(string token, string deviceId, CancellationToken ct = default) =>
+        Read<DeviceUpdateReply>(await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/update", token, new { }, ct).ConfigureAwait(false));
+
     public async Task<TeamState> TeamAsync(string token, CancellationToken ct = default) =>
         Read<TeamState>(await SendAsync(HttpMethod.Get, "/api/center/team", token, null, ct).ConfigureAwait(false));
 

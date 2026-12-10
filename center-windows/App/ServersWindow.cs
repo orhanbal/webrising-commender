@@ -87,6 +87,7 @@ public sealed partial class ServersWindow : Window
         _terminalsItem.InfoBadge = _terminalsBadge;
         _nav.MenuItems.Add(_hostsItem);
         _nav.MenuItems.Add(_terminalsItem);
+        _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("İzleme"), Tag = "monitor", Icon = Icons.Make(IconName.Activity) });
         _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Anahtarlar"), Tag = "keys", Icon = Icons.Make(IconName.Key) });
         _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Kimlikler"), Tag = "identities", Icon = Icons.Make(IconName.Identity) });
         _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Parçacıklar"), Tag = "snippets", Icon = Icons.Make(IconName.Snippet) });
@@ -725,6 +726,7 @@ public sealed partial class ServersWindow : Window
             case "history": _ = ShowHistory(); break;
             case "scheduled": _ = ShowScheduledTasks(); break;
             case "ai": _ = ShowAiPage(); break;
+            case "monitor": ShowMonitorPage(); break;
             default:
                 // A fresh page each visit (a page built once, before the
                 // window was first shown, stayed collapsed with no size).
@@ -851,6 +853,9 @@ public sealed partial class ServersWindow : Window
         var state = device.Online ? L.T("çevrimiçi") : L.T("çevrimdışı");
         text.Children.Add(new TextBlock { Text = platform.Length == 0 ? state : $"{platform} · {state}", Foreground = Secondary, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
         text.Children.Add(new TextBlock { Text = saved ? L.T("SSH sunucusu olarak da kayıtlı") : (device.Hostname ?? ""), Foreground = Secondary, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
+        // The agent's version, and whether an update is there or already on its way (İzleme has the same).
+        var version = FleetUpdateUi.VersionLine(device.AgentVersion, device);
+        if (version.Length > 0) text.Children.Add(new TextBlock { Text = version, Foreground = Secondary, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
         var card = new Button
@@ -868,6 +873,9 @@ public sealed partial class ServersWindow : Window
         flyout.Items.Add(Item(L.T("Terminali web panelinde aç"), () => App.OpenUrl(AgentDevices.TerminalUrl(server, device.Id))));
         flyout.Items.Add(Item(L.T("Dosyaları web panelinde aç"), () => App.OpenUrl(AgentDevices.FilesUrl(server, device.Id))));
         flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => App.OpenUrl(AgentDevices.PermissionsUrl(server, device.Id))));
+        flyout.Items.Add(Item(L.T("İzleme'de göster"), () => Navigate("monitor")));
+        if (FleetUpdateUi.Offer(device))
+            flyout.Items.Add(Item(L.T("Ajanı güncelle…"), () => _ = UpdateOneDevice(device.Id, device.Name)));
         if (!saved)
         {
             flyout.Items.Add(new MenuFlyoutSeparator());

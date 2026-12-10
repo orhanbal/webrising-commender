@@ -42,6 +42,14 @@ public sealed class Device
     /// <summary>The machine's own host name, reported by the agent.</summary>
     [JsonPropertyName("hostname")] public string? Hostname { get; set; }
     [JsonPropertyName("last_seen_at")] public DateTimeOffset? LastSeenAt { get; set; }
+    /// <summary>The agent's version ("1.0.2146"), as it last reported it.</summary>
+    [JsonPropertyName("agent_version")] public string? AgentVersion { get; set; }
+    /// <summary>A newer agent is published (null: not known).</summary>
+    [JsonPropertyName("update_available")] public bool? UpdateAvailable { get; set; }
+    /// <summary>"installer" (Linux server), "app" (a WECOMMANDER desktop app updates itself) or "needs_root".</summary>
+    [JsonPropertyName("update_via")] public string? UpdateVia { get; set; }
+    /// <summary>A pending update request (less than an hour old), kept exactly as the server wrote it; null: none.</summary>
+    [JsonPropertyName("update_requested_at")] public string? UpdateRequestedAt { get; set; }
 }
 
 public sealed class AutonomyItem

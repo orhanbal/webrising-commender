@@ -1,0 +1,316 @@
+using Microsoft.UI;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Wecommander.Center.Core;
+
+namespace Wecommander.Center;
+
+/// <summary>
+/// "İzleme": one card per device of the account with CPU, memory, disk,
+/// network, load and uptime (App.Fleet.cs reads them). Refreshed every 5 s
+/// while the page is on screen; paused while the window is hidden or
+/// minimized. The agent version and the "Güncelle" button are on each card.
+/// </summary>
+public sealed partial class ServersWindow
+{
+    private int _monitorVisit;
+    private DispatcherQueueTimer? _monitorTimer;
+    private readonly Dictionary<string, MonitorCard> _monitorCards = [];
+    private VariableSizedWrapGrid? _monitorGrid;
+    private TextBlock? _monitorStatus;
+    private Button? _monitorUpdateAll;
+    private bool _monitorUpdating;
+
+    // The brand palette of the phone apps: accent, success, warning, danger.
+    private static readonly Windows.UI.Color FleetAccent = ColorHelper.FromArgb(255, 0x60, 0xCD, 0xFF);
+    private static readonly Windows.UI.Color FleetSuccess = ColorHelper.FromArgb(255, 0x4A, 0xDE, 0x80);
+    private static readonly Windows.UI.Color FleetWarning = ColorHelper.FromArgb(255, 0xFB, 0xBF, 0x24);
+    private static readonly Windows.UI.Color FleetDanger = ColorHelper.FromArgb(255, 0xFF, 0x6B, 0x7A);
+
+    private static Windows.UI.Color FleetColor(double percent) => FleetMonitor.Level(percent) switch
+    {
+        FleetLevel.Danger => FleetDanger,
+        FleetLevel.Warning => FleetWarning,
+        _ => FleetAccent,
+    };
+
+    /// <summary>From the Dock, the tray or a device's menu: the İzleme page.</summary>
+    public void OpenMonitor() => Navigate("monitor");
+
+    private bool OnMonitorPage(int visit) =>
+        visit == _monitorVisit && (_nav.SelectedItem as NavigationViewItem)?.Tag as string == "monitor";
+
+    /// <summary>On screen: the window is shown and not minimized (polling pauses otherwise).</summary>
+    private bool MonitorOnScreen =>
+        AppWindow.IsVisible && AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized };
+
+    private void ShowMonitorPage()
+    {
+        var visit = ++_monitorVisit;
+        var title = L.T("İzleme");
+        var subtitle = L.T("Hesabındaki cihazların canlı durumu: işlemci, bellek, disk ve ağ. Sayfa açıkken 5 saniyede bir yenilenir.");
+        _monitorCards.Clear();
+        if (App.Current.Credentials() is null)
+        {
+            _monitorTimer?.Stop();
+            _monitorGrid = null;
+            _monitorStatus = null;
+            var signedOut = new TextBlock { Text = L.T("Cihazlarını izlemek için oturum aç."), TextWrapping = TextWrapping.Wrap, Foreground = Secondary };
+            SetPage(Page(title, subtitle, signedOut, ActionButton(L.T("Oturum aç…"), IconName.SignIn, () => App.Current.ShowPanel(), accent: true)));
+            return;
+        }
+        _monitorStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Secondary, Text = L.T("Yükleniyor…") };
+        _monitorGrid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 340, ItemHeight = 262 };
+        var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(_monitorStatus);
+        body.Children.Add(_monitorGrid);
+        _monitorUpdateAll = ActionButton(L.T("Tümünü güncelle"), IconName.ArrowUp, () => _ = UpdateAllDevices());
+        _monitorUpdateAll.Visibility = Visibility.Collapsed;
+        var settings = App.Current.Settings;
+        var alerts = new ToggleSwitch
+        {
+            IsOn = settings.MonitorAlerts,
+            OnContent = L.T("İzleme uyarıları açık"),
+            OffContent = L.T("İzleme uyarıları kapalı"),
+            MinWidth = 0,
+        };
+        ToolTipService.SetToolTip(alerts, L.T("Bir cihazın işlemci, bellek ya da diski 3 ölçüm üst üste %90'ın üstünde kalırsa ya da cihaz çevrimdışı olursa bildirim gösterilir."));
+        alerts.Toggled += (_, _) =>
+        {
+            settings.MonitorAlerts = alerts.IsOn;
+            App.Current.SaveSettings();
+        };
+        SetPage(Page(title, subtitle, new ScrollViewer { Content = body },
+            ActionButton(L.T("Yenile"), IconName.Refresh, () => _ = MonitorRefresh(visit)),
+            _monitorUpdateAll,
+            alerts));
+        // Whatever was read before (the page was left and opened again) shows at once.
+        if (App.Current.Fleet.Count > 0) RenderMonitor();
+        if (_monitorTimer is null)
+        {
+            _monitorTimer = DispatcherQueue.CreateTimer();
+            _monitorTimer.Interval = FleetMonitor.VisibleEvery;
+            _monitorTimer.Tick += async (_, _) =>
+            {
+                try
+                {
+                    if (!OnMonitorPage(_monitorVisit)) { _monitorTimer.Stop(); return; }
+                    if (MonitorOnScreen) await MonitorRefresh(_monitorVisit);
+                }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+        }
+        _monitorTimer.Start();
+        _ = MonitorRefresh(visit);
+    }
+
+    private async Task MonitorRefresh(int visit)
+    {
+        if (!OnMonitorPage(visit)) return;
+        await App.Current.PollFleetAsync();
+        if (!OnMonitorPage(visit)) return;
+        RenderMonitor();
+    }
+
+    private void RenderMonitor()
+    {
+        if (_monitorGrid is null || _monitorStatus is null) return;
+        var app = App.Current;
+        var fleet = app.Fleet;
+        var devices = app.Devices.ToDictionary(d => d.Id, StringComparer.OrdinalIgnoreCase);
+        _monitorStatus.Foreground = app.FleetError is null ? Secondary : new SolidColorBrush(FleetDanger);
+        _monitorStatus.Text = app.FleetError
+            ?? (fleet.Count == 0 ? L.T("Bu hesapta henüz cihaz yok.")
+            : app.FleetReadAt is { } at ? L.F("{0} cihaz · {1} çevrimiçi · son okuma {2}", fleet.Count, fleet.Count(f => f.Online), at.ToString("T", L.Culture))
+            : "");
+        // Cards are kept per device and only updated, so the lines keep their place.
+        var ids = fleet.Select(f => f.Id).ToList();
+        if (!ids.SequenceEqual(_monitorCards.Keys) || _monitorGrid.Children.Count != ids.Count)
+        {
+            var kept = new Dictionary<string, MonitorCard>(_monitorCards);
+            _monitorCards.Clear();
+            _monitorGrid.Children.Clear();
+            foreach (var id in ids)
+            {
+                var card = kept.TryGetValue(id, out var old) ? old : new MonitorCard(this);
+                _monitorCards[id] = card;
+                _monitorGrid.Children.Add(card.Root);
+            }
+        }
+        var canUpdate = FleetMonitor.CanUpdate(app.Me?.Role);
+        foreach (var item in fleet)
+            _monitorCards[item.Id].Update(item, devices.GetValueOrDefault(item.Id), app.FleetRate(item.Id), app.FleetHistory, canUpdate);
+        if (_monitorUpdateAll is not null)
+            _monitorUpdateAll.Visibility = canUpdate && !_monitorUpdating && FleetMonitor.OfferUpdateAll(app.Devices) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task UpdateOneDevice(string id, string name)
+    {
+        try
+        {
+            var result = await FleetUpdateUi.ConfirmAndRequestAsync(Content.XamlRoot, d => ShowDialog(d), id, name);
+            if (result is { } r) Show(r.Text, r.Severity);
+        }
+        catch (Exception e) { App.LogCrash(e); Show(L.T("İşlem yapılamadı: ") + e.Message, InfoBarSeverity.Error); }
+    }
+
+    /// <summary>"Tümünü güncelle": one confirmation, then a request per online device with an update.</summary>
+    private async Task UpdateAllDevices()
+    {
+        if (_monitorUpdating) return;
+        var targets = FleetMonitor.UpdateCandidates(App.Current.Devices);
+        if (targets.Count == 0) { Show(L.T("Güncellenecek çevrimiçi cihaz yok."), InfoBarSeverity.Informational); return; }
+        var dialog = Dialog(L.F("{0} cihaz güncellensin mi?", targets.Count),
+            new TextBlock { Text = L.T("Cihazlardaki WECOMMANDER kısa bir süre yeniden başlayacak. Çevrimdışı cihazlar atlanır."), TextWrapping = TextWrapping.Wrap },
+            L.T("Tümünü güncelle"));
+        if (await ShowDialog(dialog) != ContentDialogResult.Primary) return;
+        _monitorUpdating = true;
+        RenderMonitor();
+        try
+        {
+            var done = 0;
+            var needsRoot = new List<string>();
+            var failed = new List<string>();
+            foreach (var device in targets)
+            {
+                var (text, severity, root) = await FleetUpdateUi.RequestAsync(device.Id);
+                if (root) needsRoot.Add(device.Name);
+                else if (severity == InfoBarSeverity.Success) done++;
+                else failed.Add($"{device.Name}: {text}");
+            }
+            var message = L.F("{0} cihaz için güncelleme istendi.", done);
+            if (failed.Count > 0) message += " " + string.Join(" · ", failed);
+            Show(message, failed.Count > 0 || needsRoot.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
+            if (needsRoot.Count > 0) await FleetUpdateUi.ShowSudoAsync(Content.XamlRoot, d => ShowDialog(d), string.Join(", ", needsRoot));
+        }
+        finally
+        {
+            _monitorUpdating = false;
+            App.Current.RequestSync();
+            RenderMonitor();
+        }
+    }
+
+    /// <summary>One device's card on the İzleme page.</summary>
+    private sealed class MonitorCard
+    {
+        private readonly ServersWindow _owner;
+        private readonly Ellipse _dot = new() { Width = 9, Height = 9, VerticalAlignment = VerticalAlignment.Center };
+        private readonly TextBlock _name = new() { FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        private readonly TextBlock _info = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+        private readonly TextBlock _error = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        private readonly LiveMeter _cpu = new("CPU", width: 140, height: 30, points: FleetMonitor.HistoryPoints, level: FleetColor);
+        private readonly LiveMeter _memory = new(L.T("Bellek"), width: 140, height: 30, points: FleetMonitor.HistoryPoints, level: FleetColor);
+        private readonly LiveMeter _disk = new("Disk", width: 140, height: 30, level: FleetColor);
+        private readonly TextBlock _diskText = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 140 };
+        private readonly TextBlock _net = new() { FontSize = 12 };
+        private readonly TextBlock _extra = new() { FontSize = 12 };
+        private readonly TextBlock _version = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        private readonly Border _badge;
+        private readonly Button _update = new() { Content = L.T("Güncelle"), Padding = new Thickness(10, 3, 10, 4) };
+        private readonly TextBlock _waiting = new() { Text = L.T("Güncelleme bekleniyor…"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        private readonly StackPanel _meters;
+        private string _id = "", _deviceName = "";
+
+        public Border Root { get; }
+
+        public MonitorCard(ServersWindow owner)
+        {
+            _owner = owner;
+            var secondary = Secondary;
+            _info.Foreground = secondary;
+            _diskText.Foreground = secondary;
+            _version.Foreground = secondary;
+            _waiting.Foreground = secondary;
+            _error.Foreground = new SolidColorBrush(FleetDanger);
+            _disk.SetLine(false);
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            head.Children.Add(_dot);
+            head.Children.Add(_name);
+            var left = new StackPanel { Spacing = 6 };
+            left.Children.Add(_cpu.Root);
+            left.Children.Add(_memory.Root);
+            var right = new StackPanel { Spacing = 6 };
+            right.Children.Add(_disk.Root);
+            right.Children.Add(_diskText);
+            right.Children.Add(_net);
+            right.Children.Add(_extra);
+            _meters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+            _meters.Children.Add(left);
+            _meters.Children.Add(right);
+            _badge = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 1, 6, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(ColorHelper.FromArgb(48, FleetWarning.R, FleetWarning.G, FleetWarning.B)),
+                Child = new TextBlock { Text = L.T("Güncelleme var"), FontSize = 11, Foreground = new SolidColorBrush(FleetWarning) },
+            };
+            _update.Click += (_, _) => _ = _owner.UpdateOneDevice(_id, _deviceName);
+            var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            foot.Children.Add(_version);
+            foot.Children.Add(_badge);
+            foot.Children.Add(_update);
+            foot.Children.Add(_waiting);
+            var content = new StackPanel { Spacing = 6 };
+            content.Children.Add(head);
+            content.Children.Add(_info);
+            content.Children.Add(_error);
+            content.Children.Add(_meters);
+            content.Children.Add(foot);
+            Root = new Border
+            {
+                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14, 12, 14, 12),
+                Margin = new Thickness(0, 0, 10, 10),
+                Child = content,
+            };
+        }
+
+        public void Update(FleetItem item, Device? device, (double? Rx, double? Tx) rate, FleetHistory history, bool canUpdate)
+        {
+            _id = item.Id;
+            _deviceName = item.Name;
+            _name.Text = item.Name;
+            _dot.Fill = item.Online ? new SolidColorBrush(FleetSuccess) : (Brush)Application.Current.Resources["ControlStrongFillColorDisabledBrush"];
+            var platform = AgentDevices.PlatformName(item.Platform);
+            var h = item.Online ? item.Health : null;
+            var info = new List<string>();
+            if (platform.Length > 0) info.Add(platform);
+            info.Add(item.Online ? L.T("çevrimiçi") : L.T("Çevrimdışı"));
+            if (h?.UptimeSeconds is { } up) info.Add(L.T("açık: ") + FleetText.Uptime(up));
+            _info.Text = string.Join(" · ", info);
+            var error = item.Online ? FleetText.Error(item.Error) : "";
+            _error.Text = error;
+            _error.Visibility = error.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _meters.Visibility = h is null ? Visibility.Collapsed : Visibility.Visible;
+            if (h is not null)
+            {
+                _cpu.Show(h.CpuPercent, history.Cpu(item.Id), fresh: false, animate: false);
+                _memory.Show(h.MemoryPercent, history.Memory(item.Id), fresh: false, animate: false);
+                _disk.Show(h.DiskPercent, [], fresh: false, animate: false);
+                _diskText.Text = FleetText.Disk(h);
+                var rx = FleetText.Rate(rate.Rx);
+                var tx = FleetText.Rate(rate.Tx);
+                _net.Text = rx.Length == 0 && tx.Length == 0 ? L.T("Ağ: ölçülüyor…") : $"↓ {rx}   ↑ {tx}";
+                _extra.Text = h.Load1 is { } load ? L.F("Yük: {0}", load.ToString("0.00", L.Culture)) : "";
+                _extra.Visibility = _extra.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+            var version = item.AgentVersion ?? device?.AgentVersion;
+            _version.Text = string.IsNullOrEmpty(version) ? "" : L.F("Ajan {0}", version);
+            var pending = device is { UpdateRequestedAt.Length: > 0 };
+            var available = device?.UpdateAvailable == true;
+            _badge.Visibility = available && !pending ? Visibility.Visible : Visibility.Collapsed;
+            _update.Visibility = available && !pending && canUpdate ? Visibility.Visible : Visibility.Collapsed;
+            _update.IsEnabled = item.Online || device?.UpdateVia == "app";
+            _waiting.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+}

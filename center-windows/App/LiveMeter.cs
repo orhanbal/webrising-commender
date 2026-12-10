@@ -18,6 +18,8 @@ public sealed class LiveMeter
     public const int ChartPoints = 20; // a minute at one sample every 3 s
 
     private readonly double _width, _height;
+    private readonly int _points;
+    private readonly Func<double, Windows.UI.Color> _level;
     private readonly TextBlock _text = new() { FontSize = 11 };
     private readonly ColumnDefinition _fill = new() { Width = new GridLength(0, GridUnitType.Star) };
     private readonly ColumnDefinition _empty = new() { Width = new GridLength(100, GridUnitType.Star) };
@@ -32,9 +34,13 @@ public sealed class LiveMeter
     public string Name { get; }
     public StackPanel Root { get; } = new();
 
-    public LiveMeter(string name, double width = 90, double height = 26, double fontSize = 11)
+    /// <param name="points">How many samples the line holds (İzleme: about ten minutes of polls).</param>
+    /// <param name="level">The colour of a value (default: <see cref="Level"/>).</param>
+    public LiveMeter(string name, double width = 90, double height = 26, double fontSize = 11, int points = ChartPoints, Func<double, Windows.UI.Color>? level = null)
     {
         Name = name;
+        _points = Math.Max(2, points);
+        _level = level ?? Level;
         _width = width;
         _height = height;
         _text.FontSize = fontSize;
@@ -76,7 +82,7 @@ public sealed class LiveMeter
     {
         var live = value is not null;
         var v = live ? Math.Clamp(value!.Value, 0, 100) : 0;
-        var c = live ? Level(v) : Colors.Gray;
+        var c = live ? _level(v) : Colors.Gray;
         _text.Text = live ? $"{Name} %{v:0}" : $"{Name} –";
         _fill.Width = new GridLength(v, GridUnitType.Star);
         _empty.Width = new GridLength(100 - v, GridUnitType.Star);
@@ -86,7 +92,7 @@ public sealed class LiveMeter
 
     private void Draw(IReadOnlyList<double> points, bool slide)
     {
-        var step = _width / (ChartPoints - 1);
+        var step = _width / (_points - 1);
         var line = new PointCollection();
         var area = new PointCollection();
         // The newest point sits at the right edge; older ones to its left.
@@ -114,7 +120,7 @@ public sealed class LiveMeter
             area.Add(new Windows.Foundation.Point(_width, _height));
             area.Add(new Windows.Foundation.Point(start, _height));
         }
-        var color = points.Count > 0 ? Level(points[^1]) : Colors.Gray;
+        var color = points.Count > 0 ? _level(points[^1]) : Colors.Gray;
         _line.Points = line;
         _line.Stroke = new SolidColorBrush(color);
         _area.Points = area;
