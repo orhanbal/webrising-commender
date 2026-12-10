@@ -177,6 +177,20 @@ try {
   const listed = await jsonFetch("/api/devices", { headers: authHeaders });
   assert.ok(["installer", "app", "needs_root"].includes(listed.items.find((item) => item.id === deviceId).update_via));
   assert.ok(Array.isArray(health.disks) && Array.isArray(health.limitations));
+  // A Microsoft Store copy: "update available" is what the Store said, not the GitHub release.
+  const postInfo = (body) => jsonFetch(`/api/devices/${deviceId}/app-info`, {
+    method: "POST", headers: authHeaders, body: JSON.stringify(body),
+  });
+  assert.equal((await postInfo({ store: true, storeUpdateAvailable: true })).recorded, true);
+  let storeRow = (await jsonFetch("/api/devices", { headers: authHeaders })).items.find((item) => item.id === deviceId);
+  assert.equal(storeRow.app_store, true);
+  assert.equal(storeRow.update_available, true);
+  await postInfo({ store: true, storeUpdateAvailable: false });
+  storeRow = (await jsonFetch("/api/devices", { headers: authHeaders })).items.find((item) => item.id === deviceId);
+  assert.equal(storeRow.update_available, false);
+  await postInfo({ store: false });
+  storeRow = (await jsonFetch("/api/devices", { headers: authHeaders })).items.find((item) => item.id === deviceId);
+  assert.equal(storeRow.app_store, false);
 
   // 9B: Run the availability harness against the actual isolated Gateway
   // and native Rust Agent. This short smoke is NOT a 24-hour soak acceptance.

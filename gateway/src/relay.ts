@@ -195,6 +195,9 @@ export class AgentHub {
                 update_progress_at=case
                   when update_stage in ('waiting_app','starting','downloading','installing','restarting') then now()
                   else update_progress_at end,
+                -- A Store copy came back with a new version: its Store update is installed.
+                store_update_available=case when app_store and agent_version is distinct from $4
+                  then false else store_update_available end,
                 agent_version=$4,
                 capabilities=$5::jsonb,
                 root_capable=$6,
