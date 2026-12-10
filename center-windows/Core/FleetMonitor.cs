@@ -301,7 +301,20 @@ public static class FleetText
         { Code: "device_offline" } => L.T("Cihaz çevrimdışı; güncelleme başlatılamadı."),
         { Status: 403 } => L.T("Bunun için yönetici veya sahip rolü gerekir"),
         { Status: 422 } when e.Code.Length > 0 => L.T("Güncelleme başlatılamadı: ") + e.Code,
-        _ => e.Message,
+        _ when !string.IsNullOrWhiteSpace(e.Message) => e.Message,
+        // Never an empty message: at least the status and the code.
+        _ => StatusAndCode(e) is { Length: > 0 } detail ? L.T("Güncelleme başlatılamadı: ") + detail : L.T("Güncelleme başlatılamadı"),
+    };
+
+    private static string StatusAndCode(GatewayException e) =>
+        string.Join(" ", new[] { e.Status > 0 ? "HTTP " + e.Status.ToString(System.Globalization.CultureInfo.InvariantCulture) : "", e.Code ?? "" }.Where(s => s.Length > 0));
+
+    /// <summary>Any other failure of the update request (network, timeout, …): its own text, never empty.</summary>
+    public static string UpdateFailure(Exception e) => e switch
+    {
+        GatewayException g => UpdateError(g),
+        _ when !string.IsNullOrWhiteSpace(e.Message) => L.T("Güncelleme başlatılamadı: ") + e.Message,
+        _ => L.T("Güncelleme başlatılamadı"),
     };
 }
 

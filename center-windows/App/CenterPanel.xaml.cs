@@ -393,7 +393,7 @@ public sealed partial class CenterPanel : UserControl
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                 Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
             });
-            // The agent's version and update state; "Güncelle" asks the device to update (İzleme has the same).
+            // The agent's version; the one button next to it ("Güncelleme var" / "Güncel") is İzleme's too.
             var version = FleetUpdateUi.VersionLine(d.AgentVersion, d);
             if (version.Length > 0)
                 text.Children.Add(new TextBlock
@@ -415,11 +415,7 @@ public sealed partial class CenterPanel : UserControl
             // AI permissions (trust, run as root, safety net) are changed right here; widening asks for the password.
             var device = d;
             if (FleetUpdateUi.Button(device) is var button && button != UpdateButton.Hidden)
-            {
-                var update = new HyperlinkButton { Content = FleetUpdateUi.ButtonText(button), VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 2, 6, 2) };
-                update.Click += async (_, _) => await UpdateDeviceAsync(device);
-                row.Children.Add(update);
-            }
+                row.Children.Add(FleetUpdateUi.MakeButton(button, () => UpdateDeviceAsync(device)));
             var permissions = new HyperlinkButton { Content = L.T("Agent Yetkilendirme"), VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 2, 6, 2) };
             permissions.Click += async (_, _) => await EditPermissionsAsync(device);
             row.Children.Add(permissions);
@@ -435,7 +431,7 @@ public sealed partial class CenterPanel : UserControl
         }
     }
 
-    /// <summary>"Güncelle" on a device: confirm, request, and say what happened (success as a notification, an error in a dialog).</summary>
+    /// <summary>"Güncelleme var" on a device: confirm, request, and say what happened (success as a notification, an error in a dialog).</summary>
     private async Task UpdateDeviceAsync(Device device)
     {
         if (_dialogOpen) return;
@@ -461,7 +457,12 @@ public sealed partial class CenterPanel : UserControl
                 });
             Center.RequestSync();
         }
-        catch (Exception e) { App.LogCrash(e); }
+        catch (Exception e)
+        {
+            // Never silent: whatever went wrong is said.
+            App.LogCrash(e);
+            Center.Toast(FleetText.UpdateFailure(e));
+        }
     }
 
     private static readonly int?[] TrustDurations = [60, 8 * 60, 24 * 60, 7 * 24 * 60, null];

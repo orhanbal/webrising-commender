@@ -1529,6 +1529,7 @@
  "Güncelleme sürüyor…": "Mise à jour en cours…",
  "Güncelleme zaten sürüyor": "Une mise à jour est déjà en cours",
  "Güncellemeyi tekrar dene…": "Réessayer la mise à jour…",
+ "Güncel": "À jour",
  "Güncellendi": "Mis à jour",
  "Güncellendi: {0}": "Mis à jour : {0}",
  "Güncellendi: {0} → {1}": "Mis à jour : {0} → {1}",
@@ -1542,5 +1543,5 @@
  "Yeni sürüm indiriliyor… %{0}": "Téléchargement de la nouvelle version… {0} %",
  "{0} cihaz güncelleniyor": "{0} appareils en cours de mise à jour",
  "{0} dk {1} sn": "{0} min {1} s",
- "↓ Yeni satırlar": "↓ Nouvelles lignes"
+ "↑ Yeni satırlar": "↑ Nouvelles lignes"
 }

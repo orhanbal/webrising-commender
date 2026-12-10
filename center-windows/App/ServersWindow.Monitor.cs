@@ -13,8 +13,9 @@ namespace Wecommander.Center;
 /// "İzleme": one card per device of the account with CPU, memory, disk,
 /// network, load and uptime (App.Fleet.cs reads them). Refreshed every 5 s
 /// while the page is on screen; paused while the window is hidden or
-/// minimized (every 3 s while an update runs). The agent version, the
-/// "Güncelle" button and a running update's bar are on each card. The second
+/// minimized (every 3 s while an update runs). The agent version, the one
+/// update button ("Güncelleme var" / "Güncel") and a running update's bar
+/// are on each card. The second
 /// tab, "Canlı Akış", is in ServersWindow.Live.cs.
 /// </summary>
 public sealed partial class ServersWindow
@@ -281,12 +282,13 @@ public sealed partial class ServersWindow
         private readonly TextBlock _net = new() { FontSize = 12 };
         private readonly TextBlock _extra = new() { FontSize = 12 };
         private readonly TextBlock _version = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        private readonly Border _badge;
-        private readonly Button _update = new() { Content = L.T("Güncelle"), Padding = new Thickness(10, 3, 10, 4) };
+        // One button: "Güncelleme var" (press to update), a muted "Güncel", or nothing (unknown, or running: the bar shows).
+        private readonly Button _update = new() { Padding = new Thickness(10, 3, 10, 4), FontSize = 12, Visibility = Visibility.Collapsed };
         private readonly TextBlock _waiting = new() { Text = L.T("Güncelleme bekleniyor…"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         private readonly StackPanel _meters;
         private readonly UpdateProgressView _progress = new();
         private string _id = "", _deviceName = "";
+        private bool _clickable;
 
         public Border Root { get; }
 
@@ -314,18 +316,14 @@ public sealed partial class ServersWindow
             _meters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
             _meters.Children.Add(left);
             _meters.Children.Add(right);
-            _badge = new Border
+            _update.Click += async (_, _) =>
             {
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(6, 1, 6, 2),
-                VerticalAlignment = VerticalAlignment.Center,
-                Background = new SolidColorBrush(ColorHelper.FromArgb(48, FleetWarning.R, FleetWarning.G, FleetWarning.B)),
-                Child = new TextBlock { Text = L.T("Güncelleme var"), FontSize = 11, Foreground = new SolidColorBrush(FleetWarning) },
+                _update.IsEnabled = false; // one request per press; the next render sets it again
+                try { await _owner.UpdateOneDevice(_id, _deviceName); }
+                finally { _update.IsEnabled = _clickable; }
             };
-            _update.Click += (_, _) => _ = _owner.UpdateOneDevice(_id, _deviceName);
             var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             foot.Children.Add(_version);
-            foot.Children.Add(_badge);
             foot.Children.Add(_update);
             foot.Children.Add(_waiting);
             var content = new StackPanel { Spacing = 6 };
@@ -380,13 +378,11 @@ public sealed partial class ServersWindow
             _version.Text = string.IsNullOrEmpty(version) ? "" : L.F("Ajan {0}", version);
             // "Güncelleme bekleniyor…" only from a server without progress; otherwise the bar says it.
             var pending = device is { UpdateRequestedAt.Length: > 0 } && update is null;
-            var running = UpdateProgress.IsRunning(update);
-            var available = device?.UpdateAvailable == true;
-            var button = UpdateProgress.Button(device, update, canUpdate);
-            _badge.Visibility = available && !pending && !running ? Visibility.Visible : Visibility.Collapsed;
-            _update.Visibility = button != UpdateButton.Hidden ? Visibility.Visible : Visibility.Collapsed;
-            _update.Content = FleetUpdateUi.ButtonText(button);
-            _update.IsEnabled = item.Online || device?.UpdateVia == "app";
+            // The server's update_available decides (never a local build comparison: Macs have their own series).
+            var state = UpdateProgress.Button(device, update, canUpdate);
+            var reachable = item.Online || device?.UpdateVia == "app";
+            FleetUpdateUi.Apply(_update, state, enabled: reachable);
+            _clickable = UpdateProgress.Clickable(state) && reachable;
             _waiting.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
             _progress.Show(update);
         }
