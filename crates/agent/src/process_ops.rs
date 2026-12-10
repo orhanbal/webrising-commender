@@ -461,8 +461,18 @@ async fn exec_with_timeout_bounds(
 }
 
 pub fn list() -> Result<Value> {
+    // sysinfo measures CPU between two refreshes: a single refresh reports 0
+    // for every process. Two samples ~250 ms apart, as health_snapshot does.
     let mut system = System::new();
+    system.refresh_cpu_usage();
     system.refresh_processes(ProcessesToUpdate::All, true);
+    std::thread::sleep(
+        sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.max(std::time::Duration::from_millis(250)),
+    );
+    system.refresh_cpu_usage();
+    system.refresh_processes(ProcessesToUpdate::All, true);
+    let cpus = system.cpus().len().max(1) as f32;
+    let users = sysinfo::Users::new_with_refreshed_list();
 
     let items: Vec<Value> = system
         .processes()
@@ -473,13 +483,19 @@ pub fn list() -> Result<Value> {
                 "pid": pid.as_u32(),
                 "name": process.name().to_string_lossy(),
                 "exe": process.exe().map(|p| p.to_string_lossy().to_string()),
-                "cpu": process.cpu_usage(),
-                "memory": process.memory()
+                // Percent of the whole machine (0-100), like health_snapshot.
+                "cpu": (process.cpu_usage() / cpus * 10.0).round() / 10.0,
+                "memory": process.memory(),
+                "user": process
+                    .user_id()
+                    .and_then(|uid| users.get_user_by_id(uid))
+                    .map(|u| u.name().to_string()),
+                "startTime": process.start_time()
             })
         })
         .collect();
 
-    Ok(json!({ "items": items }))
+    Ok(json!({ "items": items, "cpuSampleMs": 250 }))
 }
 
 // process_kill is a HIGH-risk, approval-gated operation. Never allow it to
@@ -1142,5 +1158,35 @@ mod kill_freeze_tests {
         for index in 0..5 {
             round(index);
         }
+    }
+
+    #[test]
+    fn list_measures_cpu_and_names_the_owner() {
+        // A thread that keeps one core busy: this test process must show CPU
+        // above zero (a single refresh reported 0 for every process).
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let busy = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let mut x = 0u64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    x = std::hint::black_box(x.wrapping_add(1));
+                }
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let out = list().unwrap();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        busy.join().unwrap();
+        let me = std::process::id();
+        let mine = out["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["pid"] == me)
+            .expect("own process listed");
+        assert!(mine["cpu"].as_f64().unwrap() > 0.0, "{mine}");
+        assert!(mine["startTime"].as_u64().unwrap() > 0, "{mine}");
+        assert!(mine.get("user").is_some(), "{mine}");
     }
 }

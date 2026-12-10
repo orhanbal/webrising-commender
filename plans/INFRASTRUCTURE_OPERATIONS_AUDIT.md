@@ -70,6 +70,8 @@ Bunlar yeni özellik değil, mevcut koddaki tutarsızlıklardır. Hangi sırayla
 | F4 | Coolify “öneriyi uygula” yardımcısı gateway onay/denetim yolunun dışında | `crates/wc-app-core/src/server.rs:376-410` (root ile `docker exec coolify php artisan tinker` → API anahtarı) | Kullanıcının kendi SSH oturumunda çalışıyor, ama kalıcı bir yetkili anahtar üretiyor | Güvenlik incelemesi; INF-18 genişlemeden önce. **S** |
 | F5 | Servis/Docker araçları Safety Net kapsamında değil | `mcp.ts:377-390` Safety Net yalnızca komut metnini denetler | Koruma, sabit argv + sabit ret listeleri + onaya dayanıyor; belgelenmemiş | `docs/AI_PERMISSIONS.md`'ye açıkça yaz; F2 ile birlikte. **S** |
 
+**P0 durumu (2026-12-10):** F1 düzeltildi (iki örnekli CPU, makine yüzdesi, `user`, `startTime`; test kanıtlıyor). F2 düzeltildi (konteyner adı `docker inspect` ile okunuyor, `wecommander*` reddediliyor; test). F3 bilinçli istisna olarak `docs/AI_PERMISSIONS.md`'de belgelendi, karar 6. soruda. F4 `docs/SECURITY.md`'de belgelendi (yalnızca kişinin kendi uygulamasından, MCP aracı değil). F5 `docs/AI_PERMISSIONS.md`'de araç başına koruma tablosuyla belgelendi.
+
 ## 4. Mükerrer veya gereksiz kalemler
 
 | Çakışma | Öneri |

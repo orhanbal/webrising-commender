@@ -209,7 +209,7 @@
  {
   "name": "server_restart_owner",
   "title": "Restart a container or service",
-  "description": "Restarts the Docker container or systemd service that a process runs in (from server_processes zombie owners); its zombies go with the old process. SSH, Docker, containerd, journald, logind, D-Bus and WECOMMANDER itself are refused. Needs a human approval for this exact call.",
+  "description": "Restarts the Docker container or systemd service that a process runs in (from server_processes zombie owners); its zombies go with the old process. SSH, Docker, containerd, journald, logind, D-Bus and WECOMMANDER's own services and containers (looked up by name) are refused. Needs a human approval for this exact call.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1217,7 +1217,7 @@
  {
   "name": "process_list",
   "title": "List processes",
-  "description": "List visible processes.",
+  "description": "Lists visible processes: pid, name, exe, cpu (percent of the whole machine over one ~250 ms sample), memory (bytes), user and startTime (Unix seconds).",
   "inputSchema": {
    "type": "object",
    "properties": {},
