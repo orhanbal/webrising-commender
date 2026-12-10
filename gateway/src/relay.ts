@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type WebSocket from "ws";
 import { isNativeContentCheckpoint, isNativeFilenameCheckpoint } from "./search-checkpoint.js";
 import { db } from "./db.js";
+import { publishUpdateLine } from "./device-update.js";
 import type { AgentAction, AgentMessage, GatewayMessage, SearchProgress, UndoScope } from "./protocol.js";
 
 // Agent liveness (ms). Overridable for tests; the stale window must exceed the
@@ -134,11 +135,15 @@ export class AgentHub {
       this.rejectPendingForDevice(deviceId, "device-disconnected");
       void this.markDisconnected(deviceId).catch(() => {});
       // A remote update in progress: the agent went away to restart.
-      void db.query(
+      void db.query<{ organization_id: string; id: string; name: string | null }>(
         `update devices set update_stage='restarting', update_percent=85, update_progress_at=now()
-          where id=$1 and update_stage in ('starting','downloading','installing')`,
+          where id=$1 and update_stage in ('starting','downloading','installing')
+          returning organization_id, id, name`,
         [deviceId],
-      ).catch(() => {});
+      ).then((r) => {
+        const row = r.rows[0];
+        if (row) publishUpdateLine(row.organization_id, row, "restarting", { percent: 85 });
+      }).catch(() => {});
     });
   }
 
@@ -166,8 +171,11 @@ export class AgentHub {
       // (install-linux.sh --allow-root) and sudo works for the agent. When the
       // ceiling is gone, a run_as=root setting falls back to user, audited.
       const rootCapable = message.rootCapable === true;
-      const updated = await db.query<{ organization_id: string; previous_run_as: string }>(
-        `with previous as (select run_as from devices where id=$1)
+      const updated = await db.query<{
+        organization_id: string; previous_run_as: string; name: string | null;
+        previous_stage: string | null; update_stage: string | null; update_from_version: string | null;
+      }>(
+        `with previous as (select run_as, update_stage from devices where id=$1)
          update devices
             set hostname=$2,
                 platform=$3,
@@ -195,7 +203,8 @@ export class AgentHub {
                 relay_last_seen_at=now(),
                 connected_relay_id=$7` : ""}
           where id=$1
-          returning organization_id, (select run_as from previous) as previous_run_as`,
+          returning organization_id, (select run_as from previous) as previous_run_as, name,
+                    (select update_stage from previous) as previous_stage, update_stage, update_from_version`,
         [
           deviceId,
           message.hostname,
@@ -207,6 +216,11 @@ export class AgentHub {
         ],
       );
       const row = updated.rows[0];
+      // Canlı Akış: a remote update finished (the agent is back with a new version).
+      if (row && row.update_stage === "done" && row.previous_stage !== "done") {
+        publishUpdateLine(row.organization_id, { id: deviceId, name: row.name }, "done",
+          { from: row.update_from_version, to: message.version });
+      }
       if (row && row.previous_run_as === "root" && !rootCapable) {
         await db.query(
           "insert into audit_logs(organization_id,actor,device_id,tool,risk,outcome,detail) values($1,'system',$2,'device.run_as','high','ceiling_removed',$3)",

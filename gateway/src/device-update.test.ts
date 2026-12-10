@@ -28,6 +28,9 @@ test("update progress: stages, percents, timeouts and the finished window", () =
   const done = u.updateProgress(row("done", 5 * 60_000, { update_progress_at: new Date(now - 60_000) }), now)!;
   assert.deepEqual([done.stage, done.percent, done.fromVersion, done.toVersion], ["done", 100, "1.0.2146", "1.0.2150"]);
   assert.equal(u.updateProgress(row("done", 60 * 60_000, { update_progress_at: new Date(now - 40 * 60_000) }), now), null);
+  // A finished update shows only briefly; a failed one stays longer.
+  assert.equal(u.updateProgress(row("done", 10 * 60_000, { update_progress_at: new Date(now - 3 * 60_000) }), now), null);
+  assert.equal(u.updateProgress(row("failed", 10 * 60_000, { update_progress_at: new Date(now - 3 * 60_000) }), now)?.stage, "failed");
   assert.equal(u.updateRunning(row("installing", 10_000), now), true);
   assert.equal(u.updateRunning(row("waiting_app", 4 * 60_000), now), false);
   assert.equal(u.updateRunning(row("done", 10_000), now), false);
@@ -66,6 +69,22 @@ test("Canlı Akış: lines in order, cursor, long poll wakes up, restart resets 
   assert.equal(live.summarizeArgs({ paths: ["/a", "/b"] }), "/a, /b");
   assert.equal(live.summarizeDetail(JSON.stringify({ error: "denied" })), "denied");
   assert.equal(live.summarizeDetail("x".repeat(400)).length, 240);
+});
+
+test("Canlı Akış: remote update steps become event lines", async () => {
+  live.resetLive();
+  u.publishUpdateLine("org", { id: "d1", name: "venture" }, "waiting_app", { actor: "owner" });
+  u.publishUpdateLine("org", { id: "d1", name: "venture" }, "downloading", { percent: 34 });
+  u.publishUpdateLine("org", { id: "d1", name: null }, "done", { from: "1.0.2146", to: "1.0.2153" });
+  u.publishUpdateLine("org", { id: "d1", name: "venture" }, "failed", { detail: "timeout" });
+  const { items } = await live.readLive("org", 0);
+  assert.deepEqual(items.map((l) => [l.kind, l.tool, l.outcome]), [
+    ["event", "agent_update", "waiting_app"], ["event", "agent_update", "downloading"],
+    ["event", "agent_update", "success"], ["event", "agent_update", "error"],
+  ]);
+  assert.match(items[1]!.summary, /venture: yeni sürüm indiriliyor · %34/);
+  assert.match(items[2]!.summary, /^d1: güncellendi \(1\.0\.2146 → 1\.0\.2153\)$/);
+  assert.match(items[3]!.summary, /başarısız · timeout/);
 });
 
 test("a Center may report update progress and read the live feed", () => {

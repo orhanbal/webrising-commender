@@ -39,9 +39,9 @@ import {
 } from "./billing.js";
 import { auditRetentionDays, db, housekeeping, migrate, ready } from "./db.js";
 import { getPublicPlans, publicPaddleConfig, createPaddleCheckout, createPaddlePortal, consumePaddleWebhook, syncPlanCatalog } from "./paddle.js";
-import { getDownloads, peekReleaseTag } from "./downloads.js";
+import { getDownloads, peekMacosBuild, peekReleaseTag } from "./downloads.js";
 import { fleetHealth, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
-import { appReport, UPDATE_COLUMNS, updateProgress, updateRunning } from "./device-update.js";
+import { appReport, UPDATE_COLUMNS, updateProgress, updateRunning, publishUpdateLine } from "./device-update.js";
 import { readLive } from "./live-activity.js";
 import { scrubUserPaths } from "./scrub.js";
 import { appErrorFingerprint, recordAppErrorKind } from "./app-error-alerts.js";
@@ -4434,6 +4434,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       );
       const online = await deviceRouter.onlineStatuses(result.rows.map((row) => row.id));
       const latest = releaseBuild(peekReleaseTag());
+      const latestMac = peekMacosBuild();
       return void json(res, 200, {
         items: result.rows.map(({ update_stage: _s, update_percent: _p, update_message: _m, update_started_at: _a,
           update_progress_at: _g, update_from_version: _f, ...row }) => {
@@ -4443,7 +4444,8 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           return {
             ...row,
             online: online.has(row.id),
-            update_available: updateAvailable(row.agent_version, latest),
+            // Mac apps and their agent number their own builds (macos-preview-N).
+            update_available: updateAvailable(row.agent_version, row.platform === "macos" ? latestMac : latest),
             update_via: updateVia(row),
             // Older apps show "waiting" while this is set: only while an update runs.
             update_requested_at: running ? row.update_requested_at : null,
@@ -4451,6 +4453,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           };
         }),
         latestAgentBuild: latest,
+        latestMacBuild: latestMac,
       });
     }
 
@@ -4476,7 +4479,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       if (!requireRole(principal!, "admin", res)) return;
       const deviceId = updateMatch[1]!.toLowerCase();
       const found = await db.query(
-        `select id,platform,agent_version,capabilities,root_capable,${UPDATE_COLUMNS} from devices
+        `select id,name,platform,agent_version,capabilities,root_capable,${UPDATE_COLUMNS} from devices
           where id=$1 and organization_id=$2 and revoked_at is null`,
         [deviceId, principal!.organizationId],
       );
@@ -4499,13 +4502,18 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           where id=$1 and update_stage in ('starting','installing')`,
         [deviceId, stage, percent, message],
       );
+      const orgId = principal!.organizationId;
+      const line = (stage: string, detail: string | null = null, percent: number | null = null) =>
+        publishUpdateLine(orgId, device, stage, { actor: principal!.actor, detail, percent });
       if (via === "app") {
         await begin("waiting_app");
+        line("waiting_app");
         await auditControl(principal!, deviceId, "device.update", "high", "success", "requested_from_app");
         return void json(res, 200, { ok: true, status: "requested", via });
       }
       if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline", via });
       await begin("starting");
+      line("starting");
       try {
         // The admin's click in the app is the approval of this one fixed command.
         const action = installerAction(process.env.PUBLIC_BASE_URL || "", Date.now());
@@ -4513,11 +4521,13 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           undefined, undefined, undefined, undefined,
           { organizationId: principal!.organizationId, actor: principal!.actor });
         await setStage("installing", 30, null);
+        line("installing", null, 30);
         await auditControl(principal!, deviceId, "device.update", "high", "success", "installer_started");
         return void json(res, 200, { ok: true, status: "started", via });
       } catch (error) {
         const detail = redact(error instanceof Error ? error.message : error);
         await setStage("failed", null, detail.slice(0, 200));
+        line("failed", detail.slice(0, 200));
         await auditControl(principal!, deviceId, "device.update", "high", "error", detail);
         return void json(res, 422, { ok: false, error: detail, via });
       }
@@ -4531,12 +4541,20 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         stage: z.string().max(40), percent: z.number().optional(), message: z.string().max(500).optional(),
       }).parse(await readJson(req)));
       if (!report) return void json(res, 400, { error: "invalid_stage" });
-      const updated = await db.query(
-        `update devices set update_stage=$3, update_percent=$4, update_message=$5, update_progress_at=now()
+      const updated = await db.query<{ id: string; name: string | null; previous: string | null }>(
+        `with previous as (select update_stage from devices where id=$1)
+         update devices set update_stage=$3, update_percent=$4, update_message=$5, update_progress_at=now()
           where id=$1 and organization_id=$2 and revoked_at is null
-            and update_stage in ('waiting_app','downloading','installing','restarting')`,
+            and update_stage in ('waiting_app','downloading','installing','restarting')
+          returning id, name, (select update_stage from previous) as previous`,
         [progressMatch[1]!.toLowerCase(), principal!.organizationId, report.stage, report.percent, report.message],
       );
+      const changed = updated.rows[0];
+      // Canlı Akış: one line per new stage (not per percent).
+      if (changed && changed.previous !== report.stage) {
+        publishUpdateLine(principal!.organizationId, changed, report.stage,
+          { actor: principal!.actor, detail: report.stage === "failed" ? report.message : null, percent: report.percent });
+      }
       return void json(res, 200, { ok: true, recorded: (updated.rowCount ?? 0) > 0 });
     }
 

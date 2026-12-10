@@ -8,7 +8,8 @@
 export type LiveLine = {
   seq: number;
   at: string;
-  kind: "start" | "done";
+  /** start/done: an AI tool call; event: a remote update step (tool "agent_update"). */
+  kind: "start" | "done" | "event";
   callId: string | null;
   deviceId: string | null;
   tool: string;
