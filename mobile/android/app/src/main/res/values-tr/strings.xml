@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="tab_approvals">Onaylar</string>
-    <string name="tab_autonomy">Otonom mod</string>
+    <string name="tab_autonomy">Otonom</string>
     <string name="tab_devices">Cihazlar</string>
     <string name="tab_settings">Ayarlar</string>
     <string name="signin_title">Oturum aç</string>
@@ -148,6 +148,9 @@
     <string name="update_all_done">%1$d cihaza güncelleme gönderildi.</string>
     <string name="update_all_failed">Güncellenemedi: %1$s</string>
     <string name="update_retry">Tekrar dene</string>
+    <string name="update_up_to_date">Güncel</string>
+    <string name="update_failed_reason">%1$s güncellenemedi: %2$s</string>
+    <string name="update_reason_offline">çevrimdışı</string>
     <string name="update_already_running">Güncelleme zaten sürüyor.</string>
     <string name="updates_running">%1$d cihaz güncelleniyor</string>
     <string name="update_running_one">1 cihaz güncelleniyor</string>
@@ -167,7 +170,7 @@
     <string name="monitor_segment_devices">Cihazlar</string>
     <string name="monitor_segment_live">Canlı Akış</string>
     <string name="live_forbidden">Canlı Akış için yönetici veya sahip rolü gerekir.</string>
-    <string name="live_new_lines">↓ Yeni satırlar</string>
+    <string name="live_new_lines">↑ Yeni satırlar</string>
     <string name="live_pause">Duraklat</string>
     <string name="live_resume">Devam</string>
     <string name="live_clear">Temizle</string>

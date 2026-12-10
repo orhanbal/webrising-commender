@@ -305,9 +305,10 @@ struct FleetCardView: View {
     }
 }
 
-/// The agent's update state on a device card: the progress bar of a running
-/// or finished update, "Güncelleme var" with "Güncelle", "Tekrar dene" after a
-/// failure, or "Güncelleme bekleniyor…". The button is hidden while an update runs.
+/// The agent's update state on a device card: the progress bar while an
+/// update runs (a short green or red line once it ended) and one button:
+/// "Güncelleme var" (asks to update), a muted "Güncel", or "Güncelleme bekleniyor…".
+/// No button while an update runs or when the server does not know.
 struct FleetUpdateRow: View {
     @ObservedObject var app: AppModel
     let device: Device
@@ -316,62 +317,39 @@ struct FleetUpdateRow: View {
 
     private var current: DeviceUpdateProgress? { UpdateProgressText.newest(progress, device.update) }
 
+    private var action: FleetUpdate.Action { FleetUpdate.action(device, progress: current) }
+
+    private var busy: Bool { app.updatesInFlight.contains(device.id) }
+
     var body: some View {
-        if current != nil || FleetUpdate.state(device) != .upToDate {
+        if current != nil || action != .hidden {
             VStack(alignment: .leading, spacing: 6) {
                 if let current {
                     FleetProgressBar(progress: current, now: app.now)
                 }
-                actions
+                button
             }
         }
     }
 
-    private var running: Bool { current?.isRunning == true }
-
-    private var retry: Bool { app.canUpdateDevices && UpdateProgressText.retryShown(current, device: device) }
-
     @ViewBuilder
-    private var actions: some View {
-        if running {
+    private var button: some View {
+        switch action {
+        case .hidden:
             EmptyView()
-        } else if retry {
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                Button(L.t("Tekrar dene")) { app.askUpdate(device) }
-                    .controlSize(.small)
-                    .disabled(app.updatesInFlight.contains(device.id))
-            }
-        } else {
-            stateRow
-        }
-    }
-
-    @ViewBuilder
-    private var stateRow: some View {
-        switch FleetUpdate.state(device) {
+        case .update:
+            Button(L.t("Güncelleme var")) { app.askUpdate(device) }
+                .controlSize(.small)
+                .tint(.orange)
+                .disabled(!app.canUpdateDevices || busy)
         case .upToDate:
-            EmptyView()
-        case .available:
-            HStack(spacing: 8) {
-                Text(L.t("Güncelleme var"))
-                    .font(.caption.weight(.semibold)).foregroundStyle(.orange)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Color.orange.opacity(0.15), in: Capsule())
-                Spacer(minLength: 0)
-                if app.canUpdateDevices {
-                    Button(L.t("Güncelle")) { app.askUpdate(device) }
-                        .controlSize(.small)
-                        .disabled(app.updatesInFlight.contains(device.id))
-                }
-            }
-        case .pending:
-            HStack(spacing: 8) {
-                Button(L.t("Güncelleme bekleniyor…")) {}
-                    .controlSize(.small)
-                    .disabled(true)
-                Spacer(minLength: 0)
-            }
+            Button(L.t("Güncel")) {}
+                .controlSize(.small)
+                .disabled(true)
+        case .waiting:
+            Button(L.t("Güncelleme bekleniyor…")) {}
+                .controlSize(.small)
+                .disabled(true)
         }
     }
 }

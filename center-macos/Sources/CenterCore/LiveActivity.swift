@@ -10,7 +10,7 @@ public struct LiveLine: Decodable, Identifiable, Equatable, Sendable {
     public let seq: Int
     /// ISO 8601, as the server sent it.
     public let at: String
-    /// "start" or "done".
+    /// "start", "done" or "event" (a step of an agent update); others are shown as plain lines.
     public let kind: String
     public let callId: String?
     public let deviceId: String?
@@ -51,8 +51,11 @@ public struct LiveLine: Decodable, Identifiable, Equatable, Sendable {
         via = try? c.decodeIfPresent(String.self, forKey: .via)
     }
 
-    /// An error or a refusal ("Sadece hatalar").
-    public var isError: Bool { kind == "done" && (outcome == "error" || outcome == "denied") }
+    /// An error or a refusal ("Sadece hatalar"); a failed update step too.
+    public var isError: Bool {
+        if kind == "event" { return outcome == "error" }
+        return kind == "done" && (outcome == "error" || outcome == "denied")
+    }
 }
 
 /// One reply of the long poll.
@@ -187,6 +190,12 @@ public enum LiveFormat {
         if line.kind == "start" {
             return Row(time: clock, device: device, mark: "▶", text: join(tool, line.summary), tone: .accent)
         }
+        if line.kind == "event" {
+            return eventRow(line, time: clock, device: device, tool: tool)
+        }
+        if line.kind != "done" {
+            return Row(time: clock, device: device, mark: "•", text: join(tool, line.summary), tone: .muted)
+        }
         let outcome = line.outcome ?? ""
         switch outcome {
         case "success":
@@ -200,6 +209,28 @@ public enum LiveFormat {
             let text = outcome.isEmpty ? tool : tool + " " + outcome
             return Row(time: clock, device: device, mark: "•", text: text, tone: .muted)
         }
+    }
+
+    /// The mark of an update step ("event" line).
+    public static let eventMark = "⬇"
+
+    /// An update step: the server's ready sentence; green when it finished, red when it failed.
+    static func eventRow(_ line: LiveLine, time: String, device: String, tool: String) -> Row {
+        let outcome = line.outcome ?? ""
+        let summary = line.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = summary.isEmpty ? join(tool, outcome) : summary
+        let tone: Tone
+        switch outcome {
+        case "success": tone = .success
+        case "error": tone = .danger
+        default: tone = .accent
+        }
+        return Row(time: time, device: device, mark: eventMark, text: text, tone: tone)
+    }
+
+    /// The screen shows the newest line at the top; "Kopyala" keeps the order they came in.
+    public static func newestFirst(_ lines: [LiveLine]) -> [LiveLine] {
+        lines.sorted { $0.seq > $1.seq }
     }
 
     private static func join(_ tool: String, _ rest: String) -> String {

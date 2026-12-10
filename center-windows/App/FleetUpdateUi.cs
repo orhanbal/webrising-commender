@@ -6,8 +6,10 @@ using Wecommander.Center.Core;
 namespace Wecommander.Center;
 
 /// <summary>
-/// The "Güncelle" button of a device (İzleme page, Servers list, the panel's
-/// devices): confirm, POST /api/devices/{id}/update, say what happened. A
+/// The update button of a device (İzleme page, Servers list, the panel's
+/// devices): one button, "Güncelleme var" when the server says an update is
+/// there (a muted, disabled "Güncel" when not); pressing it confirms, POSTs
+/// /api/devices/{id}/update and says what happened, every failure included. A
 /// Linux agent without root shows the one-line installer command to run with
 /// sudo, with a copy button, right here in the app.
 /// </summary>
@@ -37,7 +39,8 @@ internal static class FleetUpdateUi
     /// <summary>One request, no questions (also for "Tümünü güncelle").</summary>
     public static async Task<(string Text, InfoBarSeverity Severity, bool NeedsRoot)> RequestAsync(string deviceId)
     {
-        if (App.Current.Credentials() is not { } c) return (L.T("Önce oturum aç."), InfoBarSeverity.Warning, false);
+        // Warning is kept for needs_root (the sudo dialog follows); everything else that fails is an error.
+        if (App.Current.Credentials() is not { } c) return (L.T("Önce oturum aç."), InfoBarSeverity.Error, false);
         try
         {
             var reply = await c.Gateway.RequestDeviceUpdateAsync(c.Token, deviceId);
@@ -50,6 +53,12 @@ internal static class FleetUpdateUi
             // Already running (409 update_running): not an error, its bar shows on the next read.
             if (e.Code == "update_running") { App.Current.RequestSync(); return (FleetText.UpdateError(e), InfoBarSeverity.Informational, false); }
             return (FleetText.UpdateError(e), needsRoot ? InfoBarSeverity.Warning : InfoBarSeverity.Error, needsRoot);
+        }
+        catch (Exception e)
+        {
+            // Network, timeout, anything else: shown, never swallowed.
+            App.LogCrash(e);
+            return (FleetText.UpdateFailure(e), InfoBarSeverity.Error, false);
         }
     }
 
@@ -94,31 +103,69 @@ internal static class FleetUpdateUi
         await show(dialog);
     }
 
-    /// <summary>The agent version and update state of a device for a list line: "1.0.2146 · Güncelleme var".</summary>
+    /// <summary>
+    /// The agent version of a device for a list line: "1.0.2146", plus
+    /// "Güncelleme bekleniyor…" while a request has no progress yet. Whether
+    /// an update is there is the button's job (<see cref="Apply"/>).
+    /// </summary>
     public static string VersionLine(string? version, Device? device)
     {
         var parts = new List<string>();
         if (!string.IsNullOrEmpty(version)) parts.Add(version);
         // A running update has its own bar and status line (UpdateProgressView).
-        if (UpdateProgress.IsRunning(device?.Update)) { /* shown by the bar */ }
-        else if (device is { Update: null, UpdateRequestedAt.Length: > 0 }) parts.Add(L.T("Güncelleme bekleniyor…"));
-        else if (device?.UpdateAvailable == true) parts.Add(L.T("Güncelleme var"));
+        if (!UpdateProgress.IsRunning(device?.Update) && device is { Update: null, UpdateRequestedAt.Length: > 0 }) parts.Add(L.T("Güncelleme bekleniyor…"));
         return string.Join(" · ", parts);
     }
 
-    /// <summary>The "Güncelle" button belongs on this device: an update is there, none is running, and the role allows it ("Tekrar dene" after a failure).</summary>
-    public static bool Offer(Device? device) => Button(device) != UpdateButton.Hidden;
-
+    /// <summary>The button's state for this device, from the server's update_available and the role.</summary>
     public static UpdateButton Button(Device? device) =>
         UpdateProgress.Button(device, device?.Update, FleetMonitor.CanUpdate(App.Current.Me?.Role));
 
-    /// <summary>"Güncelle", or "Tekrar dene" after a failed update.</summary>
-    public static string ButtonText(UpdateButton button) => button == UpdateButton.Retry ? L.T("Tekrar dene") : L.T("Güncelle");
+    /// <summary>"Güncelleme var", "Tekrar dene" or "Güncel".</summary>
+    public static string ButtonText(UpdateButton button) => UpdateProgress.ButtonText(button);
+
+    /// <summary>
+    /// Shows a state on a device's button: hidden, a warm "Güncelleme var"
+    /// to press, or disabled and muted ("Güncel", or "Güncelleme var" for a
+    /// role that may not update). <paramref name="enabled"/> can switch off a
+    /// clickable state (an offline device that cannot be reached).
+    /// </summary>
+    public static void Apply(Microsoft.UI.Xaml.Controls.Primitives.ButtonBase button, UpdateButton state, bool enabled = true)
+    {
+        button.Visibility = state == UpdateButton.Hidden ? Visibility.Collapsed : Visibility.Visible;
+        if (state == UpdateButton.Hidden) return;
+        button.Content = ButtonText(state);
+        button.IsEnabled = UpdateProgress.Clickable(state) && enabled;
+        if (state == UpdateButton.Update) button.Foreground = new SolidColorBrush(Warning);
+        else button.ClearValue(Control.ForegroundProperty);
+        ToolTipService.SetToolTip(button, state switch
+        {
+            UpdateButton.Update => L.T("Ajanı güncelle…"),
+            UpdateButton.Retry => L.T("Güncellemeyi tekrar dene…"),
+            _ => null,
+        });
+    }
+
+    /// <summary>A small button for a device row (the panel's devices, the Servers list).</summary>
+    public static Button MakeButton(UpdateButton state, Func<Task> click)
+    {
+        var button = new Button { Padding = new Thickness(10, 3, 10, 4), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        Apply(button, state);
+        button.Click += async (_, _) =>
+        {
+            if (!button.IsEnabled) return;
+            button.IsEnabled = false; // one request per press
+            try { await click(); }
+            finally { button.IsEnabled = UpdateProgress.Clickable(state); }
+        };
+        return button;
+    }
 
     // The brand palette: accent while running, success when done, danger when failed.
     public static readonly Windows.UI.Color Accent = Microsoft.UI.ColorHelper.FromArgb(255, 0x60, 0xCD, 0xFF);
     public static readonly Windows.UI.Color Success = Microsoft.UI.ColorHelper.FromArgb(255, 0x4A, 0xDE, 0x80);
     public static readonly Windows.UI.Color Danger = Microsoft.UI.ColorHelper.FromArgb(255, 0xFF, 0x6B, 0x7A);
+    public static readonly Windows.UI.Color Warning = Microsoft.UI.ColorHelper.FromArgb(255, 0xFB, 0xBF, 0x24);
 
     public static Windows.UI.Color ToneColor(UpdateTone tone) => tone switch
     {
@@ -130,9 +177,10 @@ internal static class FleetUpdateUi
 
 /// <summary>
 /// The progress bar and status line of a device's update ("Kuruluyor… %70 ·
-/// 1 dk 20 sn"): determinate with a percent, animated without one; accent
-/// while running, green when done, red when failed. Collapsed when there is
-/// no update to show.
+/// 1 dk 20 sn"): determinate with a percent, animated without one. The bar
+/// shows only while it runs; a finished update is a green line
+/// ("Güncellendi: a → b"), a failed one a red line with the reason.
+/// Collapsed when there is no update to show.
 /// </summary>
 internal sealed class UpdateProgressView
 {
@@ -171,12 +219,15 @@ internal sealed class UpdateProgressView
         {
             _tone = tone;
             _bar.Foreground = new SolidColorBrush(FleetUpdateUi.ToneColor(tone));
-            if (tone == UpdateTone.Failed) _text.Foreground = new SolidColorBrush(FleetUpdateUi.Danger);
-            else _text.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+            _text.Foreground = tone == UpdateTone.Running
+                ? (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                : new SolidColorBrush(FleetUpdateUi.ToneColor(tone));
         }
-        var indeterminate = UpdateProgress.Indeterminate(update);
+        var showBar = UpdateProgress.ShowBar(update);
+        _bar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
+        var indeterminate = showBar && UpdateProgress.Indeterminate(update);
         if (_bar.IsIndeterminate != indeterminate) _bar.IsIndeterminate = indeterminate;
-        if (!indeterminate) _bar.Value = UpdateProgress.BarValue(update);
+        if (showBar && !indeterminate) _bar.Value = UpdateProgress.BarValue(update);
         _text.Text = UpdateProgress.Line(update, DateTimeOffset.UtcNow);
     }
 }

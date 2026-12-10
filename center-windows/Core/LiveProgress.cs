@@ -25,8 +25,15 @@ public sealed class DeviceUpdate
 /// <summary>The colour of an update's bar: accent while it runs, success when done, danger when failed.</summary>
 public enum UpdateTone { Running, Done, Failed }
 
-/// <summary>What the "Güncelle" button of a device shows.</summary>
-public enum UpdateButton { Hidden, Update, Retry }
+/// <summary>
+/// The one update button of a device (İzleme cards and device lists):
+/// <see cref="Update"/> "Güncelleme var" (clickable), <see cref="Retry"/>
+/// "Tekrar dene" after a failure whose availability is unknown,
+/// <see cref="AvailableLocked"/> "Güncelleme var" but disabled (the role may
+/// not update), <see cref="UpToDate"/> a muted, disabled "Güncel", and
+/// <see cref="Hidden"/> nothing (unknown, or an update is running: its bar shows).
+/// </summary>
+public enum UpdateButton { Hidden, Update, Retry, UpToDate, AvailableLocked }
 
 /// <summary>The progress bar and status line under each machine (İzleme cards and device lists).</summary>
 public static class UpdateProgress
@@ -44,6 +51,9 @@ public static class UpdateProgress
         Failed => UpdateTone.Failed,
         _ => UpdateTone.Running,
     };
+
+    /// <summary>The bar shows only while the update runs; done and failed are a coloured line of text.</summary>
+    public static bool ShowBar(DeviceUpdate? update) => IsRunning(update);
 
     /// <summary>The bar animates (no number) while running without a percent.</summary>
     public static bool Indeterminate(DeviceUpdate update) => IsRunning(update) && update.Percent is null;
@@ -118,24 +128,47 @@ public static class UpdateProgress
         return Elapsed(end - start);
     }
 
-    /// <summary>The whole line under the bar: "Kuruluyor… %70 · 1 dk 20 sn".</summary>
+    /// <summary>The whole line under the bar: "Kuruluyor… %70 · 1 dk 20 sn"; just the result once finished ("Güncellendi: a → b").</summary>
     public static string Line(DeviceUpdate update, DateTimeOffset now)
     {
+        if (!IsRunning(update)) return Status(update);
         var elapsed = ElapsedText(update, now);
         var status = Status(update);
         return elapsed.Length == 0 ? status : status + " · " + elapsed;
     }
 
     /// <summary>
-    /// The button: hidden while an update runs, "Tekrar dene" after a failed
-    /// one, "Güncelle" when an update is there and none is pending.
+    /// The one button, from the server's <c>update_available</c> (never a local
+    /// build comparison): hidden while an update runs or was just requested,
+    /// "Güncelleme var" when one is there, a muted "Güncel" when there is
+    /// none, nothing when unknown. "Tekrar dene" after a failure only when
+    /// availability is unknown.
     /// </summary>
     public static UpdateButton Button(Device? device, DeviceUpdate? update, bool canUpdate)
     {
-        if (!canUpdate || device is null || IsRunning(update)) return UpdateButton.Hidden;
-        if (update?.Stage == Failed && device.UpdateAvailable != false) return UpdateButton.Retry;
-        return device.UpdateAvailable == true && string.IsNullOrEmpty(device.UpdateRequestedAt) ? UpdateButton.Update : UpdateButton.Hidden;
+        if (device is null || IsRunning(update)) return UpdateButton.Hidden;
+        // Requested, the server has no progress yet: "Güncelleme bekleniyor…" shows instead.
+        if (update is null && !string.IsNullOrEmpty(device.UpdateRequestedAt)) return UpdateButton.Hidden;
+        return device.UpdateAvailable switch
+        {
+            true => canUpdate ? UpdateButton.Update : UpdateButton.AvailableLocked,
+            false => UpdateButton.UpToDate,
+            null when canUpdate && update?.Stage == Failed => UpdateButton.Retry,
+            null => UpdateButton.Hidden,
+        };
     }
+
+    /// <summary>The button can be pressed (the other states are shown disabled or not at all).</summary>
+    public static bool Clickable(UpdateButton button) => button is UpdateButton.Update or UpdateButton.Retry;
+
+    /// <summary>"Güncelleme var", "Tekrar dene", "Güncel"; empty when hidden.</summary>
+    public static string ButtonText(UpdateButton button) => button switch
+    {
+        UpdateButton.Update or UpdateButton.AvailableLocked => L.T("Güncelleme var"),
+        UpdateButton.Retry => L.T("Tekrar dene"),
+        UpdateButton.UpToDate => L.T("Güncel"),
+        _ => "",
+    };
 }
 
 /// <summary>
@@ -177,16 +210,16 @@ public sealed class UpdateProgressThrottle(TimeSpan? every = null)
 
 // ---- Canlı Akış ----
 
-/// <summary>One line of GET /api/live/activity: a tool call starting, or how it ended.</summary>
+/// <summary>One line of GET /api/live/activity: a tool call starting, how it ended, or an event (an update step).</summary>
 public sealed class LiveLine
 {
     [JsonPropertyName("seq")] public long Seq { get; set; }
     [JsonPropertyName("at")] public string? At { get; set; }
-    /// <summary>"start" or "done".</summary>
-    [JsonPropertyName("kind")] public string Kind { get; set; } = "";
+    /// <summary>"start", "done" or "event" (tool "agent_update": outcome is the stage, "success" or "error"; summary is a ready sentence). Others render as plain lines.</summary>
+    [JsonPropertyName("kind")] public string? Kind { get; set; } = "";
     [JsonPropertyName("callId")] public string? CallId { get; set; }
     [JsonPropertyName("deviceId")] public string? DeviceId { get; set; }
-    [JsonPropertyName("tool")] public string Tool { get; set; } = "";
+    [JsonPropertyName("tool")] public string? Tool { get; set; } = "";
     /// <summary>null, success, error, denied, approval_pending, …</summary>
     [JsonPropertyName("outcome")] public string? Outcome { get; set; }
     [JsonPropertyName("risk")] public string? Risk { get; set; }
@@ -250,8 +283,8 @@ public sealed class LiveBuffer(int capacity = LiveBuffer.Capacity)
     public void Clear() => _lines.Clear();
 }
 
-/// <summary>The colour of a line's mark: ▶ accent, ✓ success, ✗ danger, ⏸ warning, • muted.</summary>
-public enum LiveTone { Start, Success, Danger, Warning, Muted }
+/// <summary>The colour of a line's mark: ▶ accent, ✓ success, ✗ danger, ⏸ warning, • muted; ⤓ an update step (accent while it runs).</summary>
+public enum LiveTone { Start, Success, Danger, Warning, Muted, Event }
 
 /// <summary>One formatted line: "14:02:11  venture         ▶ fs_read  C:\x.txt".</summary>
 public sealed record LiveRow(string Time, string Device, string Mark, string Tool, string Detail, LiveTone Tone)
@@ -294,15 +327,36 @@ public static class LiveFormat
             : (v / 1000).ToString("0.0", CultureInfo.InvariantCulture) + " s";
     }
 
-    public static bool IsError(LiveLine line) => line.Kind == "done" && line.Outcome is "error" or "denied";
+    /// <summary>A failed call, or a failed update step ("Sadece hatalar").</summary>
+    public static bool IsError(LiveLine line) =>
+        (line.Kind == "done" && line.Outcome is "error" or "denied") || (line.Kind == "event" && line.Outcome == "error");
+
+    /// <summary>The mark of an update step (kind "event").</summary>
+    public const string EventMark = "⤓";
 
     public static LiveRow Row(LiveLine line, IReadOnlyDictionary<string, string> names, TimeZoneInfo? zone = null)
     {
         var time = Time(line.At, zone);
         var device = Device(line.DeviceId, names);
-        var tool = line.Tool.Length > 0 ? line.Tool : "?";
+        var tool = string.IsNullOrEmpty(line.Tool) ? "?" : line.Tool;
         var summary = (line.Summary ?? "").ReplaceLineEndings(" ").Trim();
-        if (line.Kind != "done") return new LiveRow(time, device, "▶", tool, summary, LiveTone.Start);
+        switch (line.Kind)
+        {
+            case "start":
+                return new LiveRow(time, device, "▶", tool, summary, LiveTone.Start);
+            case "event":
+            {
+                // The summary is a ready sentence ("venture: yeni sürüm indiriliyor · %34").
+                var text = summary.Length > 0 ? summary : string.IsNullOrEmpty(line.Outcome) ? tool : $"{tool} {line.Outcome}";
+                var tone = line.Outcome switch { "success" => LiveTone.Success, "error" => LiveTone.Danger, _ => LiveTone.Event };
+                return new LiveRow(time, device, EventMark, text, "", tone);
+            }
+            case "done":
+                break;
+            default:
+                // A kind this app does not know yet: a plain line.
+                return new LiveRow(time, device, "•", tool, summary, LiveTone.Muted);
+        }
         return line.Outcome switch
         {
             null or "" or "success" => new LiveRow(time, device, "✓", tool, Duration(line.DurationMs), LiveTone.Success),
@@ -317,7 +371,11 @@ public static class LiveFormat
         lines.Where(l => (deviceId is null || string.Equals(l.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
             && (!onlyErrors || IsError(l)));
 
-    /// <summary>The visible lines as plain text for "Kopyala".</summary>
+    /// <summary>The lines as drawn: newest at the top.</summary>
+    public static IReadOnlyList<LiveLine> NewestFirst(IEnumerable<LiveLine> lines) =>
+        lines.OrderByDescending(l => l.Seq).ToList();
+
+    /// <summary>The visible lines as plain text for "Kopyala" (oldest first, like a log).</summary>
     public static string Copy(IEnumerable<LiveLine> lines, IReadOnlyDictionary<string, string> names, TimeZoneInfo? zone = null) =>
         string.Join(Environment.NewLine, lines.Select(l => Row(l, names, zone).Text));
 

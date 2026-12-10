@@ -318,4 +318,110 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertEqual(text.split(separator: "\n").count, 2)
         XCTAssertTrue(text.hasPrefix("11:05:09  venture   ▶ fs_read"))
     }
+    // MARK: follow-up: update steps in the feed, newest first, one update button
+
+    func testEventLines() throws {
+        L.use("tr")
+        let json = """
+        {"items":[{"seq":20,"at":"2026-12-10T11:05:09.000Z","kind":"event","callId":null,"deviceId":"d1",
+                   "tool":"agent_update","outcome":"downloading","risk":null,
+                   "summary":"venture: yeni sürüm indiriliyor · %34","durationMs":null,"actor":null,"via":null}],
+         "last":20,"bootId":"b"}
+        """
+        let page = try JSONDecoder().decode(LivePage.self, from: Data(json.utf8))
+        XCTAssertEqual(page.items.count, 1)
+        let names = ["d1": "venture"]
+        let running = LiveFormat.row(page.items[0], names: names, width: 8, timeZone: utc)
+        XCTAssertEqual(running.mark, LiveFormat.eventMark)
+        XCTAssertEqual(running.text, "venture: yeni sürüm indiriliyor · %34")
+        XCTAssertEqual(running.tone, .accent)
+        XCTAssertEqual(running.plain, "11:05:09  venture   ⬇ venture: yeni sürüm indiriliyor · %34")
+        XCTAssertFalse(page.items[0].isError)
+
+        let done = LiveFormat.row(line(21, kind: "event", tool: "agent_update", outcome: "success",
+                                       summary: "content: güncellendi (1.0.2146 → 1.0.2153)"),
+                                  names: names, width: 8, timeZone: utc)
+        XCTAssertEqual(done.tone, .success)
+        XCTAssertEqual(done.text, "content: güncellendi (1.0.2146 → 1.0.2153)")
+        let failedLine = line(22, kind: "event", tool: "agent_update", outcome: "error", summary: "venture: güncellenemedi")
+        XCTAssertEqual(LiveFormat.row(failedLine, names: names, width: 8, timeZone: utc).tone, .danger)
+        XCTAssertTrue(failedLine.isError)
+        // Without a summary: the tool and the stage.
+        let bare = LiveFormat.row(line(23, kind: "event", tool: "agent_update", outcome: "installing"),
+                                  names: names, width: 8, timeZone: utc)
+        XCTAssertEqual(bare.text, "agent_update  installing")
+        XCTAssertEqual(LiveFormat.filter([failedLine, line(24, kind: "event", outcome: "starting")],
+                                         deviceId: nil, errorsOnly: true).map(\.seq), [22])
+    }
+
+    func testUnknownKindIsAPlainLine() throws {
+        let json = #"{"items":[{"seq":1,"kind":"mystery","tool":"x","summary":"hello"},{"seq":2}],"last":2,"bootId":"b"}"#
+        let page = try JSONDecoder().decode(LivePage.self, from: Data(json.utf8))
+        XCTAssertEqual(page.items.count, 2)
+        let odd = LiveFormat.row(page.items[0], names: [:], width: 8, timeZone: utc)
+        XCTAssertEqual(odd.mark, "•")
+        XCTAssertEqual(odd.text, "x  hello")
+        XCTAssertEqual(odd.tone, .muted)
+        XCTAssertFalse(page.items[0].isError)
+        // Missing fields still render.
+        let empty = LiveFormat.row(page.items[1], names: [:], width: 8, timeZone: utc)
+        XCTAssertEqual(empty.device, "—       ")
+        XCTAssertFalse(empty.text.isEmpty)
+    }
+
+    func testNewestFirstKeepsTheFeedInOrder() {
+        var feed = LiveFeed()
+        feed.apply(page([1, 2, 3]))
+        feed.apply(page([4, 5]))
+        XCTAssertEqual(LiveFormat.newestFirst(feed.lines).map(\.seq), [5, 4, 3, 2, 1])
+        // The feed itself and "Kopyala" stay chronological.
+        XCTAssertEqual(feed.lines.map(\.seq), [1, 2, 3, 4, 5])
+        let text = LiveFormat.text(feed.lines, names: [:], timeZone: utc)
+        XCTAssertEqual(text.split(separator: "\n").count, 5)
+        XCTAssertEqual(LiveFormat.newestFirst([]), [])
+    }
+
+    func testBarOnlyWhileRunning() {
+        L.use("tr")
+        XCTAssertTrue(UpdateProgressText.showsBar(progress("downloading", percent: 34)))
+        XCTAssertTrue(UpdateProgressText.showsBar(progress("waiting_app")))
+        XCTAssertFalse(UpdateProgressText.showsBar(progress("done", from: "1.0.2146", to: "1.0.2153")))
+        XCTAssertFalse(UpdateProgressText.showsBar(progress("failed", message: "timeout")))
+        let now = GatewayDates.parse("2026-12-10T10:02:00.000Z")!
+        // Finished or failed: the short text alone, without the elapsed time.
+        XCTAssertEqual(UpdateProgressText.line(progress("done", from: "1.0.2146", to: "1.0.2153"), now: now),
+                       "Güncellendi: 1.0.2146 → 1.0.2153")
+        XCTAssertEqual(UpdateProgressText.line(progress("failed", message: "timeout"), now: now),
+                       "Güncelleme 15 dakikada bitmedi.")
+    }
+
+    func testOneUpdateButton() throws {
+        let list = try devices("""
+        [{"id":"a","name":"A","online":true,"update_available":true},
+         {"id":"b","name":"B","online":true,"update_available":false},
+         {"id":"c","name":"C","online":true},
+         {"id":"d","name":"D","online":true,"update_available":true,
+          "update":{"stage":"installing","startedAt":"2026-12-10T10:00:00.000Z"}},
+         {"id":"e","name":"E","online":true,"update_available":true,
+          "update":{"stage":"failed","message":"timeout"}},
+         {"id":"f","name":"F","online":true,"update_available":false,
+          "update":{"stage":"done","fromVersion":"1.0.2146","toVersion":"1.0.2153"}},
+         {"id":"g","name":"G","online":true,"update_available":true,"update_requested_at":"2026-12-10T10:00:00.000Z"}]
+        """)
+        let actions = list.map { FleetUpdate.action($0, progress: $0.update) }
+        XCTAssertEqual(actions, [.update, .upToDate, .hidden, .hidden, .update, .upToDate, .waiting])
+        // A running report from İzleme hides the button even when the device list is older.
+        XCTAssertEqual(FleetUpdate.action(list[0], progress: DeviceUpdateProgress(stage: "downloading")), .hidden)
+        // A request with a failed report: the button comes back.
+        XCTAssertEqual(FleetUpdate.action(list[6], progress: DeviceUpdateProgress(stage: "failed")), .update)
+    }
+
+    func testUpdateErrorsAreNeverEmpty() {
+        L.use("tr")
+        XCTAssertEqual(FleetUpdate.errorText(GatewayError(.http, 500, "", ""), name: "web"), "web: HTTP 500")
+        XCTAssertEqual(FleetUpdate.errorText(GatewayError(.http, 502, "bad_gateway", " "), name: "web"),
+                       "web: bad_gateway (HTTP 502)")
+        XCTAssertEqual(FleetUpdate.errorText(GatewayError(.network, 0, "", ""), name: "web"), "web: Güncelleme başarısız")
+        XCTAssertEqual(FleetUpdate.errorText(GatewayError(.http, 500, "x", "Sunucu hatası"), name: "web"), "web: Sunucu hatası")
+    }
 }

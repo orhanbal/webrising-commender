@@ -13,7 +13,9 @@
 // Timeouts are applied when read: an app that never answers within 3 min
 // ("app_not_responding": the app on that computer is too old or closed), and
 // any update still running after 15 min ("timeout"). A finished update shows
-// for 30 min, then disappears.
+// for 2 min (the apps show it as a short note, no bar); a failed one for 30 min.
+
+import { publishLive } from "./live-activity.js";
 
 export type UpdateStage =
   | "waiting_app" | "starting" | "downloading" | "installing" | "restarting" | "done" | "failed";
@@ -44,7 +46,8 @@ const STAGES = new Set([...ACTIVE, "done", "failed"]);
 
 const APP_WAIT_MS = 3 * 60_000;
 const RUN_LIMIT_MS = 15 * 60_000;
-const SHOW_DONE_MS = 30 * 60_000;
+const SHOW_DONE_MS = 2 * 60_000;
+const SHOW_FAILED_MS = 30 * 60_000;
 
 function ms(value: Date | string | null | undefined) {
   if (!value) return null;
@@ -65,7 +68,7 @@ export function updateProgress(row: UpdateRow, now = Date.now()): UpdateProgress
     toVersion: stage === "done" ? row.agent_version ?? null : null,
   };
   if (!ACTIVE.has(stage)) {
-    if (now - updated > SHOW_DONE_MS) return null;
+    if (now - updated > (stage === "done" ? SHOW_DONE_MS : SHOW_FAILED_MS)) return null;
     return {
       ...base, stage: stage as UpdateStage,
       percent: stage === "done" ? 100 : null,
@@ -108,3 +111,42 @@ export function appReport(body: { stage?: unknown; percent?: unknown; message?: 
 /** SQL fragments used by index.ts and relay.ts. */
 export const UPDATE_COLUMNS =
   "update_stage,update_percent,update_message,update_started_at,update_progress_at,update_from_version";
+
+const STAGE_TEXT: Record<string, string> = {
+  waiting_app: "güncelleme istendi, o bilgisayardaki uygulamanın alması bekleniyor",
+  starting: "güncelleme başlatılıyor",
+  downloading: "yeni sürüm indiriliyor",
+  installing: "yeni sürüm kuruluyor",
+  restarting: "ajan yeniden başlıyor",
+  done: "güncellendi",
+  failed: "güncelleme başarısız",
+};
+
+/**
+ * Canlı Akış: one line for a remote update's step (requested, each new stage,
+ * done or failed), so the person sees what happens on every machine.
+ */
+export function publishUpdateLine(
+  organizationId: string,
+  device: { id: string; name?: string | null },
+  stage: string,
+  extra: { actor?: string; detail?: string | null; percent?: number | null; from?: string | null; to?: string | null } = {},
+) {
+  const name = device.name?.trim() || device.id.slice(0, 8);
+  let text = `${name}: ${STAGE_TEXT[stage] ?? stage}`;
+  if (stage === "done" && (extra.from || extra.to)) text += ` (${extra.from ?? "?"} → ${extra.to ?? "?"})`;
+  else if (typeof extra.percent === "number" && stage !== "failed") text += ` · %${Math.round(extra.percent)}`;
+  if (extra.detail) text += ` · ${extra.detail}`;
+  publishLive(organizationId, {
+    kind: "event",
+    callId: null,
+    deviceId: device.id,
+    tool: "agent_update",
+    outcome: stage === "done" ? "success" : stage === "failed" ? "error" : stage,
+    risk: null,
+    summary: text,
+    durationMs: null,
+    actor: extra.actor ?? "system",
+    via: null,
+  });
+}

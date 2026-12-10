@@ -118,4 +118,39 @@ class LiveTest {
         assertEquals(listOf(3L), filterLive(lines, "OTHER", false).map { it.seq })
         assertEquals(3, filterLive(lines, null, false).size)
     }
+
+    @Test
+    fun updateEventsAndUnknownKindsRender() {
+        val step = line(20, kind = "event", outcome = "downloading", summary = "venture: yeni sürüm indiriliyor · %34")
+            .copy(tool = "agent_update")
+        val row = formatLiveLine(step, names, "onay bekliyor", utc)
+        assertEquals("⬇", row.marker)
+        assertEquals("venture: yeni sürüm indiriliyor · %34", row.body)
+        assertEquals(LiveTone.Update, row.tone)
+        assertTrue(row.prefix.contains("laptop"))
+        assertEquals(LiveTone.Success, formatLiveLine(step.copy(outcome = "success"), names, "", utc).tone)
+        val failed = step.copy(outcome = "error", summary = "content: güncelleme başarısız")
+        assertEquals(LiveTone.Danger, formatLiveLine(failed, names, "", utc).tone)
+        assertTrue(isLiveError(failed))
+        assertFalse(isLiveError(step))
+        // No summary: still a line.
+        assertEquals("agent_update starting", formatLiveLine(step.copy(outcome = "starting", summary = null), names, "", utc).body)
+        // A kind this app does not know yet: a plain line, never a crash.
+        val odd = formatLiveLine(line(21, kind = "whatever", outcome = null, summary = "hi"), names, "", utc)
+        assertEquals("•", odd.marker)
+        assertEquals("fs_read  hi", odd.body)
+        assertEquals(LiveTone.Muted, odd.tone)
+        val parsed = parseLivePage(
+            JSONObject("""{"items":[{"seq":5,"kind":"event","tool":"agent_update","outcome":"success","summary":"ok",
+               "deviceId":"11111111-1111-1111-1111-111111111111","callId":null,"durationMs":null}],"last":5}"""),
+        )
+        assertEquals("event", parsed.items.single().kind)
+        assertNull(parsed.items.single().durationMs)
+    }
+
+    @Test
+    fun newestLineFirst() {
+        val rows = listOf(1L, 2L, 3L).map { formatLiveLine(line(it, kind = "start"), names, "", utc) }
+        assertEquals(listOf(3L, 2L, 1L), newestFirst(rows).map { it.seq })
+    }
 }

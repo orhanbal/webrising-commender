@@ -1529,6 +1529,7 @@
  "Güncelleme sürüyor…": "Updating…",
  "Güncelleme zaten sürüyor": "An update is already running",
  "Güncellemeyi tekrar dene…": "Retry the update…",
+ "Güncel": "Up to date",
  "Güncellendi": "Updated",
  "Güncellendi: {0}": "Updated: {0}",
  "Güncellendi: {0} → {1}": "Updated: {0} → {1}",
@@ -1542,5 +1543,5 @@
  "Yeni sürüm indiriliyor… %{0}": "Downloading the new version… {0}%",
  "{0} cihaz güncelleniyor": "{0} devices updating",
  "{0} dk {1} sn": "{0} min {1} s",
- "↓ Yeni satırlar": "↓ New lines"
+ "↑ Yeni satırlar": "↑ New lines"
 }

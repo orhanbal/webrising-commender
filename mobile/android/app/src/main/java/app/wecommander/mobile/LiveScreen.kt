@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,11 +50,12 @@ fun liveToneColor(tone: LiveTone): Color = when (tone) {
     LiveTone.Danger -> Brand.Danger
     LiveTone.Warning -> Brand.Warning
     LiveTone.Muted -> Brand.Muted
+    LiveTone.Update -> Brand.Accent
 }
 
 /**
- * Canlı Akış: what the AI does on the devices, one terminal-like line per event, newest at the
- * bottom. The long poll runs only while this segment is shown and the app is in front.
+ * Canlı Akış: what the AI does on the devices (and remote update steps), one terminal-like line
+ * per event, newest at the top. The long poll runs only while this segment is shown and the app is in front.
  */
 @Composable
 fun LiveActivityScreen(state: UiState, monitor: MonitorState, live: LiveState, modifier: Modifier, model: AppModel) {
@@ -71,7 +73,7 @@ fun LiveActivityScreen(state: UiState, monitor: MonitorState, live: LiveState, m
     val pendingText = stringResource(R.string.live_approval_pending)
     val shown = frozen ?: live.lines
     val rows = remember(shown, deviceFilter, errorsOnly, names, pendingText) {
-        filterLive(shown, deviceFilter, errorsOnly).map { formatLiveLine(it, names, pendingText) }
+        newestFirst(filterLive(shown, deviceFilter, errorsOnly).map { formatLiveLine(it, names, pendingText) })
     }
 
     Column(modifier.fillMaxSize()) {
@@ -118,22 +120,28 @@ private fun Notice(text: String, color: Color) {
     Text(text, color = color, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 }
 
-/** Follows the newest line unless the person scrolled up; then "↓ Yeni satırlar" brings them back. */
+/**
+ * Newest line first. Stays pinned to the top while the person is there; once they scrolled down,
+ * new lines do not move the view and "↑ Yeni satırlar" brings them back to the top.
+ */
 @Composable
 private fun LiveTerminal(rows: List<LiveRow>, modifier: Modifier) {
     val listState = rememberLazyListState()
-    // Read from the last layout, i.e. before the new lines are placed.
-    val atBottom by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            info.totalItemsCount == 0 || last >= info.totalItemsCount - 1
+    val atTop by remember {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
+    }
+    // Pinned unless the person scrolled away from the top. Decided when a scroll ends, not from
+    // the layout: lines inserted above the first visible one would otherwise read as "scrolled".
+    var pinned by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            pinned = !scrolling && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
         }
     }
     val scope = rememberCoroutineScope()
-    val newest = rows.lastOrNull()?.seq
+    val newest = rows.firstOrNull()?.seq
     LaunchedEffect(newest) {
-        if (atBottom && rows.isNotEmpty()) listState.scrollToItem(rows.lastIndex)
+        if (pinned && rows.isNotEmpty()) listState.scrollToItem(0)
     }
     Box(modifier.background(Brand.Background, MaterialTheme.shapes.medium)) {
         if (rows.isEmpty()) {
@@ -145,11 +153,16 @@ private fun LiveTerminal(rows: List<LiveRow>, modifier: Modifier) {
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(10.dp)) {
             items(rows, key = { it.seq }) { row -> LiveRowText(row) }
         }
-        if (!atBottom && rows.isNotEmpty()) {
+        if (!pinned && !atTop && rows.isNotEmpty()) {
             SmallFloatingActionButton(
-                onClick = { scope.launch { listState.scrollToItem(rows.lastIndex) } },
+                onClick = {
+                    scope.launch {
+                        listState.scrollToItem(0)
+                        pinned = true
+                    }
+                },
                 containerColor = Brand.Accent, contentColor = Brand.AccentInk,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp),
+                modifier = Modifier.align(Alignment.TopCenter).padding(10.dp),
             ) { Text(stringResource(R.string.live_new_lines), modifier = Modifier.padding(horizontal = 12.dp)) }
         }
     }

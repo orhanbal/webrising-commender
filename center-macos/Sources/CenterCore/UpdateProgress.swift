@@ -54,6 +54,11 @@ public enum UpdateProgressText {
         progress.isDone ? .done : progress.isFailed ? .failed : .running
     }
 
+    /// The bar is shown only while the update runs; a finished or failed one is a short green or red line.
+    public static func showsBar(_ progress: DeviceUpdateProgress) -> Bool {
+        progress.isRunning
+    }
+
     /// 0–1 for a determinate bar; nil while running without a percent (the bar moves on its own).
     /// A failed update without a percent shows a full red bar.
     public static func fraction(_ progress: DeviceUpdateProgress) -> Double? {
@@ -127,9 +132,11 @@ public enum UpdateProgressText {
         return L.f("{0} sn", sec)
     }
 
-    /// The status line with the elapsed time: "Kuruluyor… %70 · 1 dk 20 sn".
+    /// The status line with the elapsed time: "Kuruluyor… %70 · 1 dk 20 sn". A finished
+    /// or failed update is its text alone ("Güncellendi: 1.0.2146 → 1.0.2153").
     public static func line(_ progress: DeviceUpdateProgress, now: Date) -> String {
         let text = status(progress)
+        guard progress.isRunning else { return text }
         guard let seconds = elapsed(progress, now: now) else { return text }
         return text + " · " + elapsedText(seconds)
     }

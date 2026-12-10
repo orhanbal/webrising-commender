@@ -300,5 +300,6 @@
  "Yeni sürüm indiriliyor…": "Downloading the new version…",
  "Yeni sürüm indiriliyor… %{0}": "Downloading the new version… {0}%",
  "{0} cihaz güncelleniyor": "{0} devices updating",
- "↓ Yeni satırlar": "↓ New lines"
+ "↓ Yeni satırlar": "↓ New lines",
+ "↑ Yeni satırlar": "↑ New lines"
 }

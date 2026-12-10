@@ -10,7 +10,9 @@ namespace Wecommander.Center;
 
 /// <summary>
 /// İzleme → "Canlı Akış": what the AI is doing right now on the account's
-/// devices, one line per tool call starting or ending, like a terminal.
+/// devices, one line per tool call starting or ending and per update step,
+/// newest at the top. Each long-poll reply is drawn at once and the next
+/// poll starts right away.
 /// GET /api/live/activity is long-polled only while this tab is on screen;
 /// the last 1000 lines stay in memory while the app runs and are never
 /// written to disk (the local log, Kayıtlar, keeps the completed operations).
@@ -46,6 +48,7 @@ public sealed partial class ServersWindow
         LiveTone.Success => FleetSuccess,
         LiveTone.Danger => FleetDanger,
         LiveTone.Warning => FleetWarning,
+        LiveTone.Event => FleetAccent,
         _ => LiveMuted,
     };
 
@@ -107,18 +110,18 @@ public sealed partial class ServersWindow
         };
         _liveScroll.ViewChanged += (_, _) =>
         {
-            if (LiveAtBottom() && _liveNewLines is not null) _liveNewLines.Visibility = Visibility.Collapsed;
+            if (LiveAtTop() && _liveNewLines is not null) _liveNewLines.Visibility = Visibility.Collapsed;
         };
         _liveNewLines = new Button
         {
-            Content = L.T("↓ Yeni satırlar"),
+            Content = L.T("↑ Yeni satırlar"),
             HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 16, 12),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 12, 16, 0),
             Visibility = Visibility.Collapsed,
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
         };
-        _liveNewLines.Click += (_, _) => LiveScrollToEnd();
+        _liveNewLines.Click += (_, _) => LiveScrollToTop();
         var terminal = new Grid();
         terminal.Children.Add(_liveScroll);
         terminal.Children.Add(_liveNewLines);
@@ -272,46 +275,64 @@ public sealed partial class ServersWindow
 
     private IEnumerable<LiveLine> VisibleLiveLines() => LiveFormat.Visible(_liveBuffer.Lines, _liveDevice, _liveOnlyErrors);
 
-    private bool LiveAtBottom() => _liveScroll is null || _liveScroll.VerticalOffset >= _liveScroll.ScrollableHeight - 8;
+    /// <summary>The view is at (or next to) the top, where the newest line is.</summary>
+    private bool LiveAtTop() => _liveScroll is null || _liveScroll.VerticalOffset <= 8;
 
-    private void LiveScrollToEnd()
+    private void LiveScrollToTop()
     {
         if (_liveNewLines is not null) _liveNewLines.Visibility = Visibility.Collapsed;
-        // After the new lines are measured, or the end is not yet where it will be.
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        {
-            try { _liveScroll?.ChangeView(null, _liveScroll.ScrollableHeight, null, disableAnimation: true); }
-            catch (Exception e) { App.LogCrash(e); }
-        });
+        try { _liveScroll?.ChangeView(null, 0, null, disableAnimation: true); }
+        catch (Exception e) { App.LogCrash(e); }
     }
 
-    /// <summary>Draws every visible line again (filter changed, cleared, resumed).</summary>
+    /// <summary>Draws every visible line again, newest first (filter changed, cleared, resumed).</summary>
     private void RenderLiveAll()
     {
         ShowLiveStatus();
         if (_liveText is null || _livePaused) return;
         _liveText.Blocks.Clear();
         var names = LiveNames();
-        foreach (var line in VisibleLiveLines()) _liveText.Blocks.Add(LiveParagraph(LiveFormat.Row(line, names)));
-        LiveScrollToEnd();
+        foreach (var line in LiveFormat.NewestFirst(VisibleLiveLines())) _liveText.Blocks.Add(LiveParagraph(LiveFormat.Row(line, names)));
+        LiveScrollToTop();
     }
 
-    /// <summary>New lines at the bottom; follows them unless the person scrolled up ("↓ Yeni satırlar" then).</summary>
+    /// <summary>
+    /// New lines at the top, drawn as soon as the reply arrives. The view
+    /// stays on the newest line unless the person scrolled down; then what
+    /// they read stays where it is and "↑ Yeni satırlar" appears.
+    /// </summary>
     private void AppendLive(IReadOnlyList<LiveLine> lines)
     {
         ShowLiveStatus();
         if (_liveText is null || _livePaused) return;
         var visible = LiveFormat.Visible(lines, _liveDevice, _liveOnlyErrors).ToList();
         if (visible.Count == 0) return;
-        var follow = LiveAtBottom();
+        var pinned = LiveAtTop();
+        var offset = _liveScroll?.VerticalOffset ?? 0;
+        var extent = _liveScroll?.ExtentHeight ?? 0;
         var names = LiveNames();
-        foreach (var line in visible) _liveText.Blocks.Add(LiveParagraph(LiveFormat.Row(line, names)));
-        while (_liveText.Blocks.Count > LiveBuffer.Capacity) _liveText.Blocks.RemoveAt(0);
-        if (follow) LiveScrollToEnd();
-        else if (_liveNewLines is not null) _liveNewLines.Visibility = Visibility.Visible;
+        // Oldest of the reply first, each at the top: the newest ends up first.
+        foreach (var line in visible) _liveText.Blocks.Insert(0, LiveParagraph(LiveFormat.Row(line, names)));
+        // The cap drops the oldest lines, now at the bottom.
+        while (_liveText.Blocks.Count > LiveBuffer.Capacity) _liveText.Blocks.RemoveAt(_liveText.Blocks.Count - 1);
+        if (pinned) { LiveScrollToTop(); return; }
+        if (_liveNewLines is not null) _liveNewLines.Visibility = Visibility.Visible;
+        if (_liveScroll is null) return;
+        try
+        {
+            // Keep the lines being read in place: move down by the height added above them.
+            _liveScroll.UpdateLayout();
+            var added = _liveScroll.ExtentHeight - extent;
+            if (added > 0) _liveScroll.ChangeView(null, offset + added, null, disableAnimation: true);
+        }
+        catch (Exception e) { App.LogCrash(e); }
     }
 
-    /// <summary>"14:02:11  venture  ▶ fs_read  C:\x.txt": time and device muted, the mark (and a finished call) in its colour.</summary>
+    /// <summary>
+    /// "14:02:11  venture  ▶ fs_read  C:\x.txt": time and device muted, the
+    /// mark (and a finished call) in its colour. An update step: "⤓" and its
+    /// sentence, accent while it runs, green when done, red when failed.
+    /// </summary>
     private static Paragraph LiveParagraph(LiveRow row)
     {
         var tone = new SolidColorBrush(LiveColor(row.Tone));

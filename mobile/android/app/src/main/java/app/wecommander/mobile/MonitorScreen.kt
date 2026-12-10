@@ -310,8 +310,9 @@ private fun InfoRow(label: String, value: String) {
 }
 
 /**
- * Agent version, "Update available" badge and the Update button ("Try again" after a failed
- * update; hidden while one runs), then the update's progress bar and status line.
+ * Agent version and one update control: "Güncelleme var" (starts the update after the
+ * confirmation), "Tekrar dene" after a failure, a muted "Güncel", or nothing while an update runs
+ * or the server does not know; then the progress bar (only while running) and the status line.
  */
 @Composable
 fun UpdateControls(
@@ -323,9 +324,8 @@ fun UpdateControls(
     onUpdate: (Device) -> Unit,
 ) {
     val pending = progress == null && device?.updateRequestedAt != null
-    val available = device?.updateAvailable == true
-    val showButton = device != null && canUpdate && showUpdateButton(device, progress)
-    if (agentVersion == null && !available && !pending && progress == null) return
+    val button = updateButton(device, progress)
+    if (agentVersion == null && button == UpdateButton.Hidden && !pending && progress == null) return
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             agentVersion?.let {
@@ -334,24 +334,31 @@ fun UpdateControls(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (available && !pending && progress?.running != true) UpdateBadge()
             Spacer(Modifier.weight(1f))
             when {
                 pending -> Text(
                     stringResource(R.string.update_pending), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                showButton -> OutlinedButton(
-                    onClick = { onUpdate(device) }, enabled = !updating,
+                device != null && (button == UpdateButton.Available || button == UpdateButton.Retry) -> OutlinedButton(
+                    onClick = { onUpdate(device) }, enabled = canUpdate && !updating,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    border = BorderStroke(1.dp, if (canUpdate) Brand.Warning else MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.height(34.dp),
                 ) {
                     if (updating) {
                         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                     } else {
-                        Text(stringResource(if (progress?.failed == true) R.string.update_retry else R.string.update_button))
+                        Text(
+                            stringResource(if (button == UpdateButton.Retry) R.string.update_retry else R.string.update_available),
+                            color = if (canUpdate) Brand.Warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
+                button == UpdateButton.UpToDate -> Text(
+                    stringResource(R.string.update_up_to_date), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         progress?.let { UpdateProgressView(it) }
@@ -372,7 +379,10 @@ fun progressTexts() = ProgressTexts(
     failed = stringResource(R.string.progress_failed),
 )
 
-/** The bar (indeterminate while the percent is unknown) and "Kuruluyor… %40 · 1 dk 20 sn". */
+/**
+ * While running: the bar (indeterminate while the percent is unknown) and "Kuruluyor… %40 · 1 dk 20 sn".
+ * Done: only the green "Güncellendi: a → b"; failed: only the red reason.
+ */
 @Composable
 fun UpdateProgressView(progress: UpdateProgress) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -393,10 +403,12 @@ fun UpdateProgressView(progress: UpdateProgress) {
         stringResource(R.string.elapsed_hour), stringResource(R.string.elapsed_minute), stringResource(R.string.elapsed_second),
     )
     val status = updateStatusText(progress, progressTexts())
-    val elapsed = updateElapsedMillis(progress, now)?.let { formatElapsed(it, units) }
+    val elapsed = if (progress.running) updateElapsedMillis(progress, now)?.let { formatElapsed(it, units) } else null
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val fraction = progressFraction(progress)
-        if (fraction == null) {
+        if (!progress.running) {
+            // Done or failed: only the green / red line below.
+        } else if (fraction == null) {
             LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp), color = color, trackColor = Brand.Stroke)
         } else {
             LinearProgressIndicator(
@@ -408,16 +420,6 @@ fun UpdateProgressView(progress: UpdateProgress) {
             if (elapsed == null) status else "$status · $elapsed",
             style = MaterialTheme.typography.bodySmall,
             color = if (progress.failed) Brand.Danger else if (progress.done) Brand.Success else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-fun UpdateBadge() {
-    Surface(color = Brand.Warning.copy(alpha = 0.16f), shape = MaterialTheme.shapes.extraSmall) {
-        Text(
-            stringResource(R.string.update_available), color = Brand.Warning,
-            style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
 }

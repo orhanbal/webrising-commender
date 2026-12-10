@@ -11,7 +11,11 @@ const releasesPage = "https://github.com/orhanbal/webrising-commender/releases";
 export const githubReleasesApi = "https://api.github.com/repos/orhanbal/webrising-commender/releases";
 const githubEndpoint = `${githubReleasesApi}?per_page=40`;
 export type DownloadAsset = { name: string; size: number; url: string; platform: "windows" | "macos" | "linux" | "android" };
-export type ReleaseInfo = { available: boolean; releaseUrl: string; tagName: string | null; assets: DownloadAsset[] };
+export type ReleaseInfo = {
+  available: boolean; releaseUrl: string; tagName: string | null; assets: DownloadAsset[];
+  /** Newest macos-preview-N build (the Mac app and its agent number their own builds). */
+  macosBuild?: number | null;
+};
 const noRelease: ReleaseInfo = { available: false, releaseUrl: releasesPage, tagName: null, assets: [] };
 let cache: { value: ReleaseInfo; expiresAt: number } | null = null;
 
@@ -27,7 +31,7 @@ const sources: Array<{ platform: DownloadAsset["platform"]; tag: RegExp; asset: 
   { platform: "android", tag: /^ubuntu-preview-(\d+)$/, asset: /^WECOMMANDER-android\.apk$/ },
 ];
 
-function pick(releases: Release[], source: (typeof sources)[number]): { release: Release; asset: DownloadAsset } | null {
+function pick(releases: Release[], source: (typeof sources)[number]): { release: Release; asset: DownloadAsset; build: number } | null {
   let best: { build: number; release: Release; asset: DownloadAsset } | null = null;
   for (const release of releases) {
     if (release.draft === true || typeof release.tag_name !== "string") continue;
@@ -48,7 +52,7 @@ function pick(releases: Release[], source: (typeof sources)[number]): { release:
       },
     };
   }
-  return best && { release: best.release, asset: best.asset };
+  return best && { release: best.release, asset: best.asset, build: best.build };
 }
 
 export async function getDownloads(): Promise<ReleaseInfo> {
@@ -72,6 +76,7 @@ export async function getDownloads(): Promise<ReleaseInfo> {
       tagName: tag,
       releaseUrl: typeof html === "string" && html.startsWith(releasesPage + "/tag/") ? html : releasesPage,
       assets: picked.map(p => p.asset),
+      macosBuild: picked.find(p => p.asset.platform === "macos")?.build ?? null,
     };
     cache = { value, expiresAt: Date.now() + 10 * 60_000 };
     return value;
@@ -88,4 +93,10 @@ export async function getDownloads(): Promise<ReleaseInfo> {
 export function peekReleaseTag(): string | null {
   if (!cache || cache.expiresAt <= Date.now()) void getDownloads().catch(() => undefined);
   return cache?.value.tagName ?? null;
+}
+
+/** The newest Mac build without waiting (see peekReleaseTag). */
+export function peekMacosBuild(): number | null {
+  if (!cache || cache.expiresAt <= Date.now()) void getDownloads().catch(() => undefined);
+  return cache?.value.macosBuild ?? null;
 }

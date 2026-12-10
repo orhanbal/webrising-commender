@@ -21,7 +21,8 @@ pub const FORBIDDEN: &str = "Canlı Akış için yönetici veya sahip rolü gere
 pub struct LiveItem {
     pub seq: u64,
     pub at: String,
-    /// "start" or "done".
+    /// "start", "done" or "event" (an agent update step); other kinds are
+    /// shown as plain lines.
     pub kind: String,
     pub call_id: Option<String>,
     pub device_id: Option<String>,
@@ -90,9 +91,9 @@ pub struct LiveLine {
     pub time: String,
     /// Padded to DEVICE_WIDTH.
     pub device: String,
-    /// ▶ ✓ ✗ ⏸ •
+    /// ▶ ✓ ✗ ⏸ • ⬇
     pub mark: &'static str,
-    /// "start", "ok", "error", "pending" or "muted".
+    /// "start", "ok", "error", "pending", "update" or "muted".
     pub tone: &'static str,
     pub tool: String,
     pub rest: String,
@@ -147,10 +148,10 @@ fn duration_text(ms: Option<f64>) -> String {
 pub fn format_line(item: &LiveItem, device: &str, time: String) -> LiveLine {
     let summary = item.summary.trim();
     let outcome = item.outcome.as_deref().unwrap_or("");
-    let (mark, tone, rest, error) = if item.kind == "start" {
-        ("▶", "start", summary.to_owned(), false)
-    } else {
-        match outcome {
+    let (mark, tone, rest, error) = match item.kind.as_str() {
+        "start" => ("▶", "start", summary.to_owned(), false),
+        "event" => event_parts(summary, outcome),
+        "done" => match outcome {
             "success" => ("✓", "ok", duration_text(item.duration_ms), false),
             "error" | "denied" => (
                 "✗",
@@ -165,19 +166,26 @@ pub fn format_line(item: &LiveItem, device: &str, time: String) -> LiveLine {
             "approval_pending" => ("⏸", "pending", "onay bekliyor".to_owned(), false),
             "" => ("•", "muted", String::new(), false),
             other => ("•", "muted", other.replace('_', " "), false),
-        }
+        },
+        // A kind this app does not know yet: a plain line.
+        _ => ("•", "muted", summary.to_owned(), false),
     };
     let device = pad(device, DEVICE_WIDTH);
-    let tool = if item.tool.is_empty() {
+    // An update step reads as its sentence; the tool name says nothing.
+    let tool = if item.kind == "event" && !summary.is_empty() {
+        String::new()
+    } else if item.tool.is_empty() {
         "?".to_owned()
     } else {
         item.tool.clone()
     };
-    let text = if rest.is_empty() {
-        format!("{time}  {device}  {mark} {tool}")
-    } else {
-        format!("{time}  {device}  {mark} {tool}  {rest}")
-    };
+    let body = [tool.as_str(), rest.as_str()]
+        .iter()
+        .filter(|part| !part.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("  ");
+    let text = format!("{time}  {device}  {mark} {body}");
     LiveLine {
         seq: item.seq,
         device_id: item.device_id.clone(),
@@ -189,6 +197,21 @@ pub fn format_line(item: &LiveItem, device: &str, time: String) -> LiveLine {
         rest,
         error,
         text: text.trim_end().to_owned(),
+    }
+}
+
+/// An agent update step ("event"): ⬇ and the gateway's sentence, green when
+/// it finished, red when it failed, blue while it runs.
+fn event_parts(summary: &str, outcome: &str) -> (&'static str, &'static str, String, bool) {
+    let rest = if summary.is_empty() {
+        outcome.replace('_', " ")
+    } else {
+        summary.to_owned()
+    };
+    match outcome {
+        "success" => ("✓", "ok", rest, false),
+        "error" => ("✗", "error", rest, true),
+        _ => ("⬇", "update", rest, false),
     }
 }
 
@@ -287,6 +310,68 @@ mod tests {
         assert_eq!(
             format_line(&slow, "v", "x".into()).text,
             "x  v               ✓ fs_read"
+        );
+    }
+
+    #[test]
+    fn update_events_and_unknown_kinds() {
+        let event = |outcome: &str, summary: &str| {
+            let mut i = item("event", Some(outcome));
+            i.tool = "agent_update".into();
+            i.summary = summary.into();
+            i.duration_ms = None;
+            format_line(&i, "venture", "13:00:05".into())
+        };
+        let running = event("downloading", "venture: yeni sürüm indiriliyor · %34");
+        assert_eq!(
+            running.text,
+            "13:00:05  venture         ⬇ venture: yeni sürüm indiriliyor · %34"
+        );
+        assert_eq!(
+            (
+                running.mark,
+                running.tone,
+                running.error,
+                running.tool.as_str()
+            ),
+            ("⬇", "update", false, "")
+        );
+        let done = event("success", "content: güncellendi (1.0.2146 → 1.0.2153)");
+        assert_eq!((done.mark, done.tone, done.error), ("✓", "ok", false));
+        assert_eq!(done.rest, "content: güncellendi (1.0.2146 → 1.0.2153)");
+        let failed = event("error", "venture: güncelleme başarısız");
+        assert_eq!(
+            (failed.mark, failed.tone, failed.error),
+            ("✗", "error", true)
+        );
+        // No sentence: the stage, and the tool name is kept.
+        let bare = event("waiting_app", "");
+        assert_eq!(bare.rest, "waiting app");
+        assert_eq!(
+            bare.text,
+            "13:00:05  venture         ⬇ agent_update  waiting app"
+        );
+        // The gateway's event line as it arrives.
+        let parsed: LiveItem = serde_json::from_value(json!({
+            "seq": 40, "at": "2026-12-10T10:00:05.000Z", "kind": "event", "callId": null,
+            "deviceId": "d1", "tool": "agent_update", "outcome": "installing",
+            "summary": "venture: kuruluyor", "durationMs": null, "actor": "system"
+        }))
+        .unwrap();
+        assert_eq!(format_line(&parsed, "v", "x".into()).tone, "update");
+        // A kind this app does not know: a plain line, never a crash.
+        let mut odd = item("note", None);
+        odd.summary = "bir şey oldu".into();
+        let plain = format_line(&odd, "v", "x".into());
+        assert_eq!((plain.mark, plain.tone, plain.error), ("•", "muted", false));
+        assert_eq!(plain.text, "x  v               • fs_read  bir şey oldu");
+        let empty = LiveItem {
+            kind: "weird".into(),
+            ..LiveItem::default()
+        };
+        assert_eq!(
+            format_line(&empty, "v", "x".into()).text,
+            "x  v               • ?"
         );
     }
 
