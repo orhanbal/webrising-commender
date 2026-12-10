@@ -28,11 +28,18 @@ type Pending = {
 
 export class AgentHub {
   private sockets = new Map<string, WebSocket>();
+  /** Last WebSocket ping round trip per device, in ms (for the fleet view). */
+  private rtts = new Map<string, number>();
   private ready = new Set<string>();
   private pending = new Map<string, Pending>();
   private timeoutMs = Math.max(1_000, Number(process.env.AGENT_REQUEST_TIMEOUT_MS || 30_000));
 
   constructor(private readonly relayNodeId: string | null = null) {}
+
+  /** The last measured ping round trip of a device connected here, or null. */
+  rttMs(deviceId: string): number | null {
+    return this.sockets.has(deviceId) ? this.rtts.get(deviceId) ?? null : null;
+  }
 
   isOnline(deviceId: string) {
     return this.ready.has(deviceId);
@@ -94,6 +101,8 @@ export class AgentHub {
     // the socket when nothing (message, heartbeat or pong) arrived within the
     // stale window, so the device shows offline and calls fail fast.
     let lastActivity = Date.now();
+    let pingAt = 0;
+    this.rtts.delete(deviceId);
     const touch = () => { lastActivity = Date.now(); };
     const liveness = setInterval(() => {
       if (Date.now() - lastActivity > agentStaleMs()) {
@@ -101,10 +110,14 @@ export class AgentHub {
         socket.terminate();
         return;
       }
-      try { socket.ping(); } catch { /* closing */ }
+      try { socket.ping(); pingAt = Date.now(); } catch { /* closing */ }
     }, agentPingMs());
     liveness.unref?.();
-    socket.on("pong", touch);
+    socket.on("pong", () => {
+      touch();
+      if (pingAt && this.sockets.get(deviceId) === socket) this.rtts.set(deviceId, Date.now() - pingAt);
+      pingAt = 0;
+    });
 
     socket.on("message", (raw) => {
       touch();

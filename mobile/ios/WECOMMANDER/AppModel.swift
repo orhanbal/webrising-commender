@@ -35,6 +35,11 @@ final class AppModel: ObservableObject {
         didSet { Self.defaults.set(language, forKey: "language") }
     }
 
+    /// İzleme's chip ("Tümü", "Sorunlu"…), remembered on this phone.
+    @Published var fleetFilter = FleetFilter(saved: UserDefaults.standard.string(forKey: "fleetFilter")) {
+        didSet { Self.defaults.set(fleetFilter.rawValue, forKey: "fleetFilter") }
+    }
+
     // İzleme (FleetView.swift): read every 5 seconds while that tab is on screen.
     @Published private(set) var fleet: [FleetItem] = []
     @Published private(set) var fleetRates: [String: (rx: Double?, tx: Double?)] = [:]

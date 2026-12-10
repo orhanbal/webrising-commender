@@ -30,6 +30,9 @@ pub struct Settings {
     /// "İzleme geçmişini kaydet": a CSV row per device every minute into the
     /// log folder. Local to this computer, off by default.
     pub monitor_history: bool,
+    /// The İzleme filter chip last chosen: "all", "problem", "online" or
+    /// "offline".
+    pub monitor_filter: String,
     /// The last remote update request (its `update_requested_at`) this app
     /// acted on: never twice, even after a crash.
     pub remote_update_handled: String,
@@ -47,6 +50,7 @@ impl Default for Settings {
             oplog_retention_days: crate::oplog::DEFAULT_RETENTION_DAYS,
             monitor_alerts: true,
             monitor_history: false,
+            monitor_filter: "all".to_owned(),
             remote_update_handled: String::new(),
         }
     }
@@ -199,6 +203,7 @@ mod tests {
         assert_eq!(old.oplog_retention_days, 90);
         assert!(old.monitor_alerts && !old.monitor_history);
         assert!(old.remote_update_handled.is_empty());
+        assert_eq!(old.monitor_filter, "all");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

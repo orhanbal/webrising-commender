@@ -13,6 +13,11 @@ Updated: 2026-10-21
 | 6 Distribution | IMPLEMENTED — ACCEPTANCE PENDING | Docker Compose, native Windows SCM host, Windows/Linux/macOS installers, tagged multi-platform release pipeline |
 | 7 SaaS | CORE IMPLEMENTED — EXTERNAL ACCEPTANCE PENDING | onboarding/access, verified public signup/password reset, first-party encrypted SMTP outbox, provider-neutral plans/subscriptions/quotas and first-party regional relay orchestration are implemented. Third-party checkout/webhook adapters are intentionally excluded under the no-third-party runtime rule. |
 
+## Active roadmaps (December 2026)
+
+- **Monitoring and operations:** `plans/MONITORING_AND_OPERATIONS_PLAN.md` is the canonical plan (P0 done in production at a5a8c42; P1 fleet foundation next). It replaces the monitoring part of PR #218.
+- **V2:** `plans/WECOMMANDER_V2_MASTER_PLAN.md` (M0 B01–B03 gates only P6 of the monitoring plan).
+
 ## Automated acceptance already covered
 
 CI exercises:

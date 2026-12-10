@@ -11,16 +11,17 @@ const snapshot = {
   uptimeSeconds: 3600,
   processCount: 120,
   cpu: { count: 4, usagePercent: 12.5, loadAverage: { one: 0.5, five: 0.4, fifteen: 0.3 } },
-  memory: { totalBytes: 8e9, availableBytes: 2e9, usedPercent: 75 },
+  hostname: "web-1",
+  memory: { totalBytes: 8e9, availableBytes: 2e9, usedPercent: 75, swapTotalBytes: 2e9, swapUsedBytes: 5e8 },
   disks: [
     { mount: "/boot/efi", totalBytes: 5e8, availableBytes: 1e8, usedPercent: 80 },
     { mount: "/", totalBytes: 1e11, availableBytes: 4e10, usedPercent: 60 },
     { mount: "/data", totalBytes: 1e12, availableBytes: 1e10, usedPercent: 99 },
   ],
   network: [
-    { name: "eth0", receivedBytes: 1000, transmittedBytes: 500 },
+    { name: "eth0", receivedBytes: 1000, transmittedBytes: 500, receiveErrors: 2, transmitErrors: 1, addresses: ["203.0.113.5", "2001:db8::5"] },
     { name: "lo", receivedBytes: 9e9, transmittedBytes: 9e9 },
-    { name: "container/virtual interfaces", interfaceCount: 3, receivedBytes: 7e9, transmittedBytes: 7e9 },
+    { name: "container/virtual interfaces", interfaceCount: 3, receivedBytes: 7e9, transmittedBytes: 7e9, receiveErrors: 50 },
   ],
 };
 
@@ -33,12 +34,24 @@ test("summarizeHealth picks the system disk and real interfaces", () => {
   assert.equal(h.networkReceivedBytes, 1000);
   assert.equal(h.networkTransmittedBytes, 500);
   assert.equal(h.load1, 0.5);
+  assert.equal(h.load5, 0.4);
+  assert.equal(h.load15, 0.3);
+  assert.equal(h.cpuCount, 4);
+  assert.equal(h.swapPercent, 25);
+  assert.equal(h.swapTotalBytes, 2e9);
+  assert.equal(h.networkErrors, 3, "container interfaces are not counted");
+  assert.deepEqual(h.addresses, ["203.0.113.5", "2001:db8::5"]);
+  assert.equal(h.hostname, "web-1");
   const win = fleet.summarizeHealth({ cpu: { usagePercent: 3, loadAverage: null }, disks: [
     { mount: "D:\\", totalBytes: 2e12, usedPercent: 10 }, { mount: "C:\\", totalBytes: 5e11, usedPercent: 40 }] });
   assert.equal(win.diskMount, "C:\\");
   assert.equal(win.load1, null);
   assert.equal(win.networkReceivedBytes, null);
-  assert.deepEqual(Object.values(fleet.summarizeHealth(null)).filter((v) => v !== null), []);
+  assert.equal(win.swapPercent, null);
+  assert.equal(win.networkErrors, null);
+  const empty = fleet.summarizeHealth(null);
+  assert.deepEqual(empty.addresses, []);
+  assert.deepEqual(Object.values(empty).filter((v) => v !== null && !Array.isArray(v)), []);
 });
 
 test("fleetHealth asks online devices only, reports failures, and caches briefly", async () => {
@@ -47,11 +60,12 @@ test("fleetHealth asks online devices only, reports failures, and caches briefly
   let now = 1_000_000;
   const deps = {
     devices: async () => [
-      { id: "a", name: "A", platform: "linux", agent_version: "1.0.5", capabilities: [], root_capable: true },
+      { id: "a", name: "A", platform: "linux", agent_version: "1.0.5", capabilities: [], root_capable: true, last_seen_at: new Date("2026-12-10T07:00:00Z") },
       { id: "b", name: "B", platform: "windows", agent_version: "1.0.5", capabilities: [], root_capable: false },
       { id: "c", name: "C", platform: "macos", agent_version: "1.0.5", capabilities: [], root_capable: false },
     ],
     online: async () => new Set(["a", "b"]),
+    rttMs: (id: string) => (id === "a" ? 42 : null),
     snapshot: async (id: string) => {
       calls++;
       if (id === "b") throw new Error("device-offline");
@@ -64,6 +78,11 @@ test("fleetHealth asks online devices only, reports failures, and caches briefly
   assert.equal(items.find((i) => i.id === "a")!.health!.cpuPercent, 12.5);
   assert.equal(items.find((i) => i.id === "b")!.error, "offline");
   assert.equal(items.find((i) => i.id === "c")!.online, false);
+  assert.deepEqual(items.map((i) => i.status), ["online", "unresponsive", "offline"]);
+  assert.equal(items[0]!.rttMs, 42);
+  assert.equal(items[2]!.rttMs, null, "no round trip for an offline device");
+  assert.equal(items[0]!.lastSeenAt, "2026-12-10T07:00:00.000Z");
+  assert.equal(items[1]!.lastSeenAt, null);
   await fleet.fleetHealth("org", deps);
   assert.equal(calls, 2, "served from the cache");
   now += 5_000;

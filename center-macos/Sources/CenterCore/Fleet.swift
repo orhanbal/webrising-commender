@@ -7,6 +7,8 @@ import Foundation
 /// this file is also compiled into the iPhone app.
 
 /// The dashboard numbers of one device; nil where the agent did not report it.
+/// Every field is optional: an older gateway leaves the newer ones out and a
+/// value of the wrong type is read as unknown, never as 0.
 public struct FleetHealth: Decodable, Equatable, Sendable {
     public var cpuPercent: Double?
     public var memoryPercent: Double?
@@ -23,18 +25,89 @@ public struct FleetHealth: Decodable, Equatable, Sendable {
     public var processCount: Double?
     /// When the agent measured it (ISO 8601), as the server sent it.
     public var observedAt: String?
+    /// Load averages over 5 and 15 minutes (nil on Windows).
+    public var load5: Double?
+    public var load15: Double?
+    public var cpuCount: Double?
+    /// nil when the computer has no swap.
+    public var swapPercent: Double?
+    public var swapTotalBytes: Double?
+    /// Receive + transmit errors since the interfaces came up; nil when unknown.
+    public var networkErrors: Double?
+    /// Up to 4 addresses of the real interfaces; empty when unknown.
+    public var addresses: [String]
+    public var hostname: String?
 
     public init(cpuPercent: Double? = nil, memoryPercent: Double? = nil, memoryTotalBytes: Double? = nil,
                 diskPercent: Double? = nil, diskMount: String? = nil, diskTotalBytes: Double? = nil,
                 diskAvailableBytes: Double? = nil, networkReceivedBytes: Double? = nil,
                 networkTransmittedBytes: Double? = nil, load1: Double? = nil, uptimeSeconds: Double? = nil,
-                processCount: Double? = nil, observedAt: String? = nil) {
+                processCount: Double? = nil, observedAt: String? = nil, load5: Double? = nil, load15: Double? = nil,
+                cpuCount: Double? = nil, swapPercent: Double? = nil, swapTotalBytes: Double? = nil,
+                networkErrors: Double? = nil, addresses: [String] = [], hostname: String? = nil) {
         self.cpuPercent = cpuPercent; self.memoryPercent = memoryPercent; self.memoryTotalBytes = memoryTotalBytes
         self.diskPercent = diskPercent; self.diskMount = diskMount; self.diskTotalBytes = diskTotalBytes
         self.diskAvailableBytes = diskAvailableBytes; self.networkReceivedBytes = networkReceivedBytes
         self.networkTransmittedBytes = networkTransmittedBytes; self.load1 = load1; self.uptimeSeconds = uptimeSeconds
         self.processCount = processCount; self.observedAt = observedAt
+        self.load5 = load5; self.load15 = load15; self.cpuCount = cpuCount
+        self.swapPercent = swapPercent; self.swapTotalBytes = swapTotalBytes; self.networkErrors = networkErrors
+        self.addresses = addresses; self.hostname = hostname
     }
+
+    enum CodingKeys: String, CodingKey {
+        case cpuPercent, memoryPercent, memoryTotalBytes, diskPercent, diskMount, diskTotalBytes, diskAvailableBytes
+        case networkReceivedBytes, networkTransmittedBytes, load1, uptimeSeconds, processCount, observedAt
+        case load5, load15, cpuCount, swapPercent, swapTotalBytes, networkErrors, addresses, hostname
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func number(_ key: CodingKeys) -> Double? {
+            guard let value = try? c.decodeIfPresent(Double.self, forKey: key), value.isFinite else { return nil }
+            return value
+        }
+        func text(_ key: CodingKeys) -> String? {
+            guard let value = try? c.decodeIfPresent(String.self, forKey: key) else { return nil }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        cpuPercent = number(.cpuPercent)
+        memoryPercent = number(.memoryPercent)
+        memoryTotalBytes = number(.memoryTotalBytes)
+        diskPercent = number(.diskPercent)
+        diskMount = try? c.decodeIfPresent(String.self, forKey: .diskMount)
+        diskTotalBytes = number(.diskTotalBytes)
+        diskAvailableBytes = number(.diskAvailableBytes)
+        networkReceivedBytes = number(.networkReceivedBytes)
+        networkTransmittedBytes = number(.networkTransmittedBytes)
+        load1 = number(.load1)
+        uptimeSeconds = number(.uptimeSeconds)
+        processCount = number(.processCount)
+        observedAt = try? c.decodeIfPresent(String.self, forKey: .observedAt)
+        load5 = number(.load5)
+        load15 = number(.load15)
+        cpuCount = number(.cpuCount)
+        swapPercent = number(.swapPercent)
+        swapTotalBytes = number(.swapTotalBytes)
+        networkErrors = number(.networkErrors)
+        if let raw = try? c.decodeIfPresent([String?].self, forKey: .addresses) {
+            addresses = raw.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        } else {
+            addresses = []
+        }
+        hostname = text(.hostname)
+    }
+}
+
+/// How a device answered İzleme's last read.
+public enum FleetStatus: String, Equatable, Sendable {
+    /// Connected and answered just now.
+    case online
+    /// Connected, but the health snapshot failed or timed out (`error` says why).
+    case unresponsive
+    /// Not connected.
+    case offline
 }
 
 /// One device on the İzleme page.
@@ -49,13 +122,22 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
     public let error: String?
     /// The progress of a remote update (UpdateProgress.swift); nil when there is nothing to show.
     public let update: DeviceUpdateProgress?
+    /// The server's status; derived from `online` and `health` when an older gateway leaves it out.
+    public let status: FleetStatus
+    /// The last WebSocket ping round trip to the gateway, in milliseconds.
+    public let rttMs: Double?
+    /// When the device was last connected (ISO 8601), as the server sent it.
+    public let lastSeenAt: String?
 
-    enum CodingKeys: String, CodingKey { case id, name, platform, agentVersion, online, health, error, update }
+    enum CodingKeys: String, CodingKey { case id, name, platform, agentVersion, online, health, error, update, status, rttMs, lastSeenAt }
 
     public init(id: String, name: String, platform: String? = nil, agentVersion: String? = nil, online: Bool,
-                health: FleetHealth? = nil, error: String? = nil, update: DeviceUpdateProgress? = nil) {
+                health: FleetHealth? = nil, error: String? = nil, update: DeviceUpdateProgress? = nil,
+                status: FleetStatus? = nil, rttMs: Double? = nil, lastSeenAt: String? = nil) {
         self.id = id; self.name = name; self.platform = platform; self.agentVersion = agentVersion
         self.online = online; self.health = health; self.error = error; self.update = update
+        self.status = status ?? Self.derivedStatus(online: online, health: health)
+        self.rttMs = rttMs; self.lastSeenAt = lastSeenAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -64,10 +146,26 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         platform = try c.decodeIfPresent(String.self, forKey: .platform)
         agentVersion = try c.decodeIfPresent(String.self, forKey: .agentVersion)
-        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
-        health = try? c.decodeIfPresent(FleetHealth.self, forKey: .health)
+        let isOnline = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
+        let snapshot = try? c.decodeIfPresent(FleetHealth.self, forKey: .health)
+        online = isOnline
+        health = snapshot
         error = try c.decodeIfPresent(String.self, forKey: .error)
         update = try? c.decodeIfPresent(DeviceUpdateProgress.self, forKey: .update)
+        let raw = try? c.decodeIfPresent(String.self, forKey: .status)
+        status = raw.flatMap { FleetStatus(rawValue: $0) } ?? Self.derivedStatus(online: isOnline, health: snapshot)
+        if let rtt = try? c.decodeIfPresent(Double.self, forKey: .rttMs), rtt.isFinite, rtt >= 0 {
+            rttMs = rtt
+        } else {
+            rttMs = nil
+        }
+        let seen = try? c.decodeIfPresent(String.self, forKey: .lastSeenAt)
+        lastSeenAt = seen.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// What an older gateway without `status` means.
+    public static func derivedStatus(online: Bool, health: FleetHealth?) -> FleetStatus {
+        online ? (health != nil ? .online : .unresponsive) : .offline
     }
 
     /// What the card says instead of the numbers when the device did not answer.
@@ -77,6 +175,18 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
         case "timeout": return L.t("Yanıt vermedi")
         case "offline": return L.t("Çevrimdışı")
         default: return error
+        }
+    }
+
+    /// The text next to the status dot: "Çevrimiçi", "Yanıt vermiyor",
+    /// "Son görülme: 5 dk önce" or "Çevrimdışı" when it was never seen.
+    public func statusText(now: Date) -> String {
+        switch status {
+        case .online: return L.t("Çevrimiçi")
+        case .unresponsive: return L.t("Yanıt vermiyor")
+        case .offline:
+            guard let seen = lastSeenAt.flatMap({ GatewayDates.parse($0) }) else { return L.t("Çevrimdışı") }
+            return L.f("Son görülme: {0}", FleetText.ago(seen, now: now))
         }
     }
 }
@@ -152,6 +262,144 @@ public enum FleetMath {
     public static func networkText(rx: Double?, tx: Double?) -> String? {
         guard rx != nil || tx != nil else { return nil }
         return L.f("↓ {0}  ↑ {1}", rx.map { Sizes.rate($0) } ?? "–", tx.map { Sizes.rate($0) } ?? "–")
+    }
+}
+
+/// The secondary texts of a device card. Each is nil when there is nothing
+/// true to show (unknown, no swap, Windows load), never a made-up 0.
+public enum FleetText {
+    /// "az önce", "5 dk önce", "2 sa önce", "3 gün önce".
+    public static func ago(_ date: Date, now: Date) -> String {
+        let seconds = now.timeIntervalSince(date)
+        guard seconds.isFinite, seconds >= 60 else { return L.t("az önce") }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return L.f("{0} dk önce", minutes) }
+        let hours = minutes / 60
+        if hours < 24 { return L.f("{0} sa önce", hours) }
+        return L.f("{0} gün önce", hours / 24)
+    }
+
+    /// A Windows agent: no load averages.
+    public static func isWindows(_ platform: String?) -> Bool {
+        (platform ?? "").lowercased().hasPrefix("win")
+    }
+
+    /// "Takas %12"; only when the computer has swap.
+    public static func swap(_ health: FleetHealth) -> String? {
+        guard let total = health.swapTotalBytes, total > 0, let percent = health.swapPercent else { return nil }
+        return L.f("Takas {0}", Percent.text(percent))
+    }
+
+    /// "Yük 0,52 / 0,40 / 0,33" (1, 5 and 15 minutes); "Yük 0,52" when an older
+    /// agent sends only the first; nil on Windows or when unknown.
+    public static func load(_ health: FleetHealth, platform: String?) -> String? {
+        guard !isWindows(platform), let one = health.load1 else { return nil }
+        let first = Sizes.number(one, digits: 2)
+        guard let five = health.load5, let fifteen = health.load15 else { return L.f("Yük {0}", first) }
+        return L.f("Yük {0}", [first, Sizes.number(five, digits: 2), Sizes.number(fifteen, digits: 2)].joined(separator: " / "))
+    }
+
+    /// "Gecikme 42 ms".
+    public static func latency(_ rttMs: Double?) -> String? {
+        guard let rttMs, rttMs.isFinite, rttMs >= 0 else { return nil }
+        return L.f("Gecikme {0} ms", Int(rttMs.rounded()))
+    }
+
+    /// "Ağ hatası: 12"; only when there were errors.
+    public static func networkErrors(_ count: Double?) -> String? {
+        guard let count, count.isFinite, count > 0 else { return nil }
+        return L.f("Ağ hatası: {0}", Int(min(count, 9e15)))
+    }
+
+    /// The first address of the device (shown with a copy button).
+    public static func primaryAddress(_ health: FleetHealth?) -> String? {
+        health?.addresses.first
+    }
+}
+
+/// İzleme's order: the devices that need attention first, then by name.
+public enum FleetGroup: Int, Comparable, Sendable {
+    /// Not answering, or CPU, memory or disk at or above 90 %.
+    case critical = 0
+    /// CPU, memory, disk or swap at or above 80 %.
+    case warning = 1
+    case healthy = 2
+    case offline = 3
+
+    public static func < (a: FleetGroup, b: FleetGroup) -> Bool { a.rawValue < b.rawValue }
+}
+
+/// The chips above the cards. The choice is kept in the app's settings by its raw value.
+public enum FleetFilter: String, CaseIterable, Sendable {
+    case all, problems, online, offline
+
+    public var title: String {
+        switch self {
+        case .all: return L.t("Tümü")
+        case .problems: return L.t("Sorunlu")
+        case .online: return L.t("Çevrimiçi")
+        case .offline: return L.t("Çevrimdışı")
+        }
+    }
+
+    /// A saved value; "Tümü" for nil or an unknown one.
+    public init(saved: String?) {
+        self = saved.flatMap { FleetFilter(rawValue: $0) } ?? .all
+    }
+}
+
+/// Sorting, filtering and searching the İzleme cards: pure functions so both apps agree.
+public enum FleetSort {
+    /// An alert: the same 90 % as the monitoring notifications.
+    public static let alertPercent = FleetAlertTracker.threshold
+    /// A warning.
+    public static let warningPercent = 80.0
+
+    public static func group(_ item: FleetItem) -> FleetGroup {
+        switch item.status {
+        case .offline: return .offline
+        case .unresponsive: return .critical
+        case .online:
+            guard let h = item.health else { return .healthy }
+            let main = [h.cpuPercent, h.memoryPercent, h.diskPercent].compactMap { $0 }.filter { $0.isFinite }
+            if main.contains(where: { $0 >= alertPercent }) { return .critical }
+            let all = main + [h.swapPercent].compactMap { $0 }.filter { $0.isFinite }
+            if all.contains(where: { $0 >= warningPercent }) { return .warning }
+            return .healthy
+        }
+    }
+
+    /// By group, then by name ignoring case, then by id (a stable order).
+    public static func sorted(_ items: [FleetItem]) -> [FleetItem] {
+        items.map { (group: group($0), item: $0) }.sorted { a, b in
+            if a.group != b.group { return a.group < b.group }
+            let byName = a.item.name.compare(b.item.name, options: [.caseInsensitive])
+            if byName != .orderedSame { return byName == .orderedAscending }
+            return a.item.id < b.item.id
+        }.map { $0.item }
+    }
+
+    public static func matches(_ item: FleetItem, filter: FleetFilter) -> Bool {
+        switch filter {
+        case .all: return true
+        case .problems: return group(item) <= .warning
+        // Connected devices, unresponsive ones included (as on Windows and the tray).
+        case .online: return item.status != .offline
+        case .offline: return item.status == .offline
+        }
+    }
+
+    /// The name, the host name or any address contains `query`, ignoring case; an empty query matches all.
+    public static func matches(_ item: FleetItem, query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return true }
+        let fields = [item.name, item.health?.hostname ?? ""] + (item.health?.addresses ?? [])
+        return fields.contains { $0.range(of: q, options: [.caseInsensitive]) != nil }
+    }
+
+    /// The cards to show, in order.
+    public static func visible(_ items: [FleetItem], filter: FleetFilter, query: String) -> [FleetItem] {
+        sorted(items).filter { matches($0, filter: filter) && matches($0, query: query) }
     }
 }
 

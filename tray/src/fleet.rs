@@ -29,6 +29,10 @@ pub const ALERT_AT: f64 = 90.0;
 pub const ALERT_POLLS: u32 = 3;
 /// …and not again until it drops below this.
 pub const CLEAR_BELOW: f64 = 85.0;
+/// İzleme order: a device at or above this (CPU, memory, disk or swap) comes
+/// before the healthy ones; at or above `ALERT_AT` (CPU, memory or disk)
+/// with the unresponsive ones on top.
+pub const WARN_AT: f64 = 80.0;
 
 pub const CSV_HEADER: &str = "time,cpu_percent,memory_percent,disk_percent,disk_mount,net_rx_bytes_per_s,net_tx_bytes_per_s,load1,uptime_seconds\n";
 
@@ -50,9 +54,27 @@ pub struct Health {
     pub network_received_bytes: Option<f64>,
     pub network_transmitted_bytes: Option<f64>,
     pub load1: Option<f64>,
+    /// Null on Windows.
+    pub load5: Option<f64>,
+    pub load15: Option<f64>,
+    pub cpu_count: Option<f64>,
+    /// Null when the device has no swap.
+    pub swap_percent: Option<f64>,
+    pub swap_total_bytes: Option<f64>,
+    /// Receive + transmit errors since the interfaces came up.
+    pub network_errors: Option<f64>,
+    /// Up to four IP addresses; empty when unknown.
+    #[serde(deserialize_with = "null_as_empty")]
+    pub addresses: Vec<String>,
+    pub hostname: Option<String>,
     pub uptime_seconds: Option<f64>,
     pub process_count: Option<f64>,
     pub observed_at: Option<String>,
+}
+
+/// A list that may be missing or null (older gateways).
+fn null_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(Option::<Vec<String>>::deserialize(d)?.unwrap_or_default())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -63,6 +85,13 @@ pub struct FleetItem {
     pub platform: Option<String>,
     pub agent_version: Option<String>,
     pub online: bool,
+    /// "online", "unresponsive" or "offline"; missing from older gateways
+    /// (see `status`).
+    pub status: Option<String>,
+    /// The last WebSocket ping round trip to the gateway.
+    pub rtt_ms: Option<f64>,
+    /// When the device was last connected (RFC 3339).
+    pub last_seen_at: Option<String>,
     pub health: Option<Health>,
     /// "timeout", "offline" or a short text.
     pub error: Option<String>,
@@ -92,6 +121,23 @@ pub struct Card {
     pub memory_history: Vec<Option<f64>>,
     /// The progress bar under the card.
     pub update_view: Option<UpdateView>,
+    /// "online", "unresponsive" or "offline", derived for older gateways.
+    pub state: &'static str,
+    /// 1 unresponsive or at an alert level, 2 at a warning level, 3 healthy,
+    /// 4 offline. The cards come in this order, then by name.
+    pub importance: u8,
+    /// Importance 1 or 2: the "Sorunlu" filter.
+    pub problem: bool,
+    /// The line next to the name: "Yanıt vermiyor · zaman aşımı",
+    /// "Son görülme: 5 dk önce", "Çevrimdışı"; None when online.
+    pub status_text: Option<String>,
+    /// Secondary facts, each already in Turkish: swap, load, latency,
+    /// network errors. Missing values are left out, never shown as 0.
+    pub details: Vec<String>,
+    /// The first IP address (click to copy).
+    pub address: Option<String>,
+    /// Lowercase name, hostname and addresses, one per line, for the search box.
+    pub search_text: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -399,14 +445,15 @@ impl Monitor {
                 points.pop_front();
             }
             cards.push(Card {
-                item: item.clone(),
                 rx_rate,
                 tx_rate,
                 cpu_history: points.iter().map(|p| p.1).collect(),
                 memory_history: points.iter().map(|p| p.2).collect(),
                 update_view: item.update.as_ref().map(|u| update_view(u, now)),
+                ..card_for(item, now)
             });
         }
+        sort_cards(&mut cards);
         let ids: HashSet<&str> = response.items.iter().map(|i| i.id.as_str()).collect();
         self.history.retain(|id, _| ids.contains(id.as_str()));
         self.view = View {
@@ -468,6 +515,183 @@ impl Monitor {
             ));
         }
         rows
+    }
+}
+
+// ---- status, order, details ----
+
+/// online, unresponsive or offline: the gateway's word, else derived from
+/// `online` and whether a health reading came back (older gateways).
+pub fn status(item: &FleetItem) -> &'static str {
+    match item.status.as_deref() {
+        Some("online") => "online",
+        Some("unresponsive") => "unresponsive",
+        Some("offline") => "offline",
+        _ if !item.online => "offline",
+        _ if item.health.is_some() => "online",
+        _ => "unresponsive",
+    }
+}
+
+/// 1 unresponsive, or online with CPU, memory or disk at `ALERT_AT` or more;
+/// 2 online with any of CPU, memory, disk or swap at `WARN_AT` or more;
+/// 3 online and healthy; 4 offline.
+pub fn importance(item: &FleetItem) -> u8 {
+    match status(item) {
+        "unresponsive" => 1,
+        "offline" => 4,
+        _ => {
+            let Some(h) = item.health.as_ref() else {
+                return 3;
+            };
+            let main = [h.cpu_percent, h.memory_percent, h.disk_percent];
+            let at = |values: &[Option<f64>], limit: f64| {
+                values
+                    .iter()
+                    .flatten()
+                    .any(|v| v.is_finite() && *v >= limit)
+            };
+            if at(&main, ALERT_AT) {
+                1
+            } else if at(&main, WARN_AT) || at(&[h.swap_percent], WARN_AT) {
+                2
+            } else {
+                3
+            }
+        }
+    }
+}
+
+/// By importance, then by name ignoring case (stable for equal names).
+pub fn sort_cards(cards: &mut [Card]) {
+    cards.sort_by_cached_key(|c| (c.importance, c.item.name.to_lowercase()));
+}
+
+/// "az önce", "5 dk önce", "2 sa önce", "3 gün önce".
+pub fn ago_text(seconds: f64) -> String {
+    if !seconds.is_finite() || seconds < 60.0 {
+        return "az önce".into();
+    }
+    let minutes = (seconds / 60.0).floor() as u64;
+    if minutes < 60 {
+        format!("{minutes} dk önce")
+    } else if minutes < 24 * 60 {
+        format!("{} sa önce", minutes / 60)
+    } else {
+        format!("{} gün önce", minutes / (24 * 60))
+    }
+}
+
+/// A number the Turkish way: at most two decimals, ',' as the point.
+fn tr_number(value: f64) -> String {
+    let text = format!("{:.2}", value);
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    let text = if text == "-0" { "0" } else { text };
+    text.replace('.', ",")
+}
+
+/// What the gateway said about an unresponsive device, short.
+fn error_text(error: &str) -> String {
+    match error.trim() {
+        "timeout" => "zaman aşımı".into(),
+        other => {
+            let mut short: String = other.chars().take(60).collect();
+            if other.chars().count() > 60 {
+                short.push('…');
+            }
+            short
+        }
+    }
+}
+
+/// The line next to the name.
+pub fn status_text(item: &FleetItem, now: f64) -> Option<String> {
+    match status(item) {
+        "unresponsive" => Some(
+            match item
+                .error
+                .as_deref()
+                .map(error_text)
+                .filter(|e| !e.is_empty())
+            {
+                Some(error) => format!("Yanıt vermiyor · {error}"),
+                None => "Yanıt vermiyor".into(),
+            },
+        ),
+        "offline" => Some(match item.last_seen_at.as_deref().and_then(epoch_seconds) {
+            Some(at) => format!("Son görülme: {}", ago_text(now - at)),
+            None => "Çevrimdışı".into(),
+        }),
+        _ => None,
+    }
+}
+
+/// Swap, load, latency and network errors; each left out when unknown.
+pub fn details(item: &FleetItem) -> Vec<String> {
+    let mut out = Vec::new();
+    let finite = |v: Option<f64>| v.filter(|v| v.is_finite());
+    if let Some(h) = item.health.as_ref().filter(|_| status(item) == "online") {
+        if let (Some(swap), Some(total)) = (finite(h.swap_percent), finite(h.swap_total_bytes)) {
+            if total > 0.0 {
+                out.push(format!("Takas %{}", swap.clamp(0.0, 100.0).round()));
+            }
+        }
+        match (finite(h.load1), finite(h.load5), finite(h.load15)) {
+            (Some(a), Some(b), Some(c)) => out.push(format!(
+                "Yük {} / {} / {}",
+                tr_number(a),
+                tr_number(b),
+                tr_number(c)
+            )),
+            (Some(a), _, _) => out.push(format!("Yük {}", tr_number(a))),
+            _ => {}
+        }
+    }
+    if status(item) != "offline" {
+        if let Some(rtt) = finite(item.rtt_ms).filter(|r| *r >= 0.0) {
+            out.push(format!("Gecikme {} ms", rtt.round()));
+        }
+    }
+    if let Some(errors) = item
+        .health
+        .as_ref()
+        .and_then(|h| finite(h.network_errors))
+        .filter(|e| *e > 0.0)
+    {
+        out.push(format!("Ağ hatası {}", errors.round()));
+    }
+    out
+}
+
+/// Name, hostname and addresses, lowercase, for the search box.
+pub fn search_text(item: &FleetItem) -> String {
+    let mut parts = vec![item.name.to_lowercase()];
+    if let Some(h) = &item.health {
+        if let Some(host) = h.hostname.as_deref().filter(|h| !h.is_empty()) {
+            parts.push(host.to_lowercase());
+        }
+        parts.extend(h.addresses.iter().map(|a| a.to_lowercase()));
+    }
+    parts.join("\n")
+}
+
+/// A card's derived fields (the rates, sparklines and update bar are added
+/// by the monitor).
+pub fn card_for(item: &FleetItem, now: f64) -> Card {
+    let importance = importance(item);
+    Card {
+        item: item.clone(),
+        state: status(item),
+        importance,
+        problem: importance <= 2,
+        status_text: status_text(item, now),
+        details: details(item),
+        address: item
+            .health
+            .as_ref()
+            .and_then(|h| h.addresses.iter().find(|a| !a.is_empty()).cloned()),
+        search_text: search_text(item),
+        ..Card::default()
     }
 }
 
@@ -1231,5 +1455,271 @@ mod tests {
         assert!(update_outcome("v", &Err(ApiError::Unauthorized), server)
             .message
             .contains("Yeniden bağlan"));
+    }
+
+    fn named(name: &str, status: Option<&str>, online: bool, health: Option<Health>) -> FleetItem {
+        FleetItem {
+            id: name.into(),
+            name: name.into(),
+            online,
+            status: status.map(str::to_owned),
+            health,
+            ..FleetItem::default()
+        }
+    }
+
+    fn usage(cpu: f64, mem: f64, disk: f64, swap: Option<f64>) -> Option<Health> {
+        Some(Health {
+            cpu_percent: Some(cpu),
+            memory_percent: Some(mem),
+            disk_percent: Some(disk),
+            swap_percent: swap,
+            ..Health::default()
+        })
+    }
+
+    #[test]
+    fn parses_new_fields_and_tolerates_old_gateways() {
+        let response: FleetResponse = serde_json::from_value(json!({
+            "items": [
+                {"id":"a","name":"venture","online":true,"status":"online","rttMs":42.4,
+                 "lastSeenAt":"2026-12-10T10:00:00.000Z",
+                 "health":{"cpuPercent":10,"load1":0.5,"load5":0.25,"load15":1,"cpuCount":8,
+                           "swapPercent":12.4,"swapTotalBytes":2e9,"networkErrors":3,
+                           "addresses":["10.0.0.5","fe80::1"],"hostname":"venture.local"}},
+                {"id":"b","name":"ofis","online":true,"status":"unresponsive","rttMs":null,
+                 "lastSeenAt":null,"health":null,"error":"timeout"},
+                // Older gateway: no status, rtt, last seen or new health fields.
+                {"id":"c","name":"eski","online":true,"health":{"cpuPercent":5}},
+                {"id":"d","name":"ev","online":true,"health":{"addresses":null}}
+            ]
+        }))
+        .unwrap();
+        let a = &response.items[0];
+        assert_eq!(a.status.as_deref(), Some("online"));
+        assert_eq!(a.rtt_ms, Some(42.4));
+        let h = a.health.as_ref().unwrap();
+        assert_eq!(
+            (h.load5, h.load15, h.cpu_count),
+            (Some(0.25), Some(1.0), Some(8.0))
+        );
+        assert_eq!(
+            (h.swap_percent, h.swap_total_bytes),
+            (Some(12.4), Some(2e9))
+        );
+        assert_eq!(h.network_errors, Some(3.0));
+        assert_eq!(h.addresses, ["10.0.0.5", "fe80::1"]);
+        assert_eq!(h.hostname.as_deref(), Some("venture.local"));
+        let old = response.items[2].health.as_ref().unwrap();
+        assert_eq!(
+            (old.load5, old.swap_percent, old.network_errors),
+            (None, None, None)
+        );
+        assert!(old.addresses.is_empty() && old.hostname.is_none());
+        assert!(response.items[3]
+            .health
+            .as_ref()
+            .unwrap()
+            .addresses
+            .is_empty());
+        assert_eq!(response.items[2].status, None);
+        // The window gets the derived fields next to the item's own.
+        let card = serde_json::to_value(card_for(a, 0.0)).unwrap();
+        assert_eq!(card["state"], "online");
+        assert_eq!(card["rttMs"], 42.4);
+        assert_eq!(card["address"], "10.0.0.5");
+        assert_eq!(card["importance"], 3);
+        assert_eq!(
+            card["searchText"],
+            "venture\nventure.local\n10.0.0.5\nfe80::1"
+        );
+    }
+
+    #[test]
+    fn status_is_derived_for_older_gateways() {
+        assert_eq!(
+            status(&named("x", None, true, usage(1.0, 1.0, 1.0, None))),
+            "online"
+        );
+        assert_eq!(status(&named("x", None, true, None)), "unresponsive");
+        assert_eq!(status(&named("x", None, false, None)), "offline");
+        // The gateway's word wins; an unknown one is derived.
+        assert_eq!(
+            status(&named("x", Some("unresponsive"), true, None)),
+            "unresponsive"
+        );
+        assert_eq!(status(&named("x", Some("offline"), false, None)), "offline");
+        assert_eq!(status(&named("x", Some("weird"), false, None)), "offline");
+    }
+
+    #[test]
+    fn importance_groups() {
+        let imp = |status: Option<&str>, online: bool, health: Option<Health>| {
+            importance(&named("x", status, online, health))
+        };
+        assert_eq!(imp(Some("unresponsive"), true, None), 1);
+        assert_eq!(imp(None, true, None), 1);
+        assert_eq!(imp(None, true, usage(ALERT_AT, 1.0, 1.0, None)), 1);
+        assert_eq!(imp(None, true, usage(1.0, 95.0, 1.0, None)), 1);
+        assert_eq!(imp(None, true, usage(1.0, 1.0, 99.0, None)), 1);
+        // Swap alone never reaches the alert group.
+        assert_eq!(imp(None, true, usage(1.0, 1.0, 1.0, Some(99.0))), 2);
+        assert_eq!(imp(None, true, usage(WARN_AT, 1.0, 1.0, None)), 2);
+        assert_eq!(imp(None, true, usage(1.0, 89.9, 1.0, None)), 2);
+        assert_eq!(imp(None, true, usage(79.9, 79.9, 79.9, Some(79.9))), 3);
+        assert_eq!(imp(None, true, Some(Health::default())), 3);
+        assert_eq!(imp(Some("online"), true, None), 3);
+        assert_eq!(imp(None, false, None), 4);
+        assert_eq!(
+            imp(Some("offline"), false, usage(99.0, 99.0, 99.0, None)),
+            4
+        );
+    }
+
+    #[test]
+    fn cards_sort_by_importance_then_name() {
+        let items = [
+            named("zeta", None, false, None),
+            named("beta", None, true, usage(10.0, 10.0, 10.0, None)),
+            named("Alpha", None, true, usage(10.0, 10.0, 10.0, None)),
+            named("gamma", None, true, usage(10.0, 85.0, 10.0, None)),
+            named("delta", Some("unresponsive"), true, None),
+            named("Charlie", None, true, usage(10.0, 10.0, 95.0, None)),
+            named("acme", None, false, None),
+        ];
+        let mut monitor = Monitor::default();
+        monitor.ingest(
+            &FleetResponse {
+                observed_at: None,
+                items: items.to_vec(),
+            },
+            0.0,
+        );
+        let order: Vec<(&str, u8, bool)> = monitor
+            .view
+            .cards
+            .iter()
+            .map(|c| (c.item.name.as_str(), c.importance, c.problem))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("Charlie", 1, true),
+                ("delta", 1, true),
+                ("gamma", 2, true),
+                ("Alpha", 3, false),
+                ("beta", 3, false),
+                ("acme", 4, false),
+                ("zeta", 4, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn status_lines_and_last_seen() {
+        let now = epoch_seconds("2026-12-10T12:00:00Z").unwrap();
+        let mut offline = named("x", Some("offline"), false, None);
+        assert_eq!(status_text(&offline, now).as_deref(), Some("Çevrimdışı"));
+        for (seen, text) in [
+            ("2026-12-10T11:59:30Z", "Son görülme: az önce"),
+            ("2026-12-10T11:55:00Z", "Son görülme: 5 dk önce"),
+            ("2026-12-10T10:00:00Z", "Son görülme: 2 sa önce"),
+            ("2026-12-07T11:00:00Z", "Son görülme: 3 gün önce"),
+        ] {
+            offline.last_seen_at = Some(seen.into());
+            assert_eq!(status_text(&offline, now).as_deref(), Some(text));
+        }
+        offline.last_seen_at = Some("dün".into());
+        assert_eq!(status_text(&offline, now).as_deref(), Some("Çevrimdışı"));
+        let mut stuck = named("x", Some("unresponsive"), true, None);
+        assert_eq!(status_text(&stuck, now).as_deref(), Some("Yanıt vermiyor"));
+        stuck.error = Some("timeout".into());
+        assert_eq!(
+            status_text(&stuck, now).as_deref(),
+            Some("Yanıt vermiyor · zaman aşımı")
+        );
+        stuck.error = Some("x".repeat(80));
+        assert!(status_text(&stuck, now).unwrap().ends_with("xx…"));
+        let fine = named("x", None, true, usage(1.0, 1.0, 1.0, None));
+        assert_eq!(status_text(&fine, now), None);
+        assert_eq!(ago_text(-30.0), "az önce");
+        assert_eq!(ago_text(f64::NAN), "az önce");
+        assert_eq!(ago_text(3599.0), "59 dk önce");
+        assert_eq!(ago_text(86_399.0), "23 sa önce");
+        assert_eq!(ago_text(86_400.0), "1 gün önce");
+    }
+
+    #[test]
+    fn details_skip_what_is_unknown() {
+        let mut item = named(
+            "x",
+            Some("online"),
+            true,
+            Some(Health {
+                load1: Some(0.5),
+                load5: Some(0.25),
+                load15: Some(1.0),
+                swap_percent: Some(12.4),
+                swap_total_bytes: Some(2e9),
+                network_errors: Some(3.0),
+                ..Health::default()
+            }),
+        );
+        item.rtt_ms = Some(41.6);
+        assert_eq!(
+            details(&item),
+            [
+                "Takas %12",
+                "Yük 0,5 / 0,25 / 1",
+                "Gecikme 42 ms",
+                "Ağ hatası 3"
+            ]
+        );
+        // Windows (no load5/15), no swap, no errors, unknown latency.
+        let windows = named(
+            "w",
+            None,
+            true,
+            Some(Health {
+                load1: Some(1.234),
+                swap_percent: Some(0.0),
+                swap_total_bytes: Some(0.0),
+                network_errors: Some(0.0),
+                ..Health::default()
+            }),
+        );
+        assert_eq!(details(&windows), ["Yük 1,23"]);
+        // Nothing known: nothing shown, never a false 0.
+        assert!(details(&named("n", None, true, Some(Health::default()))).is_empty());
+        let mut away = named("o", None, false, None);
+        away.rtt_ms = Some(30.0);
+        assert!(details(&away).is_empty());
+        let mut stuck = named("u", Some("unresponsive"), true, None);
+        stuck.rtt_ms = Some(900.0);
+        assert_eq!(details(&stuck), ["Gecikme 900 ms"]);
+    }
+
+    #[test]
+    fn search_text_holds_name_hostname_and_addresses() {
+        let item = named(
+            "Web Sunucu",
+            None,
+            true,
+            Some(Health {
+                hostname: Some("WEB-01.local".into()),
+                addresses: vec!["192.168.1.20".into(), "FE80::1".into()],
+                ..Health::default()
+            }),
+        );
+        let card = card_for(&item, 0.0);
+        assert_eq!(
+            card.search_text,
+            "web sunucu\nweb-01.local\n192.168.1.20\nfe80::1"
+        );
+        assert_eq!(card.address.as_deref(), Some("192.168.1.20"));
+        assert_eq!(
+            card_for(&named("x", None, false, None), 0.0).search_text,
+            "x"
+        );
     }
 }

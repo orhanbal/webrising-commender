@@ -1546,5 +1546,18 @@
  "↑ Yeni satırlar": "↑ Neue Zeilen",
  "Store'da henüz yeni sürüm yok": "Im Store gibt es noch keine neue Version",
  "Store güncellemesi tamamlanamadı: {0}": "Store-Aktualisierung konnte nicht abgeschlossen werden: {0}",
- "Microsoft Store'a ulaşılamadı": "Microsoft Store nicht erreichbar"
+ "Microsoft Store'a ulaşılamadı": "Microsoft Store nicht erreichbar",
+ "Yanıt vermiyor": "Reagiert nicht",
+ "zaman aşımı": "Zeitüberschreitung",
+ "Son görülme: {0}": "Zuletzt gesehen: {0}",
+ "{0} gün önce": "vor {0} Tagen",
+ "Takas {0}": "Swap {0}",
+ "Gecikme {0} ms": "Latenz {0} ms",
+ "Ağ hatası: {0}": "Netzwerkfehler: {0}",
+ "Sorunlu": "Probleme",
+ "Çevrimiçi": "Online",
+ "Ad, ana makine adı veya IP ara": "Name, Hostname oder IP suchen",
+ "Eşleşen cihaz yok.": "Keine passenden Geräte.",
+ "IP adresini kopyala": "IP-Adresse kopieren",
+ "{0} kopyalandı": "{0} kopiert"
 }

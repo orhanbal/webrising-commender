@@ -301,5 +301,16 @@
  "Yeni sürüm indiriliyor… %{0}": "Downloading the new version… {0}%",
  "{0} cihaz güncelleniyor": "{0} devices updating",
  "↓ Yeni satırlar": "↓ New lines",
- "↑ Yeni satırlar": "↑ New lines"
+ "↑ Yeni satırlar": "↑ New lines",
+ "Yanıt vermiyor": "Not responding",
+ "Son görülme: {0}": "Last seen: {0}",
+ "{0} gün önce": "{0} d ago",
+ "Takas {0}": "Swap {0}",
+ "Gecikme {0} ms": "Latency {0} ms",
+ "Ağ hatası: {0}": "Network errors: {0}",
+ "Sorunlu": "Issues",
+ "Ad, ana makine adı veya IP ara": "Search name, hostname or IP",
+ "Eşleşen cihaz yok.": "No matching devices.",
+ "IP adresini kopyala": "Copy IP address",
+ "Filtre": "Filter"
 }

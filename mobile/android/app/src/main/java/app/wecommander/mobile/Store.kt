@@ -38,6 +38,11 @@ class Store(context: Context) {
         get() = prefs.getBoolean("confirmWithBiometrics", true)
         set(value) = prefs.edit().putBoolean("confirmWithBiometrics", value).apply()
 
+    /** The İzleme filter chip last chosen (a FleetFilter name). */
+    var fleetFilter: String?
+        get() = prefs.getString("fleetFilter", null)
+        set(value) = prefs.edit().putString("fleetFilter", value).apply()
+
     /** The pending sign-in, so it survives the trip to the browser. */
     var link: Pair<String, String>?
         get() {

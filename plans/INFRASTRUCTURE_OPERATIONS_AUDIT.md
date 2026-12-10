@@ -170,6 +170,8 @@ Her paketin kabul ölçütü: tipli sözleşme, platform/SSH matrisi, UI + MCP k
 
 ## 9. Sahibe sorular
 
+**Kararlar (10 Aralık 2026):** 1, 5 ve 8 karara bağlandı; ayrıntı ve açık kalanlar `plans/MONITORING_AND_OPERATIONS_PLAN.md` “Owner kararları” tablosunda.
+
 1. **Aktif yol haritası:** PR #218 (Termius planı) birleştirilsin mi, yoksa bu denetimle birlikte yeni bir kanonik “İzleme ve Operasyon” planı olarak mı yeniden yazılsın? V2 M0 (B01–B03) bunun önünde mi kalsın?
 2. **Tam güven ve yapay zekâ düzeltmeleri:** Tam güvendeki bir cihazda yapay zekâ yıkıcı bir düzeltmeyi onaysız yapabilsin mi, yoksa düzeltmeler her zaman onay mı istesin?
 3. **Telemetri geçmişi:** Sunucuda metrik geçmişi tutalım mı (maliyet: cihaz ve gün başına depolama), yoksa yalnızca alarm olayları + uygulamadaki yerel CSV yeterli mi?

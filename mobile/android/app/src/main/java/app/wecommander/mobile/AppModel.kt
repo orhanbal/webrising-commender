@@ -544,6 +544,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             store.confirmWithBiometrics = value
         }
 
+    /** The İzleme filter chip, remembered across launches. */
+    var fleetFilter: FleetFilter
+        get() = FleetFilter.parse(store.fleetFilter)
+        set(value) {
+            store.fleetFilter = value.name
+        }
+
     /** Wait a moment, for the first frame after a sign-in. */
     suspend fun settle() = delay(50)
 }

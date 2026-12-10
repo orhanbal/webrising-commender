@@ -1,0 +1,153 @@
+package app.wecommander.mobile
+
+import java.util.Locale
+
+/**
+ * İzleme: each device's status, the importance order of the cards, the filter chips and the
+ * search box, and the small texts of a card. Plain Kotlin (no Android types), covered by
+ * JVM unit tests.
+ */
+
+enum class FleetStatus {
+    /** Connected and answered just now. */
+    Online,
+
+    /** Connected, but the health snapshot failed or timed out (FleetItem.error says why). */
+    Unresponsive,
+
+    /** Not connected. */
+    Offline,
+}
+
+/**
+ * The server's `status`; older gateways omit it, so it is derived as
+ * `online ? (health ? online : unresponsive) : offline`.
+ */
+fun deriveFleetStatus(raw: String?, online: Boolean, hasHealth: Boolean): FleetStatus = when (raw) {
+    "online" -> FleetStatus.Online
+    "unresponsive" -> FleetStatus.Unresponsive
+    "offline" -> FleetStatus.Offline
+    else -> when {
+        !online -> FleetStatus.Offline
+        hasHealth -> FleetStatus.Online
+        else -> FleetStatus.Unresponsive
+    }
+}
+
+/** From this percent of cpu, memory, disk or swap an online device is "Sorunlu" with a warning. */
+const val FLEET_WARNING_PERCENT = 80.0
+
+/** The importance of a card; the cards are shown in this order. */
+enum class FleetGroup {
+    /** Unresponsive, or online with cpu, memory or disk ≥ [DANGER_PERCENT]. */
+    Alert,
+
+    /** Online with any of cpu / memory / disk / swap ≥ [FLEET_WARNING_PERCENT]. */
+    Warning,
+
+    /** Online and healthy (or no numbers yet). */
+    Healthy,
+
+    /** Not connected. */
+    Offline,
+}
+
+private fun atLeast(threshold: Double, vararg values: Double?) = values.any { it != null && it >= threshold }
+
+fun fleetGroup(item: FleetItem): FleetGroup {
+    val health = item.health
+    return when (item.status) {
+        FleetStatus.Offline -> FleetGroup.Offline
+        FleetStatus.Unresponsive -> FleetGroup.Alert
+        FleetStatus.Online -> when {
+            health == null -> FleetGroup.Healthy
+            atLeast(DANGER_PERCENT, health.cpuPercent, health.memoryPercent, health.diskPercent) -> FleetGroup.Alert
+            atLeast(FLEET_WARNING_PERCENT, health.cpuPercent, health.memoryPercent, health.diskPercent, swapPercentShown(health)) ->
+                FleetGroup.Warning
+            else -> FleetGroup.Healthy
+        }
+    }
+}
+
+/** Most important first, then by name (case-insensitive), then by id so the order is stable. */
+fun sortFleet(items: List<FleetItem>): List<FleetItem> = items.sortedWith(
+    compareBy<FleetItem> { fleetGroup(it).ordinal }
+        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        .thenBy { it.id },
+)
+
+/** The chips at the top of the device list: Tümü / Sorunlu / Çevrimiçi / Çevrimdışı. */
+enum class FleetFilter {
+    All,
+
+    /** Groups [FleetGroup.Alert] and [FleetGroup.Warning]. */
+    Problems,
+
+    /** Connected (answering or not). */
+    Online,
+    Offline,
+    ;
+
+    companion object {
+        /** A stored chip; anything unknown is [All]. */
+        fun parse(value: String?): FleetFilter = entries.firstOrNull { it.name == value } ?: All
+    }
+}
+
+fun matchesFilter(item: FleetItem, filter: FleetFilter): Boolean = when (filter) {
+    FleetFilter.All -> true
+    FleetFilter.Problems -> fleetGroup(item).let { it == FleetGroup.Alert || it == FleetGroup.Warning }
+    FleetFilter.Online -> item.status != FleetStatus.Offline
+    FleetFilter.Offline -> item.status == FleetStatus.Offline
+}
+
+/** Case-insensitive substring of the name, the hostname or any address; a blank query matches all. */
+fun matchesSearch(item: FleetItem, query: String): Boolean {
+    val q = query.trim()
+    if (q.isEmpty()) return true
+    val fields = listOfNotNull(item.name, item.health?.hostname) + (item.health?.addresses ?: emptyList())
+    return fields.any { it.contains(q, ignoreCase = true) }
+}
+
+/** What the list shows: filtered, searched and sorted by importance. */
+fun visibleFleet(items: List<FleetItem>, filter: FleetFilter, query: String): List<FleetItem> =
+    sortFleet(items.filter { matchesFilter(it, filter) && matchesSearch(it, query) })
+
+// ---- the texts of a card ----
+
+/** The swap percent, only when the device has swap (total > 0). */
+fun swapPercentShown(health: FleetHealth): Double? =
+    health.swapPercent?.takeIf { (health.swapTotalBytes ?: 0L) > 0L }
+
+/** "0.52 / 0.61 / 0.70"; null on Windows or when the 5 and 15 minute loads are unknown. */
+fun formatLoadTriple(health: FleetHealth, platform: String?, locale: Locale = Locale.getDefault()): String? {
+    if (platform.equals("windows", ignoreCase = true)) return null
+    val one = health.load1 ?: return null
+    val five = health.load5 ?: return null
+    val fifteen = health.load15 ?: return null
+    return listOf(one, five, fifteen).joinToString(" / ") { formatLoad(it, locale) }
+}
+
+/** Network errors only when there are some. */
+fun networkErrorsShown(health: FleetHealth): Long? = health.networkErrors?.takeIf { it > 0 }
+
+/** "5 dk önce" etc.; each template has one %d. */
+data class AgoTexts(val justNow: String, val minutes: String, val hours: String, val days: String)
+
+/** "az önce" under a minute, then minutes, hours and days ago; null for an unknown time. */
+fun formatAgo(thenMs: Long?, nowMs: Long, texts: AgoTexts): String? {
+    if (thenMs == null || thenMs <= 0) return null
+    val seconds = ((nowMs - thenMs) / 1000).coerceAtLeast(0)
+    return when {
+        seconds < 60 -> texts.justNow
+        seconds < 3_600 -> texts.minutes.replace("%d", (seconds / 60).toString())
+        seconds < 86_400 -> texts.hours.replace("%d", (seconds / 3_600).toString())
+        else -> texts.days.replace("%d", (seconds / 86_400).toString())
+    }
+}
+
+/** The error of an unresponsive device, short: "timeout" is shown by its own text; others cut to [max]. */
+fun shortError(error: String?, max: Int = 60): String? {
+    val text = error?.trim()?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return if (text.length <= max) text else text.take(max - 1).trimEnd() + "…"
+}

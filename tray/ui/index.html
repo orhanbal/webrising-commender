@@ -126,8 +126,18 @@
       <div class="row"><button id="monAllYes" class="primary">Tümünü güncelle</button><button id="monAllNo" class="ghost">Vazgeç</button></div>
     </div>
     <div id="monAllResult" class="card" hidden></div>
+    <div class="monfilter">
+      <div id="monChips" class="chips" role="radiogroup" aria-label="Cihaz filtresi">
+        <button class="chip" data-filter="all" role="radio">Tümü</button>
+        <button class="chip" data-filter="problem" role="radio">Sorunlu</button>
+        <button class="chip" data-filter="online" role="radio">Çevrimiçi</button>
+        <button class="chip" data-filter="offline" role="radio">Çevrimdışı</button>
+      </div>
+      <input type="search" id="monSearch" placeholder="Ad, ana makine adı ya da IP ara" aria-label="Cihaz ara" autocomplete="off" spellcheck="false">
+    </div>
     <ul id="monList" class="list"></ul>
     <p id="monEmpty" class="empty" hidden>Henüz cihaz yok.</p>
+    <p id="monNoMatch" class="empty" hidden>Bu filtreyle eşleşen cihaz yok.</p>
     </div>
     <!-- Canlı Akış: the AI's tool calls as they happen (read only while this view is on screen; never written to disk). -->
     <div id="monLive" hidden>
