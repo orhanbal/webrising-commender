@@ -36,6 +36,8 @@ public sealed class FleetItem
     [JsonPropertyName("health")] public FleetHealth? Health { get; set; }
     /// <summary>null, "timeout", "offline" or a short text.</summary>
     [JsonPropertyName("error")] public string? Error { get; set; }
+    /// <summary>The running or just finished update (null: none).</summary>
+    [JsonPropertyName("update")] public DeviceUpdate? Update { get; set; }
 }
 
 public sealed class FleetReply
@@ -59,6 +61,8 @@ public static class FleetMonitor
 {
     /// <summary>While the İzleme page is on screen.</summary>
     public static readonly TimeSpan VisibleEvery = TimeSpan.FromSeconds(5);
+    /// <summary>While an update runs on any device: its bar moves every 3 s.</summary>
+    public static readonly TimeSpan UpdatingEvery = TimeSpan.FromSeconds(3);
     /// <summary>In the background, only for the monitoring history.</summary>
     public static readonly TimeSpan HistoryEvery = TimeSpan.FromSeconds(60);
     /// <summary>About ten minutes of 5 s polls for the CPU and memory lines.</summary>
@@ -69,6 +73,9 @@ public static class FleetMonitor
     /// <summary>The poll interval: 5 s while the page is visible, 60 s for the history, never otherwise.</summary>
     public static TimeSpan? PollInterval(bool visible, bool history) =>
         visible ? VisibleEvery : history ? HistoryEvery : null;
+
+    /// <summary>The İzleme page's refresh: every 3 s while an update runs, else every 5 s.</summary>
+    public static TimeSpan VisibleInterval(bool updating) => updating ? UpdatingEvery : VisibleEvery;
 
     public static FleetLevel Level(double? percent) =>
         percent is not { } p || double.IsNaN(p) ? FleetLevel.Normal
@@ -85,11 +92,13 @@ public static class FleetMonitor
     /// update available, online, and not already requested.
     /// </summary>
     public static IReadOnlyList<Device> UpdateCandidates(IEnumerable<Device> devices) =>
-        devices.Where(d => d.RevokedAt is null && d.UpdateAvailable == true && d.Online && string.IsNullOrEmpty(d.UpdateRequestedAt)).ToList();
+        devices.Where(d => d.RevokedAt is null && d.UpdateAvailable == true && d.Online && string.IsNullOrEmpty(d.UpdateRequestedAt)
+            && !UpdateProgress.IsRunning(d.Update)).ToList();
 
     /// <summary>"Tümünü güncelle" is offered when two or more devices have an update.</summary>
     public static bool OfferUpdateAll(IEnumerable<Device> devices) =>
-        devices.Count(d => d.RevokedAt is null && d.UpdateAvailable == true && string.IsNullOrEmpty(d.UpdateRequestedAt)) >= 2;
+        devices.Count(d => d.RevokedAt is null && d.UpdateAvailable == true && string.IsNullOrEmpty(d.UpdateRequestedAt)
+            && !UpdateProgress.IsRunning(d.Update)) >= 2;
 
     /// <summary>The update button is for owner and admin; an unknown role is left to the server (403).</summary>
     public static bool CanUpdate(string? role) => string.IsNullOrEmpty(role) || role is "owner" or "admin";
@@ -287,6 +296,7 @@ public static class FleetText
     /// <summary>Why an update request failed, for the person who clicked.</summary>
     public static string UpdateError(GatewayException e) => e switch
     {
+        { Code: "update_running" } => L.T("Güncelleme zaten sürüyor"),
         { Code: "needs_root" } => L.T("Bu sunucuda güncelleme için bir kez sudo izni gerekiyor"),
         { Code: "device_offline" } => L.T("Cihaz çevrimdışı; güncelleme başlatılamadı."),
         { Status: 403 } => L.T("Bunun için yönetici veya sahip rolü gerekir"),
@@ -385,6 +395,17 @@ public static class RemoteUpdate
         if (string.IsNullOrEmpty(key) || key == handledKey) return (RemoteUpdateStep.None, key);
         if (packaged) return (RemoteUpdateStep.AskStore, key);
         return (updateAvailable ? RemoteUpdateStep.Start : RemoteUpdateStep.CheckReleases, key);
+    }
+
+    /// <summary>
+    /// This app reports its own update's progress only when a remote request
+    /// for this computer exists (requested, or an update the gateway tracks as running).
+    /// </summary>
+    public static bool ShouldReport(IEnumerable<Device> devices, string? ownDeviceId)
+    {
+        if (string.IsNullOrEmpty(ownDeviceId)) return false;
+        var own = devices.FirstOrDefault(d => string.Equals(d.Id, ownDeviceId, StringComparison.OrdinalIgnoreCase));
+        return own is not null && (!string.IsNullOrEmpty(own.UpdateRequestedAt) || UpdateProgress.IsRunning(own.Update));
     }
 
     /// <summary>Only the device id of the embedded agent's agent.json (null when unreadable); nothing else is read out.</summary>

@@ -13,7 +13,9 @@ namespace Wecommander.Center;
 /// "İzleme": one card per device of the account with CPU, memory, disk,
 /// network, load and uptime (App.Fleet.cs reads them). Refreshed every 5 s
 /// while the page is on screen; paused while the window is hidden or
-/// minimized. The agent version and the "Güncelle" button are on each card.
+/// minimized (every 3 s while an update runs). The agent version, the
+/// "Güncelle" button and a running update's bar are on each card. The second
+/// tab, "Canlı Akış", is in ServersWindow.Live.cs.
 /// </summary>
 public sealed partial class ServersWindow
 {
@@ -24,6 +26,9 @@ public sealed partial class ServersWindow
     private TextBlock? _monitorStatus;
     private Button? _monitorUpdateAll;
     private bool _monitorUpdating;
+    /// <summary>"2 cihaz güncelleniyor" under the page title while updates run.</summary>
+    private TextBlock? _monitorUpdatesText;
+    private bool _monitorAnyUpdate;
 
     // The brand palette of the phone apps: accent, success, warning, danger.
     private static readonly Windows.UI.Color FleetAccent = ColorHelper.FromArgb(255, 0x60, 0xCD, 0xFF);
@@ -57,6 +62,7 @@ public sealed partial class ServersWindow
         if (App.Current.Credentials() is null)
         {
             _monitorTimer?.Stop();
+            StopLive();
             _monitorGrid = null;
             _monitorStatus = null;
             var signedOut = new TextBlock { Text = L.T("Cihazlarını izlemek için oturum aç."), TextWrapping = TextWrapping.Wrap, Foreground = Secondary };
@@ -64,8 +70,10 @@ public sealed partial class ServersWindow
             return;
         }
         _monitorStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Secondary, Text = L.T("Yükleniyor…") };
-        _monitorGrid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 340, ItemHeight = 262 };
+        _monitorUpdatesText = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(FleetAccent), FontWeight = FontWeights.SemiBold, Visibility = Visibility.Collapsed };
+        _monitorGrid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 340, ItemHeight = MonitorCardHeight(false) };
         var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(_monitorUpdatesText);
         body.Children.Add(_monitorStatus);
         body.Children.Add(_monitorGrid);
         _monitorUpdateAll = ActionButton(L.T("Tümünü güncelle"), IconName.ArrowUp, () => _ = UpdateAllDevices());
@@ -84,12 +92,56 @@ public sealed partial class ServersWindow
             settings.MonitorAlerts = alerts.IsOn;
             App.Current.SaveSettings();
         };
-        SetPage(Page(title, subtitle, new ScrollViewer { Content = body },
-            ActionButton(L.T("Yenile"), IconName.Refresh, () => _ = MonitorRefresh(visit)),
-            _monitorUpdateAll,
-            alerts));
-        // Whatever was read before (the page was left and opened again) shows at once.
-        if (App.Current.Fleet.Count > 0) RenderMonitor();
+        var refresh = ActionButton(L.T("Yenile"), IconName.Refresh, () => _ = MonitorRefresh(visit));
+        // Two tabs: the device cards, and Canlı Akış (what the AI does right now, line by line).
+        var devicesView = new ScrollViewer { Content = body };
+        var liveView = BuildLivePanel();
+        var tabs = new SelectorBar();
+        var devicesTab = new SelectorBarItem { Text = L.T("Cihazlar"), Icon = Icons.Make(IconName.Monitor), Tag = "devices" };
+        var liveTab = new SelectorBarItem { Text = L.T("Canlı Akış"), Icon = Icons.Make(IconName.Activity), Tag = "live" };
+        tabs.Items.Add(devicesTab);
+        tabs.Items.Add(liveTab);
+        var content = new Grid { RowSpacing = 10 };
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        content.Children.Add(tabs);
+        Grid.SetRow(devicesView, 1);
+        Grid.SetRow(liveView, 1);
+        content.Children.Add(devicesView);
+        content.Children.Add(liveView);
+        void ShowTab()
+        {
+            var live = _monitorLiveTab;
+            devicesView.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
+            liveView.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
+            // The page's buttons are about the devices.
+            refresh.Visibility = alerts.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
+            if (live)
+            {
+                if (_monitorUpdateAll is not null) _monitorUpdateAll.Visibility = Visibility.Collapsed;
+                StartLive(visit);
+                return;
+            }
+            StopLive();
+            // Whatever was read before (the page or tab was left and opened again) shows at once.
+            if (App.Current.Fleet.Count > 0) RenderMonitor();
+            _ = MonitorRefresh(visit);
+        }
+        tabs.SelectionChanged += (_, _) =>
+        {
+            try
+            {
+                var live = ReferenceEquals(tabs.SelectedItem, liveTab);
+                if (live == _monitorLiveTab && (live ? liveView : devicesView).Visibility == Visibility.Visible) return;
+                _monitorLiveTab = live;
+                ShowTab();
+            }
+            catch (Exception e) { App.LogCrash(e); }
+        };
+        Icons.FollowSelection(tabs);
+        SetPage(Page(title, subtitle, content, refresh, _monitorUpdateAll, alerts));
+        tabs.SelectedItem = _monitorLiveTab ? liveTab : devicesTab;
+        ShowTab();
         if (_monitorTimer is null)
         {
             _monitorTimer = DispatcherQueue.CreateTimer();
@@ -98,15 +150,20 @@ public sealed partial class ServersWindow
             {
                 try
                 {
-                    if (!OnMonitorPage(_monitorVisit)) { _monitorTimer.Stop(); return; }
-                    if (MonitorOnScreen) await MonitorRefresh(_monitorVisit);
+                    if (!OnMonitorPage(_monitorVisit)) { _monitorTimer.Stop(); StopLive(); return; }
+                    if (MonitorOnScreen && !_monitorLiveTab) await MonitorRefresh(_monitorVisit);
+                    // Every 3 s while an update runs, so its bar moves; every 5 s otherwise.
+                    var every = FleetMonitor.VisibleInterval(_monitorAnyUpdate);
+                    if (_monitorTimer.Interval != every) { _monitorTimer.Stop(); _monitorTimer.Interval = every; _monitorTimer.Start(); }
                 }
                 catch (Exception e) { App.LogCrash(e); }
             };
         }
         _monitorTimer.Start();
-        _ = MonitorRefresh(visit);
     }
+
+    /// <summary>A card's height: taller while an update's bar and status line are on it.</summary>
+    private static double MonitorCardHeight(bool withUpdate) => withUpdate ? 322 : 262;
 
     private async Task MonitorRefresh(int visit)
     {
@@ -142,10 +199,24 @@ public sealed partial class ServersWindow
             }
         }
         var canUpdate = FleetMonitor.CanUpdate(app.Me?.Role);
-        foreach (var item in fleet)
-            _monitorCards[item.Id].Update(item, devices.GetValueOrDefault(item.Id), app.FleetRate(item.Id), app.FleetHistory, canUpdate);
+        // The update of each device from the fresher of the two reads (fleet and device list).
+        var updates = fleet.Select(f => UpdateProgress.Latest(f.Update, devices.GetValueOrDefault(f.Id)?.Update)).ToList();
+        var running = UpdateProgress.CountRunning(updates);
+        _monitorAnyUpdate = running > 0 || UpdateProgress.AnyRunning(app.Devices);
+        if (_monitorUpdatesText is not null)
+        {
+            _monitorUpdatesText.Text = running > 0 ? L.F("{0} cihaz güncelleniyor", running) : "";
+            _monitorUpdatesText.Visibility = running > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        var height = MonitorCardHeight(updates.Any(u => u is not null));
+        if (_monitorGrid.ItemHeight != height) _monitorGrid.ItemHeight = height;
+        for (var i = 0; i < fleet.Count; i++)
+        {
+            var item = fleet[i];
+            _monitorCards[item.Id].Update(item, devices.GetValueOrDefault(item.Id), updates[i], app.FleetRate(item.Id), app.FleetHistory, canUpdate);
+        }
         if (_monitorUpdateAll is not null)
-            _monitorUpdateAll.Visibility = canUpdate && !_monitorUpdating && FleetMonitor.OfferUpdateAll(app.Devices) ? Visibility.Visible : Visibility.Collapsed;
+            _monitorUpdateAll.Visibility = !_monitorLiveTab && canUpdate && !_monitorUpdating && FleetMonitor.OfferUpdateAll(app.Devices) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task UpdateOneDevice(string id, string name)
@@ -214,6 +285,7 @@ public sealed partial class ServersWindow
         private readonly Button _update = new() { Content = L.T("Güncelle"), Padding = new Thickness(10, 3, 10, 4) };
         private readonly TextBlock _waiting = new() { Text = L.T("Güncelleme bekleniyor…"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         private readonly StackPanel _meters;
+        private readonly UpdateProgressView _progress = new();
         private string _id = "", _deviceName = "";
 
         public Border Root { get; }
@@ -262,6 +334,7 @@ public sealed partial class ServersWindow
             content.Children.Add(_error);
             content.Children.Add(_meters);
             content.Children.Add(foot);
+            content.Children.Add(_progress.Root);
             Root = new Border
             {
                 Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
@@ -274,7 +347,7 @@ public sealed partial class ServersWindow
             };
         }
 
-        public void Update(FleetItem item, Device? device, (double? Rx, double? Tx) rate, FleetHistory history, bool canUpdate)
+        public void Update(FleetItem item, Device? device, DeviceUpdate? update, (double? Rx, double? Tx) rate, FleetHistory history, bool canUpdate)
         {
             _id = item.Id;
             _deviceName = item.Name;
@@ -305,12 +378,17 @@ public sealed partial class ServersWindow
             }
             var version = item.AgentVersion ?? device?.AgentVersion;
             _version.Text = string.IsNullOrEmpty(version) ? "" : L.F("Ajan {0}", version);
-            var pending = device is { UpdateRequestedAt.Length: > 0 };
+            // "Güncelleme bekleniyor…" only from a server without progress; otherwise the bar says it.
+            var pending = device is { UpdateRequestedAt.Length: > 0 } && update is null;
+            var running = UpdateProgress.IsRunning(update);
             var available = device?.UpdateAvailable == true;
-            _badge.Visibility = available && !pending ? Visibility.Visible : Visibility.Collapsed;
-            _update.Visibility = available && !pending && canUpdate ? Visibility.Visible : Visibility.Collapsed;
+            var button = UpdateProgress.Button(device, update, canUpdate);
+            _badge.Visibility = available && !pending && !running ? Visibility.Visible : Visibility.Collapsed;
+            _update.Visibility = button != UpdateButton.Hidden ? Visibility.Visible : Visibility.Collapsed;
+            _update.Content = FleetUpdateUi.ButtonText(button);
             _update.IsEnabled = item.Online || device?.UpdateVia == "app";
             _waiting.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+            _progress.Show(update);
         }
     }
 }

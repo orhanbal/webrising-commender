@@ -402,12 +402,21 @@ public sealed partial class CenterPanel : UserControl
                     Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 });
+            // A running or just finished update: its bar and status line (refreshed with each sync, every 3 s while it runs).
+            if (d.Update is not null)
+            {
+                var progress = UpdateProgressView.For(d.Update);
+                progress.Root.MinWidth = 200;
+                progress.Root.MaxWidth = 240;
+                progress.Root.Margin = new Thickness(0, 4, 0, 0);
+                text.Children.Add(progress.Root);
+            }
             row.Children.Add(text);
             // AI permissions (trust, run as root, safety net) are changed right here; widening asks for the password.
             var device = d;
-            if (FleetUpdateUi.Offer(device))
+            if (FleetUpdateUi.Button(device) is var button && button != UpdateButton.Hidden)
             {
-                var update = new HyperlinkButton { Content = L.T("Güncelle"), VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 2, 6, 2) };
+                var update = new HyperlinkButton { Content = FleetUpdateUi.ButtonText(button), VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 2, 6, 2) };
                 update.Click += async (_, _) => await UpdateDeviceAsync(device);
                 row.Children.Add(update);
             }
@@ -440,7 +449,7 @@ public sealed partial class CenterPanel : UserControl
         {
             var result = await FleetUpdateUi.ConfirmAndRequestAsync(Root.XamlRoot, Show, device.Id, device.Name);
             if (result is not { } r) return;
-            if (r.Severity == InfoBarSeverity.Success) Center.Toast(r.Text);
+            if (r.Severity is InfoBarSeverity.Success or InfoBarSeverity.Informational) Center.Toast(r.Text);
             // Warning: the sudo command was just shown. An error gets its own dialog (the panel's bar clears on the next sync).
             else if (r.Severity == InfoBarSeverity.Error)
                 await Show(new ContentDialog

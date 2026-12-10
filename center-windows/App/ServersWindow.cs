@@ -826,7 +826,8 @@ public sealed partial class ServersWindow : Window
         head.Children.Add(new TextBlock { Text = $"{L.T("Agent ile bağlı")}  ·  {agents.Count}", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
         head.Children.Add(new TextBlock { Text = L.T("Bu makinelerde WECOMMANDER agent'ı çalışıyor. Tıkla: terminali web panelinde açılır. Sağ tık: dosyalar, yapay zekâ yetkileri ya da SSH sunucusu olarak ekle."), Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         _hostGroups.Children.Add(head);
-        var wrap = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 260, ItemHeight = 108 };
+        // Taller cards while an update's bar and status line are shown.
+        var wrap = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 260, ItemHeight = agents.Any(d => d.Update is not null) ? 156 : 108 };
         foreach (var device in agents) wrap.Children.Add(AgentCard(device));
         _hostGroups.Children.Add(wrap);
     }
@@ -856,6 +857,8 @@ public sealed partial class ServersWindow : Window
         // The agent's version, and whether an update is there or already on its way (İzleme has the same).
         var version = FleetUpdateUi.VersionLine(device.AgentVersion, device);
         if (version.Length > 0) text.Children.Add(new TextBlock { Text = version, Foreground = Secondary, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
+        // A running or just finished update: its bar and status line (redrawn when the progress changes).
+        if (device.Update is not null) text.Children.Add(UpdateProgressView.For(device.Update, fontSize: 11).Root);
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
         var card = new Button
@@ -874,8 +877,8 @@ public sealed partial class ServersWindow : Window
         flyout.Items.Add(Item(L.T("Dosyaları web panelinde aç"), () => App.OpenUrl(AgentDevices.FilesUrl(server, device.Id))));
         flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => App.OpenUrl(AgentDevices.PermissionsUrl(server, device.Id))));
         flyout.Items.Add(Item(L.T("İzleme'de göster"), () => Navigate("monitor")));
-        if (FleetUpdateUi.Offer(device))
-            flyout.Items.Add(Item(L.T("Ajanı güncelle…"), () => _ = UpdateOneDevice(device.Id, device.Name)));
+        if (FleetUpdateUi.Button(device) is var button && button != UpdateButton.Hidden)
+            flyout.Items.Add(Item(button == UpdateButton.Retry ? L.T("Güncellemeyi tekrar dene…") : L.T("Ajanı güncelle…"), () => _ = UpdateOneDevice(device.Id, device.Name)));
         if (!saved)
         {
             flyout.Items.Add(new MenuFlyoutSeparator());

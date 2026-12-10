@@ -22,6 +22,7 @@ public partial class App : Application
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private static readonly TimeSpan SyncEvery = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan UpdatingSyncEvery = TimeSpan.FromSeconds(1.5);
     private const string NotificationGroup = "approvals";
 
     private readonly SettingsStore _settingsStore = new(LocalStore.Directory);
@@ -514,7 +515,8 @@ public partial class App : Application
             // Monitoring history (App.Fleet.cs): in the background, never awaited here.
             try { PollMonitorHistory(); } catch (Exception e) { LogCrash(e); }
             if (_link is not null) await PollLinkAsync();
-            else if (Token is not null && DateTime.UtcNow - _lastSync >= SyncEvery) await SyncAsync();
+            // On every tick (2 s; the bars want at least every 3 s) while a device updates, so its progress bar moves.
+            else if (Token is not null && DateTime.UtcNow - _lastSync >= (UpdateProgress.AnyRunning(Devices) ? UpdatingSyncEvery : SyncEvery)) await SyncAsync();
             if (DateTime.UtcNow - _lastAgentCheck >= TimeSpan.FromSeconds(10)) await CheckAgentAsync();
             if (Token is not null && DateTime.UtcNow - _lastLibrarySync >= LibrarySyncEvery) await LibrarySyncAsync();
         }

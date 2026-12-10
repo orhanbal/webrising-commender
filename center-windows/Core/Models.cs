@@ -50,6 +50,8 @@ public sealed class Device
     [JsonPropertyName("update_via")] public string? UpdateVia { get; set; }
     /// <summary>A pending update request (less than an hour old), kept exactly as the server wrote it; null: none.</summary>
     [JsonPropertyName("update_requested_at")] public string? UpdateRequestedAt { get; set; }
+    /// <summary>The running or just finished update with its stage and percent (Core/LiveProgress.cs); null: none.</summary>
+    [JsonPropertyName("update")] public DeviceUpdate? Update { get; set; }
 }
 
 public sealed class AutonomyItem

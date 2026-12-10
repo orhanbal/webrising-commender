@@ -253,6 +253,8 @@ public partial class App
         InstallerSucceeded = null;
         InstallerRunning = true;
         UpdatePercent = null;
+        // A remote request for this computer: the other apps follow this update's progress.
+        BeginUpdateReport();
         AddInstallerLine(L.T("Yeni sürüm aranıyor…"));
         Publish();
         var temp = Path.Combine(Path.GetTempPath(), "wecommander-update-" + Guid.NewGuid().ToString("N"));
@@ -265,6 +267,7 @@ public partial class App
             if (AppBuild is { } current && latest.Build <= current)
             {
                 AddInstallerLine(L.F("Uygulama güncel ({0}).", AppVersion.Of(current)));
+                ReportUpdate(UpdateProgress.Failed, message: L.F("Uygulama güncel ({0}).", AppVersion.Of(current)));
                 InstallerSucceeded = true;
                 return;
             }
@@ -275,6 +278,7 @@ public partial class App
             // Download 0–85 %, check 85–90 %, unpack 90–98 %; the swap window carries on from there.
             UpdatePercent = 0;
             AddInstallerLine($"{AppVersion.Of(latest.Build)} indiriliyor…");
+            ReportUpdate(UpdateProgress.Downloading, 0);
             Publish();
             var zip = Path.Combine(temp, Core.AppUpdate.ZipAsset);
             using (var download = await Http.GetAsync(latest.ZipUrl, HttpCompletionOption.ResponseHeadersRead))
@@ -296,13 +300,19 @@ public partial class App
                     var mark = percent >= 0 ? percent : (int)(done / 1048576L);
                     if (mark == shown) continue;
                     shown = mark;
-                    if (percent >= 0) UpdatePercent = percent * 0.85;
+                    if (percent >= 0)
+                    {
+                        UpdatePercent = percent * 0.85;
+                        ReportUpdate(UpdateProgress.Downloading, percent);
+                    }
                     ReplaceInstallerLine($"{AppVersion.Of(latest.Build)} indiriliyor… "
                         + (percent >= 0 ? $"%{percent} ({Megabytes(done)} / {Megabytes(total!.Value)})" : Megabytes(done)));
                     Publish();
                 }
             }
             UpdatePercent = 85;
+            ReportUpdate(UpdateProgress.Downloading, 100);
+            ReportUpdate(UpdateProgress.Installing, 0);
             AddInstallerLine(L.T("İndirildi. Doğrulanıyor…"));
             Publish();
             var sums = await Http.GetStringAsync(latest.SumsUrl);
@@ -312,13 +322,19 @@ public partial class App
             await using (var read = File.OpenRead(zip)) actual = Convert.ToHexString(await SHA256.HashDataAsync(read)).ToLowerInvariant();
             if (actual != expected) throw new InvalidOperationException(L.T("İndirilen paket doğrulanamadı (SHA-256 uyuşmuyor); güncelleme durduruldu."));
             UpdatePercent = 90;
+            ReportUpdate(UpdateProgress.Installing, 20);
             AddInstallerLine(L.T("SHA-256 doğrulandı. Dosyalar açılıyor…"));
             Publish();
 
             var appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
             var staged = appDir + ".update";
             // Off the UI thread, so the window keeps drawing (and the bar moving) while it unpacks.
-            var unpacked = new Progress<double>(part => { UpdatePercent = 90 + part * 8; Publish(); });
+            var unpacked = new Progress<double>(part =>
+            {
+                UpdatePercent = 90 + part * 8;
+                ReportUpdate(UpdateProgress.Installing, 20 + part * 80);
+                Publish();
+            });
             await Task.Run(() => Unpack(zip, staged, unpacked));
             foreach (var needed in new[] { "WecommanderCenter.exe", EmbeddedAgent.ExeName, "wecommander-core.exe" })
                 if (!File.Exists(Path.Combine(staged, needed)))
@@ -344,11 +360,14 @@ public partial class App
             Process.Start(info)?.Dispose();
             UpdatePercent = 98;
             AddInstallerLine(L.T("Uygulama yeniden başlatılıyor…"));
+            ReportUpdate(UpdateProgress.Restarting);
             InstallerSucceeded = true;
             Publish();
             // Quit only once the helper's progress window is on screen, so there is never a moment with nothing to see.
             for (var i = 0; i < 80 && !File.Exists(ready); i++) await Task.Delay(100);
             try { File.Delete(ready); } catch (Exception) { }
+            // "Yeniden başlatılıyor…" reaches the other apps before this one quits (at most 2 s more).
+            await FlushUpdateReports(TimeSpan.FromSeconds(2));
             _updateWindow?.CloseNow();
             _updateWindow = null;
             Quit();
@@ -357,6 +376,7 @@ public partial class App
         {
             InstallerSucceeded = false;
             AddInstallerLine(e.Message);
+            ReportUpdate(UpdateProgress.Failed, message: e.Message);
             _updateWindow?.CloseNow();
             _updateWindow = null;
             Toast(L.T("Güncelleme tamamlanamadı; ayrıntı panelde."));
