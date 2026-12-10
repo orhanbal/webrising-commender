@@ -654,7 +654,7 @@ private struct FoldersCard: View {
             }
             Button(L.t("Vazgeç"), role: .cancel) { pendingAdd = nil }
         } message: {
-            Text((pendingAdd?.folder.path ?? "") + "\n\n" + (pendingAdd?.warning ?? "") + L.t(" Silme ve komut çalıştırma gibi işlemler yine onayına düşer."))
+            Text(addMessage)
         }
         .confirmationDialog(L.t("Tüm bilgisayara izin verilsin mi?"), isPresented: $pendingWholeComputer) {
             Button(L.t("Tüm bilgisayara izin ver")) {
@@ -677,8 +677,23 @@ private struct FoldersCard: View {
             }
             Button(L.t("Vazgeç"), role: .cancel) { pendingRemove = nil }
         } message: {
-            Text((pendingRemove ?? "") + "\n\n" + L.t("Yapay zekâ bu klasöre artık erişemez. Klasörün kendisi ve içindekiler silinmez."))
+            Text(removeMessage)
         }
+    }
+
+    // Built outside the view body: one long `+` chain of optionals made the
+    // type checker give up on the whole modifier chain above.
+    private var addMessage: String {
+        let path: String = pendingAdd?.folder.path ?? ""
+        let warning: String = pendingAdd?.warning ?? ""
+        let note: String = L.t(" Silme ve komut çalıştırma gibi işlemler yine onayına düşer.")
+        return path + "\n\n" + warning + note
+    }
+
+    private var removeMessage: String {
+        let path: String = pendingRemove ?? ""
+        let note: String = L.t("Yapay zekâ bu klasöre artık erişemez. Klasörün kendisi ve içindekiler silinmez.")
+        return path + "\n\n" + note
     }
 
     private func pick(current: [AllowedFolder]) {
