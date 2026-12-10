@@ -80,6 +80,8 @@ public struct Device: Decodable, Identifiable, Equatable {
     public let updateVia: String?
     /// An update was requested less than an hour ago (ISO 8601, as the server sent it); nil: none pending.
     public let updateRequestedAt: String?
+    /// The progress of a remote update (UpdateProgress.swift); nil when there is nothing to show.
+    public let update: DeviceUpdateProgress?
 
     enum CodingKeys: String, CodingKey {
         case id, name, platform, online, hostname
@@ -87,6 +89,7 @@ public struct Device: Decodable, Identifiable, Equatable {
         case updateAvailable = "update_available"
         case updateVia = "update_via"
         case updateRequestedAt = "update_requested_at"
+        case update
         case trustLevel = "trust_level"
         case trustFullUntil = "trust_full_until"
         case revokedAt = "revoked_at"
@@ -112,6 +115,7 @@ public struct Device: Decodable, Identifiable, Equatable {
         updateAvailable = try? c.decodeIfPresent(Bool.self, forKey: .updateAvailable)
         updateVia = try? c.decodeIfPresent(String.self, forKey: .updateVia)
         updateRequestedAt = try? c.decodeIfPresent(String.self, forKey: .updateRequestedAt)
+        update = try? c.decodeIfPresent(DeviceUpdateProgress.self, forKey: .update)
     }
 }
 

@@ -54,6 +54,9 @@ final class AppModel: ObservableObject {
     @Published var updateOutcome: FleetUpdateOutcome?
     @Published private(set) var updatesInFlight = Set<String>()
 
+    /// Canlı Akış (LiveView.swift): the AI's tool calls as they happen, while that tab is on screen.
+    let live = LiveActivityMonitor()
+
     let notifier = Notifier()
     private var seen = Set<String>()
     private var decidedHere = Set<String>()
@@ -86,11 +89,13 @@ final class AppModel: ObservableObject {
     func pause() {
         loop?.cancel()
         loop = nil
+        live.stop()
     }
 
     private func tick() async {
         now = Date()
-        if fleetVisible, token != nil, !fleetFetching, Date().timeIntervalSince(lastFleet) >= Self.fleetEvery {
+        live.tick(visible: true, server: server, token: token)
+        if fleetVisible, token != nil, !fleetFetching, Date().timeIntervalSince(lastFleet) >= fleetInterval {
             lastFleet = Date()
             fleetFetching = true
             Task {
@@ -100,10 +105,19 @@ final class AppModel: ObservableObject {
         }
         if link != nil {
             if Date().timeIntervalSince(lastSync ?? .distantPast) >= 2 { lastSync = Date(); await pollLink() }
-        } else if token != nil, Date().timeIntervalSince(lastSync ?? .distantPast) >= Self.syncEvery {
+        } else if token != nil, Date().timeIntervalSince(lastSync ?? .distantPast) >= syncInterval {
             await sync()
         }
     }
+
+    /// Devices whose update is running (their progress bars move).
+    var updatingCount: Int {
+        max(UpdateProgressText.runningCount(devices), UpdateProgressText.runningCount(fleet))
+    }
+
+    /// Every 3 seconds while an update runs, otherwise every 5.
+    private var syncInterval: TimeInterval { updatingCount > 0 ? UpdateProgressText.refreshEvery : Self.syncEvery }
+    private var fleetInterval: TimeInterval { updatingCount > 0 ? UpdateProgressText.refreshEvery : Self.fleetEvery }
 
     func refresh() async {
         lastSync = nil
@@ -227,6 +241,7 @@ final class AppModel: ObservableObject {
         fleetLoaded = false
         fleetError = nil
         fleetRateTracker = FleetRateTracker()
+        live.reset()
         updateConfirm = nil
         error = message
         notifier.removeAll()

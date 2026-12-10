@@ -133,6 +133,12 @@ export class AgentHub {
       this.ready.delete(deviceId);
       this.rejectPendingForDevice(deviceId, "device-disconnected");
       void this.markDisconnected(deviceId).catch(() => {});
+      // A remote update in progress: the agent went away to restart.
+      void db.query(
+        `update devices set update_stage='restarting', update_percent=85, update_progress_at=now()
+          where id=$1 and update_stage in ('starting','downloading','installing')`,
+        [deviceId],
+      ).catch(() => {});
     });
   }
 
@@ -166,6 +172,21 @@ export class AgentHub {
             set hostname=$2,
                 platform=$3,
                 update_requested_at=case when agent_version is distinct from $4 then null else update_requested_at end,
+                -- Remote update progress: back with another version = done; the same
+                -- version after a disconnect = still installing (a network blip).
+                update_stage=case
+                  when update_stage in ('waiting_app','starting','downloading','installing','restarting')
+                       and agent_version is distinct from $4 then 'done'
+                  when update_stage='restarting' then 'installing'
+                  else update_stage end,
+                update_percent=case
+                  when update_stage in ('waiting_app','starting','downloading','installing','restarting')
+                       and agent_version is distinct from $4 then 100
+                  when update_stage='restarting' then 60
+                  else update_percent end,
+                update_progress_at=case
+                  when update_stage in ('waiting_app','starting','downloading','installing','restarting') then now()
+                  else update_progress_at end,
                 agent_version=$4,
                 capabilities=$5::jsonb,
                 root_capable=$6,

@@ -204,6 +204,25 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
     public async Task<DeviceUpdateReply> RequestDeviceUpdateAsync(string token, string deviceId, CancellationToken ct = default) =>
         Read<DeviceUpdateReply>(await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/update", token, new { }, ct).ConfigureAwait(false));
 
+    /// <summary>This app's own update progress for its device (downloading, installing, restarting, failed). Callers ignore failures.</summary>
+    public async Task ReportUpdateProgressAsync(string token, string deviceId, string stage, int? percent, string? message, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["stage"] = stage };
+        if (percent is { } p) body["percent"] = p;
+        if (!string.IsNullOrEmpty(message)) body["message"] = message;
+        await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/update-progress", token, body, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Canlı Akış (admin or owner): the lines after <paramref name="after"/>.
+    /// With <paramref name="wait"/> the server holds the call up to ~25 s until
+    /// a line comes, so the HttpClient's timeout must be longer (LiveFormat.HttpTimeout).
+    /// </summary>
+    public async Task<LiveReply> LiveActivityAsync(string token, long after, bool wait = true, CancellationToken ct = default) =>
+        Read<LiveReply>(await SendAsync(HttpMethod.Get,
+            "/api/live/activity?after=" + Math.Max(0, after).ToString(System.Globalization.CultureInfo.InvariantCulture) + (wait ? "&wait=1" : ""),
+            token, null, ct).ConfigureAwait(false));
+
     public async Task<TeamState> TeamAsync(string token, CancellationToken ct = default) =>
         Read<TeamState>(await SendAsync(HttpMethod.Get, "/api/center/team", token, null, ct).ConfigureAwait(false));
 

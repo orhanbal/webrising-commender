@@ -121,6 +121,9 @@ export function centerMayAccess(method: string, pathname: string) {
   // İzleme screen and the remote agent update button.
   if (method === "GET" && pathname === "/api/fleet/health") return true;
   if (method === "POST" && /^\/api\/devices\/[0-9a-f-]{36}\/update$/i.test(pathname)) return true;
+  // The app reports its own update's progress; Canlı Akış (live AI activity).
+  if (method === "POST" && /^\/api\/devices\/[0-9a-f-]{36}\/update-progress$/i.test(pathname)) return true;
+  if (method === "GET" && pathname === "/api/live/activity") return true;
   // Settings → "Send a test notification".
   if (method === "POST" && pathname === "/api/center/push/test") return true;
   // A signed-in Center installs the agent on its own computer without a

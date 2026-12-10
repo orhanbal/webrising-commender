@@ -47,6 +47,8 @@ internal static class FleetUpdateUi
         catch (GatewayException e)
         {
             var needsRoot = e.Code == "needs_root";
+            // Already running (409 update_running): not an error, its bar shows on the next read.
+            if (e.Code == "update_running") { App.Current.RequestSync(); return (FleetText.UpdateError(e), InfoBarSeverity.Informational, false); }
             return (FleetText.UpdateError(e), needsRoot ? InfoBarSeverity.Warning : InfoBarSeverity.Error, needsRoot);
         }
     }
@@ -97,12 +99,84 @@ internal static class FleetUpdateUi
     {
         var parts = new List<string>();
         if (!string.IsNullOrEmpty(version)) parts.Add(version);
-        if (device is { UpdateRequestedAt.Length: > 0 }) parts.Add(L.T("Güncelleme bekleniyor…"));
+        // A running update has its own bar and status line (UpdateProgressView).
+        if (UpdateProgress.IsRunning(device?.Update)) { /* shown by the bar */ }
+        else if (device is { Update: null, UpdateRequestedAt.Length: > 0 }) parts.Add(L.T("Güncelleme bekleniyor…"));
         else if (device?.UpdateAvailable == true) parts.Add(L.T("Güncelleme var"));
         return string.Join(" · ", parts);
     }
 
-    /// <summary>The "Güncelle" button belongs on this device: an update is there, none is pending, and the role allows it.</summary>
-    public static bool Offer(Device? device) =>
-        device is { UpdateAvailable: true } d && string.IsNullOrEmpty(d.UpdateRequestedAt) && FleetMonitor.CanUpdate(App.Current.Me?.Role);
+    /// <summary>The "Güncelle" button belongs on this device: an update is there, none is running, and the role allows it ("Tekrar dene" after a failure).</summary>
+    public static bool Offer(Device? device) => Button(device) != UpdateButton.Hidden;
+
+    public static UpdateButton Button(Device? device) =>
+        UpdateProgress.Button(device, device?.Update, FleetMonitor.CanUpdate(App.Current.Me?.Role));
+
+    /// <summary>"Güncelle", or "Tekrar dene" after a failed update.</summary>
+    public static string ButtonText(UpdateButton button) => button == UpdateButton.Retry ? L.T("Tekrar dene") : L.T("Güncelle");
+
+    // The brand palette: accent while running, success when done, danger when failed.
+    public static readonly Windows.UI.Color Accent = Microsoft.UI.ColorHelper.FromArgb(255, 0x60, 0xCD, 0xFF);
+    public static readonly Windows.UI.Color Success = Microsoft.UI.ColorHelper.FromArgb(255, 0x4A, 0xDE, 0x80);
+    public static readonly Windows.UI.Color Danger = Microsoft.UI.ColorHelper.FromArgb(255, 0xFF, 0x6B, 0x7A);
+
+    public static Windows.UI.Color ToneColor(UpdateTone tone) => tone switch
+    {
+        UpdateTone.Done => Success,
+        UpdateTone.Failed => Danger,
+        _ => Accent,
+    };
+}
+
+/// <summary>
+/// The progress bar and status line of a device's update ("Kuruluyor… %70 ·
+/// 1 dk 20 sn"): determinate with a percent, animated without one; accent
+/// while running, green when done, red when failed. Collapsed when there is
+/// no update to show.
+/// </summary>
+internal sealed class UpdateProgressView
+{
+    private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 100, MinHeight = 4 };
+    private readonly TextBlock _text = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private UpdateTone? _tone;
+
+    public StackPanel Root { get; } = new() { Spacing = 4, Visibility = Visibility.Collapsed };
+
+    public UpdateProgressView(double fontSize = 12)
+    {
+        _text.FontSize = fontSize;
+        _text.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        Root.Children.Add(_bar);
+        Root.Children.Add(_text);
+    }
+
+    public static UpdateProgressView For(DeviceUpdate? update, double fontSize = 12)
+    {
+        var view = new UpdateProgressView(fontSize);
+        view.Show(update);
+        return view;
+    }
+
+    public void Show(DeviceUpdate? update)
+    {
+        if (update is null)
+        {
+            Root.Visibility = Visibility.Collapsed;
+            _bar.IsIndeterminate = false;
+            return;
+        }
+        Root.Visibility = Visibility.Visible;
+        var tone = UpdateProgress.Tone(update);
+        if (_tone != tone)
+        {
+            _tone = tone;
+            _bar.Foreground = new SolidColorBrush(FleetUpdateUi.ToneColor(tone));
+            if (tone == UpdateTone.Failed) _text.Foreground = new SolidColorBrush(FleetUpdateUi.Danger);
+            else _text.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        }
+        var indeterminate = UpdateProgress.Indeterminate(update);
+        if (_bar.IsIndeterminate != indeterminate) _bar.IsIndeterminate = indeterminate;
+        if (!indeterminate) _bar.Value = UpdateProgress.BarValue(update);
+        _text.Text = UpdateProgress.Line(update, DateTimeOffset.UtcNow);
+    }
 }

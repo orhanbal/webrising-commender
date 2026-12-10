@@ -1,7 +1,7 @@
 import { consumeApprovedRequest, ensureApprovalRequest, restoreUndeliveredApproval, UNDELIVERED_ERRORS } from "./approval-requests.js";
 import { allowlistMatch } from "./command-allowlist.js";
 import { DC_ALIAS_NAMES, DC_TOOLS, fetchUrl, planEdit, translateAlias } from "./dc-compat.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { notifyApprovers } from "./approval-notify.js";
 import { consumeApproval } from "./approvals.js";
 import { roleAtLeast, type Principal } from "./auth.js";
@@ -11,6 +11,7 @@ import { actionRisk, agentActionSchema, ROOT_CAPABLE_ACTIONS, type AgentAction }
 import { safetyNetCheck } from "./safety-net.js";
 import type { DeviceRouter } from "./device-router.js";
 import { issueApproval, redact, redactSecrets } from "./security.js";
+import { publishLive, summarizeArgs, summarizeDetail } from "./live-activity.js";
 import { startSearch, searchPage, listSearches, stopSearch, controlSearch } from "./search-sessions.js";
 import { annotate, annotationKind, type ToolAnnotations } from "./tool-annotations.js";
 import {
@@ -979,14 +980,19 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
     }
   }
 
+  const live = { callId: randomUUID(), startedAt: Date.now() };
+  publishLive(orgId, {
+    kind: "start", callId: live.callId, deviceId, tool: name, outcome: null, risk,
+    summary: redact(summarizeArgs(args)), durationMs: null, actor: principal.actor, via: currentCall()?.via ?? null,
+  });
   try {
     const data = await router.request(deviceId, action, approvalToken,
       undefined, undefined, undefined, undefined,
       { organizationId: orgId, actor: principal.actor });
-    await audit(orgId, principal.actor, deviceId, name, risk, "success", redact({ kind: action.kind, runAs }));
+    await audit(orgId, principal.actor, deviceId, name, risk, "success", redact({ kind: action.kind, runAs }), live);
     return ok(request.id, toolResult(action.kind === "docker_container_logs" ? redactDockerLogs(data) : data));
   } catch (error) {
-    await audit(orgId, principal.actor, deviceId, name, risk, "error", redact(error instanceof Error ? error.message : error));
+    await audit(orgId, principal.actor, deviceId, name, risk, "error", redact(error instanceof Error ? error.message : error), live);
     const message = error instanceof Error ? error.message : "request_failed";
     if (consumedRequestId && UNDELIVERED_ERRORS.has(message) &&
         await restoreUndeliveredApproval(orgId, consumedRequestId, action)) {
@@ -1062,9 +1068,17 @@ async function audit(
   risk: string,
   outcome: string,
   detail: string,
+  live?: { callId: string; startedAt: number },
 ) {
   await db.query(
     "insert into audit_logs(organization_id,actor,device_id,tool,risk,outcome,detail,via) values($1,$2,$3,$4,$5,$6,$7,$8)",
     [orgId, actor, deviceId, toolName, risk, outcome, detail, currentCall()?.via ?? null],
   );
+  // Canlı Akış: the same event as one line for the apps.
+  publishLive(orgId, {
+    kind: "done", callId: live?.callId ?? null, deviceId, tool: toolName, outcome, risk,
+    summary: outcome === "success" ? "" : summarizeDetail(detail),
+    durationMs: live ? Date.now() - live.startedAt : null,
+    actor, via: currentCall()?.via ?? null,
+  });
 }

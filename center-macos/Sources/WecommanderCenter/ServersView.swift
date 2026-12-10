@@ -572,7 +572,7 @@ struct AgentDeviceCard: View {
                 if let version = device.agentVersion, !version.isEmpty {
                     Text(L.f("Sürüm {0}", version)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
-                if FleetUpdate.state(device) != .upToDate {
+                if FleetUpdate.state(device) != .upToDate || device.update != nil {
                     FleetUpdateRow(app: app, device: device)
                 }
             }

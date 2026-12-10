@@ -127,3 +127,44 @@ legend { font-size: 13px; padding: 0; margin-bottom: 6px; }
 .cmd { display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; }
 .cmd code { flex: 1; margin-top: 0; color: var(--text); }
 .offscreen { position: fixed; left: -9999px; top: 0; opacity: 0; }
+
+/* Update progress under each machine. */
+.uprog { margin-top: 8px; }
+.ubar { position: relative; height: 6px; border-radius: 3px; background: var(--code); overflow: hidden; }
+.ubar span { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .4s ease; }
+.ubar.ok span { background: var(--ok); }
+.ubar.danger span { background: var(--danger); }
+.ubar.indeterminate span { position: absolute; width: 35%; animation: ubar-slide 1.4s ease-in-out infinite; }
+@keyframes ubar-slide { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .ubar.indeterminate span { animation: none; left: 0; width: 100%; opacity: .5; } }
+.utext { margin-top: 4px; }
+.utext.ok { color: var(--ok); }
+.utext.danger { color: var(--danger); }
+.updating { margin: 0 0 8px; color: var(--accent); font-weight: 600; }
+
+/* İzleme: Cihazlar / Canlı Akış. */
+.seg { display: inline-flex; gap: 2px; padding: 2px; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+.seg button { height: 28px; border: 0; background: transparent; color: var(--muted); }
+.seg button.active { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+
+/* Canlı Akış: a terminal, dark whatever the theme. */
+.livebar { margin: 0 0 6px; }
+.livebar label.inline { margin: 0; }
+.livebar select { max-width: 140px; }
+#liveStatus { margin: 0 0 6px; }
+.termwrap { position: relative; }
+.term { height: calc(100vh - 290px); min-height: 220px; overflow: auto; padding: 8px 10px; border-radius: 6px; border: 1px solid #2A303C;
+  background: #0B0D11; color: #F2F4F8; font: 12px/18px "Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace; }
+.term .ln { white-space: pre; }
+.term .t, .term .d, .term .muted-line { color: #9AA3B2; }
+.term .m.start { color: #60CDFF; }
+.term .ok { color: #4ADE80; }
+.term .error { color: #FF6B7A; }
+.term .pending { color: #FBBF24; }
+.term .muted { color: #9AA3B2; }
+.term .empty-line { color: #9AA3B2; white-space: normal; }
+.term::-webkit-scrollbar-thumb { background: #2A303C; }
+.newlines { position: absolute; right: 12px; bottom: 10px; height: 28px; border-radius: 14px; border-color: transparent; background: #60CDFF; color: #0B0D11; font-size: 12px; }
+.newlines:hover:not(:disabled) { background: #5abce8 !important; }
+.update > .uprog:first-child { margin-top: 0; }
+.uprog + .row { margin-top: 8px; }

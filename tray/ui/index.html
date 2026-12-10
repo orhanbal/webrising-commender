@@ -111,6 +111,12 @@
 
   <!-- İzleme: live health of every device (polled only while this tab is on screen). -->
   <div id="tab-monitor" class="tab" hidden>
+    <div class="seg" role="tablist">
+      <button data-mon="devices" class="active" role="tab">Cihazlar</button>
+      <button data-mon="live" role="tab">Canlı Akış</button>
+    </div>
+    <p id="monUpdating" class="small updating" hidden></p>
+    <div id="monDevices">
     <div class="row monhead">
       <span id="monStatus" class="small muted"></span>
       <button id="monUpdateAll" hidden>Tümünü güncelle</button>
@@ -122,6 +128,22 @@
     <div id="monAllResult" class="card" hidden></div>
     <ul id="monList" class="list"></ul>
     <p id="monEmpty" class="empty" hidden>Henüz cihaz yok.</p>
+    </div>
+    <!-- Canlı Akış: the AI's tool calls as they happen (read only while this view is on screen; never written to disk). -->
+    <div id="monLive" hidden>
+      <div class="row livebar">
+        <button id="livePause">Duraklat</button>
+        <button id="liveClear">Temizle</button>
+        <select id="liveDevice" aria-label="Cihaz"><option value="">Tümü</option></select>
+        <label class="inline small"><input type="checkbox" id="liveErrors"> Sadece hatalar</label>
+        <button id="liveCopy">Kopyala</button>
+      </div>
+      <p id="liveStatus" class="small muted"></p>
+      <div class="termwrap">
+        <div id="liveTerm" class="term" role="log" aria-live="off"></div>
+        <button id="liveNew" class="newlines" hidden>↓ Yeni satırlar</button>
+      </div>
+    </div>
   </div>
 
   <!-- Linux: SSH servers shared with remote AI through this computer (hybrid.js). -->

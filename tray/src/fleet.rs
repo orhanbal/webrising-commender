@@ -8,7 +8,7 @@
 //! a remote update request is meant for this computer's own agent, and what
 //! to say after a "Güncelle" click. Everything here is plain logic with unit
 //! tests; the polling and the window glue live in main.rs.
-use crate::api::{ApiError, Device};
+use crate::api::{ApiError, Device, UpdateProgress};
 use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 
 /// While the İzleme tab is on screen.
 pub const VISIBLE_EVERY_SECS: u64 = 5;
+/// While a device's update runs, on the visible screen.
+pub const UPDATE_EVERY_SECS: u64 = 3;
 /// History recording (and alerts) while the window is closed.
 pub const HISTORY_EVERY_SECS: u64 = 60;
 /// Sparkline length.
@@ -64,6 +66,8 @@ pub struct FleetItem {
     pub health: Option<Health>,
     /// "timeout", "offline" or a short text.
     pub error: Option<String>,
+    /// A remote update running or just finished.
+    pub update: Option<UpdateProgress>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -86,6 +90,8 @@ pub struct Card {
     /// The last ~10 minutes, oldest first.
     pub cpu_history: Vec<Option<f64>>,
     pub memory_history: Vec<Option<f64>>,
+    /// The progress bar under the card.
+    pub update_view: Option<UpdateView>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -398,6 +404,7 @@ impl Monitor {
                 tx_rate,
                 cpu_history: points.iter().map(|p| p.1).collect(),
                 memory_history: points.iter().map(|p| p.2).collect(),
+                update_view: item.update.as_ref().map(|u| update_view(u, now)),
             });
         }
         let ids: HashSet<&str> = response.items.iter().map(|i| i.id.as_str()).collect();
@@ -415,6 +422,14 @@ impl Monitor {
     pub fn failed(&mut self, message: String) {
         self.view.error = Some(message);
         self.view.loading = false;
+    }
+
+    /// A device on the cards is being updated (poll faster).
+    pub fn updating(&self) -> bool {
+        self.view
+            .cards
+            .iter()
+            .any(|c| c.item.update.as_ref().is_some_and(update_running))
     }
 
     /// The view to show now.
@@ -534,6 +549,9 @@ pub fn update_outcome(
         Err(ApiError::Http { code, .. }) if code == "device_offline" => fail(format!(
             "{device} çevrimdışı. Güncellemek için cihazın çevrimiçi olması gerekir."
         )),
+        Err(ApiError::Http { code, .. }) if code == "update_running" => {
+            fail(format!("{device}: güncelleme zaten sürüyor."))
+        }
         Err(ApiError::Http { status: 403, .. }) => {
             fail("Bunun için yönetici veya sahip rolü gerekir.".into())
         }
@@ -545,6 +563,127 @@ pub fn update_outcome(
         }
         Err(e) => fail(e.message()),
     }
+}
+
+// ---- update progress (the bar under each machine) ----
+
+/// What the window shows under a machine while its update runs or after it
+/// ended.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateView {
+    pub stage: String,
+    /// 0–100; None for an animated (indeterminate) bar.
+    pub percent: Option<f64>,
+    pub running: bool,
+    /// "accent" while running, "ok" when done, "danger" when failed.
+    pub tone: &'static str,
+    pub text: String,
+    /// "1 dk 20 sn": since the start, to now or to the end.
+    pub elapsed: String,
+    pub updated_at: Option<String>,
+}
+
+/// Not done or failed yet.
+pub fn update_running(update: &UpdateProgress) -> bool {
+    !matches!(update.stage.as_str(), "done" | "failed")
+}
+
+/// "45 sn", "1 dk 20 sn", "2 dk", "1 sa 5 dk".
+pub fn elapsed_text(seconds: f64) -> String {
+    let total = if seconds.is_finite() && seconds > 0.0 {
+        seconds.floor() as u64
+    } else {
+        0
+    };
+    let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
+    if h > 0 {
+        format!("{h} sa {m} dk")
+    } else if m > 0 && s > 0 {
+        format!("{m} dk {s} sn")
+    } else if m > 0 {
+        format!("{m} dk")
+    } else {
+        format!("{s} sn")
+    }
+}
+
+fn percent_suffix(percent: Option<f64>) -> String {
+    match percent.filter(|p| p.is_finite()) {
+        Some(p) => format!(" %{}", p.clamp(0.0, 100.0).round()),
+        None => String::new(),
+    }
+}
+
+/// The status line under the bar, in Turkish.
+pub fn update_text(update: &UpdateProgress) -> String {
+    match update.stage.as_str() {
+        "waiting_app" => {
+            "Bu bilgisayardaki WECOMMANDER uygulamasının güncellemeyi alması bekleniyor…".into()
+        }
+        "starting" => "Güncelleme başlatılıyor…".into(),
+        "downloading" => format!(
+            "Yeni sürüm indiriliyor…{}",
+            percent_suffix(update.percent)
+        ),
+        "installing" => format!("Kuruluyor…{}", percent_suffix(update.percent)),
+        "restarting" => "Yeniden başlatılıyor…".into(),
+        "done" => match (update.from_version.as_deref(), update.to_version.as_deref()) {
+            (Some(from), Some(to)) => format!("Güncellendi: {from} → {to}"),
+            (None, Some(to)) => format!("Güncellendi: {to}"),
+            _ => "Güncellendi".into(),
+        },
+        "failed" => match update.message.as_deref().map(str::trim) {
+            Some("app_not_responding") => "Bu bilgisayardaki uygulama yanıt vermedi. Uygulama kapalı ya da eski bir sürüm; o bilgisayarda WECOMMANDER'ı bir kez açıp güncelleyin.".into(),
+            Some("timeout") => "Güncelleme 15 dakikada bitmedi.".into(),
+            Some(message) if !message.is_empty() => format!("Güncelleme başarısız: {message}"),
+            _ => "Güncelleme başarısız.".into(),
+        },
+        other => other.replace('_', " "),
+    }
+}
+
+/// The bar and its line at `now` (epoch seconds).
+pub fn update_view(update: &UpdateProgress, now: f64) -> UpdateView {
+    let running = update_running(update);
+    let started = update.started_at.as_deref().and_then(epoch_seconds);
+    let end = if running {
+        Some(now)
+    } else {
+        update.updated_at.as_deref().and_then(epoch_seconds)
+    };
+    let elapsed = match (started, end) {
+        (Some(start), Some(end)) => elapsed_text(end - start),
+        _ => String::new(),
+    };
+    let percent = match update.stage.as_str() {
+        "done" | "failed" => Some(100.0),
+        _ => update
+            .percent
+            .filter(|p| p.is_finite())
+            .map(|p| p.clamp(0.0, 100.0)),
+    };
+    UpdateView {
+        stage: update.stage.clone(),
+        percent,
+        running,
+        tone: match update.stage.as_str() {
+            "done" => "ok",
+            "failed" => "danger",
+            _ => "accent",
+        },
+        text: update_text(update),
+        elapsed,
+        updated_at: update.updated_at.clone(),
+    }
+}
+
+/// The progress views of the devices that have one, by device id.
+pub fn update_views(devices: &[Device], now: f64) -> HashMap<String, UpdateView> {
+    devices
+        .iter()
+        .filter_map(|d| Some((d.id.clone(), update_view(d.update.as_ref()?, now))))
+        .collect()
 }
 
 #[cfg(test)]
@@ -855,6 +994,115 @@ mod tests {
         assert!(monitor.history.is_empty());
     }
 
+    fn progress(stage: &str, percent: Option<f64>, message: Option<&str>) -> UpdateProgress {
+        UpdateProgress {
+            stage: stage.into(),
+            percent,
+            message: message.map(str::to_owned),
+            started_at: Some("2026-12-10T10:00:00.000Z".into()),
+            updated_at: Some("2026-12-10T10:01:20.000Z".into()),
+            from_version: Some("1.0.2146".into()),
+            to_version: (stage == "done").then(|| "1.0.2150".into()),
+        }
+    }
+
+    #[test]
+    fn update_status_text_per_stage() {
+        let text = |stage: &str, percent: Option<f64>, message: Option<&str>| {
+            update_text(&progress(stage, percent, message))
+        };
+        assert!(text("waiting_app", Some(5.0), None).ends_with("alması bekleniyor…"));
+        assert_eq!(text("starting", None, None), "Güncelleme başlatılıyor…");
+        assert_eq!(
+            text("downloading", Some(34.6), None),
+            "Yeni sürüm indiriliyor… %35"
+        );
+        assert_eq!(text("downloading", None, None), "Yeni sürüm indiriliyor…");
+        assert_eq!(text("installing", Some(70.0), None), "Kuruluyor… %70");
+        assert_eq!(
+            text("restarting", Some(85.0), None),
+            "Yeniden başlatılıyor…"
+        );
+        assert_eq!(
+            text("done", Some(100.0), None),
+            "Güncellendi: 1.0.2146 → 1.0.2150"
+        );
+        assert!(text("failed", None, Some("app_not_responding"))
+            .starts_with("Bu bilgisayardaki uygulama yanıt vermedi."));
+        assert_eq!(
+            text("failed", None, Some("timeout")),
+            "Güncelleme 15 dakikada bitmedi."
+        );
+        assert_eq!(
+            text("failed", None, Some("disk dolu")),
+            "Güncelleme başarısız: disk dolu"
+        );
+        assert_eq!(text("failed", None, None), "Güncelleme başarısız.");
+    }
+
+    #[test]
+    fn elapsed_time_reads_in_minutes_and_seconds() {
+        assert_eq!(elapsed_text(0.0), "0 sn");
+        assert_eq!(elapsed_text(45.9), "45 sn");
+        assert_eq!(elapsed_text(80.0), "1 dk 20 sn");
+        assert_eq!(elapsed_text(120.0), "2 dk");
+        assert_eq!(elapsed_text(3900.0), "1 sa 5 dk");
+        assert_eq!(elapsed_text(-5.0), "0 sn");
+        assert_eq!(elapsed_text(f64::NAN), "0 sn");
+    }
+
+    #[test]
+    fn update_view_bar_and_elapsed() {
+        let start = epoch_seconds("2026-12-10T10:00:00.000Z").unwrap();
+        // Running: elapsed to now, the gateway's percent, accent.
+        let view = update_view(&progress("downloading", Some(35.0), None), start + 50.0);
+        assert!(view.running);
+        assert_eq!((view.percent, view.tone), (Some(35.0), "accent"));
+        assert_eq!(view.elapsed, "50 sn");
+        // No percent while running: an animated bar.
+        assert_eq!(
+            update_view(&progress("starting", None, None), start).percent,
+            None
+        );
+        // Finished: elapsed to the last report, a full bar.
+        let done = update_view(&progress("done", Some(100.0), None), start + 9999.0);
+        assert!(!done.running);
+        assert_eq!((done.percent, done.tone), (Some(100.0), "ok"));
+        assert_eq!(done.elapsed, "1 dk 20 sn");
+        let failed = update_view(&progress("failed", None, Some("timeout")), start);
+        assert_eq!((failed.tone, failed.running), ("danger", false));
+        let devices = [
+            Device {
+                id: "a".into(),
+                update: Some(progress("installing", Some(70.0), None)),
+                ..Device::default()
+            },
+            Device {
+                id: "b".into(),
+                ..Device::default()
+            },
+        ];
+        let views = update_views(&devices, start + 10.0);
+        assert_eq!(views.len(), 1);
+        assert_eq!(views["a"].text, "Kuruluyor… %70");
+        // The fleet cards carry the same view; a running one polls faster.
+        let mut monitor = Monitor::default();
+        let mut running = item("a", true, None, None, None);
+        running.update = Some(progress("restarting", Some(85.0), None));
+        monitor.ingest(
+            &FleetResponse {
+                observed_at: None,
+                items: vec![running],
+            },
+            start,
+        );
+        assert!(monitor.updating());
+        assert_eq!(
+            monitor.view.cards[0].update_view.as_ref().unwrap().text,
+            "Yeniden başlatılıyor…"
+        );
+    }
+
     fn device(id: &str, available: Option<bool>, requested: Option<&str>) -> Device {
         Device {
             id: id.into(),
@@ -956,6 +1204,10 @@ mod tests {
         assert_eq!(
             update_outcome("venture", &http(422, "agent said no"), server).message,
             "venture: güncelleme başlatılamadı (agent said no)."
+        );
+        assert_eq!(
+            update_outcome("venture", &http(409, "update_running"), server).message,
+            "venture: güncelleme zaten sürüyor."
         );
         assert!(!update_outcome("v", &Err(ApiError::Network("x".into())), server).ok);
     }

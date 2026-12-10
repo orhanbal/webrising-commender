@@ -41,9 +41,28 @@ pub struct Device {
     /// "installer", "app" or "needs_root".
     #[serde(default)]
     pub update_via: Option<String>,
-    /// A remote update was asked for less than an hour ago.
+    /// Set while a remote update runs.
     #[serde(default)]
     pub update_requested_at: Option<String>,
+    /// The progress of a remote update (running, or finished in the last
+    /// half hour); None when there is nothing to show.
+    #[serde(default)]
+    pub update: Option<UpdateProgress>,
+}
+
+/// How a remote agent update is going, as the gateway reports it under each
+/// device (GET /api/devices and GET /api/fleet/health).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UpdateProgress {
+    /// waiting_app, starting, downloading, installing, restarting, done, failed.
+    pub stage: String,
+    pub percent: Option<f64>,
+    pub message: Option<String>,
+    pub started_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub from_version: Option<String>,
+    pub to_version: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -176,6 +195,7 @@ impl ApiError {
                 "forbidden" => "Bu işlem için yönetici ya da sahip rolü gerekiyor.".into(),
                 "center_scope" => "Yönetim Merkezi bu işlemi yapamaz.".into(),
                 "rate_limited" => "Çok fazla deneme. Biraz sonra yeniden dene.".into(),
+                "update_running" => "Güncelleme zaten sürüyor.".into(),
                 "invalid_request" | "validation_error" => "İstek geçersiz.".into(),
                 "" => format!("Sunucu hatası (HTTP {status})."),
                 other => other.replace('_', " "),
@@ -314,6 +334,53 @@ impl Api {
             .and_then(Value::as_str)
             .unwrap_or("requested")
             .to_owned())
+    }
+
+    /// The desktop app reports its own update (downloading, installing,
+    /// restarting, failed). Callers ignore failures: the update goes on.
+    pub async fn update_progress(
+        &self,
+        token: &str,
+        id: &str,
+        stage: &str,
+        percent: Option<u8>,
+        message: Option<&str>,
+    ) -> Result<(), ApiError> {
+        if !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') || id.len() != 36 {
+            return Err(ApiError::Http {
+                status: 404,
+                code: "device_not_found".into(),
+            });
+        }
+        let mut body = json!({ "stage": stage });
+        if let Some(percent) = percent {
+            body["percent"] = Value::from(percent.min(100));
+        }
+        if let Some(message) = message {
+            body["message"] = Value::from(message.chars().take(200).collect::<String>());
+        }
+        let path = format!("/api/devices/{id}/update-progress");
+        self.send(
+            self.post(Some(token), &path, body)
+                .timeout(Duration::from_secs(10)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Canlı Akış: the live AI activity after `after` (long poll: the gateway
+    /// answers within ~25 s). Admin or owner only. Generic over the reply type
+    /// so the desktop app can share this file.
+    pub async fn live_activity<T: serde::de::DeserializeOwned>(
+        &self,
+        token: &str,
+        after: u64,
+    ) -> Result<T, ApiError> {
+        let req = self
+            .get(token, &format!("/api/live/activity?after={after}&wait=1"))
+            .timeout(Duration::from_secs(40));
+        let body = self.send(req).await?;
+        serde_json::from_value(body).map_err(|e| ApiError::Network(e.to_string()))
     }
 
     pub async fn autonomy(&self, token: &str) -> Result<Vec<AutonomyItem>, ApiError> {
@@ -657,6 +724,21 @@ mod tests {
         let shown = serde_json::to_value(&device).unwrap();
         assert_eq!(shown["agentVersion"], "1.0.2146");
         assert_eq!(shown["updateRequestedAt"], "2026-12-10T10:00:00.000Z");
+        assert!(shown["update"].is_null());
+        let device: Device = serde_json::from_value(json!({
+            "id":"d","name":"venture","update":{"stage":"downloading","percent":35,"message":null,
+              "startedAt":"2026-12-10T10:00:00.000Z","updatedAt":"2026-12-10T10:00:20.000Z",
+              "fromVersion":"1.0.2146","toVersion":null}
+        }))
+        .unwrap();
+        let update = device.update.as_ref().unwrap();
+        assert_eq!(
+            (update.stage.as_str(), update.percent),
+            ("downloading", Some(35.0))
+        );
+        assert_eq!(update.from_version.as_deref(), Some("1.0.2146"));
+        let shown = serde_json::to_value(&device).unwrap();
+        assert_eq!(shown["update"]["startedAt"], "2026-12-10T10:00:00.000Z");
         let me: Me = serde_json::from_value(json!({
             "centerId":"c","name":"Ofis-PC","email":"a@b.c","role":"owner","organizationName":"WebRising"
         })).unwrap();

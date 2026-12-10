@@ -113,11 +113,82 @@ class MonitorTest {
         assertEquals(UpdateOutcome.Failed, updateOutcome(null as String?))
         assertEquals(UpdateOutcome.NeedsRoot, updateOutcome(Api.Error.Http(409, "needs_root")))
         assertEquals(UpdateOutcome.Offline, updateOutcome(Api.Error.Http(409, "device_offline")))
+        assertEquals(UpdateOutcome.Running, updateOutcome(Api.Error.Http(409, "update_running")))
         assertEquals(UpdateOutcome.Forbidden, updateOutcome(Api.Error.Http(403, "forbidden")))
         assertEquals(UpdateOutcome.Failed, updateOutcome(Api.Error.Http(422, "x")))
         assertTrue(canUpdateRole("owner"))
         assertTrue(canUpdateRole("admin"))
         assertTrue(canUpdateRole(""))
         assertFalse(canUpdateRole("viewer"))
+    }
+
+    private val texts = ProgressTexts(
+        waitingApp = "Bu bilgisayardaki WECOMMANDER uygulamasının güncellemeyi alması bekleniyor…",
+        starting = "Güncelleme başlatılıyor…",
+        downloading = "Yeni sürüm indiriliyor…",
+        installing = "Kuruluyor…",
+        restarting = "Yeniden başlatılıyor…",
+        done = "Güncellendi: %1${'$'}s → %2${'$'}s",
+        doneShort = "Güncellendi.",
+        appNotResponding = "Uygulama yanıt vermedi.",
+        timeout = "Güncelleme 15 dakikada bitmedi.",
+        failed = "Güncelleme başarısız: %1${'$'}s",
+    )
+
+    private fun progress(stage: String, percent: Int? = null, message: String? = null) = UpdateProgress(
+        stage, percent, message, "2026-12-10T10:00:00Z", "2026-12-10T10:01:20Z", "1.0.2146", "1.0.2150",
+    )
+
+    @Test
+    fun progressStatusTextForEachStage() {
+        assertEquals(texts.waitingApp, updateStatusText(progress("waiting_app"), texts))
+        assertEquals("Güncelleme başlatılıyor…", updateStatusText(progress("starting"), texts))
+        assertEquals("Yeni sürüm indiriliyor… %42", updateStatusText(progress("downloading", 42), texts))
+        assertEquals("Yeni sürüm indiriliyor…", updateStatusText(progress("downloading"), texts))
+        assertEquals("Kuruluyor… %90", updateStatusText(progress("installing", 90), texts))
+        assertEquals("Yeniden başlatılıyor…", updateStatusText(progress("restarting"), texts))
+        assertEquals("Güncellendi: 1.0.2146 → 1.0.2150", updateStatusText(progress("done"), texts))
+        assertEquals("Güncellendi.", updateStatusText(progress("done").copy(fromVersion = null), texts))
+        assertEquals("Uygulama yanıt vermedi.", updateStatusText(progress("failed", message = "app_not_responding"), texts))
+        assertEquals("Güncelleme 15 dakikada bitmedi.", updateStatusText(progress("failed", message = "timeout"), texts))
+        assertEquals("Güncelleme başarısız: disk full", updateStatusText(progress("failed", message = "disk full"), texts))
+    }
+
+    @Test
+    fun progressParsingFractionAndButton() {
+        val json = JSONObject(
+            """{"id":"a","name":"pc","online":true,"update_available":true,"update_requested_at":"2026-12-10T10:00:00Z",
+               "update":{"stage":"downloading","percent":42.6,"message":null,"startedAt":"2026-12-10T10:00:00Z",
+               "updatedAt":"2026-12-10T10:00:30Z","fromVersion":"1.0.2146","toVersion":null}}""",
+        )
+        val device = Device.from(json)
+        val p = device.update!!
+        assertEquals("downloading", p.stage)
+        assertEquals(42, p.percent)
+        assertNull(p.toVersion)
+        assertTrue(p.running)
+        assertEquals(0.42f, progressFraction(p)!!, 0.001f)
+        assertNull(progressFraction(progress("starting")))
+        assertEquals(1f, progressFraction(progress("done"))!!, 0f)
+        assertFalse(showUpdateButton(device))
+        assertTrue(showUpdateButton(device.copy(update = progress("failed", message = "timeout"), updateRequestedAt = null)))
+        assertNull(Device.from(JSONObject("""{"id":"b","name":"x","update":null}""")).update)
+        assertEquals(1, runningUpdateCount(listOf(p, progress("done"), null)))
+        val newer = progress("installing").copy(updatedAt = "2026-12-10T10:05:00Z")
+        assertEquals(newer, latestProgress(p, newer))
+        assertEquals(newer, latestProgress(null, newer))
+    }
+
+    @Test
+    fun elapsedTime() {
+        val units = ElapsedUnits("sa", "dk", "sn")
+        assertEquals("45 sn", formatElapsed(45_000, units))
+        assertEquals("1 dk 20 sn", formatElapsed(80_000, units))
+        assertEquals("1 sa 5 dk", formatElapsed(3_900_000, units))
+        assertEquals("0 sn", formatElapsed(-5, units))
+        // Finished: start to the last report; running: start to now.
+        assertEquals(80_000L, updateElapsedMillis(progress("done"), 999_999_999_999))
+        val start = parseTime("2026-12-10T10:00:00Z")
+        assertEquals(10_000L, updateElapsedMillis(progress("downloading"), start + 10_000))
     }
 }

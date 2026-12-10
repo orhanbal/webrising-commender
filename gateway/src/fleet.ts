@@ -20,6 +20,7 @@
 //   has to run the installer there (or allow root once).
 
 import type { AgentAction } from "./protocol.js";
+import { updateProgress, type UpdateProgress, type UpdateRow } from "./device-update.js";
 
 export type FleetDeviceRow = {
   id: string;
@@ -28,7 +29,7 @@ export type FleetDeviceRow = {
   agent_version: string | null;
   capabilities: unknown;
   root_capable: boolean;
-};
+} & Partial<UpdateRow>;
 
 export type FleetHealth = {
   cpuPercent: number | null;
@@ -54,6 +55,7 @@ export type FleetItem = {
   online: boolean;
   health: FleetHealth | null;
   error: string | null;
+  update: UpdateProgress | null;
 };
 
 export type UpdateVia = "installer" | "app" | "needs_root";
@@ -130,6 +132,12 @@ async function collect(organizationId: string, deps: FleetDeps): Promise<FleetIt
     const base = {
       id: row.id, name: row.name, platform: row.platform, agentVersion: row.agent_version,
       online: online.has(row.id),
+      update: updateProgress({
+        update_stage: row.update_stage ?? null, update_percent: row.update_percent ?? null,
+        update_message: row.update_message ?? null, update_started_at: row.update_started_at ?? null,
+        update_progress_at: row.update_progress_at ?? null, update_from_version: row.update_from_version ?? null,
+        agent_version: row.agent_version,
+      }),
     };
     if (!base.online) return { ...base, health: null, error: null };
     const controller = new AbortController();

@@ -66,6 +66,8 @@ final class AppModel: ObservableObject {
     let aiLog = AiLogRecorder()
     /// İzleme: live health of the account's devices, alerts and history (FleetMonitor.swift).
     let fleet = FleetMonitor()
+    /// Canlı Akış (LiveActivityView.swift): the AI's tool calls as they happen.
+    let live = LiveActivityMonitor()
     /// "Güncelle" (FleetPage.swift): the device(s) waiting for confirmation, the
     /// last result, and the devices whose request is being sent.
     @Published var updateConfirm: FleetUpdateTarget?
@@ -135,15 +137,21 @@ final class AppModel: ObservableObject {
         if Date().timeIntervalSince(lastAgentCheck) >= 10 { await checkAgent() }
         aiLog.tick(settings: settings, token: token, centerId: me?.centerId)
         fleet.tick(settings: settings, token: token, notifier: notifier)
+        live.tick(visible: fleet.windowVisible(), server: settings.server, token: token)
         guard !syncing else { return }
         syncing = true
         defer { syncing = false }
         notifier.refresh()
         if link != nil { await pollLink() }
-        else if token != nil, Date().timeIntervalSince(lastSync ?? .distantPast) >= Self.syncEvery { await sync() }
+        else if token != nil, Date().timeIntervalSince(lastSync ?? .distantPast) >= syncInterval { await sync() }
     }
 
     func requestSync() { lastSync = nil }
+
+    /// Every 3 seconds while a device updates (its progress bar moves), otherwise every 4.
+    private var syncInterval: TimeInterval {
+        UpdateProgressText.runningCount(devices) > 0 ? UpdateProgressText.refreshEvery : Self.syncEvery
+    }
 
     func sync() async {
         guard let token else { return }
@@ -311,6 +319,7 @@ final class AppModel: ObservableObject {
         decidedHere.removeAll()
         updateConfirm = nil
         fleet.reset()
+        live.reset()
         error = message
         notifier.removeAllApprovals()
         publish()
@@ -712,6 +721,17 @@ extension AppModel {
         }
     }
 
+    /// Reports this Mac's update progress to the server while a remote request
+    /// for it exists (also when the update was started here); nil otherwise.
+    private func makeProgressReporter() -> UpdateProgressReporter? {
+        guard isEmbedded, embedded.paired, let token else { return nil }
+        if ownDeviceId == nil, let data = FileManager.default.contents(atPath: embedded.configPath) {
+            ownDeviceId = RemoteUpdate.deviceId(agentConfig: data)
+        }
+        guard let id = ownDeviceId, RemoteUpdate.reportsProgress(ownDeviceId: id, devices: devices) else { return nil }
+        return UpdateProgressReporter(server: settings.server, token: token, deviceId: id)
+    }
+
     private func releasesJSON() async -> Data? {
         var request = URLRequest(url: AgentUpdate.releasesURL, timeoutInterval: 20)
         request.setValue("WECOMMANDER-Center", forHTTPHeaderField: "User-Agent")
@@ -748,6 +768,7 @@ extension AppModel {
         updateProgress = nil
         updateMessage = L.t("Yeni sürüm aranıyor…")
         publish()
+        let reporter = makeProgressReporter()
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("wecommander-update-" + UUID().uuidString)
         do {
             guard let data = await releasesJSON(), let latest = AppUpdate.latest(data) else {
@@ -756,6 +777,7 @@ extension AppModel {
             latestApp = latest
             if let current = appBuild, latest.build <= current {
                 updateMessage = L.f("Uygulama güncel ({0}).", AppVersion.of(current))
+                reporter?.send("failed", message: UpdateProgressReport.alreadyUpToDate)
                 updating = false
                 updateProgress = nil
                 publish()
@@ -766,6 +788,7 @@ extension AppModel {
             updateProgress = 0
             publish()
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            reporter?.downloading(0)
             var shown = -1
             let (zipFile, zipResponse) = try await Self.download(latest.zipURL) { [weak self] fraction in
                 guard let self, self.updating else { return }
@@ -774,6 +797,7 @@ extension AppModel {
                 shown = percent
                 self.updateProgress = fraction * 0.85
                 self.updateMessage = L.f("{0} indiriliyor… %{1}", AppVersion.of(latest.build), percent)
+                reporter?.downloading(percent)
                 self.publish()
             }
             guard (zipResponse as? HTTPURLResponse)?.statusCode == 200 else { throw AgentError(L.t("Paket indirilemedi.")) }
@@ -782,6 +806,8 @@ extension AppModel {
             updateProgress = 0.85
             updateMessage = L.t("İndirildi. Doğrulanıyor…")
             publish()
+            reporter?.downloading(100)
+            reporter?.send("installing", percent: 0)
             let (sumsData, _) = try await URLSession.shared.data(from: latest.sumsURL)
             guard let expected = AppUpdate.expectedHash(String(decoding: sumsData, as: UTF8.self), asset: AppUpdate.zipAsset) else {
                 throw AgentError(L.t("Sağlama listesinde bu paket yok; güncelleme durduruldu."))
@@ -794,6 +820,7 @@ extension AppModel {
             updateMessage = L.t("SHA-256 doğrulandı. Dosyalar açılıyor…")
             updateProgress = 0.9
             publish()
+            reporter?.send("installing", percent: 50)
             let unpacked = work.appendingPathComponent("app")
             let (code, _) = await ProcessRunner().run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path])
             let newApp = unpacked.appendingPathComponent("WECOMMANDER Center.app")
@@ -813,6 +840,8 @@ extension AppModel {
             updateProgress = 1
             publish()
             notifier.showPlain("WECOMMANDER", L.t("Güncelleme kuruluyor; uygulama birkaç saniye içinde yeniden açılacak."))
+            reporter?.send("restarting")
+            await reporter?.flush(seconds: 4)
             try? await Task.sleep(nanoseconds: 500_000_000)
             NSApp.terminate(nil)
         } catch {
@@ -820,6 +849,7 @@ extension AppModel {
             updating = false
             updateProgress = nil
             updateMessage = error.localizedDescription
+            reporter?.send("failed", message: error.localizedDescription)
             ErrorReporter.record(error, "AppModel.updateApp")
             notifier.showPlain("WECOMMANDER", L.t("Güncelleme tamamlanamadı; ayrıntı panelde."))
             publish()

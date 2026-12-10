@@ -63,5 +63,5 @@ public static class AgentDevices
     /// <summary>What the list shows, to redraw only when it changed (the panel syncs every few seconds).</summary>
     public static string Signature(IEnumerable<Device> devices) =>
         string.Join("|", devices.Where(d => d.RevokedAt is null).OrderBy(d => d.Id, StringComparer.Ordinal)
-            .Select(d => $"{d.Id}:{d.Name}:{d.Hostname}:{d.Platform}:{d.Online}:{d.AgentVersion}:{d.UpdateAvailable}:{d.UpdateRequestedAt}"));
+            .Select(d => $"{d.Id}:{d.Name}:{d.Hostname}:{d.Platform}:{d.Online}:{d.AgentVersion}:{d.UpdateAvailable}:{d.UpdateRequestedAt}:{d.Update?.Stage}:{d.Update?.Percent}:{d.Update?.Message}"));
 }

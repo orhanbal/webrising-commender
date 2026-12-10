@@ -22,7 +22,7 @@ class Api(base: String, private val token: String? = null) {
         class Network(detail: String) : Error(detail)
     }
 
-    private fun request(method: String, path: String, body: JSONObject? = null): JSONObject {
+    private fun request(method: String, path: String, body: JSONObject? = null, readTimeoutMs: Int = 20_000): JSONObject {
         val connection = try {
             (URL(base + path).openConnection() as HttpURLConnection)
         } catch (e: Exception) {
@@ -31,7 +31,7 @@ class Api(base: String, private val token: String? = null) {
         try {
             connection.requestMethod = method
             connection.connectTimeout = 15_000
-            connection.readTimeout = 20_000
+            connection.readTimeout = readTimeoutMs
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("User-Agent", "wecommander-mobile/${BuildConfig.VERSION_NAME}")
             token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
@@ -125,6 +125,13 @@ class Api(base: String, private val token: String? = null) {
         return request("POST", "/api/devices/${deviceId.lowercase()}/update", JSONObject()).optNullable("status")
     }
 
+    /**
+     * Canlı Akış: a long poll (the gateway answers within ~25 s, at once when lines exist),
+     * so this one call reads for up to 40 s. 403 (not admin/owner) comes as [Error.Http].
+     */
+    fun liveActivity(after: Long): LivePage =
+        parseLivePage(request("GET", "/api/live/activity?after=${after.coerceAtLeast(0)}&wait=1", readTimeoutMs = LIVE_READ_TIMEOUT_MS))
+
     fun autonomy(): List<AutonomyItem> =
         items(request("GET", "/api/trust/autonomy")).map {
             AutonomyItem(it.getString("id"), it.optString("name"), it.optNullable("trustFullUntil") ?: it.optNullable("trust_full_until"))
@@ -177,6 +184,7 @@ class Api(base: String, private val token: String? = null) {
     companion object {
         val ID = Regex("^[0-9a-fA-F-]{36}$")
         const val DEFAULT_SERVER = "https://wecommander.app"
+        const val LIVE_READ_TIMEOUT_MS = 40_000
     }
 }
 
@@ -232,8 +240,10 @@ data class Device(
     val updateAvailable: Boolean? = null,
     /** "installer", "app" or "needs_root". */
     val updateVia: String? = null,
-    /** An update asked for less than an hour ago. */
+    /** Set only while an update runs. */
     val updateRequestedAt: String? = null,
+    /** The progress of the last remote update (null: none). */
+    val update: UpdateProgress? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = Device(
@@ -251,6 +261,7 @@ data class Device(
             updateAvailable = json.optBooleanOrNull("update_available") ?: json.optBooleanOrNull("updateAvailable"),
             updateVia = json.optNullable("update_via") ?: json.optNullable("updateVia"),
             updateRequestedAt = json.optNullable("update_requested_at") ?: json.optNullable("updateRequestedAt"),
+            update = json.optJSONObject("update")?.let(UpdateProgress::from),
         )
     }
 }

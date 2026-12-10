@@ -47,13 +47,15 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
     public let health: FleetHealth?
     /// "timeout", "offline" or a short reason the device did not answer; nil when it did.
     public let error: String?
+    /// The progress of a remote update (UpdateProgress.swift); nil when there is nothing to show.
+    public let update: DeviceUpdateProgress?
 
-    enum CodingKeys: String, CodingKey { case id, name, platform, agentVersion, online, health, error }
+    enum CodingKeys: String, CodingKey { case id, name, platform, agentVersion, online, health, error, update }
 
     public init(id: String, name: String, platform: String? = nil, agentVersion: String? = nil, online: Bool,
-                health: FleetHealth? = nil, error: String? = nil) {
+                health: FleetHealth? = nil, error: String? = nil, update: DeviceUpdateProgress? = nil) {
         self.id = id; self.name = name; self.platform = platform; self.agentVersion = agentVersion
-        self.online = online; self.health = health; self.error = error
+        self.online = online; self.health = health; self.error = error; self.update = update
     }
 
     public init(from decoder: Decoder) throws {
@@ -65,6 +67,7 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
         online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
         health = try? c.decodeIfPresent(FleetHealth.self, forKey: .health)
         error = try c.decodeIfPresent(String.self, forKey: .error)
+        update = try? c.decodeIfPresent(DeviceUpdateProgress.self, forKey: .update)
     }
 
     /// What the card says instead of the numbers when the device did not answer.
@@ -292,6 +295,7 @@ public enum FleetUpdate {
     }
 
     public static func state(_ device: Device) -> State {
+        if device.update?.isRunning == true { return .pending }
         if let requested = device.updateRequestedAt, !requested.isEmpty { return .pending }
         return device.updateAvailable == true ? .available : .upToDate
     }
@@ -338,6 +342,7 @@ public enum FleetUpdate {
         switch (e.status, e.code) {
         case (409, "needs_root"): return L.t("Bu sunucuda güncelleme için bir kez sudo izni gerekiyor")
         case (409, "device_offline"): return L.f("{0} çevrimdışı; güncelleme başlatılamadı.", name)
+        case (409, "update_running"): return name + ": " + L.t("Güncelleme zaten sürüyor")
         case (403, _): return L.t("Bunun için yönetici veya sahip rolü gerekir")
         case (422, let code) where !code.isEmpty: return L.f("{0}: güncelleme başlatılamadı ({1}).", name, code)
         default: return name + ": " + e.message
@@ -363,6 +368,16 @@ public enum RemoteUpdate {
               let device = devices.first(where: { $0.id.lowercased() == own }),
               let requested = device.updateRequestedAt, !requested.isEmpty else { return nil }
         return requested
+    }
+
+    /// The app reports its own update's progress (POST …/update-progress) only
+    /// while a remote request for this computer exists: a pending request, or a
+    /// running update the server shows for its device.
+    public static func reportsProgress(ownDeviceId: String?, devices: [Device]) -> Bool {
+        guard let own = ownDeviceId?.lowercased(), !own.isEmpty,
+              let device = devices.first(where: { $0.id.lowercased() == own }) else { return false }
+        if let requested = device.updateRequestedAt, !requested.isEmpty { return true }
+        return device.update?.isRunning == true
     }
 
     /// Start the update for `request` now: a request not handled before, and a newer version to install.

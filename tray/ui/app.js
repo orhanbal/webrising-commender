@@ -149,7 +149,7 @@ function renderDevices() {
          d.agentVersion ? "sürüm " + d.agentVersion : null,
          d.trustLevel === "full" ? `otonom (${until(d.trustFullUntil)})` : d.trustLevel === "strict" ? "sıkı" : "standart"]
           .filter(Boolean).join(" · ")),
-      updateControls(d)))));
+      updateControls(d, progressFor(d.id))))));
 }
 
 // ---- remote agent update ("Güncelle") ----
@@ -189,11 +189,42 @@ function outcomeNode(outcome) {
       el("button", { onclick: (e) => copyText(outcome.command, e.currentTarget) }, "Kopyala")) : null);
 }
 
-// Version badge, "Güncelle" (with an inline confirmation) or "bekleniyor".
-function updateControls(d) {
+// The progress of a device's update: from the device list or the İzleme
+// poll, whichever reported last.
+function progressFor(id, fromCard) {
+  const fromList = state && state.updates ? state.updates[id] : null;
+  if (!fromList) return fromCard || null;
+  if (!fromCard) return fromList;
+  return (fromCard.updatedAt || "") > (fromList.updatedAt || "") ? fromCard : fromList;
+}
+
+// The bar under a machine and its status line ("Yeni sürüm indiriliyor… %35 · 1 dk 20 sn").
+function progressNode(v) {
+  if (!v) return null;
+  const indeterminate = v.running && v.percent == null;
+  return el("div", { class: "uprog" },
+    el("div", { class: "ubar " + v.tone + (indeterminate ? " indeterminate" : ""), role: "progressbar",
+                "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": v.percent == null ? null : String(Math.round(v.percent)) },
+      el("span", { style: indeterminate ? null : `width:${Math.max(0, Math.min(100, v.percent || 0))}%` })),
+    el("div", { class: "small utext " + v.tone },
+      v.text, v.elapsed ? el("span", { class: "muted" }, " · " + v.elapsed) : null));
+}
+
+function updateRunning(id) {
+  const v = progressFor(id);
+  return !!(v && v.running);
+}
+
+// Version badge, "Güncelle" (with an inline confirmation), or the progress
+// bar while an update runs ("Tekrar dene" after a failed one).
+function updateControls(d, view) {
+  const progress = progressNode(view);
+  if (view && view.running) return el("div", { class: "update" }, progress);
   const result = outcomeNode(updateResults[d.id]);
-  if (d.updateAvailable !== true) return result;
-  const pending = !!d.updateRequestedAt;
+  if (d.updateAvailable !== true) return progress || result ? el("div", { class: "update" }, progress, result) : null;
+  const failed = !!(view && view.stage === "failed");
+  // An older gateway without progress: the request is still open.
+  const pending = !view && !!d.updateRequestedAt;
   let action = null;
   if (pending) {
     action = el("button", { disabled: true }, "Güncelleme bekleniyor…");
@@ -207,9 +238,10 @@ function updateControls(d) {
     action = el("button", {
       disabled: updateBusy.has(d.id),
       onclick: () => { updateConfirm = d.id; rerenderUpdates(); },
-    }, updateBusy.has(d.id) ? "Gönderiliyor…" : "Güncelle");
+    }, updateBusy.has(d.id) ? "Gönderiliyor…" : failed ? "Tekrar dene" : "Güncelle");
   }
   return el("div", { class: "update" },
+    progress,
     el("div", { class: "row" }, el("span", { class: "pill" }, "Güncelleme var"), action),
     result);
 }
@@ -240,7 +272,8 @@ async function updateDevice(d) {
 }
 
 function updatableDevices() {
-  return state.devices.filter((d) => d.updateAvailable === true && !d.updateRequestedAt);
+  return state.devices.filter((d) => d.updateAvailable === true && !updateRunning(d.id)
+    && !(d.updateRequestedAt && !progressFor(d.id)));
 }
 
 $("monUpdateAll").addEventListener("click", () => {
@@ -351,13 +384,22 @@ function monitorCard(c) {
        h.uptimeSeconds != null ? "Açık " + uptime(h.uptimeSeconds) : null].filter(Boolean).join(" · ")));
   }
   return el("li", { class: "item mon" }, head, ...body,
-    updateControls(Object.assign({ id: c.id, name: c.name, online: c.online }, device)));
+    updateControls(Object.assign({ id: c.id, name: c.name, online: c.online }, device), progressFor(c.id, c.updateView)));
+}
+
+// "2 cihaz güncelleniyor" above İzleme.
+function renderUpdating() {
+  const ids = new Set(Object.keys((state && state.updates) || {}).filter(updateRunning));
+  for (const c of (fleet && fleet.cards) || []) if (c.updateView && progressFor(c.id, c.updateView).running) ids.add(c.id);
+  $("monUpdating").hidden = ids.size === 0;
+  $("monUpdating").textContent = ids.size ? `${ids.size} cihaz güncelleniyor` : "";
 }
 
 function renderMonitor() {
   if (!state || state.phase !== "signedIn") return;
   const all = updatableDevices();
   $("monUpdateAll").hidden = !canUpdate() || all.length < 2;
+  renderUpdating();
   const view = fleet;
   const cards = view ? view.cards : [];
   $("monList").replaceChildren(...cards.map(monitorCard));
@@ -373,6 +415,111 @@ function renderMonitor() {
 function setMonitorOpen(open) {
   invoke("set_monitor_open", { open }).then((view) => { fleet = view; renderMonitor(); }).catch(() => {});
 }
+
+// ---- İzleme views: Cihazlar / Canlı Akış ----
+let monView = "devices";
+
+// Each view polls only while it is the one on screen.
+function syncMonitorViews() {
+  const onMonitor = tab === "monitor";
+  setMonitorOpen(onMonitor && monView === "devices");
+  invoke("set_live_open", { open: onMonitor && monView === "live" }).catch(() => {});
+}
+
+function selectMonView(name) {
+  monView = name;
+  for (const b of document.querySelectorAll(".seg button")) b.classList.toggle("active", b.dataset.mon === name);
+  $("monDevices").hidden = name !== "devices";
+  $("monLive").hidden = name !== "live";
+  if (name === "live") { renderLiveDevices(); renderLive(); }
+  syncMonitorViews();
+}
+document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => selectMonView(b.dataset.mon)));
+
+// ---- Canlı Akış ----
+const LIVE_MAX = 1000;
+const live = { lines: [], paused: false, error: null, waiting: 0 };
+
+function liveVisible() {
+  const device = $("liveDevice").value;
+  const errorsOnly = $("liveErrors").checked;
+  return live.lines.filter((l) => (!device || l.deviceId === device) && (!errorsOnly || l.error));
+}
+
+function liveLineNode(l) {
+  return el("div", { class: "ln" },
+    el("span", { class: "t" }, l.time), "  ",
+    el("span", { class: "d" }, l.device), "  ",
+    el("span", { class: "m " + l.tone }, l.mark),
+    // Start lines: only ▶ in colour; finished lines in their outcome's colour.
+    el("span", { class: l.tone === "start" ? "" : l.tone }, " " + l.tool + (l.rest ? "  " + l.rest : "")));
+}
+
+function termAtBottom() {
+  const term = $("liveTerm");
+  return term.scrollHeight - term.scrollTop - term.clientHeight < 24;
+}
+
+function renderLiveStatus() {
+  const status = $("liveStatus");
+  status.classList.toggle("warntext", !!live.error);
+  status.classList.toggle("muted", !live.error);
+  status.textContent = live.error
+    ? live.error
+    : live.paused
+      ? `Duraklatıldı${live.waiting ? ` · ${live.waiting} yeni satır bekliyor` : ""}`
+      : `${live.lines.length} satır · canlı`;
+}
+
+function renderLive() {
+  if ($("monLive").hidden) return;
+  renderLiveStatus();
+  if (live.paused) return;
+  const term = $("liveTerm");
+  const stick = termAtBottom();
+  const lines = liveVisible();
+  term.replaceChildren(...(lines.length
+    ? lines.map(liveLineNode)
+    : [el("div", { class: "empty-line" }, live.lines.length
+        ? "Bu filtreye uyan satır yok."
+        : "Henüz satır yok. Yapay zekâ bir cihazda işlem yaptığında burada anında görünür.")]));
+  live.waiting = 0;
+  if (stick) { term.scrollTop = term.scrollHeight; $("liveNew").hidden = true; }
+  else if (lines.length) $("liveNew").hidden = false;
+}
+
+function renderLiveDevices() {
+  const select = $("liveDevice");
+  const value = select.value;
+  const devices = (state && state.devices) || [];
+  select.replaceChildren(el("option", { value: "" }, "Tümü"),
+    ...devices.map((d) => el("option", { value: d.id }, d.name)));
+  select.value = devices.some((d) => d.id === value) ? value : "";
+}
+
+function onLive(batch) {
+  if (batch.reset) { live.lines = []; live.waiting = 0; $("liveTerm").replaceChildren(); }
+  live.error = batch.error || null;
+  const lines = batch.lines || [];
+  if (lines.length) {
+    live.lines.push(...lines);
+    if (live.lines.length > LIVE_MAX) live.lines.splice(0, live.lines.length - LIVE_MAX);
+    if (live.paused) live.waiting += lines.length;
+  }
+  renderLive();
+}
+
+$("livePause").addEventListener("click", () => {
+  live.paused = !live.paused;
+  $("livePause").textContent = live.paused ? "Devam" : "Duraklat";
+  renderLive();
+});
+$("liveClear").addEventListener("click", () => { live.lines = []; live.waiting = 0; $("liveTerm").replaceChildren(); $("liveNew").hidden = true; live.paused = false; $("livePause").textContent = "Duraklat"; renderLive(); });
+$("liveDevice").addEventListener("change", () => { $("liveTerm").scrollTop = $("liveTerm").scrollHeight; renderLive(); });
+$("liveErrors").addEventListener("change", () => { $("liveTerm").scrollTop = $("liveTerm").scrollHeight; renderLive(); });
+$("liveCopy").addEventListener("click", (e) => copyText(liveVisible().map((l) => l.text).join("\n"), e.currentTarget));
+$("liveNew").addEventListener("click", () => { const term = $("liveTerm"); term.scrollTop = term.scrollHeight; $("liveNew").hidden = true; });
+$("liveTerm").addEventListener("scroll", () => { if (termAtBottom()) $("liveNew").hidden = true; });
 
 function renderAgent() {
   const a = state.agent;
@@ -596,7 +743,7 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
-    if (state.phase === "signedIn" && tab === "monitor") setMonitorOpen(true);
+    if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
   }
   $("signedOut").hidden = state.phase !== "signedOut";
   $("linking").hidden = state.phase !== "linking";
@@ -623,6 +770,7 @@ function render(next) {
     renderOplog();
     renderMonitorSettings();
     renderMonitor();
+    if (!$("monLive").hidden) renderLiveDevices();
     $("about").textContent = `Sürüm ${state.version}${me ? " · bu merkez: " + me.name : ""} · ${state.server}`;
   } else {
     $("banner").hidden = true;
@@ -637,7 +785,7 @@ function selectTab(name) {
   for (const button of document.querySelectorAll(".tabs button")) button.classList.toggle("active", button.dataset.tab === name);
   for (const panel of document.querySelectorAll(".tab")) panel.hidden = panel.id !== "tab-" + name;
   if (name === "ssh" && window.hybridShow) window.hybridShow();
-  setMonitorOpen(name === "monitor");
+  syncMonitorViews();
 }
 
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab)));
@@ -697,4 +845,5 @@ setInterval(() => {
   render(await invoke("get_state"));
   await listen("state", (event) => render(event.payload));
   await listen("fleet", (event) => { fleet = event.payload; renderMonitor(); });
+  await listen("live", (event) => onLive(event.payload));
 })();

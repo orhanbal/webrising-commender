@@ -14,7 +14,9 @@ mod hybrid;
 #[cfg(not(target_os = "linux"))]
 #[path = "hybrid_stub.rs"]
 mod hybrid;
+mod live;
 mod oplog;
+mod selfupdate;
 mod store;
 
 use api::{Api, ApiError, AutonomyItem, Device, Me};
@@ -87,6 +89,10 @@ struct Inner {
     /// This computer's own agent id (agent.json), read at most every minute.
     own_device_id: Option<String>,
     own_device_read: Option<Instant>,
+    /// The Canlı Akış tab is the one on screen.
+    live_open: bool,
+    /// This app is running its own update (one at a time).
+    self_updating: bool,
 }
 
 struct Menus {
@@ -112,6 +118,8 @@ struct AppState {
     oplog_wake: tokio::sync::Notify,
     /// Polls the fleet now (İzleme opened, history switched on).
     monitor_wake: tokio::sync::Notify,
+    /// Canlı Akış opened or closed: the long poll starts or stops now.
+    live_wake: tokio::sync::Notify,
     /// Linux: saved SSH hosts shared with remote AI through this computer
     /// (Hybrid Access), and the connector loop that serves them.
     #[cfg(target_os = "linux")]
@@ -160,6 +168,8 @@ struct Snapshot {
     monitor_log: oplog::Status,
     /// This computer's own device id, to mark its card.
     own_device_id: Option<String>,
+    /// The update progress bar of each device that has one, by id.
+    updates: HashMap<String, fleet::UpdateView>,
 }
 
 fn snapshot(app: &AppHandle) -> Snapshot {
@@ -199,7 +209,21 @@ fn snapshot(app: &AppHandle) -> Snapshot {
         oplog_suggested: suggested_log_folder(app).display().to_string(),
         monitor_log: inner.monitor_log.clone(),
         own_device_id: inner.own_device_id.clone(),
+        updates: fleet::update_views(&inner.devices, now_seconds()),
     }
+}
+
+/// Seconds since the epoch.
+fn now_seconds() -> f64 {
+    chrono::Utc::now().timestamp_millis() as f64 / 1000.0
+}
+
+/// A device's remote update is running (refresh faster while on screen).
+fn devices_updating(inner: &Inner) -> bool {
+    inner
+        .devices
+        .iter()
+        .any(|d| d.update.as_ref().is_some_and(fleet::update_running))
 }
 
 fn publish(app: &AppHandle) {
@@ -805,7 +829,7 @@ fn remote_update_pickup(app: &AppHandle) {
         return;
     };
     let state = app.state::<AppState>();
-    let server = {
+    {
         let mut inner = state.inner.lock().unwrap();
         let Some(requested) =
             fleet::pending_self_update(&own, &inner.devices, &inner.settings.remote_update_handled)
@@ -815,11 +839,120 @@ fn remote_update_pickup(app: &AppHandle) {
         // Remembered before starting, so a crash loop cannot repeat it.
         inner.settings.remote_update_handled = requested;
         let _ = store::save_settings(&state.dir, &inner.settings);
+    }
+    notify(app, "WECOMMANDER", fleet::REMOTE_UPDATE_NOTICE);
+    if let Err(e) = start_app_update(app) {
+        notify(app, "WECOMMANDER", &e);
+    }
+}
+
+/// Runs the app's own update in the background and reports its progress to
+/// the gateway (for the bar under this machine). Used for a remote request
+/// and for "Ajanı güncelle"; without a remote request the gateway ignores
+/// the reports.
+fn start_app_update(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let server = {
+        let mut inner = state.inner.lock().unwrap();
+        if inner.self_updating {
+            return Ok(());
+        }
+        inner.self_updating = true;
         inner.settings.server.clone()
     };
-    notify(app, "WECOMMANDER", fleet::REMOTE_UPDATE_NOTICE);
-    if let Err(e) = agent::open_app_update_terminal(&server) {
-        notify(app, "WECOMMANDER", &e);
+    let tracked = match selfupdate::spawn(&state.dir, &server) {
+        Ok(tracked) => tracked,
+        Err(e) => {
+            state.inner.lock().unwrap().self_updating = false;
+            return Err(e);
+        }
+    };
+    let Some(tracked) = tracked else {
+        return Ok(());
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        track_app_update(&app, tracked).await;
+        app.state::<AppState>().inner.lock().unwrap().self_updating = false;
+    });
+    Ok(())
+}
+
+/// Sends one progress report, if this computer's device is known; failures
+/// are ignored.
+async fn report_update(
+    app: &AppHandle,
+    throttle: &mut selfupdate::Throttle,
+    stage: &'static str,
+    percent: Option<u8>,
+    message: Option<&str>,
+) {
+    if !throttle.should_send(stage, percent, now_seconds()) {
+        return;
+    }
+    let Some(own) = own_device_id(app) else {
+        return;
+    };
+    let Ok((api, token)) = session(app) else {
+        return;
+    };
+    let _ = api
+        .update_progress(&token, &own, stage, percent, message)
+        .await;
+}
+
+/// Follows the installer until it ends (or ends this app).
+async fn track_app_update(app: &AppHandle, mut tracked: selfupdate::Tracked) {
+    use selfupdate::Phase;
+    let mut throttle = selfupdate::Throttle::default();
+    let mut total: Option<Option<u64>> = None;
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let log = std::fs::read_to_string(&tracked.log).unwrap_or_default();
+        match tracked.child.try_wait() {
+            Ok(None) => {}
+            Ok(Some(status)) if status.success() => {
+                // Still here: the new app starts by itself (or no desktop).
+                report_update(app, &mut throttle, "restarting", None, None).await;
+                return;
+            }
+            Ok(Some(status)) => {
+                let message = selfupdate::failure_message(&log, status.code());
+                report_update(app, &mut throttle, "failed", None, Some(&message)).await;
+                notify(
+                    app,
+                    "WECOMMANDER",
+                    &format!("Güncelleme başarısız: {message}"),
+                );
+                return;
+            }
+            Err(_) => return,
+        }
+        match selfupdate::phase(&log) {
+            Phase::Checking => {}
+            Phase::Downloading => {
+                if total.is_none() {
+                    let size = match selfupdate::download_tag(&log) {
+                        Some(tag) => selfupdate::asset_size(&selfupdate::asset_url(&tag)).await,
+                        None => None,
+                    };
+                    total = Some(size);
+                }
+                let done = selfupdate::download_size(&tracked.tmp).unwrap_or(0);
+                let percent = selfupdate::percent(done, total.flatten()).unwrap_or(0);
+                // 100 only once the installer moves on to the checksum.
+                let percent = percent.min(99);
+                report_update(app, &mut throttle, "downloading", Some(percent), None).await;
+            }
+            Phase::Installing => {
+                report_update(app, &mut throttle, "downloading", Some(100), None).await;
+                report_update(app, &mut throttle, "installing", None, None).await;
+                if selfupdate::unpacked(&tracked.tmp) {
+                    // The installer ends this app next.
+                    report_update(app, &mut throttle, "restarting", None, None).await;
+                }
+            }
+        }
     }
 }
 
@@ -1181,15 +1314,7 @@ async fn set_allowed_folders(
 async fn update_agent(app: AppHandle) -> Result<(), String> {
     if app.state::<AppState>().embedded.lock().unwrap().is_some() {
         // The agent comes with the app: update the app with the one-line installer.
-        let server = app
-            .state::<AppState>()
-            .inner
-            .lock()
-            .unwrap()
-            .settings
-            .server
-            .clone();
-        return agent::open_app_update_terminal(&server);
+        return start_app_update(&app);
     }
     let (server, not_installed) = {
         let state = app.state::<AppState>();
@@ -1271,13 +1396,23 @@ async fn background(app: AppHandle) {
             _ = tokio::time::sleep(TICK) => {}
             _ = state.wake.notified() => { last = Instant::now() - SYNC_EVERY; }
         }
-        let (linking, signed_in) = {
+        let (linking, signed_in, updating) = {
             let inner = state.inner.lock().unwrap();
-            (inner.link.is_some(), inner.token.is_some())
+            (
+                inner.link.is_some(),
+                inner.token.is_some(),
+                devices_updating(&inner),
+            )
+        };
+        // While an update runs, the bars on screen refresh every 3 s.
+        let every = if updating && window_visible(&app) {
+            Duration::from_secs(fleet::UPDATE_EVERY_SECS)
+        } else {
+            SYNC_EVERY
         };
         if linking {
             poll_link(&app).await;
-        } else if signed_in && last.elapsed() >= SYNC_EVERY {
+        } else if signed_in && last.elapsed() >= every {
             last = Instant::now();
             sync(&app).await;
         }
@@ -1317,7 +1452,7 @@ async fn monitor_loop(app: AppHandle) {
             _ = tokio::time::sleep(Duration::from_secs(1)) => {}
             _ = state.monitor_wake.notified() => { last_poll = None; }
         }
-        let (token, server, open, history_on, folder, alerts_on, retention) = {
+        let (token, server, open, history_on, folder, alerts_on, retention, updating) = {
             let inner = state.inner.lock().unwrap();
             (
                 inner.token.clone(),
@@ -1327,7 +1462,13 @@ async fn monitor_loop(app: AppHandle) {
                 inner.settings.oplog_folder.clone(),
                 inner.settings.monitor_alerts,
                 inner.settings.oplog_retention_days,
+                inner.monitor.updating() || devices_updating(&inner),
             )
+        };
+        let visible_every = if updating {
+            Duration::from_secs(fleet::UPDATE_EVERY_SECS)
+        } else {
+            visible_every
         };
         let Some(token) = token else {
             last_history = None;
@@ -1358,7 +1499,7 @@ async fn monitor_loop(app: AppHandle) {
                 continue;
             }
         };
-        let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
+        let now = now_seconds();
         let alerts = state.inner.lock().unwrap().monitor.ingest(&response, now);
         if alerts_on {
             for text in alerts.iter().take(5) {
@@ -1431,6 +1572,119 @@ fn set_monitor_open(app: AppHandle, open: bool) -> fleet::View {
         state.monitor_wake.notify_one();
     }
     view
+}
+
+// ---- Canlı Akış: live AI activity ----
+
+/// Long-polls GET /api/live/activity while the Canlı Akış tab is on screen
+/// and sends the window ready-made lines ("live" events). The cursor is kept
+/// while the same account stays signed in.
+async fn live_loop(app: AppHandle) {
+    let mut cursor = live::Cursor::default();
+    let mut cursor_token: Option<String> = None;
+    loop {
+        let state = app.state::<AppState>();
+        let (token, server, open) = {
+            let inner = state.inner.lock().unwrap();
+            (
+                inner.token.clone(),
+                inner.settings.server.clone(),
+                inner.live_open,
+            )
+        };
+        let Some(token) = token.filter(|_| open && window_visible(&app)) else {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                _ = state.live_wake.notified() => {}
+            }
+            continue;
+        };
+        if cursor_token.as_deref() != Some(token.as_str()) {
+            // Another sign-in: another account's lines.
+            if cursor_token.is_some() {
+                emit_live(
+                    &app,
+                    live::LiveBatch {
+                        reset: true,
+                        ..live::LiveBatch::default()
+                    },
+                );
+            }
+            cursor = live::Cursor::default();
+            cursor_token = Some(token.clone());
+        }
+        let api = Api::new(&server);
+        let answer = tokio::select! {
+            answer = api.live_activity::<live::LiveResponse>(&token, cursor.after) => answer,
+            // The tab closed or opened again: stop waiting.
+            _ = state.live_wake.notified() => continue,
+        };
+        match answer {
+            Ok(response) => match cursor.apply(response) {
+                live::Applied::Reset => emit_live(
+                    &app,
+                    live::LiveBatch {
+                        reset: true,
+                        ..live::LiveBatch::default()
+                    },
+                ),
+                live::Applied::Lines(items) => {
+                    let names: HashMap<String, String> = state
+                        .inner
+                        .lock()
+                        .unwrap()
+                        .devices
+                        .iter()
+                        .map(|d| (d.id.clone(), d.name.clone()))
+                        .collect();
+                    emit_live(
+                        &app,
+                        live::LiveBatch {
+                            reset: false,
+                            lines: live::lines(&items, &names),
+                            error: None,
+                        },
+                    );
+                }
+            },
+            Err(e) => {
+                let forbidden = matches!(e, ApiError::Http { status: 403, .. });
+                emit_live(
+                    &app,
+                    live::LiveBatch {
+                        error: Some(if forbidden {
+                            live::FORBIDDEN.to_owned()
+                        } else {
+                            e.message()
+                        }),
+                        ..live::LiveBatch::default()
+                    },
+                );
+                // A role does not change by itself: wait for the tab to
+                // open again. Network errors: try again in 3 s.
+                if forbidden {
+                    state.inner.lock().unwrap().live_open = false;
+                    continue;
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(live::RETRY_SECS)) => {}
+                    _ = state.live_wake.notified() => {}
+                }
+            }
+        }
+    }
+}
+
+fn emit_live(app: &AppHandle, batch: live::LiveBatch) {
+    let _ = app.emit("live", batch);
+}
+
+/// The Canlı Akış tab opened or closed (reading runs only while it is open).
+#[tauri::command]
+fn set_live_open(app: AppHandle, open: bool) {
+    let state = app.state::<AppState>();
+    state.inner.lock().unwrap().live_open = open;
+    state.live_wake.notify_one();
 }
 
 /// "Güncelle" on a device card: asks the gateway, then refreshes the list.
@@ -2180,6 +2434,7 @@ fn main() {
                 wake: tokio::sync::Notify::new(),
                 oplog_wake: tokio::sync::Notify::new(),
                 monitor_wake: tokio::sync::Notify::new(),
+                live_wake: tokio::sync::Notify::new(),
             });
             #[cfg(windows)]
             register_toast_identity(app.handle());
@@ -2191,6 +2446,7 @@ fn main() {
             tauri::async_runtime::spawn(background(app.handle().clone()));
             tauri::async_runtime::spawn(oplog_loop(app.handle().clone()));
             tauri::async_runtime::spawn(monitor_loop(app.handle().clone()));
+            tauri::async_runtime::spawn(live_loop(app.handle().clone()));
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -2229,6 +2485,7 @@ fn main() {
             set_oplog,
             open_oplog_folder,
             set_monitor_open,
+            set_live_open,
             device_update,
             set_monitor,
             refresh,

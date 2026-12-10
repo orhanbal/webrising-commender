@@ -9,7 +9,9 @@ namespace Wecommander.Center;
 /// Kayıtlar; neither reads it otherwise. Alerts (a device at 90 % for three
 /// polls, or going offline) come from whichever of the two is reading.
 /// Also here: a remote "Güncelle" for this computer, picked up from the
-/// device list and installed with the app's own update.
+/// device list and installed with the app's own update, whose progress is
+/// reported back so the other apps show its bar. And the Canlı Akış long
+/// poll's own HTTP client.
 /// </summary>
 public partial class App
 {
@@ -203,6 +205,9 @@ public partial class App
             case RemoteUpdateStep.AskStore when key is not null:
                 MarkRemoteUpdateHandled(key);
                 Toast(L.T("Uzaktan güncelleme istendi. Bu kopya Microsoft Store'dan güncellenir: Store'da WECOMMANDER'ı güncelle."));
+                // Say so at once instead of leaving the other app waiting for minutes.
+                BeginUpdateReport();
+                ReportUpdate(UpdateProgress.Failed, message: L.T("Bu kopya Microsoft Store'dan güncellenir."));
                 break;
         }
     }
@@ -212,4 +217,56 @@ public partial class App
         Settings.RemoteUpdateHandled = key;
         SaveSettings();
     }
+
+    // ---- this app's own update progress (POST /api/devices/{id}/update-progress) ----
+
+    private readonly UpdateProgressThrottle _updateReportThrottle = new();
+    private Task _updateReports = Task.CompletedTask;
+    private string? _updateReportDevice;
+
+    /// <summary>
+    /// At the start of an update: report its progress only when a remote
+    /// request for this computer exists (the other apps show the bar).
+    /// </summary>
+    private void BeginUpdateReport()
+    {
+        var own = OwnDeviceId();
+        _updateReportDevice = RemoteUpdate.ShouldReport(Devices, own) ? own : null;
+        _updateReportThrottle.Reset();
+    }
+
+    /// <summary>
+    /// Queues one report (throttled: a new stage always, a percent at most
+    /// every 2 s). Sent in order in the background; a failure is ignored and
+    /// never holds the update up.
+    /// </summary>
+    private void ReportUpdate(string stage, double? percent = null, string? message = null)
+    {
+        if (_updateReportDevice is not { } id || Credentials() is not { } c) return;
+        var p = UpdateProgressThrottle.Percent(percent);
+        if (!_updateReportThrottle.ShouldSend(stage, p, DateTime.UtcNow)) return;
+        var text = string.IsNullOrWhiteSpace(message) ? null : ErrorText.Scrub(message.ReplaceLineEndings(" ").Trim(), 200);
+        var (gateway, token) = c;
+        _updateReports = _updateReports.ContinueWith(async _ =>
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await gateway.ReportUpdateProgressAsync(token, id, stage, p, text, timeout.Token);
+            }
+            catch (Exception) { /* a lost report only leaves the bar a step behind */ }
+        }, TaskScheduler.Default).Unwrap();
+    }
+
+    /// <summary>Before quitting: give the queued reports (restarting) a moment to leave.</summary>
+    private async Task FlushUpdateReports(TimeSpan max) =>
+        await Task.WhenAny(_updateReports, Task.Delay(max));
+
+    // ---- Canlı Akış ----
+
+    /// <summary>Its own client: the long poll waits up to ~25 s on the server, longer than the app's 20 s timeout.</summary>
+    private static readonly HttpClient LiveHttp = new() { Timeout = LiveFormat.HttpTimeout };
+
+    public (GatewayClient Gateway, string Token)? LiveCredentials() =>
+        Token is { } t ? (new GatewayClient(LiveHttp, Settings.Server), t) : null;
 }

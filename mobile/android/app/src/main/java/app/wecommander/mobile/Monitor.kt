@@ -52,6 +52,7 @@ data class FleetItem(
     val health: FleetHealth?,
     /** null, "timeout", "offline" or a short error text. */
     val error: String?,
+    val update: UpdateProgress? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = FleetItem(
@@ -62,6 +63,7 @@ data class FleetItem(
             online = json.optBoolean("online"),
             health = json.optJSONObject("health")?.let(FleetHealth::from),
             error = json.optNullable("error"),
+            update = json.optJSONObject("update")?.let(UpdateProgress::from),
         )
     }
 }
@@ -206,13 +208,22 @@ fun barFraction(percent: Double?): Float = ((percent ?: 0.0) / 100.0).coerceIn(0
 /** Only admins and owners may start an update; an unknown role still shows the button (the server answers 403). */
 fun canUpdateRole(role: String?): Boolean = role.isNullOrEmpty() || role == "admin" || role == "owner"
 
-/** The update button shows only when the server knows a newer build and no request is pending. */
-fun showUpdateButton(device: Device): Boolean = device.updateAvailable == true && device.updateRequestedAt == null
+/**
+ * The update button shows when the server knows a newer build and no update runs; after a
+ * failed update it shows again ("Try again").
+ */
+fun showUpdateButton(device: Device, progress: UpdateProgress? = device.update): Boolean {
+    return when {
+        progress != null && progress.running -> false
+        progress?.failed == true -> true
+        else -> device.updateAvailable == true && device.updateRequestedAt == null
+    }
+}
 
-/** "Update all": devices with an update that are online and have no pending request. */
+/** "Update all": devices with an update that are online and have no update running. */
 fun updatableDevices(devices: List<Device>): List<Device> = devices.filter { showUpdateButton(it) && it.online }
 
-enum class UpdateOutcome { Requested, Started, NeedsRoot, Offline, Forbidden, Failed }
+enum class UpdateOutcome { Requested, Started, NeedsRoot, Offline, Running, Forbidden, Failed }
 
 /** The gateway's reply to POST /api/devices/{id}/update. */
 fun updateOutcome(status: String?): UpdateOutcome = when (status) {
@@ -224,6 +235,7 @@ fun updateOutcome(status: String?): UpdateOutcome = when (status) {
 fun updateOutcome(error: Api.Error): UpdateOutcome = when {
     error is Api.Error.Http && error.code == "needs_root" -> UpdateOutcome.NeedsRoot
     error is Api.Error.Http && error.code == "device_offline" -> UpdateOutcome.Offline
+    error is Api.Error.Http && error.code == "update_running" -> UpdateOutcome.Running
     error is Api.Error.Http && (error.status == 403 || error.code == "forbidden" || error.code == "admin_role_required") ->
         UpdateOutcome.Forbidden
     else -> UpdateOutcome.Failed
@@ -231,3 +243,114 @@ fun updateOutcome(error: Api.Error): UpdateOutcome = when {
 
 /** The one command that gives a Linux agent root once, so later updates run from the apps. */
 const val ROOT_INSTALL_COMMAND = "curl -fsSL https://wecommander.app/install.sh | sudo bash"
+
+// ---- update progress (GET /api/devices and /api/fleet/health: "update") ----
+
+data class UpdateProgress(
+    /** waiting_app, starting, downloading, installing, restarting, done or failed. */
+    val stage: String,
+    val percent: Int?,
+    val message: String?,
+    val startedAt: String?,
+    val updatedAt: String?,
+    val fromVersion: String?,
+    val toVersion: String?,
+) {
+    val done: Boolean get() = stage == "done"
+    val failed: Boolean get() = stage == "failed"
+    val running: Boolean get() = !done && !failed
+
+    companion object {
+        fun from(json: JSONObject) = UpdateProgress(
+            stage = json.optNullable("stage") ?: "starting",
+            percent = json.optDoubleOrNull("percent")?.toInt()?.coerceIn(0, 100),
+            message = json.optNullable("message"),
+            startedAt = json.optNullable("startedAt") ?: json.optNullable("started_at"),
+            updatedAt = json.optNullable("updatedAt") ?: json.optNullable("updated_at"),
+            fromVersion = json.optNullable("fromVersion") ?: json.optNullable("from_version"),
+            toVersion = json.optNullable("toVersion") ?: json.optNullable("to_version"),
+        )
+    }
+}
+
+/** The bar's filled part, 0..1, or null for an indeterminate (animated) bar. */
+fun progressFraction(progress: UpdateProgress): Float? = when {
+    progress.done -> 1f
+    progress.failed -> progress.percent?.let { it / 100f } ?: 1f
+    else -> progress.percent?.let { (it / 100f).coerceIn(0f, 1f) }
+}
+
+/** The status line's texts in the person's language; %s / %d are filled in. */
+data class ProgressTexts(
+    val waitingApp: String,
+    val starting: String,
+    /** "Yeni sürüm indiriliyor…" — " %NN" is added when the percent is known. */
+    val downloading: String,
+    val installing: String,
+    val restarting: String,
+    /** "Güncellendi: %1$s → %2$s". */
+    val done: String,
+    /** Without versions. */
+    val doneShort: String,
+    val appNotResponding: String,
+    val timeout: String,
+    /** "Güncelleme başarısız: %1$s". */
+    val failed: String,
+)
+
+fun updateStatusText(progress: UpdateProgress, texts: ProgressTexts): String {
+    fun withPercent(text: String) = progress.percent?.let { "$text %$it" } ?: text
+    return when (progress.stage) {
+        "waiting_app" -> texts.waitingApp
+        "starting" -> texts.starting
+        "downloading" -> withPercent(texts.downloading)
+        "installing" -> withPercent(texts.installing)
+        "restarting" -> texts.restarting
+        "done" -> if (progress.fromVersion != null && progress.toVersion != null) {
+            texts.done.replace("%1\$s", progress.fromVersion).replace("%2\$s", progress.toVersion)
+        } else {
+            texts.doneShort
+        }
+        "failed" -> when (progress.message) {
+            "app_not_responding" -> texts.appNotResponding
+            "timeout" -> texts.timeout
+            else -> texts.failed.replace("%1\$s", progress.message ?: "?")
+        }
+        else -> texts.starting
+    }
+}
+
+/** Units of an elapsed time: "sa"/"dk"/"sn" or "h"/"min"/"s". */
+data class ElapsedUnits(val hour: String, val minute: String, val second: String)
+
+/** "45 sn", "1 dk 20 sn", "1 sa 5 dk". */
+fun formatElapsed(millis: Long, units: ElapsedUnits): String {
+    val s = (millis / 1000).coerceAtLeast(0)
+    val hours = s / 3_600
+    val minutes = (s % 3_600) / 60
+    val seconds = s % 60
+    return when {
+        hours > 0 -> "$hours ${units.hour} $minutes ${units.minute}"
+        minutes > 0 -> "$minutes ${units.minute} $seconds ${units.second}"
+        else -> "$seconds ${units.second}"
+    }
+}
+
+/** From the start to now while running, to the last report once finished. */
+fun updateElapsedMillis(progress: UpdateProgress, nowMs: Long): Long? {
+    val start = progress.startedAt?.let(::parseTime)?.takeIf { it > 0 } ?: return null
+    val end = if (progress.running) nowMs else progress.updatedAt?.let(::parseTime)?.takeIf { it > 0 } ?: nowMs
+    return (end - start).coerceAtLeast(0)
+}
+
+/** The fresher of the two sources (fleet health is polled more often). */
+fun latestProgress(a: UpdateProgress?, b: UpdateProgress?): UpdateProgress? {
+    if (a == null) return b
+    if (b == null) return a
+    val ta = a.updatedAt?.let(::parseTime) ?: 0L
+    val tb = b.updatedAt?.let(::parseTime) ?: 0L
+    return if (tb > ta) b else a
+}
+
+/** How many devices are updating right now (for the İzleme header). */
+fun runningUpdateCount(progress: Collection<UpdateProgress?>): Int = progress.count { it?.running == true }

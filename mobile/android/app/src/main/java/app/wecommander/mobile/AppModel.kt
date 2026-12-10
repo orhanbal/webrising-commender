@@ -3,6 +3,7 @@ package app.wecommander.mobile
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -46,6 +47,16 @@ data class MonitorState(
     val error: String? = null,
 )
 
+/** Canlı Akış: the lines kept in memory (the last 1000) and why the poll stopped, if it did. */
+data class LiveState(
+    val lines: List<LiveLine> = emptyList(),
+    /** Not admin or owner (403). */
+    val forbidden: Boolean = false,
+    /** The last network error; the poll retries after 3 s. */
+    val error: String? = null,
+    val connected: Boolean = false,
+)
+
 class AppModel(application: Application) : AndroidViewModel(application) {
     private val app = application
     private val store = Store(application)
@@ -63,6 +74,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val _monitor = MutableStateFlow(MonitorState())
     val monitor: StateFlow<MonitorState> = _monitor.asStateFlow()
     private val rateTracker = RateTracker()
+    private val _live = MutableStateFlow(LiveState())
+    val live: StateFlow<LiveState> = _live.asStateFlow()
+    private val liveCursor = LiveCursor()
+
+    /** A long poll cannot be interrupted; a reply that arrives after the loop restarted is dropped. */
+    @Volatile
+    private var liveGeneration = 0
     private var linkJob: Job? = null
     private var lastFull = 0L
 
@@ -178,6 +196,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun signedOut(message: String?) {
         _monitor.value = MonitorState()
+        liveGeneration++
+        synchronized(liveCursor) { liveCursor.reset() }
+        _live.value = LiveState()
         Push.forget(app)
         store.token = null
         store.link = null
@@ -308,9 +329,83 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun runMonitor() {
         while (true) {
-            if (_state.value.phase == Phase.SignedIn) pollMonitor()
-            delay(5_000)
+            if (_state.value.phase == Phase.SignedIn) {
+                pollMonitor()
+                if (updatesRunning()) refreshDevices()
+            }
+            delay(if (updatesRunning()) 3_000 else 5_000)
         }
+    }
+
+    /** Any device with an update in progress (from the device list or the last health poll). */
+    fun updatesRunning(): Boolean =
+        _state.value.devices.any { it.update?.running == true } || _monitor.value.items.any { it.update?.running == true }
+
+    /** The devices list: while an update runs somewhere, refresh it every 3 s. */
+    suspend fun runUpdateWatch() {
+        while (true) {
+            delay(3_000)
+            if (_state.value.phase == Phase.SignedIn && _state.value.devices.any { it.update?.running == true }) refreshDevices()
+        }
+    }
+
+    private suspend fun refreshDevices() {
+        val api = store.api() ?: return
+        try {
+            val devices = io { api.devices() }
+            _state.update { it.copy(devices = devices) }
+        } catch (e: Exception) {
+            if (e is Api.Error.Unauthorized) fail(e)
+        }
+    }
+
+    // ---- Canlı Akış: a long poll, only while its tab is shown and the app is in front ----
+
+    suspend fun runLive() {
+        val generation = ++liveGeneration
+        while (true) {
+            if (_state.value.phase != Phase.SignedIn) {
+                delay(3_000)
+                continue
+            }
+            val api = store.api() ?: return
+            val after = synchronized(liveCursor) { liveCursor.after }
+            try {
+                val page = io { api.liveActivity(after) }
+                if (generation != liveGeneration) return
+                val lines = synchronized(liveCursor) {
+                    liveCursor.apply(page)
+                    liveCursor.lines
+                }
+                _live.update { it.copy(lines = lines, forbidden = false, error = null, connected = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation != liveGeneration) return
+                when {
+                    e is Api.Error.Unauthorized -> {
+                        fail(e)
+                        return
+                    }
+                    e is Api.Error.Http && (e.status == 403 || e.code == "forbidden" || e.code == "admin_role_required") -> {
+                        _live.update { it.copy(forbidden = true, connected = false) }
+                        delay(30_000)
+                    }
+                    else -> {
+                        _live.update { it.copy(error = errorText(app, e), connected = false) }
+                        delay(3_000)
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearLive() {
+        val lines = synchronized(liveCursor) {
+            liveCursor.clear()
+            liveCursor.lines
+        }
+        _live.update { it.copy(lines = lines) }
     }
 
     fun refreshMonitor() = viewModelScope.launch {
@@ -360,6 +455,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 UpdateOutcome.Started -> _state.update { it.copy(message = app.getString(R.string.update_started, device.name)) }
                 UpdateOutcome.NeedsRoot -> _state.update { it.copy(needsRoot = listOf(device.name)) }
                 UpdateOutcome.Offline -> _state.update { it.copy(error = app.getString(R.string.update_offline, device.name)) }
+                UpdateOutcome.Running -> _state.update { it.copy(message = app.getString(R.string.update_already_running)) }
                 UpdateOutcome.Forbidden -> _state.update { it.copy(error = app.getString(R.string.error_role)) }
                 UpdateOutcome.Failed -> {}
             }
@@ -376,7 +472,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(updating = it.updating + devices.map(Device::id), error = null) }
         viewModelScope.launch {
             val results = devices.map { it to sendUpdate(api, it, report = false) }
-            val ok = results.count { it.second == UpdateOutcome.Requested || it.second == UpdateOutcome.Started }
+            val ok = results.count {
+                it.second == UpdateOutcome.Requested || it.second == UpdateOutcome.Started || it.second == UpdateOutcome.Running
+            }
             val needsRoot = results.filter { it.second == UpdateOutcome.NeedsRoot }.map { it.first.name }
             val failed = results.filter {
                 it.second == UpdateOutcome.Failed || it.second == UpdateOutcome.Offline
