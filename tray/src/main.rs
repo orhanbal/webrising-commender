@@ -1342,7 +1342,10 @@ async fn monitor_loop(app: AppHandle) {
             continue;
         }
         last_poll = Some(Instant::now());
-        let response = match Api::new(&server).fleet_health(&token).await {
+        let response = match Api::new(&server)
+            .fleet_health::<fleet::FleetResponse>(&token)
+            .await
+        {
             Ok(response) => response,
             Err(e) => {
                 // A revoked token signs out through the regular sync; the

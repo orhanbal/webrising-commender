@@ -287,8 +287,12 @@ impl Api {
         Ok(all.into_iter().filter(|d| d.revoked_at.is_none()).collect())
     }
 
-    /// İzleme: live health of every device in the account.
-    pub async fn fleet_health(&self, token: &str) -> Result<crate::fleet::FleetResponse, ApiError> {
+    /// İzleme: live health of every device in the account. Generic over the
+    /// reply type so the desktop app can share this file without `fleet.rs`.
+    pub async fn fleet_health<T: serde::de::DeserializeOwned>(
+        &self,
+        token: &str,
+    ) -> Result<T, ApiError> {
         let body = self.send(self.get(token, "/api/fleet/health")).await?;
         serde_json::from_value(body).map_err(|e| ApiError::Network(e.to_string()))
     }
