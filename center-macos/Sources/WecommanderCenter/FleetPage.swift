@@ -140,13 +140,47 @@ struct FleetUpdateResultSheet: View {
 
 // MARK: - the page
 
-/// İzleme: a card per device with live CPU, memory, disk, network, load and
-/// uptime, ten minutes of CPU and memory, and "Güncelle".
+/// The two tabs of İzleme.
+enum FleetTab: Hashable { case devices, live }
+
+/// İzleme: "Cihazlar", a card per device with live CPU, memory, disk, network,
+/// load and uptime, ten minutes of CPU and memory, "Güncelle" and its progress;
+/// "Canlı Akış", the AI's tool calls as they happen (LiveActivityView.swift).
 struct FleetPage: View {
     @ObservedObject var app: AppModel
     @ObservedObject var fleet: FleetMonitor
+    @State private var tab = FleetTab.devices
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Picker(L.t("İzleme"), selection: $tab) {
+                Text(L.t("Cihazlar")).tag(FleetTab.devices)
+                Text(L.t("Canlı Akış")).tag(FleetTab.live)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 320)
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            if tab == .live {
+                LiveActivityView(app: app, live: app.live)
+                    .padding(20)
+            } else {
+                devicesTab
+            }
+        }
+        .navigationTitle(L.t("İzleme"))
+        .onAppear { fleet.setShown(true) }
+        .onDisappear { fleet.setShown(false) }
+    }
+
+    /// "2 cihaz güncelleniyor" while updates run.
+    private var updatingText: String? {
+        let count = max(UpdateProgressText.runningCount(app.devices), fleet.updatingCount)
+        return UpdateProgressText.summary(running: count)
+    }
+
+    private var devicesTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
@@ -173,9 +207,6 @@ struct FleetPage: View {
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .navigationTitle(L.t("İzleme"))
-        .onAppear { fleet.setShown(true) }
-        .onDisappear { fleet.setShown(false) }
     }
 
     private var header: some View {
@@ -183,6 +214,9 @@ struct FleetPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(L.t("İzleme")).font(.title2.weight(.semibold))
                 Text(L.t("Canlı · 5 saniyede bir")).font(.caption).foregroundStyle(.secondary)
+                if let updatingText {
+                    Text(updatingText).font(.caption.weight(.semibold)).foregroundStyle(LiveColors.accent)
+                }
             }
             Spacer()
             Toggle(L.t("İzleme uyarıları"), isOn: Binding(get: { app.settings.monitorAlerts }, set: { app.setMonitorAlerts($0) }))
@@ -217,7 +251,11 @@ struct FleetCardView: View {
             if !subtitle.isEmpty {
                 Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            if let device { FleetUpdateRow(app: app, device: device) }
+            if let device {
+                FleetUpdateRow(app: app, device: device, progress: item.update)
+            } else if let progress = item.update {
+                FleetProgressBar(progress: progress, now: app.now)
+            }
             if item.online, let health = item.health {
                 FleetMeter(title: L.t("İşlemci"), value: health.cpuPercent)
                 FleetMeter(title: L.t("Bellek"), value: health.memoryPercent)
@@ -267,12 +305,50 @@ struct FleetCardView: View {
     }
 }
 
-/// The agent's update state on a device card: "Güncelleme var" with "Güncelle", or "Güncelleme bekleniyor…".
+/// The agent's update state on a device card: the progress bar of a running
+/// or finished update, "Güncelleme var" with "Güncelle", "Tekrar dene" after a
+/// failure, or "Güncelleme bekleniyor…". The button is hidden while an update runs.
 struct FleetUpdateRow: View {
     @ObservedObject var app: AppModel
     let device: Device
+    /// The same device's progress from İzleme (GET /api/fleet/health); the fresher of the two is shown.
+    var progress: DeviceUpdateProgress? = nil
+
+    private var current: DeviceUpdateProgress? { UpdateProgressText.newest(progress, device.update) }
 
     var body: some View {
+        if current != nil || FleetUpdate.state(device) != .upToDate {
+            VStack(alignment: .leading, spacing: 6) {
+                if let current {
+                    FleetProgressBar(progress: current, now: app.now)
+                }
+                actions
+            }
+        }
+    }
+
+    private var running: Bool { current?.isRunning == true }
+
+    private var retry: Bool { app.canUpdateDevices && UpdateProgressText.retryShown(current, device: device) }
+
+    @ViewBuilder
+    private var actions: some View {
+        if running {
+            EmptyView()
+        } else if retry {
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button(L.t("Tekrar dene")) { app.askUpdate(device) }
+                    .controlSize(.small)
+                    .disabled(app.updatesInFlight.contains(device.id))
+            }
+        } else {
+            stateRow
+        }
+    }
+
+    @ViewBuilder
+    private var stateRow: some View {
         switch FleetUpdate.state(device) {
         case .upToDate:
             EmptyView()

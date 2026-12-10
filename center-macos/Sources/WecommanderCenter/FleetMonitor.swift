@@ -44,6 +44,9 @@ final class FleetMonitor: ObservableObject {
     private var historyRates = FleetRateTracker()
     private var alerts = FleetAlertTracker()
 
+    /// Devices whose update is running: the page is read every 3 seconds meanwhile.
+    var updatingCount: Int { UpdateProgressText.runningCount(cards.map { $0.item }) }
+
     /// The page is on screen in a visible window: poll every 5 seconds.
     var live: Bool { pageShown && windowVisible() }
 
@@ -77,7 +80,7 @@ final class FleetMonitor: ObservableObject {
         guard let token, !running else { return }
         let recording = Self.recording(settings)
         let every: TimeInterval
-        if live { every = Self.liveEvery } else if recording { every = FleetHistory.interval } else { return }
+        if live { every = updatingCount > 0 ? UpdateProgressText.refreshEvery : Self.liveEvery } else if recording { every = FleetHistory.interval } else { return }
         guard Date().timeIntervalSince(lastFetch) >= every else { return }
         lastFetch = Date()
         running = true

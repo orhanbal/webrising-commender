@@ -252,35 +252,13 @@ struct DevicesView: View {
                 if model.devices.isEmpty { Text(L.t("Henüz cihaz yok.")).foregroundStyle(.secondary) }
                 ForEach(model.devices) { d in
                     Button { editing = d } label: {
-                    HStack {
-                        Circle().fill(d.online ? Brand.success : Color.secondary).frame(width: 10, height: 10)
-                        VStack(alignment: .leading) {
-                            Text(d.name)
-                            if let host = d.hostname, !host.isEmpty, host != d.name {
-                                Text(host).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing) {
-                            Text(d.online ? L.t("çevrimiçi") : L.t("çevrimdışı")).font(.caption).foregroundStyle(.secondary)
-                            Text(trustLabel(d)).font(.caption).foregroundStyle(d.trustLevel == "full" ? Brand.warning : Color.secondary)
-                            switch FleetUpdate.state(d) {
-                            case .available: Text(L.t("Güncelleme var")).font(.caption.weight(.semibold)).foregroundStyle(Brand.warning)
-                            case .pending: Text(L.t("Güncelleme bekleniyor…")).font(.caption).foregroundStyle(.secondary)
-                            case .upToDate:
-                                if let version = d.agentVersion, !version.isEmpty {
-                                    Text(L.f("Sürüm {0}", version)).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                    }
-                    .contentShape(Rectangle())
+                        DeviceListRow(device: d)
                     }
                     .buttonStyle(.plain)
                     .swipeActions(edge: .trailing) {
                         if FleetUpdate.state(d) == .available && model.canUpdateDevices {
-                            Button(L.t("Güncelle")) { model.askUpdate(d) }.tint(Brand.accent)
+                            Button(d.update?.isFailed == true ? L.t("Tekrar dene") : L.t("Güncelle")) { model.askUpdate(d) }
+                                .tint(Brand.accent)
                         }
                     }
                 }
@@ -289,6 +267,54 @@ struct DevicesView: View {
             .brandScreen()
             .refreshable { await model.refresh() }
             .sheet(item: $editing) { device in PermissionsView(device: device) }
+        }
+    }
+}
+
+/// One device in Cihazlar: name, state, approval level, update state and, while
+/// an update runs or just ended, its progress bar.
+struct DeviceListRow: View {
+    @EnvironmentObject var model: AppModel
+    let device: Device
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Circle().fill(device.online ? Brand.success : Color.secondary).frame(width: 10, height: 10)
+                VStack(alignment: .leading) {
+                    Text(device.name)
+                    if let host = device.hostname, !host.isEmpty, host != device.name {
+                        Text(host).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing) {
+                    Text(device.online ? L.t("çevrimiçi") : L.t("çevrimdışı")).font(.caption).foregroundStyle(.secondary)
+                    Text(trustLabel(device)).font(.caption).foregroundStyle(device.trustLevel == "full" ? Brand.warning : Color.secondary)
+                    updateState
+                }
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+            if let progress = device.update {
+                UpdateProgressBar(progress: progress, now: model.now)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var updateState: some View {
+        switch FleetUpdate.state(device) {
+        case .available:
+            Text(L.t("Güncelleme var")).font(.caption.weight(.semibold)).foregroundStyle(Brand.warning)
+        case .pending:
+            if device.update == nil {
+                Text(L.t("Güncelleme bekleniyor…")).font(.caption).foregroundStyle(.secondary)
+            }
+        case .upToDate:
+            if let version = device.agentVersion, !version.isEmpty {
+                Text(L.f("Sürüm {0}", version)).font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 }

@@ -22,48 +22,79 @@ struct FleetUpdateOutcome: Identifiable {
     let needsRoot: Bool
 }
 
-/// İzleme: a card per device with its CPU, memory and disk as numbers and
-/// bars, network, load and uptime; read every 5 seconds while on screen.
+/// The two tabs of İzleme.
+enum FleetTab: Hashable { case devices, live }
+
+/// İzleme: "Cihazlar", a card per device with its CPU, memory and disk as
+/// numbers and bars, network, load, uptime and update progress, read every 5
+/// seconds while on screen (3 while an update runs); "Canlı Akış", the AI's
+/// tool calls as they happen (LiveView.swift).
 struct FleetView: View {
     @EnvironmentObject var model: AppModel
+    @State private var tab = FleetTab.devices
 
     var body: some View {
         NavigationStack {
-            List {
-                if let error = model.fleetError {
-                    Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+            VStack(spacing: 0) {
+                Picker(L.t("İzleme"), selection: $tab) {
+                    Text(L.t("Cihazlar")).tag(FleetTab.devices)
+                    Text(L.t("Canlı Akış")).tag(FleetTab.live)
                 }
-                if model.canUpdateDevices && FleetUpdate.showsUpdateAll(model.devices) {
-                    Button { model.askUpdateAll() } label: {
-                        Label(L.t("Tümünü güncelle"), systemImage: "arrow.down.circle")
-                    }
-                    .brandRow()
-                }
-                if !model.fleetLoaded {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text(L.t("Cihazlar okunuyor…")).foregroundStyle(.secondary)
-                    }
-                } else if model.fleet.isEmpty {
-                    Text(L.t("Henüz cihaz yok.")).foregroundStyle(.secondary)
-                }
-                ForEach(model.fleet) { item in
-                    FleetCardRow(item: item, device: model.devices.first { $0.id == item.id })
-                        .listRowBackground(
-                            RoundedRectangle(cornerRadius: 18).fill(Brand.surfaceHigh)
-                                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Brand.stroke, lineWidth: 1))
-                                .padding(.vertical, 6)
-                        )
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 14, leading: 18, bottom: 14, trailing: 18))
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                if tab == .live {
+                    LiveActivityView(live: model.live)
+                } else {
+                    devicesList
                 }
             }
+            .background(Brand.background)
             .navigationTitle(L.t("İzleme"))
-            .brandScreen()
-            .refreshable { await model.refreshFleet() }
         }
         .onAppear { model.fleetVisible = true }
         .onDisappear { model.fleetVisible = false }
+    }
+
+    /// "2 cihaz güncelleniyor" while updates run.
+    private var updatingText: String? { UpdateProgressText.summary(running: model.updatingCount) }
+
+    private var devicesList: some View {
+        List {
+            if let error = model.fleetError {
+                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+            }
+            if let updatingText {
+                Label(updatingText, systemImage: "arrow.triangle.2.circlepath")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Brand.accent)
+            }
+            if model.canUpdateDevices && FleetUpdate.showsUpdateAll(model.devices) {
+                Button { model.askUpdateAll() } label: {
+                    Label(L.t("Tümünü güncelle"), systemImage: "arrow.down.circle")
+                }
+                .brandRow()
+            }
+            if !model.fleetLoaded {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(L.t("Cihazlar okunuyor…")).foregroundStyle(.secondary)
+                }
+            } else if model.fleet.isEmpty {
+                Text(L.t("Henüz cihaz yok.")).foregroundStyle(.secondary)
+            }
+            ForEach(model.fleet) { item in
+                FleetCardRow(item: item, device: model.devices.first { $0.id == item.id })
+                    .listRowBackground(
+                        RoundedRectangle(cornerRadius: 18).fill(Brand.surfaceHigh)
+                            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Brand.stroke, lineWidth: 1))
+                            .padding(.vertical, 6)
+                    )
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 14, leading: 18, bottom: 14, trailing: 18))
+            }
+        }
+        .brandScreen()
+        .refreshable { await model.refreshFleet() }
     }
 }
 
@@ -83,7 +114,11 @@ struct FleetCardRow: View {
             if !subtitle.isEmpty {
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
-            if let device { FleetUpdateLine(device: device) }
+            if let device {
+                FleetUpdateLine(device: device, progress: item.update)
+            } else if let progress = item.update {
+                UpdateProgressBar(progress: progress, now: model.now)
+            }
             if item.online, let health = item.health {
                 FleetBar(title: L.t("İşlemci"), value: health.cpuPercent)
                 FleetBar(title: L.t("Bellek"), value: health.memoryPercent)
@@ -114,12 +149,49 @@ struct FleetCardRow: View {
     }
 }
 
-/// "Güncelleme var" with "Güncelle", or "Güncelleme bekleniyor…".
+/// The progress bar of a running or finished update, "Güncelleme var" with
+/// "Güncelle", "Tekrar dene" after a failure, or "Güncelleme bekleniyor…".
+/// The button is hidden while an update runs.
 struct FleetUpdateLine: View {
     @EnvironmentObject var model: AppModel
     let device: Device
+    /// The same device's progress from İzleme; the fresher of the two is shown.
+    var progress: DeviceUpdateProgress? = nil
+
+    private var current: DeviceUpdateProgress? { UpdateProgressText.newest(progress, device.update) }
+    private var running: Bool { current?.isRunning == true }
+    private var retry: Bool { model.canUpdateDevices && UpdateProgressText.retryShown(current, device: device) }
 
     var body: some View {
+        if current != nil || FleetUpdate.state(device) != .upToDate {
+            VStack(alignment: .leading, spacing: 6) {
+                if let current {
+                    UpdateProgressBar(progress: current, now: model.now)
+                }
+                actions
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if running {
+            EmptyView()
+        } else if retry {
+            HStack {
+                Spacer()
+                Button(L.t("Tekrar dene")) { model.askUpdate(device) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(model.updatesInFlight.contains(device.id))
+            }
+        } else {
+            stateRow
+        }
+    }
+
+    @ViewBuilder
+    private var stateRow: some View {
         switch FleetUpdate.state(device) {
         case .upToDate:
             EmptyView()
