@@ -18,7 +18,8 @@ namespace Wecommander.Center;
 /// update button ("Güncelleme var" / "Güncel") and a running update's bar
 /// are on each card. Cards are sorted by importance (FleetView: problems,
 /// warnings, healthy, offline), with chips (Tümü / Sorunlu / Çevrimiçi /
-/// Çevrimdışı, remembered in the settings) and a search box over them. The
+/// Çevrimdışı, remembered in the settings) and a search box over them. An
+/// online device's card has a "Süreçler" button (DeviceProcessesWindow). The
 /// second tab, "Canlı Akış", is in ServersWindow.Live.cs.
 /// </summary>
 public sealed partial class ServersWindow
@@ -346,6 +347,8 @@ public sealed partial class ServersWindow
         private readonly TextBlock _waiting = new() { Text = L.T("Güncelleme bekleniyor…"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         private readonly StackPanel _meters;
         private readonly UpdateProgressView _progress = new();
+        // Süreçler: the device's processes in their own window (online devices only).
+        private readonly Button _processes = new() { Padding = new Thickness(8, 2, 8, 3), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         private string _id = "", _deviceName = "";
         private bool _clickable;
 
@@ -377,9 +380,25 @@ public sealed partial class ServersWindow
             _detailsRow.Children.Add(_address);
             _detailsRow.Children.Add(_details);
             _disk.SetLine(false);
-            var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            head.Children.Add(_dot);
-            head.Children.Add(_name);
+            var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            title.Children.Add(_dot);
+            title.Children.Add(_name);
+            var processesLabel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            processesLabel.Children.Add(Icons.Make(IconName.Cpu, size: 12));
+            processesLabel.Children.Add(new TextBlock { Text = L.T("Süreçler"), FontSize = 12 });
+            _processes.Content = processesLabel;
+            ToolTipService.SetToolTip(_processes, L.T("Bu cihazın süreçlerini gör ve sonlandır"));
+            _processes.Click += (_, _) =>
+            {
+                try { if (_id.Length > 0) DeviceProcessesWindow.OpenFor(_id, _deviceName); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            var head = new Grid { ColumnSpacing = 8 };
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.Children.Add(title);
+            Grid.SetColumn(_processes, 1);
+            head.Children.Add(_processes);
             var left = new StackPanel { Spacing = 6 };
             left.Children.Add(_cpu.Root);
             left.Children.Add(_memory.Root);
@@ -426,6 +445,7 @@ public sealed partial class ServersWindow
             _deviceName = item.Name;
             _name.Text = item.Name;
             var status = FleetView.StatusOf(item);
+            _processes.Visibility = status == FleetStatus.Online ? Visibility.Visible : Visibility.Collapsed;
             _dot.Fill = status switch
             {
                 FleetStatus.Online => new SolidColorBrush(FleetSuccess),
