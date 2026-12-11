@@ -6,7 +6,7 @@ import CenterCore
 // WECOMMANDER server every 5 seconds while the screen is on and the app is in
 // the foreground; "Sonlandır" ends a process and its children after a
 // confirmation (admin or owner). Same calls and wording as the Mac app
-// (AgentProcesses in CenterCore).
+// (DeviceProcesses in CenterCore).
 
 /// The device whose processes are shown (pushed onto İzleme's or Cihazlar's navigation).
 struct ProcessesTarget: Hashable, Identifiable {
@@ -19,11 +19,11 @@ final class DeviceProcessesModel: ObservableObject {
     let deviceId: String
     let deviceName: String
 
-    @Published private(set) var list: AgentProcessList?
+    @Published private(set) var list: DeviceProcessList?
     @Published private(set) var loading = false
     @Published private(set) var loadError: String?
-    @Published var sort = AgentProcessSort.cpu
-    @Published var confirming: AgentProcess?
+    @Published var sort = DeviceProcessSort.cpu
+    @Published var confirming: DeviceProcess?
     /// The process being ended; every "Sonlandır" waits until the answer.
     @Published private(set) var endingId: String?
     @Published var message: (text: String, failed: Bool)?
@@ -63,7 +63,7 @@ final class DeviceProcessesModel: ObservableObject {
     }
 
     private func tick() async {
-        if Date().timeIntervalSince(lastLoad) >= AgentProcesses.refreshEvery { await load() }
+        if Date().timeIntervalSince(lastLoad) >= DeviceProcesses.refreshEvery { await load() }
     }
 
     func load() async {
@@ -82,18 +82,18 @@ final class DeviceProcessesModel: ObservableObject {
             list = try await gateway.deviceProcesses(token: token, deviceId: deviceId)
             loadError = nil
         } catch {
-            loadError = AgentProcesses.error(error)
+            loadError = DeviceProcesses.error(error)
             // A refusal (offline, failed, removed) makes the old list untrue; a network blip keeps it.
             if let g = error as? GatewayError, g.kind == .network {} else { list = nil }
         }
     }
 
-    func askEnd(_ p: AgentProcess) {
+    func askEnd(_ p: DeviceProcess) {
         guard p.canEnd, endingId == nil else { return }
         confirming = p
     }
 
-    func end(_ p: AgentProcess) {
+    func end(_ p: DeviceProcess) {
         guard endingId == nil, let creds = credentials() else { return }
         let (gateway, token) = creds
         endingId = p.id
@@ -103,7 +103,7 @@ final class DeviceProcessesModel: ObservableObject {
                 try await gateway.endDeviceProcess(token: token, deviceId: deviceId, process: p)
                 message = (L.f("{0} (PID {1}) sonlandırıldı.", p.name, p.pid), false)
             } catch {
-                message = (L.f("{0} sonlandırılamadı: {1}", p.name, AgentProcesses.error(error)), true)
+                message = (L.f("{0} sonlandırılamadı: {1}", p.name, DeviceProcesses.error(error)), true)
             }
             endingId = nil
             await load()
@@ -121,8 +121,8 @@ struct DeviceProcessesView: View {
         _model = StateObject(wrappedValue: DeviceProcessesModel(deviceId: target.id, deviceName: target.name))
     }
 
-    private var canEnd: Bool { AgentProcesses.canEnd(role: app.me?.role) }
-    private var shown: [AgentProcess] { AgentProcesses.visible(model.list?.items ?? [], sort: model.sort, query: query) }
+    private var canEnd: Bool { DeviceProcesses.canEnd(role: app.me?.role) }
+    private var shown: [DeviceProcess] { DeviceProcesses.visible(model.list?.items ?? [], sort: model.sort, query: query) }
 
     var body: some View {
         List {
@@ -136,13 +136,13 @@ struct DeviceProcessesView: View {
                 Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Brand.danger)
             }
             Picker(L.t("Sırala"), selection: $model.sort) {
-                ForEach(AgentProcessSort.allCases, id: \.self) { s in Text(s.title).tag(s) }
+                ForEach(DeviceProcessSort.allCases, id: \.self) { s in Text(s.title).tag(s) }
             }
             .pickerStyle(.segmented)
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             if let list = model.list {
-                Text(AgentProcesses.countText(shown: shown.count, total: list.items.count) + " · " + L.t("Canlı · 5 saniyede bir"))
+                Text(DeviceProcesses.countText(shown: shown.count, total: list.items.count) + " · " + L.t("Canlı · 5 saniyede bir"))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     .listRowBackground(Color.clear)
                 if shown.isEmpty {
@@ -179,7 +179,7 @@ struct DeviceProcessesView: View {
             }
         }
         .brandScreen()
-        .navigationTitle(AgentProcesses.title(device: model.deviceName))
+        .navigationTitle(DeviceProcesses.title(device: model.deviceName))
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: L.t("Ara (ad, kullanıcı, PID)"))
         .refreshable { await model.load() }
@@ -194,7 +194,7 @@ struct DeviceProcessesView: View {
                 }
             }
         }
-        .alert(model.confirming.map { AgentProcesses.confirmText($0) } ?? "",
+        .alert(model.confirming.map { DeviceProcesses.confirmText($0) } ?? "",
                isPresented: Binding(get: { model.confirming != nil }, set: { if !$0 { model.confirming = nil } }),
                presenting: model.confirming) { p in
             Button(L.t("Sonlandır"), role: .destructive) { model.end(p) }
@@ -215,7 +215,7 @@ struct DeviceProcessesView: View {
 
 /// One process: name and the numbers; PID, user and start under it.
 private struct ProcessRow: View {
-    let process: AgentProcess
+    let process: DeviceProcess
     let now: Date
 
     var body: some View {
@@ -223,10 +223,10 @@ private struct ProcessRow: View {
             HStack(spacing: 8) {
                 Text(process.name).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
-                Text(AgentProcesses.cpuText(process.cpu))
+                Text(DeviceProcesses.cpuText(process.cpu))
                     .font(.callout.monospacedDigit().weight(.semibold))
                     .foregroundStyle(cpuColor)
-                Text(AgentProcesses.memoryText(process.memory))
+                Text(DeviceProcesses.memoryText(process.memory))
                     .font(.callout.monospacedDigit())
                     .frame(minWidth: 64, alignment: .trailing)
             }
@@ -240,7 +240,7 @@ private struct ProcessRow: View {
         [
             "PID " + String(process.pid),
             process.user,
-            L.f("Başlangıç: {0}", AgentProcesses.startedText(process.startTime, now: now)),
+            L.f("Başlangıç: {0}", DeviceProcesses.startedText(process.startTime, now: now)),
         ].compactMap { $0 }.joined(separator: "  ·  ")
     }
 

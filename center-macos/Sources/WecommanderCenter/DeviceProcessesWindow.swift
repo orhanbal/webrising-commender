@@ -26,7 +26,7 @@ enum DeviceProcessesWindows {
         let m = DeviceProcessesModel(app: app, deviceId: deviceId, deviceName: name)
         let hosting = NSHostingController(rootView: DeviceProcessesView(model: m))
         let w = NSWindow(contentViewController: hosting)
-        w.title = AgentProcesses.title(device: name)
+        w.title = DeviceProcesses.title(device: name)
         w.setContentSize(NSSize(width: 900, height: 620))
         w.contentMinSize = NSSize(width: 640, height: 400)
         WindowChrome.apply(w, hosting: hosting, id: "processes")
@@ -56,13 +56,13 @@ final class DeviceProcessesModel: ObservableObject {
     let deviceId: String
     let deviceName: String
 
-    @Published private(set) var list: AgentProcessList?
+    @Published private(set) var list: DeviceProcessList?
     @Published private(set) var loading = false
     @Published private(set) var loadError: String?
-    @Published var sort = AgentProcessSort.cpu
+    @Published var sort = DeviceProcessSort.cpu
     @Published var query = ""
     @Published var selection: String?
-    @Published var confirming: AgentProcess?
+    @Published var confirming: DeviceProcess?
     /// The process being ended; every "Sonlandır" waits until the answer.
     @Published private(set) var endingId: String?
     @Published var message: ScheduledTasksModel.Message?
@@ -81,15 +81,15 @@ final class DeviceProcessesModel: ObservableObject {
         self.deviceName = deviceName
     }
 
-    var canEnd: Bool { AgentProcesses.canEnd(role: app?.me?.role) }
+    var canEnd: Bool { DeviceProcesses.canEnd(role: app?.me?.role) }
 
-    var shown: [AgentProcess] { AgentProcesses.visible(list?.items ?? [], sort: sort, query: query) }
+    var shown: [DeviceProcess] { DeviceProcesses.visible(list?.items ?? [], sort: sort, query: query) }
 
-    var selected: AgentProcess? { (list?.items ?? []).first { $0.id == selection } }
+    var selected: DeviceProcess? { (list?.items ?? []).first { $0.id == selection } }
 
     var countText: String {
         guard let list else { return "" }
-        return AgentProcesses.countText(shown: shown.count, total: list.items.count)
+        return DeviceProcesses.countText(shown: shown.count, total: list.items.count)
     }
 
     /// Reads now, then every 5 seconds while the window is on screen.
@@ -106,7 +106,7 @@ final class DeviceProcessesModel: ObservableObject {
 
     /// Once a second: reads when the window is on screen and the last reading is 5 seconds old.
     private func tick() async {
-        if isOnScreen(), Date().timeIntervalSince(lastLoad) >= AgentProcesses.refreshEvery {
+        if isOnScreen(), Date().timeIntervalSince(lastLoad) >= DeviceProcesses.refreshEvery {
             await load()
         }
     }
@@ -133,18 +133,18 @@ final class DeviceProcessesModel: ObservableObject {
             list = try await app.gateway.deviceProcesses(token: token, deviceId: deviceId)
             loadError = nil
         } catch {
-            loadError = AgentProcesses.error(error)
+            loadError = DeviceProcesses.error(error)
             // A refusal (offline, failed, removed) makes the old list untrue; a network blip keeps it.
             if let g = error as? GatewayError, g.kind == .network {} else { list = nil }
         }
     }
 
-    func askEnd(_ p: AgentProcess) {
+    func askEnd(_ p: DeviceProcess) {
         guard p.canEnd, endingId == nil else { return }
         confirming = p
     }
 
-    func end(_ p: AgentProcess) {
+    func end(_ p: DeviceProcess) {
         guard endingId == nil, let app, let token = app.token else { return }
         endingId = p.id
         let gateway = app.gateway
@@ -154,7 +154,7 @@ final class DeviceProcessesModel: ObservableObject {
                 try await gateway.endDeviceProcess(token: token, deviceId: deviceId, process: p)
                 message = .init(text: L.f("{0} (PID {1}) sonlandırıldı.", p.name, p.pid), kind: .success)
             } catch {
-                message = .init(text: L.f("{0} sonlandırılamadı: {1}", p.name, AgentProcesses.error(error)), kind: .error)
+                message = .init(text: L.f("{0} sonlandırılamadı: {1}", p.name, DeviceProcesses.error(error)), kind: .error)
             }
             endingId = nil
             await load()
@@ -185,8 +185,8 @@ struct DeviceProcessesView: View {
                 .frame(minWidth: 220, idealWidth: 260, maxWidth: 340, maxHeight: .infinity, alignment: .top)
         }
         .frame(minWidth: 640, minHeight: 400)
-        .navigationTitle(AgentProcesses.title(device: model.deviceName))
-        .confirmationDialog(model.confirming.map { AgentProcesses.confirmText($0) } ?? "",
+        .navigationTitle(DeviceProcesses.title(device: model.deviceName))
+        .confirmationDialog(model.confirming.map { DeviceProcesses.confirmText($0) } ?? "",
                             isPresented: Binding(get: { model.confirming != nil }, set: { if !$0 { model.confirming = nil } }),
                             titleVisibility: .visible,
                             presenting: model.confirming) { p in
@@ -214,7 +214,7 @@ struct DeviceProcessesView: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 260)
                 Picker("", selection: $model.sort) {
-                    ForEach(AgentProcessSort.allCases, id: \.self) { s in Text(s.title).tag(s) }
+                    ForEach(DeviceProcessSort.allCases, id: \.self) { s in Text(s.title).tag(s) }
                 }
                 .labelsHidden()
                 .frame(width: 170)
@@ -266,20 +266,20 @@ private struct DeviceProcessTable: View {
 
 /// A process row, or (process nil) the column headers that sort the list.
 private struct DeviceProcessRowView: View {
-    let process: AgentProcess?
+    let process: DeviceProcess?
     let now: Date
-    let sort: AgentProcessSort
-    let choose: (AgentProcessSort) -> Void
+    let sort: DeviceProcessSort
+    let choose: (DeviceProcessSort) -> Void
 
     var body: some View {
         HStack(spacing: 10) {
             nameCell.frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
             plain("PID", process.map { String($0.pid) }, width: 64)
-            sortable(L.t("İşlemci"), process.map { AgentProcesses.cpuText($0.cpu) }, key: .cpu, width: 64)
-            sortable(L.t("Bellek"), process.map { AgentProcesses.memoryText($0.memory) }, key: .memory, width: 84)
+            sortable(L.t("İşlemci"), process.map { DeviceProcesses.cpuText($0.cpu) }, key: .cpu, width: 64)
+            sortable(L.t("Bellek"), process.map { DeviceProcesses.memoryText($0.memory) }, key: .memory, width: 84)
             plain(L.t("Kullanıcı"), process.map { $0.user ?? "–" }, width: 110)
-            plain(L.t("Başlangıç"), process.map { AgentProcesses.startedText($0.startTime, now: now) }, width: 100)
-                .help(process.map { AgentProcesses.startedFull($0.startTime) } ?? "")
+            plain(L.t("Başlangıç"), process.map { DeviceProcesses.startedText($0.startTime, now: now) }, width: 100)
+                .help(process.map { DeviceProcesses.startedFull($0.startTime) } ?? "")
         }
         .padding(.vertical, 2)
     }
@@ -295,7 +295,7 @@ private struct DeviceProcessRowView: View {
     }
 
     @ViewBuilder
-    private func sortable(_ title: String, _ value: String?, key: AgentProcessSort, width: CGFloat) -> some View {
+    private func sortable(_ title: String, _ value: String?, key: DeviceProcessSort, width: CGFloat) -> some View {
         if process == nil {
             Button(title) { choose(key) }
                 .buttonStyle(.plain)
@@ -340,14 +340,14 @@ private struct DeviceProcessDetails: View {
     }
 
     @ViewBuilder
-    private func details(_ p: AgentProcess) -> some View {
+    private func details(_ p: DeviceProcess) -> some View {
         Text(p.name).font(.title2.weight(.semibold)).lineLimit(2).textSelection(.enabled)
         Group {
             Text("PID " + String(p.pid))
             Text(L.f("Kullanıcı: {0}", p.user ?? "–"))
-            Text(L.f("İşlemci: {0}", AgentProcesses.cpuText(p.cpu)))
-            Text(L.f("Bellek: {0}", AgentProcesses.memoryText(p.memory)))
-            Text(L.f("Başlangıç: {0}", AgentProcesses.startedFull(p.startTime)))
+            Text(L.f("İşlemci: {0}", DeviceProcesses.cpuText(p.cpu)))
+            Text(L.f("Bellek: {0}", DeviceProcesses.memoryText(p.memory)))
+            Text(L.f("Başlangıç: {0}", DeviceProcesses.startedFull(p.startTime)))
         }
         .foregroundStyle(.secondary)
         .textSelection(.enabled)

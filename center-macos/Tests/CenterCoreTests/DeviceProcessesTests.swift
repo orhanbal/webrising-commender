@@ -42,7 +42,7 @@ final class AgentProcessesTests: XCTestCase {
     }
 
     func testParsingToleratesMissingAndOddFields() {
-        let list = AgentProcesses.parse([
+        let list = DeviceProcesses.parse([
             "items": [
                 ["pid": 10],                                      // only a PID
                 ["name": "no pid", "cpu": 3],                     // skipped: nothing to act on
@@ -63,14 +63,14 @@ final class AgentProcessesTests: XCTestCase {
         XCTAssertNil(list.items[1].startTime)
         XCTAssertNil(list.cpuSampleMs)
         XCTAssertNil(list.observedAt)
-        XCTAssertTrue(AgentProcesses.parse(nil).items.isEmpty)
-        XCTAssertTrue(AgentProcesses.parse(["items": NSNull()]).items.isEmpty)
+        XCTAssertTrue(DeviceProcesses.parse(nil).items.isEmpty)
+        XCTAssertTrue(DeviceProcesses.parse(["items": NSNull()]).items.isEmpty)
     }
 
     func testEndSendsTheListedRowsPidStartTimeAndName() async throws {
         let fake = FakeTransport { _ in (200, "{\"ok\":true,\"data\":{\"ended\":3}}") }
         let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
-        let p = AgentProcess(pid: 412, name: "nginx", startTime: 1_800_000_000)
+        let p = DeviceProcess(pid: 412, name: "nginx", startTime: 1_800_000_000)
         try await client.endDeviceProcess(token: "tok", deviceId: deviceId, process: p)
         XCTAssertEqual(fake.calls[0].method, "POST")
         XCTAssertEqual(fake.calls[0].path, path + "/kill")
@@ -83,7 +83,7 @@ final class AgentProcessesTests: XCTestCase {
         let fake = FakeTransport { _ in (200, "{\"ok\":true}") }
         let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
         do {
-            try await client.endDeviceProcess(token: "tok", deviceId: deviceId, process: AgentProcess(pid: 50, name: "x"))
+            try await client.endDeviceProcess(token: "tok", deviceId: deviceId, process: DeviceProcess(pid: 50, name: "x"))
             XCTFail("expected a refusal")
         } catch {}
         XCTAssertTrue(fake.calls.isEmpty)
@@ -95,10 +95,10 @@ final class AgentProcessesTests: XCTestCase {
         let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
         do {
             try await client.endDeviceProcess(token: "tok", deviceId: deviceId,
-                                              process: AgentProcess(pid: 412, name: "nginx", startTime: 1_800_000_000))
+                                              process: DeviceProcess(pid: 412, name: "nginx", startTime: 1_800_000_000))
             XCTFail("expected the refusal")
         } catch {
-            XCTAssertEqual(AgentProcesses.error(error), why)
+            XCTAssertEqual(DeviceProcesses.error(error), why)
         }
     }
 
@@ -107,10 +107,10 @@ final class AgentProcessesTests: XCTestCase {
         let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
         do {
             try await client.endDeviceProcess(token: "tok", deviceId: deviceId,
-                                              process: AgentProcess(pid: 412, name: "nginx", startTime: 1_800_000_000))
+                                              process: DeviceProcess(pid: 412, name: "nginx", startTime: 1_800_000_000))
             XCTFail("expected the refusal")
         } catch {
-            XCTAssertEqual(AgentProcesses.error(error), "denied by policy")
+            XCTAssertEqual(DeviceProcesses.error(error), "denied by policy")
         }
     }
 
@@ -122,11 +122,11 @@ final class AgentProcessesTests: XCTestCase {
                 _ = try await client.deviceProcesses(token: "tok", deviceId: deviceId)
                 return "no error"
             } catch {
-                return AgentProcesses.error(error)
+                return DeviceProcesses.error(error)
             }
         }
         let offline = await failure(409, "{\"error\":\"device_offline\"}")
-        XCTAssertEqual(offline, AgentProcesses.offlineText)
+        XCTAssertEqual(offline, DeviceProcesses.offlineText)
         let missing = await failure(404, "{\"error\":\"device_not_found\"}")
         XCTAssertEqual(missing, "Cihaz bulunamadı.")
         let failed = await failure(422, "{\"ok\":false,\"error\":\"agent timed out\"}")
@@ -148,44 +148,44 @@ final class AgentProcessesTests: XCTestCase {
     }
 
     private let rows = [
-        AgentProcess(pid: 30, name: "postgres", cpu: 2, memory: 900, user: "postgres", startTime: 1),
-        AgentProcess(pid: 20, name: "Nginx", cpu: 40, memory: 100, user: "www-data", startTime: 1),
-        AgentProcess(pid: 10, name: "bash", cpu: nil, memory: nil, user: nil, startTime: 1),
-        AgentProcess(pid: 40, name: "agent", cpu: 2, memory: 50, user: "root", startTime: 1),
+        DeviceProcess(pid: 30, name: "postgres", cpu: 2, memory: 900, user: "postgres", startTime: 1),
+        DeviceProcess(pid: 20, name: "Nginx", cpu: 40, memory: 100, user: "www-data", startTime: 1),
+        DeviceProcess(pid: 10, name: "bash", cpu: nil, memory: nil, user: nil, startTime: 1),
+        DeviceProcess(pid: 40, name: "agent", cpu: 2, memory: 50, user: "root", startTime: 1),
     ]
 
     func testSortsByCpuMemoryAndName() {
-        XCTAssertEqual(AgentProcesses.sorted(rows, by: .cpu).map(\.pid), [20, 30, 40, 10], "ties by memory, unknown last")
-        XCTAssertEqual(AgentProcesses.sorted(rows, by: .memory).map(\.pid), [30, 20, 40, 10])
-        XCTAssertEqual(AgentProcesses.sorted(rows, by: .name).map(\.pid), [40, 10, 20, 30], "case-insensitive A–Z")
+        XCTAssertEqual(DeviceProcesses.sorted(rows, by: .cpu).map(\.pid), [20, 30, 40, 10], "ties by memory, unknown last")
+        XCTAssertEqual(DeviceProcesses.sorted(rows, by: .memory).map(\.pid), [30, 20, 40, 10])
+        XCTAssertEqual(DeviceProcesses.sorted(rows, by: .name).map(\.pid), [40, 10, 20, 30], "case-insensitive A–Z")
     }
 
     func testSearchesNameUserAndPid() {
-        XCTAssertEqual(AgentProcesses.filter(rows, query: "NGI").map(\.pid), [20])
-        XCTAssertEqual(AgentProcesses.filter(rows, query: "www").map(\.pid), [20])
-        XCTAssertEqual(AgentProcesses.filter(rows, query: "4").map(\.pid), [40])
-        XCTAssertEqual(AgentProcesses.filter(rows, query: "  ").count, 4)
-        XCTAssertEqual(AgentProcesses.visible(rows, sort: .name, query: "s").map(\.pid), [10, 30], "searched, then sorted")
+        XCTAssertEqual(DeviceProcesses.filter(rows, query: "NGI").map(\.pid), [20])
+        XCTAssertEqual(DeviceProcesses.filter(rows, query: "www").map(\.pid), [20])
+        XCTAssertEqual(DeviceProcesses.filter(rows, query: "4").map(\.pid), [40])
+        XCTAssertEqual(DeviceProcesses.filter(rows, query: "  ").count, 4)
+        XCTAssertEqual(DeviceProcesses.visible(rows, sort: .name, query: "s").map(\.pid), [10, 30], "searched, then sorted")
     }
 
     func testTexts() {
-        XCTAssertEqual(AgentProcesses.cpuText(nil), "–")
-        XCTAssertEqual(AgentProcesses.cpuText(4.21), "%4,2")
-        XCTAssertEqual(AgentProcesses.cpuText(42.4), "%42")
-        XCTAssertEqual(AgentProcesses.memoryText(nil), "–")
-        XCTAssertEqual(AgentProcesses.memoryText(512 * 1024 * 1024), "512 MB")
+        XCTAssertEqual(DeviceProcesses.cpuText(nil), "–")
+        XCTAssertEqual(DeviceProcesses.cpuText(4.21), "%4,2")
+        XCTAssertEqual(DeviceProcesses.cpuText(42.4), "%42")
+        XCTAssertEqual(DeviceProcesses.memoryText(nil), "–")
+        XCTAssertEqual(DeviceProcesses.memoryText(512 * 1024 * 1024), "512 MB")
         let now = Date(timeIntervalSince1970: 1_800_010_800)
-        XCTAssertEqual(AgentProcesses.startedText(1_800_000_000, now: now), "3 sa önce")
-        XCTAssertEqual(AgentProcesses.startedText(nil, now: now), "–")
-        XCTAssertEqual(AgentProcesses.title(device: "web-1"), "web-1 · Süreçler")
-        XCTAssertEqual(AgentProcesses.countText(shown: 42, total: 42), "42 süreç")
-        XCTAssertEqual(AgentProcesses.countText(shown: 5, total: 42), "5 / 42 süreç")
-        XCTAssertEqual(AgentProcesses.confirmText(AgentProcess(pid: 412, name: "nginx")),
+        XCTAssertEqual(DeviceProcesses.startedText(1_800_000_000, now: now), "3 sa önce")
+        XCTAssertEqual(DeviceProcesses.startedText(nil, now: now), "–")
+        XCTAssertEqual(DeviceProcesses.title(device: "web-1"), "web-1 · Süreçler")
+        XCTAssertEqual(DeviceProcesses.countText(shown: 42, total: 42), "42 süreç")
+        XCTAssertEqual(DeviceProcesses.countText(shown: 5, total: 42), "5 / 42 süreç")
+        XCTAssertEqual(DeviceProcesses.confirmText(DeviceProcess(pid: 412, name: "nginx")),
                        "nginx (PID 412) ve alt süreçleri sonlandırılsın mı?")
-        XCTAssertTrue(AgentProcesses.canEnd(role: nil))
-        XCTAssertTrue(AgentProcesses.canEnd(role: "owner"))
-        XCTAssertTrue(AgentProcesses.canEnd(role: "admin"))
-        XCTAssertFalse(AgentProcesses.canEnd(role: "viewer"))
-        XCTAssertFalse(AgentProcesses.canEnd(role: "operator"))
+        XCTAssertTrue(DeviceProcesses.canEnd(role: nil))
+        XCTAssertTrue(DeviceProcesses.canEnd(role: "owner"))
+        XCTAssertTrue(DeviceProcesses.canEnd(role: "admin"))
+        XCTAssertFalse(DeviceProcesses.canEnd(role: "viewer"))
+        XCTAssertFalse(DeviceProcesses.canEnd(role: "operator"))
     }
 }

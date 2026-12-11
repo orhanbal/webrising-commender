@@ -9,7 +9,7 @@ import Foundation
 // makes the agent refuse a PID reused since the list was read.
 
 /// One process of an agent device. Unknown values stay nil (shown as "–", never as a made-up 0).
-public struct AgentProcess: Equatable, Identifiable, Sendable {
+public struct DeviceProcess: Equatable, Identifiable, Sendable {
     public let pid: Int
     public let name: String
     public let exe: String?
@@ -35,20 +35,20 @@ public struct AgentProcess: Equatable, Identifiable, Sendable {
 }
 
 /// What GET …/processes answered.
-public struct AgentProcessList: Equatable, Sendable {
-    public let items: [AgentProcess]
+public struct DeviceProcessList: Equatable, Sendable {
+    public let items: [DeviceProcess]
     /// How long the agent sampled CPU, in milliseconds (nil: not said).
     public let cpuSampleMs: Int?
     /// When the server read the list.
     public let observedAt: Date?
 
-    public init(items: [AgentProcess], cpuSampleMs: Int? = nil, observedAt: Date? = nil) {
+    public init(items: [DeviceProcess], cpuSampleMs: Int? = nil, observedAt: Date? = nil) {
         self.items = items; self.cpuSampleMs = cpuSampleMs; self.observedAt = observedAt
     }
 }
 
 /// The sort of the Süreçler list: CPU (default) and memory high first, name A–Z.
-public enum AgentProcessSort: String, CaseIterable, Sendable {
+public enum DeviceProcessSort: String, CaseIterable, Sendable {
     case cpu, memory, name
 
     public var title: String {
@@ -60,7 +60,7 @@ public enum AgentProcessSort: String, CaseIterable, Sendable {
     }
 }
 
-public enum AgentProcesses {
+public enum DeviceProcesses {
     /// The screen reads the list again every 5 seconds while it is on screen.
     public static let refreshEvery: TimeInterval = 5
 
@@ -83,7 +83,7 @@ public enum AgentProcesses {
     }
 
     /// One item of `items`; nil without a usable PID.
-    public static func item(_ value: Any?) -> AgentProcess? {
+    public static func item(_ value: Any?) -> DeviceProcess? {
         guard let o = value as? [String: Any], let rawPid = number(o["pid"]), rawPid >= 0, rawPid < 4_294_967_296,
               rawPid == rawPid.rounded() else { return nil }
         let pid = Int(rawPid)
@@ -94,22 +94,22 @@ public enum AgentProcesses {
         let cpu = number(o["cpu"]).map { min(100, max(0, $0)) }
         let memory = number(o["memory"]).flatMap { $0 >= 0 && $0 < 1.8e19 ? UInt64($0) : nil }
         let start = number(o["startTime"]).flatMap { $0 > 0 && $0 < 9.0e15 ? Int64($0) : nil }
-        return AgentProcess(pid: pid, name: name, exe: exe, cpu: cpu, memory: memory, user: text(o["user"]), startTime: start)
+        return DeviceProcess(pid: pid, name: name, exe: exe, cpu: cpu, memory: memory, user: text(o["user"]), startTime: start)
     }
 
     /// The whole answer of GET …/processes.
-    public static func parse(_ json: Any?) -> AgentProcessList {
+    public static func parse(_ json: Any?) -> DeviceProcessList {
         let o = json as? [String: Any] ?? [:]
         let items = (o["items"] as? [Any] ?? []).compactMap { item($0) }
         let sample = number(o["cpuSampleMs"]).flatMap { $0 >= 0 && $0 < 1e9 ? Int($0) : nil }
         let observed = (o["observedAt"] as? String).flatMap { GatewayDates.parse($0) }
-        return AgentProcessList(items: items, cpuSampleMs: sample, observedAt: observed)
+        return DeviceProcessList(items: items, cpuSampleMs: sample, observedAt: observed)
     }
 
     // MARK: sort and search
 
     /// Whether `a` comes before `b` (ties by PID; unknown values last).
-    public static func before(_ a: AgentProcess, _ b: AgentProcess, sort: AgentProcessSort) -> Bool {
+    public static func before(_ a: DeviceProcess, _ b: DeviceProcess, sort: DeviceProcessSort) -> Bool {
         switch sort {
         case .cpu:
             let x = a.cpu ?? -1, y = b.cpu ?? -1
@@ -126,12 +126,12 @@ public enum AgentProcesses {
         return a.pid < b.pid
     }
 
-    public static func sorted(_ items: [AgentProcess], by sort: AgentProcessSort) -> [AgentProcess] {
+    public static func sorted(_ items: [DeviceProcess], by sort: DeviceProcessSort) -> [DeviceProcess] {
         items.sorted { before($0, $1, sort: sort) }
     }
 
     /// Processes whose name, user or PID contain `query` (case-insensitive).
-    public static func filter(_ items: [AgentProcess], query: String) -> [AgentProcess] {
+    public static func filter(_ items: [DeviceProcess], query: String) -> [DeviceProcess] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if q.isEmpty { return items }
         return items.filter { p in
@@ -142,7 +142,7 @@ public enum AgentProcesses {
     }
 
     /// The rows as shown: searched, then sorted.
-    public static func visible(_ items: [AgentProcess], sort: AgentProcessSort, query: String) -> [AgentProcess] {
+    public static func visible(_ items: [DeviceProcess], sort: DeviceProcessSort, query: String) -> [DeviceProcess] {
         sorted(filter(items, query: query), by: sort)
     }
 
@@ -186,7 +186,7 @@ public enum AgentProcesses {
     }
 
     /// The confirmation's question.
-    public static func confirmText(_ p: AgentProcess) -> String {
+    public static func confirmText(_ p: DeviceProcess) -> String {
         L.f("{0} (PID {1}) ve alt süreçleri sonlandırılsın mı?", p.name, p.pid)
     }
 
@@ -220,23 +220,23 @@ public enum AgentProcesses {
 }
 
 /// The ending's answer: a 200 with `ok:false` (an older gateway) is a failure too.
-public struct AgentProcessKillError: Error, Equatable, LocalizedError {
+public struct DeviceProcessKillError: Error, Equatable, LocalizedError {
     public let message: String
     public var errorDescription: String? { message }
 }
 
 extension GatewayClient {
-    public func deviceProcesses(token: String, deviceId: String) async throws -> AgentProcessList {
+    public func deviceProcesses(token: String, deviceId: String) async throws -> DeviceProcessList {
         let uuid = try Self.uuid(deviceId)
         let json = try await sendJSON("GET", "/api/devices/" + uuid + "/processes", token: token, body: nil)
         guard json is [String: Any] else {
             throw GatewayError(.network, 0, "bad_response", L.t("Sunucudan beklenmeyen yanıt."))
         }
-        return AgentProcesses.parse(json)
+        return DeviceProcesses.parse(json)
     }
 
     /// Ends the process and its children (admin or owner). The start time and name are the listed row's.
-    public func endDeviceProcess(token: String, deviceId: String, process: AgentProcess) async throws {
+    public func endDeviceProcess(token: String, deviceId: String, process: DeviceProcess) async throws {
         let uuid = try Self.uuid(deviceId)
         guard let start = process.startTime, process.canEnd else {
             throw GatewayError(.http, 400, "invalid_request", Texts.forErrorCode("invalid_request", status: 400))
@@ -244,8 +244,8 @@ extension GatewayClient {
         let body: [String: Any] = ["pid": process.pid, "startTime": start, "name": String(process.name.prefix(200))]
         let json = try await sendJSON("POST", "/api/devices/" + uuid + "/processes/kill", token: token, body: body) as? [String: Any]
         if let ok = json?["ok"] as? Bool, !ok {
-            let why = AgentProcesses.text(json?["error"]) ?? L.t("Süreç sonlandırılamadı.")
-            throw AgentProcessKillError(message: why)
+            let why = DeviceProcesses.text(json?["error"]) ?? L.t("Süreç sonlandırılamadı.")
+            throw DeviceProcessKillError(message: why)
         }
     }
 }
