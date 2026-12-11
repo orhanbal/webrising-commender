@@ -40,7 +40,7 @@ import {
 import { auditRetentionDays, db, housekeeping, migrate, ready } from "./db.js";
 import { getPublicPlans, publicPaddleConfig, createPaddleCheckout, createPaddlePortal, consumePaddleWebhook, syncPlanCatalog } from "./paddle.js";
 import { getDownloads, peekMacosBuild, peekReleaseTag } from "./downloads.js";
-import { fleetHealth, hasCapability, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
+import { fleetHealth, hasCapability, sshFleetHealth, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
 import { appReport, UPDATE_COLUMNS, updateProgress, updateRunning, publishUpdateLine, storeUpdateAvailable } from "./device-update.js";
 import { readLive } from "./live-activity.js";
 import { scrubUserPaths } from "./scrub.js";
@@ -58,7 +58,7 @@ import { RelayCancellationRegistry } from "./relay-cancellation.js";
 import { enqueueMail, mailConfigured, publicSignupSetting, startMailWorker } from "./mail.js";
 import { handleMcp } from "./mcp.js";
 import { currentCall } from "./mcp-call-context.js";
-import { claimCalls, CONNECTOR_ONLINE_SECONDS, finishCall, parseResult, parseTargets, publishTargets, SSH_PERMISSION_COLUMNS } from "./ssh-connector.js";
+import { claimCalls, CONNECTOR_ONLINE_SECONDS, finishCall, listSshTargets, parseResult, parseTargets, publishTargets, SSH_PERMISSION_COLUMNS, sshTargetCall } from "./ssh-connector.js";
 import { handleOAuthHttp, oauthChallenge } from "./oauth.js";
 import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
@@ -4476,7 +4476,20 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         snapshot: (deviceId, signal) => deviceRouter.request(deviceId, { kind: "health_snapshot", top: 1 }, undefined, signal),
         now: () => Date.now(),
       });
-      return void json(res, 200, { items, observedAt: new Date().toISOString() });
+      // The person's own SSH servers, shared through their computers. Polling
+      // is not an AI call: nothing is audited, and only the read-only
+      // overview runs.
+      const ssh = await sshFleetHealth(`${principal!.organizationId}:${principal!.actor}`, {
+        targets: () => listSshTargets(principal!),
+        overview: async (targetId) => {
+          const out = await sshTargetCall(principal!, "server_overview", {}, targetId, async () => {});
+          if (!out.isError) return { ok: true, data: out.data };
+          const data = out.data as { error?: string; message?: string };
+          return { ok: false, error: String(data?.error ?? data?.message ?? "error") };
+        },
+        now: () => Date.now(),
+      }).catch(() => []);
+      return void json(res, 200, { items: [...items, ...ssh], observedAt: new Date().toISOString() });
     }
 
     // Remote agent update from the apps (see fleet.ts for the two routes).
