@@ -678,7 +678,7 @@
  "Windows'tan": "Über Windows",
  "Linux'tan": "Über Linux",
  "Başka bir Yönetim Merkezinden": "Über ein anderes Management Center",
- "{0} üzerinden": "Über {0}",
+ "{0} üzerinden": "über {0}",
  "Bu bilgisayarda WECOMMANDER ajanı kurulu değil. Kurmak için wecommander.app panelindeki Cihazlar sayfasındaki Windows komutunu kullan.": "Der WECOMMANDER-Agent ist auf diesem Computer nicht installiert. Verwende zur Installation den Windows-Befehl auf der Seite „Geräte“ im wecommander.app-Panel.",
  "Bu bilgisayar henüz hesabına bağlı değil. Giriş yaptığında uygulama onu kendiliğinden bağlar; ayrıca bir şey kurman gerekmez.": "Dieser Computer ist noch nicht mit deinem Konto verbunden. Wenn du dich anmeldest, verbindet die App ihn automatisch; du musst nichts weiter installieren.",
  "Ajan bu uygulamanın içinde, arka planda çalışıyor. Durursa uygulama onu yeniden başlatır. Tepsiden Çıkış yaparsan ajan da durur.": "Der Agent läuft im Hintergrund in dieser App. Wenn er stoppt, startet die App ihn neu. Wenn du im Tray „Beenden“ wählst, stoppt auch der Agent.",
@@ -1579,5 +1579,9 @@
  "{0} (PID {1}) sonlandırıldı.": "{0} (PID {1}) wurde beendet.",
  "{0} (PID {1}) ve alt süreçleri sonlandırılsın mı?": "{0} (PID {1}) und seine Unterprozesse beenden?",
  "{0} / {1} süreç": "{0} / {1} Prozesse",
- "{0} süreç": "{0} Prozesse"
+ "{0} süreç": "{0} Prozesse",
+ "Bilgisayar çevrimdışı": "Computer offline",
+ "Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.": "Der Agent dieses Geräts ist veraltet; aktualisiere den Agenten, um Prozesse zu beenden.",
+ "Bu cihazın ajanı süreç sonlandırmayı güvenle yapamayacak kadar eski. Önce ajanı güncelleyin.": "Der Agent dieses Geräts ist zu alt, um Prozesse sicher zu beenden. Aktualisiere zuerst den Agenten.",
+ "Ad, ana makine adı, IP veya sistem ara": "Name, Hostname, IP oder System suchen"
 }

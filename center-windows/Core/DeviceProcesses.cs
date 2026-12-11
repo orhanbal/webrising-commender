@@ -180,9 +180,15 @@ public static class DeviceProcesses
         _ => L.T("Süreçler okunamadı."),
     };
 
+    /// <summary>The hint over the list when the device's agent cannot end a process safely (its Sonlandır buttons are off).</summary>
+    public static string OldAgentHint => L.T("Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.");
+
     /// <summary>Why ending failed: the server's own text (e.g. the PID was reused), never empty.</summary>
     public static string EndError(Exception e) => e switch
     {
+        // The agent is too old to refuse a reused PID: the server's own sentence, never the code.
+        GatewayException { Code: "agent_update_required" } g => g.ServerMessage is { } m && !string.IsNullOrWhiteSpace(m)
+            ? m : L.T("Bu cihazın ajanı süreç sonlandırmayı güvenle yapamayacak kadar eski. Önce ajanı güncelleyin."),
         GatewayException { Code: "device_offline" } => L.T("Cihaz çevrimdışı; süreç sonlandırılamadı."),
         GatewayException { Code: "device_not_found" } => L.T("Cihaz bulunamadı."),
         GatewayException { Status: 403 } => L.T("Bunun için yönetici veya sahip rolü gerekir"),
@@ -192,9 +198,9 @@ public static class DeviceProcesses
         _ => L.T("Süreç sonlandırılamadı."),
     };
 
-    /// <summary>A 422's <c>error</c> is the device's own sentence: shown as sent.</summary>
+    /// <summary>A 422's <c>message</c> (else its <c>error</c>, the device's own sentence): shown as sent.</summary>
     private static string ServerText(GatewayException g) =>
-        !string.IsNullOrWhiteSpace(g.Code) ? g.Code : g.ServerMessage is { Length: > 0 } m ? m : Detail(g);
+        !string.IsNullOrWhiteSpace(g.ServerMessage) ? g.ServerMessage : !string.IsNullOrWhiteSpace(g.Code) ? g.Code : Detail(g);
 
     private static string Detail(GatewayException g) =>
         !string.IsNullOrWhiteSpace(g.Message) ? g.Message

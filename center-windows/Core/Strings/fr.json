@@ -678,7 +678,7 @@
  "Windows'tan": "Depuis Windows :",
  "Linux'tan": "Depuis Linux :",
  "Başka bir Yönetim Merkezinden": "Depuis un autre Management Center :",
- "{0} üzerinden": "Depuis {0} :",
+ "{0} üzerinden": "via {0}",
  "Bu bilgisayarda WECOMMANDER ajanı kurulu değil. Kurmak için wecommander.app panelindeki Cihazlar sayfasındaki Windows komutunu kullan.": "L'agent WECOMMANDER n'est pas installé sur cet ordinateur. Pour l'installer, utilisez la commande Windows de la page Appareils du panneau wecommander.app.",
  "Bu bilgisayar henüz hesabına bağlı değil. Giriş yaptığında uygulama onu kendiliğinden bağlar; ayrıca bir şey kurman gerekmez.": "Cet ordinateur n'est pas encore connecté à votre compte. Lorsque vous vous connecterez, l'application le connectera automatiquement ; vous n'avez rien d'autre à installer.",
  "Ajan bu uygulamanın içinde, arka planda çalışıyor. Durursa uygulama onu yeniden başlatır. Tepsiden Çıkış yaparsan ajan da durur.": "L'agent s'exécute en arrière-plan dans cette application. S'il s'arrête, l'application le redémarre. Si vous choisissez Quitter dans la zone de notification, l'agent s'arrête aussi.",
@@ -1579,5 +1579,9 @@
  "{0} (PID {1}) sonlandırıldı.": "{0} (PID {1}) arrêté.",
  "{0} (PID {1}) ve alt süreçleri sonlandırılsın mı?": "Arrêter {0} (PID {1}) et ses processus enfants ?",
  "{0} / {1} süreç": "{0} / {1} processus",
- "{0} süreç": "{0} processus"
+ "{0} süreç": "{0} processus",
+ "Bilgisayar çevrimdışı": "Ordinateur hors ligne",
+ "Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.": "L'agent de cet appareil est obsolète ; mettez l'agent à jour pour arrêter des processus.",
+ "Bu cihazın ajanı süreç sonlandırmayı güvenle yapamayacak kadar eski. Önce ajanı güncelleyin.": "L'agent de cet appareil est trop ancien pour arrêter des processus en toute sécurité. Mettez d'abord l'agent à jour.",
+ "Ad, ana makine adı, IP veya sistem ara": "Rechercher un nom, un nom d'hôte, une IP ou un système"
 }

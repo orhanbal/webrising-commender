@@ -181,4 +181,82 @@ public class FleetViewTests
         off.RttMs = 30;
         Assert.Empty(FleetView.Details(off, CultureInfo.InvariantCulture));
     }
+
+    [Fact]
+    public void ReadsSshServersAndTheOsVersion()
+    {
+        var json = """
+        {"observedAt":"2026-12-10T11:30:00Z","items":[
+          {"id":"a","name":"web","online":true,"status":"online","kind":"agent","canEndProcesses":true,
+           "health":{"cpuPercent":12,"osVersion":"Linux 24.04 Ubuntu","hostname":"web-01"}},
+          {"id":"s","name":"vps","platform":"linux","agentVersion":null,"online":true,"status":"online","kind":"ssh","via":"Orhan's MacBook",
+           "canEndProcesses":false,"rttMs":null,"lastSeenAt":null,"update":null,
+           "health":{"cpuPercent":40,"memoryPercent":50,"diskPercent":60,"networkReceivedBytes":null,"networkTransmittedBytes":null,"addresses":[],"osVersion":"Ubuntu 24.04 LTS"}},
+          {"id":"o","name":"old","online":true,"health":{"cpuPercent":5}}]}
+        """;
+        var reply = JsonSerializer.Deserialize<FleetReply>(json, Web)!;
+        var (agent, ssh, old) = (reply.Items[0], reply.Items[1], reply.Items[2]);
+        Assert.False(agent.IsSsh);
+        Assert.True(FleetView.CanEndProcesses(agent));
+        Assert.True(FleetView.ShowsProcesses(agent));
+        Assert.Equal("Linux 24.04 Ubuntu", FleetView.OsVersion(agent));
+        Assert.True(ssh.IsSsh);
+        Assert.Equal("Orhan's MacBook", ssh.Via);
+        Assert.Equal("Orhan's MacBook üzerinden", FleetView.ViaText(ssh));
+        Assert.Equal("Ubuntu 24.04 LTS", FleetView.OsVersion(ssh));
+        Assert.False(FleetView.CanEndProcesses(ssh));
+        Assert.False(FleetView.ShowsProcesses(ssh));
+        Assert.False(FleetView.HasNetworkRate(ssh));
+        Assert.Empty(FleetView.Details(ssh, CultureInfo.InvariantCulture));
+        // An older gateway: no kind (agent), no canEndProcesses (false: safe), no OS version.
+        Assert.Null(old.Kind);
+        Assert.False(old.IsSsh);
+        Assert.Null(old.CanEndProcesses);
+        Assert.False(FleetView.CanEndProcesses(old));
+        Assert.True(FleetView.ShowsProcesses(old));
+        Assert.Equal("", FleetView.OsVersion(old));
+        Assert.Equal("", FleetView.ViaText(old));
+        // Even a stray canEndProcesses true never lets an SSH server end processes.
+        Assert.False(FleetView.CanEndProcesses(new FleetItem { Kind = "ssh", CanEndProcesses = true }));
+    }
+
+    [Fact]
+    public void SshServersSortFilterAndSearchLikeDevices()
+    {
+        FleetItem Ssh(string name, string status, double? cpu = 10) => new()
+        {
+            Id = name + "-id", Name = name, Kind = "ssh", Via = "Mac", Online = status != "offline", Status = status,
+            Error = status switch { "offline" => "connector_offline", "unresponsive" => "ssh_failed", _ => null },
+            Health = status == "online" ? new FleetHealth { CpuPercent = cpu, OsVersion = "Ubuntu 24.04 LTS", Addresses = [] } : null,
+        };
+        var items = new[] { Item("agent"), Ssh("vps-hot", "online", cpu: 95), Ssh("vps", "online"), Ssh("vps-down", "offline"), Ssh("vps-stuck", "unresponsive") };
+        string Names(FleetFilter f, string? q = null) => string.Join(",", FleetView.Apply(items, f, q).Select(i => i.Name));
+        Assert.Equal("vps-hot,vps-stuck,agent,vps,vps-down", Names(FleetFilter.All));
+        Assert.Equal("vps-hot,vps-stuck", Names(FleetFilter.Problems));
+        Assert.Equal("vps-down", Names(FleetFilter.Offline));
+        // The OS version is searchable too.
+        Assert.Equal("vps-hot,vps", Names(FleetFilter.All, "ubuntu 24"));
+        Assert.Equal("Bilgisayar çevrimdışı", FleetView.StatusText(items[3], Now));
+        Assert.Equal("", FleetView.UnresponsiveReason("connector_offline"));
+        Assert.Equal("Yanıt vermiyor", FleetView.StatusText(items[4], Now));
+        Assert.Equal("ssh_failed", FleetView.UnresponsiveReason(items[4].Error));
+        // Offline: no OS line from an old sample.
+        var down = Ssh("x", "offline");
+        down.Health = new FleetHealth { OsVersion = "Ubuntu" };
+        Assert.Equal("", FleetView.OsVersion(down));
+    }
+
+    [Fact]
+    public void TheHistoryKeepsNoNetworkRateForSshServers()
+    {
+        var rates = new NetRates();
+        var ssh = new FleetItem { Id = "s", Name = "vps", Kind = "ssh", Online = true, Status = "online",
+            Health = new FleetHealth { CpuPercent = 5, NetworkReceivedBytes = 100, NetworkTransmittedBytes = 100 } };
+        var rows = MonitorHistory.Rows([ssh], rates, Now);
+        ssh.Health.NetworkReceivedBytes = 1100;
+        rows = MonitorHistory.Rows([ssh], rates, Now.AddSeconds(60));
+        var cells = rows.Single().Line.Split(',');
+        Assert.Equal("", cells[5]);
+        Assert.Equal("", cells[6]);
+    }
 }

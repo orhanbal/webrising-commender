@@ -19,8 +19,11 @@ namespace Wecommander.Center;
 /// are on each card. Cards are sorted by importance (FleetView: problems,
 /// warnings, healthy, offline), with chips (Tümü / Sorunlu / Çevrimiçi /
 /// Çevrimdışı, remembered in the settings) and a search box over them. An
-/// online device's card has a "Süreçler" button (DeviceProcessesWindow). The
-/// second tab, "Canlı Akış", is in ServersWindow.Live.cs.
+/// online device's card has a "Süreçler" button (DeviceProcessesWindow). Saved
+/// SSH servers shared through one of the person's computers get the same card
+/// with an "SSH" badge and "(computer) üzerinden", and without Süreçler,
+/// update, agent version, latency or network speed. The second tab,
+/// "Canlı Akış", is in ServersWindow.Live.cs.
 /// </summary>
 public sealed partial class ServersWindow
 {
@@ -172,7 +175,7 @@ public sealed partial class ServersWindow
     }
 
     /// <summary>A card's height: taller while an update's bar and status line are on it.</summary>
-    private static double MonitorCardHeight(bool withUpdate) => withUpdate ? 344 : 284;
+    private static double MonitorCardHeight(bool withUpdate) => withUpdate ? 362 : 302;
 
     /// <summary>The chips (Tümü / Sorunlu / Çevrimiçi / Çevrimdışı) and the search box over the cards.</summary>
     private Grid MonitorFilterBar()
@@ -202,7 +205,7 @@ public sealed partial class ServersWindow
                 catch (Exception e) { App.LogCrash(e); }
             };
         }
-        var search = new TextBox { PlaceholderText = L.T("Ad, ana makine adı veya IP ara"), MinWidth = 200, MaxWidth = 320, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var search = new TextBox { PlaceholderText = L.T("Ad, ana makine adı, IP veya sistem ara"), MinWidth = 200, MaxWidth = 320, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         search.TextChanged += (_, _) =>
         {
             try
@@ -331,6 +334,18 @@ public sealed partial class ServersWindow
         private readonly Ellipse _dot = new() { Width = 9, Height = 9, VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock _name = new() { FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly TextBlock _info = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+        // The OS version ("Ubuntu 24.04 LTS"), when known.
+        private readonly TextBlock _os = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+        // "SSH": a saved SSH server reached through one of the person's computers.
+        private readonly Border _ssh = new()
+        {
+            Padding = new Thickness(5, 0, 5, 1),
+            CornerRadius = new CornerRadius(4),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            Child = new TextBlock { Text = "SSH", FontSize = 10, FontWeight = FontWeights.SemiBold },
+        };
         private readonly TextBlock _error = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
         private readonly LiveMeter _cpu = new("CPU", width: 140, height: 30, points: FleetMonitor.HistoryPoints, level: FleetColor);
         private readonly LiveMeter _memory = new(L.T("Bellek"), width: 140, height: 30, points: FleetMonitor.HistoryPoints, level: FleetColor);
@@ -350,7 +365,7 @@ public sealed partial class ServersWindow
         // Süreçler: the device's processes in their own window (online devices only).
         private readonly Button _processes = new() { Padding = new Thickness(8, 2, 8, 3), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         private string _id = "", _deviceName = "";
-        private bool _clickable;
+        private bool _clickable, _canEnd;
 
         public Border Root { get; }
 
@@ -359,6 +374,9 @@ public sealed partial class ServersWindow
             _owner = owner;
             var secondary = Secondary;
             _info.Foreground = secondary;
+            _os.Foreground = secondary;
+            _ssh.BorderBrush = new SolidColorBrush(FleetAccent);
+            ((TextBlock)_ssh.Child).Foreground = new SolidColorBrush(FleetAccent);
             _diskText.Foreground = secondary;
             _version.Foreground = secondary;
             _waiting.Foreground = secondary;
@@ -383,6 +401,7 @@ public sealed partial class ServersWindow
             var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             title.Children.Add(_dot);
             title.Children.Add(_name);
+            title.Children.Add(_ssh);
             var processesLabel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
             processesLabel.Children.Add(Icons.Make(IconName.Cpu, size: 12));
             processesLabel.Children.Add(new TextBlock { Text = L.T("Süreçler"), FontSize = 12 });
@@ -390,7 +409,7 @@ public sealed partial class ServersWindow
             ToolTipService.SetToolTip(_processes, L.T("Bu cihazın süreçlerini gör ve sonlandır"));
             _processes.Click += (_, _) =>
             {
-                try { if (_id.Length > 0) DeviceProcessesWindow.OpenFor(_id, _deviceName); }
+                try { if (_id.Length > 0) DeviceProcessesWindow.OpenFor(_id, _deviceName, canEnd: _canEnd); }
                 catch (Exception e) { App.LogCrash(e); }
             };
             var head = new Grid { ColumnSpacing = 8 };
@@ -422,6 +441,7 @@ public sealed partial class ServersWindow
             var content = new StackPanel { Spacing = 6 };
             content.Children.Add(head);
             content.Children.Add(_info);
+            content.Children.Add(_os);
             content.Children.Add(_error);
             content.Children.Add(_meters);
             content.Children.Add(_detailsRow);
@@ -445,7 +465,10 @@ public sealed partial class ServersWindow
             _deviceName = item.Name;
             _name.Text = item.Name;
             var status = FleetView.StatusOf(item);
-            _processes.Visibility = status == FleetStatus.Online ? Visibility.Visible : Visibility.Collapsed;
+            var ssh = item.IsSsh;
+            _ssh.Visibility = ssh ? Visibility.Visible : Visibility.Collapsed;
+            _canEnd = FleetView.CanEndProcesses(item);
+            _processes.Visibility = FleetView.ShowsProcesses(item) ? Visibility.Visible : Visibility.Collapsed;
             _dot.Fill = status switch
             {
                 FleetStatus.Online => new SolidColorBrush(FleetSuccess),
@@ -460,6 +483,9 @@ public sealed partial class ServersWindow
             if (status != FleetStatus.Unresponsive) info.Add(status == FleetStatus.Online ? L.T("çevrimiçi") : FleetView.StatusText(item, now));
             if (h?.UptimeSeconds is { } up) info.Add(L.T("açık: ") + FleetText.Uptime(up));
             _info.Text = string.Join(" · ", info);
+            var os = FleetView.OsVersion(item);
+            _os.Text = os;
+            _os.Visibility = os.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             // Unresponsive: "Yanıt vermiyor · zaman aşımı" in amber; online: the gateway's error, in red.
             var error = status switch
             {
@@ -477,9 +503,11 @@ public sealed partial class ServersWindow
                 _memory.Show(h.MemoryPercent, history.Memory(item.Id), fresh: false, animate: false);
                 _disk.Show(h.DiskPercent, [], fresh: false, animate: false);
                 _diskText.Text = FleetText.Disk(h);
+                // SSH servers: no network speed at all (nothing, never 0).
+                _net.Visibility = ssh ? Visibility.Collapsed : Visibility.Visible;
                 var rx = FleetText.Rate(rate.Rx);
                 var tx = FleetText.Rate(rate.Tx);
-                _net.Text = rx.Length == 0 && tx.Length == 0 ? L.T("Ağ: ölçülüyor…") : $"↓ {rx}   ↑ {tx}";
+                _net.Text = ssh ? "" : rx.Length == 0 && tx.Length == 0 ? L.T("Ağ: ölçülüyor…") : $"↓ {rx}   ↑ {tx}";
             }
             var address = FleetView.FirstAddress(h);
             _address.Content = address ?? "";
@@ -487,6 +515,16 @@ public sealed partial class ServersWindow
             _details.Text = string.Join(" · ", FleetView.Details(item));
             _details.Visibility = _details.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             _detailsRow.Visibility = address is null && _details.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (ssh)
+            {
+                // No agent: "Orhan's MacBook üzerinden" where the version is, and no update.
+                _version.Text = FleetView.ViaText(item);
+                _update.Visibility = Visibility.Collapsed;
+                _clickable = false;
+                _waiting.Visibility = Visibility.Collapsed;
+                _progress.Show(null);
+                return;
+            }
             var version = item.AgentVersion ?? device?.AgentVersion;
             _version.Text = string.IsNullOrEmpty(version) ? "" : L.F("Ajan {0}", version);
             // "Güncelleme bekleniyor…" only from a server without progress; otherwise the bar says it.
