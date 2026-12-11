@@ -26,7 +26,7 @@ en son dokun.**
 | 5 | User Mode / Agent Mode | Ürün arayüzünde ad değişikliği yok. Terimler V2 tanımıyla kalır (`WECOMMANDER_V2_MASTER_PLAN.md:6`). Bu planda “insan arayüzü” (uygulamalar) ve “AI arayüzü” (MCP) denir; `policy_info.agentMode` ve Windows `AgentMode` ayrı kavramlardır, karıştırılmaz. |
 | 8 | Windows/macOS çalışma zamanı testi | P1'in parçası: CI'a Windows ajan e2e işi eklenir ve sürüm kapısına girer. macOS ajan e2e işi eklenir ama Mac koşucu kuyruğu yüzünden kapıya girmez (bilgi amaçlı). |
 | 6 | `server_disk_usage` kök sınırı | Açık. Şimdilik bilinçli istisna (`docs/AI_PERMISSIONS.md`). |
-| 7 | Windows/macOS servis ve log önceliği | Açık; P2'den önce. |
+| 7 | Windows/macOS servis ve log önceliği | **Karar (11 Aralık 2026, teknik karar Claude'da):** P2 önce Linux (systemd + journald), sonra Windows (Hizmetler + Olay Günlüğü), en son macOS (launchd + unified log). Gerekçe: izlenen sunucuların çoğu Linux; Windows/macOS cihazları çoğunlukla masaüstü. |
 | 3 | Metrik geçmişi | Açık; P3'ten önce. |
 | 4 | Self-hosting | Açık; hiçbir paketi bloke etmez. |
 | 2 | Tam güven + AI düzeltme | Açık; P6'dan önce. |
@@ -36,7 +36,7 @@ en son dokun.**
 | Paket | İçerik | Durum |
 |---|---|---|
 | **P0 Düzeltmeler** | F1 süreç CPU'su, F2 korunan konteynerler, F3–F5 belgeler | **BİTTİ**: PR #237, canlıda a5a8c42 |
-| **P1 Filo temeli** | INF-01 bayat/filtre, INF-02 swap/load + SSH anlık görüntüsü, INF-03 IP/sayaç/RTT, INF-04 öneme göre sıralama + karttan terminal/dosya/süreç, INF-05 süreç ekranı, INF-21 tepsi + telefon, `health_snapshot` sürüm/yetenek; Windows ajan e2e (karar 8) | **SIRADAKİ** |
+| **P1 Filo temeli** | INF-01 bayat/filtre, INF-02 swap/load + SSH anlık görüntüsü, INF-03 IP/sayaç/RTT, INF-04 öneme göre sıralama + karttan terminal/dosya/süreç, INF-05 süreç ekranı, INF-21 tepsi + telefon, `health_snapshot` sürüm/yetenek; Windows ajan e2e (karar 8) | **SÜRÜYOR**: PR #238 (durum/IP/RTT/sıralama), PR #239 (Süreçler 5 uygulamada, zamanlanmış görevler her yerde, Windows/macOS gerçek ajan testi). Kalan: işletim sistemi sürümü + paylaşılan SSH sunucuları İzleme'de + eski ajanlarda güvenli Sonlandır (bu PR); uygulama içi terminal/dosya (sonraki PR). |
 | P2 Konteyner, log, servis görünürlüğü | INF-09, INF-10, INF-11, INF-08 (Linux önce; karar 7) | Bekliyor |
 | P3 Sunucu tarafı alarmlar + bildirim | INF-12 tek değerlendirici + `alert_events`, INF-24 asgari; istemcilerdeki alarm kopyaları kaldırılır | Bekliyor (karar 3) |
 | P4 Güvenli kontrol | INF-13 tipli yeniden başlatma + geri geldi kontrolü, servis restart | Bekliyor |
