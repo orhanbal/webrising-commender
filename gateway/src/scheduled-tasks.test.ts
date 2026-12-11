@@ -41,6 +41,9 @@ test("task validation: defaults and limits from the contract", () => {
   for (const input of bad) assert.throws(() => createTaskSchema.parse(input), JSON.stringify(input));
   assert.equal(createTaskSchema.parse({ ...valid, command: "line1\nline2" }).command, "line1\nline2");
   assert.equal(createTaskSchema.parse({ ...valid, schedule: { kind: "once", at: "2027-01-01T09:00:00+03:00" } }).schedule.kind, "once");
+  // Windows and macOS send null for an empty description.
+  assert.equal(createTaskSchema.parse({ ...valid, description: null }).description, "");
+  assert.equal(patchTaskSchema.parse({ description: null }).description, "");
   assert.throws(() => patchTaskSchema.parse({}), "an empty patch changes nothing");
   assert.equal(patchTaskSchema.parse({ enabled: false }).enabled, false);
   assert.equal(previewSchema.parse({ schedule: { kind: "interval", minutes: 5 } }).timezone, "Europe/Istanbul");
