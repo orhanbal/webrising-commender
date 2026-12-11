@@ -18,7 +18,8 @@ class Api(base: String, private val token: String? = null) {
     sealed class Error(message: String) : Exception(message) {
         /** Token revoked or expired, or the person lost access. */
         object Unauthorized : Error("unauthorized")
-        class Http(val status: Int, val code: String) : Error(code.ifEmpty { "http_$status" })
+        /** [serverMessage]: the reply's `message` (a 400's validation text), when it has one. */
+        class Http(val status: Int, val code: String, val serverMessage: String? = null) : Error(code.ifEmpty { "http_$status" })
         class Network(detail: String) : Error(detail)
     }
 
@@ -45,7 +46,7 @@ class Api(base: String, private val token: String? = null) {
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val json = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
             if (status == 401) throw Error.Unauthorized
-            if (status !in 200..299) throw Error.Http(status, json.optString("error"))
+            if (status !in 200..299) throw Error.Http(status, json.optString("error"), json.optNullable("message"))
             return json
         } catch (e: Error) {
             throw e
@@ -170,6 +171,55 @@ class Api(base: String, private val token: String? = null) {
         val body = JSONObject().put("enabled", enabled)
         if (!password.isNullOrEmpty()) body.put("currentPassword", password)
         request("PUT", "/api/devices/${deviceId.lowercase()}/safety-net", body)
+    }
+
+    // ---- Süreçler: one device's processes, and ending one (an admin's click is the approval) ----
+
+    /** 409 device_offline, 404 device_not_found and 422 {error} (the device failed) come as [Error.Http]. */
+    fun processes(deviceId: String): ProcessList {
+        requireId(deviceId)
+        return parseProcessList(request("GET", "/api/devices/${deviceId.lowercase()}/processes"))
+    }
+
+    /** Ends the exact row listed (the start time refuses a reused PID); 422 carries the device's reason. */
+    fun killProcess(deviceId: String, process: ProcessInfo) {
+        requireId(deviceId)
+        request("POST", "/api/devices/${deviceId.lowercase()}/processes/kill", processKillBody(process), readTimeoutMs = 45_000)
+    }
+
+    // ---- Zamanlanmış görevler (gateway/src/scheduled-tasks-api.ts) ----
+
+    fun scheduledTasks(): List<ScheduledTask> = parseScheduledTasks(request("GET", "/api/scheduled-tasks"))
+
+    fun createScheduledTask(draft: TaskDraft) {
+        request("POST", "/api/scheduled-tasks", draft.toJson())
+    }
+
+    fun updateScheduledTask(id: String, patch: JSONObject) {
+        requireId(id)
+        request("PATCH", "/api/scheduled-tasks/${id.lowercase()}", patch)
+    }
+
+    fun deleteScheduledTask(id: String) {
+        requireId(id)
+        request("DELETE", "/api/scheduled-tasks/${id.lowercase()}")
+    }
+
+    fun runScheduledTask(id: String) {
+        requireId(id)
+        request("POST", "/api/scheduled-tasks/${id.lowercase()}/run", JSONObject())
+    }
+
+    fun scheduledTaskRuns(id: String, limit: Int = 50): List<TaskRun> {
+        requireId(id)
+        return parseTaskRuns(request("GET", "/api/scheduled-tasks/${id.lowercase()}/runs?limit=${limit.coerceIn(1, 200)}"))
+    }
+
+    /** The next (up to 5) run times the server computes; 400 with its message when the schedule is invalid. */
+    fun previewSchedule(schedule: TaskSchedule, timezone: String): List<Long> {
+        val body = JSONObject().put("schedule", schedule.toJson())
+        timezone.trim().takeIf { it.isNotEmpty() }?.let { body.put("timezone", it) }
+        return parsePreview(request("POST", "/api/scheduled-tasks/preview", body))
     }
 
     private fun items(json: JSONObject): List<JSONObject> {
