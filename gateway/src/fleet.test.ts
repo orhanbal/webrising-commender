@@ -119,4 +119,10 @@ test("a Center may read the fleet and ask for updates", () => {
   assert.equal(centerMayAccess("POST", "/api/devices/73314900-c094-45d9-a488-d169fcca5ae6/update"), true);
   assert.equal(centerMayAccess("POST", "/api/devices/x/update"), false);
   assert.equal(centerMayAccess("DELETE", "/api/devices/73314900-c094-45d9-a488-d169fcca5ae6/update"), false);
+  const id = "73314900-c094-45d9-a488-d169fcca5ae6";
+  assert.equal(centerMayAccess("GET", `/api/devices/${id}/processes`), true);
+  assert.equal(centerMayAccess("POST", `/api/devices/${id}/processes/kill`), true);
+  assert.equal(centerMayAccess("POST", `/api/devices/${id}/processes`), false);
+  assert.equal(centerMayAccess("GET", `/api/devices/${id}/processes/kill`), false);
+  assert.equal(centerMayAccess("POST", "/api/device/request"), false, "no generic device actions");
 });

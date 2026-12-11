@@ -362,7 +362,10 @@ mod tests {
         let key = [4_u8; 32];
         let key_text = URL_SAFE_NO_PAD.encode(key);
         let device = format!("prune-{}", uuid::Uuid::new_v4().simple());
-        let action = AgentAction::ProcessKill { pid: 1 };
+        let action = AgentAction::ProcessKill {
+            pid: 1,
+            expected_start_time: None,
+        };
         let value = token(&key, &device, &action, exp_in(60));
         verify(&value, &key_text, &device, &action).unwrap();
         let expired = token(&key, &device, &action, exp_in(0).saturating_sub(5));

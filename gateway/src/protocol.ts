@@ -46,7 +46,7 @@ export type AgentAction =
   | { kind: "fs_undo"; path: string; undoId: string; expectedSha256: string }
   | { kind: "process_exec"; command: string; cwd?: string; timeoutMs?: number; runAs?: "root" }
   | { kind: "process_list" }
-  | { kind: "process_kill"; pid: number }
+  | { kind: "process_kill"; pid: number; expectedStartTime?: number }
   | { kind: "task_start"; command: string; cwd?: string; timeoutMs?: number; runAs?: "root" }
   | { kind: "task_status"; taskId: string }
   | { kind: "task_cancel"; taskId: string }
@@ -265,6 +265,7 @@ export const agentActionSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("process_kill"),
     pid: z.number().int().positive(),
+    expectedStartTime: z.number().int().positive().optional(),
   }).strict(),
   z.object({
     kind: z.literal("task_start"),

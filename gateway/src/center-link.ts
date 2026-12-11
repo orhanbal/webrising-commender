@@ -126,6 +126,9 @@ export function centerMayAccess(method: string, pathname: string) {
   if (method === "GET" && pathname === "/api/live/activity") return true;
   // The app says whether it came from the Microsoft Store and if the Store has an update.
   if (method === "POST" && /^\/api\/devices\/[0-9a-f-]{36}\/app-info$/i.test(pathname)) return true;
+  // Süreçler screen: list a device's processes and end one (admin; audited).
+  if (method === "GET" && /^\/api\/devices\/[0-9a-f-]{36}\/processes$/i.test(pathname)) return true;
+  if (method === "POST" && /^\/api\/devices\/[0-9a-f-]{36}\/processes\/kill$/i.test(pathname)) return true;
   // Settings → "Send a test notification".
   if (method === "POST" && pathname === "/api/center/push/test") return true;
   // A signed-in Center installs the agent on its own computer without a

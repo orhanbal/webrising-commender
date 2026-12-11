@@ -206,8 +206,8 @@ export const tools = [
   tool("process_list", "Lists visible processes: pid, name, exe, cpu (percent of the whole machine over one ~250 ms sample), memory (bytes), user and startTime (Unix seconds).", {}),
   tool(
     "process_kill",
-    "Terminate a process. HIGH risk. Omit approval_token to create a human approval request, then retry after approval.",
-    { pid: integer(), approval_token: str() },
+    "Terminate a process and its children. HIGH risk. Pass expected_start_time (startTime from process_list) so a PID reused by another program is refused. Omit approval_token to create a human approval request, then retry after approval.",
+    { pid: integer(), expected_start_time: integer(), approval_token: str() },
     ["pid"],
   ),
   tool(
@@ -496,7 +496,10 @@ export function actionFromTool(name: string, a: any): AgentAction {
     case "fs_undo": return { kind: "fs_undo", path: String(a.path), undoId: String(a.undo_id), expectedSha256: String(a.expected_sha256) };
     case "process_exec": return { kind: "process_exec", command: String(a.command), ...(a.cwd ? { cwd: String(a.cwd) } : {}), ...(a.timeout_ms ? { timeoutMs: Number(a.timeout_ms) } : {}) };
     case "process_list": return { kind: "process_list" };
-    case "process_kill": return { kind: "process_kill", pid: Number(a.pid) };
+    case "process_kill": return {
+      kind: "process_kill", pid: Number(a.pid),
+      ...(a.expected_start_time !== undefined ? { expectedStartTime: Number(a.expected_start_time) } : {}),
+    };
     case "task_start": return { kind: "task_start", command: String(a.command), ...(a.cwd ? { cwd: String(a.cwd) } : {}), ...(a.timeout_ms ? { timeoutMs: Number(a.timeout_ms) } : {}) };
     case "task_status": return { kind: "task_status", taskId: String(a.task_id) };
     case "task_cancel": return { kind: "task_cancel", taskId: String(a.task_id) };

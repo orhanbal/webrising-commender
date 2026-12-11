@@ -61,7 +61,7 @@ import { currentCall } from "./mcp-call-context.js";
 import { claimCalls, CONNECTOR_ONLINE_SECONDS, finishCall, parseResult, parseTargets, publishTargets, SSH_PERMISSION_COLUMNS } from "./ssh-connector.js";
 import { handleOAuthHttp, oauthChallenge } from "./oauth.js";
 import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
-import { actionRisk, parseAgentAction } from "./protocol.js";
+import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { connectionsRoute } from "./connections.js";
 import { attributeSignup, consolePartnersRoute, handlePartnerLink, normalizeCode, partnerRoute, publicProgram, viaFromCookie, type RouteResult } from "./affiliates.js";
@@ -4536,6 +4536,48 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         line("failed", detail.slice(0, 200));
         await auditControl(principal!, deviceId, "device.update", "high", "error", detail);
         return void json(res, 422, { ok: false, error: detail, via });
+      }
+    }
+
+    // Süreçler screen in the apps: the device's processes, and ending one.
+    // Listing is read-only (viewer). Ending one is the admin's click in the
+    // app, which is the approval of that one exact action (as for the update
+    // button); the expected start time refuses a PID reused since the list.
+    const processesMatch = /^\/api\/devices\/([0-9a-f-]{36})\/processes(\/kill)?$/i.exec(url.pathname);
+    if (processesMatch && ((req.method === "GET" && !processesMatch[2]) || (req.method === "POST" && processesMatch[2]))) {
+      const killing = Boolean(processesMatch[2]);
+      if (!requireRole(principal!, killing ? "admin" : "viewer", res)) return;
+      const deviceId = processesMatch[1]!.toLowerCase();
+      const found = await db.query("select 1 from devices where id=$1 and organization_id=$2 and revoked_at is null",
+        [deviceId, principal!.organizationId]);
+      if (!found.rowCount) return void json(res, 404, { error: "device_not_found" });
+      if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline" });
+      const context = { organizationId: principal!.organizationId, actor: principal!.actor };
+      if (!killing) {
+        try {
+          const data = await deviceRouter.request(deviceId, { kind: "process_list" },
+            undefined, undefined, undefined, undefined, undefined, context);
+          return void json(res, 200, { ...(data as object), observedAt: new Date().toISOString() });
+        } catch (error) {
+          return void json(res, 422, { ok: false, error: redact(error instanceof Error ? error.message : error) });
+        }
+      }
+      const body = z.object({
+        pid: z.number().int().min(2),
+        startTime: z.number().int().positive(),
+        name: z.string().max(256).optional(),
+      }).parse(await readJson(req));
+      const action: AgentAction = { kind: "process_kill", pid: body.pid, expectedStartTime: body.startTime };
+      const label = `${(body.name ?? "").slice(0, 80)} (pid ${body.pid})`.trim();
+      try {
+        const data = await deviceRouter.request(deviceId, action, issueApproval(deviceId, action, 60).token,
+          undefined, undefined, undefined, undefined, context);
+        await auditControl(principal!, deviceId, "app.process_kill", "high", "success", label);
+        return void json(res, 200, { ok: true, data });
+      } catch (error) {
+        const detail = redact(error instanceof Error ? error.message : error);
+        await auditControl(principal!, deviceId, "app.process_kill", "high", "error", `${label}: ${detail}`);
+        return void json(res, 422, { ok: false, error: detail });
       }
     }
 

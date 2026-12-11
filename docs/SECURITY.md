@@ -309,6 +309,17 @@ Management Centers, or "Bağlantıyı kes" in the app; a disabled user's centers
 stop working at once.
 
 
+### Süreçler screen (apps)
+
+`GET /api/devices/:id/processes` (viewer) returns the device's `process_list`.
+`POST /api/devices/:id/processes/kill {pid, startTime, name?}` (admin) ends a
+process and its children: the admin's click in their own app is the approval
+of that one exact action, as for the update button. The agent refuses it when
+the PID no longer has `startTime` (restarted or reused), and keeps its own
+protections (PID 1, the agent and its ancestors). Every call is audited as
+`app.process_kill`. Both routes are open to a signed-in Center; the generic
+`/api/device/request` is not.
+
 ### Coolify zombie fix: token made on the server
 
 The desktop app's zombie fix for a Coolify-managed container

@@ -122,6 +122,30 @@ try {
   assert.ok(processes.items.some((p) => typeof p.user === "string" && p.user.length > 0), "some process names its user");
   console.log("platform-e2e: process_list ok");
 
+  // Süreçler screen: the apps list a device's processes and end one over REST.
+  const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore" });
+  try {
+    const listed = await waitFor("sleeper listed", async () => {
+      const body = await jsonFetch(`/api/devices/${deviceId}/processes`);
+      return body.items.find((p) => p.pid === sleeper.pid) ?? null;
+    });
+    const kill = (startTime) => fetch(`${base}/api/devices/${deviceId}/processes/kill`, {
+      method: "POST", headers, body: JSON.stringify({ pid: sleeper.pid, startTime, name: listed.name }),
+    });
+    const stale = await kill(listed.startTime + 1);
+    assert.equal(stale.status, 422, "a different start time (reused PID) is refused");
+    assert.match((await stale.json()).error, /no longer the one/);
+    assert.equal(sleeper.exitCode, null, "the process was left alone");
+    const ended = await kill(listed.startTime);
+    assert.equal(ended.status, 200, JSON.stringify(await ended.clone().json()));
+    await waitFor("sleeper ended", async () => sleeper.exitCode !== null || sleeper.signalCode !== null);
+    const audit = await jsonFetch("/api/audit?limit=20");
+    assert.ok(audit.items.some((row) => row.tool === "app.process_kill" && row.outcome === "success"));
+    console.log("platform-e2e: Süreçler list and end (PID reuse refused) ok");
+  } finally {
+    if (sleeper.exitCode === null && sleeper.signalCode === null) sleeper.kill();
+  }
+
   // Files inside the allowed root.
   const file = path.join(tempRoot, "platform.txt");
   const written = await tool("fs_write", {
