@@ -463,14 +463,19 @@ async fn exec_with_timeout_bounds(
 pub fn list() -> Result<Value> {
     // sysinfo measures CPU between two refreshes: a single refresh reports 0
     // for every process. Two samples ~250 ms apart, as health_snapshot does.
+    // The default refresh leaves out the owner: ask for it explicitly.
+    let kind = sysinfo::ProcessRefreshKind::everything()
+        .without_environ()
+        .without_cmd()
+        .with_user(sysinfo::UpdateKind::OnlyIfNotSet);
     let mut system = System::new();
     system.refresh_cpu_usage();
-    system.refresh_processes(ProcessesToUpdate::All, true);
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     std::thread::sleep(
         sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.max(std::time::Duration::from_millis(250)),
     );
     system.refresh_cpu_usage();
-    system.refresh_processes(ProcessesToUpdate::All, true);
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     let cpus = system.cpus().len().max(1) as f32;
     let users = sysinfo::Users::new_with_refreshed_list();
 
@@ -1187,6 +1192,11 @@ mod kill_freeze_tests {
             .expect("own process listed");
         assert!(mine["cpu"].as_f64().unwrap() > 0.0, "{mine}");
         assert!(mine["startTime"].as_u64().unwrap() > 0, "{mine}");
-        assert!(mine.get("user").is_some(), "{mine}");
+        // The owner is named wherever the platform can say who it is.
+        #[cfg(unix)]
+        assert!(
+            mine["user"].as_str().is_some_and(|u| !u.is_empty()),
+            "{mine}"
+        );
     }
 }

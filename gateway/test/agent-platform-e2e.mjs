@@ -1,0 +1,166 @@
+// Real-agent smoke for every desktop platform (Windows and macOS in CI; it
+// also runs on Linux). A short, platform-neutral subset of agent-e2e.mjs:
+// enrollment, presence, the İzleme numbers (health_snapshot and
+// /api/fleet/health), process_list CPU, file write/read and an approved
+// command. agent-e2e.mjs stays the full Linux suite.
+//
+// Needs a running gateway (TEST_BASE_URL, CONTROL_API_KEY) started with a
+// short AGENT_PING_INTERVAL_MS so the ping round trip is measured quickly.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const base = process.env.TEST_BASE_URL || "http://127.0.0.1:8787";
+const apiKey = process.env.CONTROL_API_KEY;
+if (!apiKey) throw new Error("CONTROL_API_KEY is required");
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, "../..");
+const windows = process.platform === "win32";
+const agentBinary = process.env.AGENT_BINARY
+  || path.join(repoRoot, "target", "debug", windows ? "webrising-commender.exe" : "webrising-commender");
+const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "commender-platform-e2e-")));
+const configPath = path.join(tempRoot, "agent.json");
+const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+
+async function jsonFetch(route, options = {}) {
+  const response = await fetch(base + route, { headers, ...options });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`${options.method || "GET"} ${route} -> ${response.status}: ${JSON.stringify(body)}`);
+  return body;
+}
+
+let nextId = 1;
+async function tool(name, args) {
+  const response = await jsonFetch("/mcp", {
+    method: "POST",
+    body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method: "tools/call", params: { name, arguments: args } }),
+  });
+  const text = response?.result?.content?.[0]?.text;
+  assert.equal(typeof text, "string", JSON.stringify(response).slice(0, 400));
+  return JSON.parse(text);
+}
+
+async function waitFor(what, predicate, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      last = await predicate();
+      if (last) return last;
+    } catch (error) {
+      last = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`${what}: timeout; last=${last instanceof Error ? last.message : JSON.stringify(last)}`);
+}
+
+let agent;
+let agentLog = "";
+try {
+  const pairing = await jsonFetch("/api/pairing", { method: "POST", body: "{}" });
+  const enroll = spawnSync(agentBinary, [
+    "--config", configPath, "enroll", "--control-url", base,
+    "--pairing-code", pairing.pairingCode, "--allowed-root", tempRoot,
+  ], { encoding: "utf8" });
+  if (enroll.status !== 0) throw new Error(`enrollment failed: ${enroll.stderr || enroll.stdout}`);
+  const deviceId = JSON.parse(fs.readFileSync(configPath, "utf8")).deviceId;
+  assert.equal(typeof deviceId, "string");
+
+  agent = spawn(agentBinary, ["--config", configPath, "run"], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, RUST_LOG: "info", XDG_DATA_HOME: path.join(tempRoot, "xdg-data") },
+  });
+  agent.stdout.on("data", (chunk) => { agentLog += chunk; });
+  agent.stderr.on("data", (chunk) => { agentLog += chunk; });
+
+  await waitFor("agent online", async () =>
+    (await jsonFetch("/api/devices")).items.some((item) => item.id === deviceId && item.online));
+  console.log(`platform-e2e (${process.platform}): agent enrolled and online`);
+
+  // health_snapshot: the numbers the İzleme cards are built from.
+  const health = await tool("health_snapshot", { device_id: deviceId, top: 3 });
+  assert.match(health.observedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.ok(health.cpu.count >= 1 && health.memory.totalBytes > 0, JSON.stringify(health).slice(0, 400));
+  assert.equal(typeof health.cpu.usagePercent, "number");
+  assert.ok(health.memory.usedPercent > 0 && health.memory.usedPercent <= 100, `memory ${health.memory.usedPercent}`);
+  assert.ok(health.disks.length > 0, "at least one disk");
+  if (windows) assert.equal(health.cpu.loadAverage, null, "no load average on Windows");
+  else assert.equal(typeof health.cpu.loadAverage.five, "number");
+  const real = health.network.filter((n) => n.name !== "container/virtual interfaces");
+  assert.ok(real.every((n) => Array.isArray(n.addresses) && typeof n.receiveErrors === "number"),
+    JSON.stringify(health.network).slice(0, 400));
+  assert.ok(real.flatMap((n) => n.addresses).every((a) => a !== "127.0.0.1" && a !== "::1" && !/^fe80:/i.test(a)));
+  console.log(`platform-e2e: health_snapshot ok (cpu ${health.cpu.usagePercent}%, mem ${health.memory.usedPercent}%)`);
+
+  // /api/fleet/health: status, ping round trip and the summary fields.
+  const fleetItem = await waitFor("fleet item with ping round trip", async () => {
+    const fleet = await jsonFetch("/api/fleet/health");
+    const item = fleet.items.find((i) => i.id === deviceId);
+    return item?.status === "online" && item.health && item.rttMs !== null ? item : null;
+  }, 60_000);
+  assert.ok(fleetItem.rttMs >= 0 && fleetItem.rttMs < 5_000, `rtt ${fleetItem.rttMs}`);
+  assert.equal(typeof fleetItem.health.cpuPercent, "number");
+  assert.equal(fleetItem.health.cpuCount, health.cpu.count);
+  assert.ok(Array.isArray(fleetItem.health.addresses));
+  assert.equal(typeof fleetItem.health.hostname === "string" || fleetItem.health.hostname === null, true);
+  if (windows) assert.equal(fleetItem.health.load5, null);
+  console.log(`platform-e2e: fleet status online, ping ${fleetItem.rttMs} ms`);
+
+  // process_list: CPU measured over two samples, with owner and start time.
+  const processes = await tool("process_list", { device_id: deviceId });
+  assert.ok(processes.items.length > 3);
+  const self = processes.items.find((p) => p.pid === agent.pid);
+  assert.ok(self, `agent pid ${agent.pid} listed`);
+  assert.equal(typeof self.cpu, "number");
+  assert.ok(self.startTime > 0, JSON.stringify(self));
+  assert.ok(processes.items.every((p) => p.cpu >= 0 && p.cpu <= 100.5), "cpu is a percent of the machine");
+  assert.ok(processes.items.some((p) => typeof p.user === "string" && p.user.length > 0), "some process names its user");
+  console.log("platform-e2e: process_list ok");
+
+  // Files inside the allowed root.
+  const file = path.join(tempRoot, "platform.txt");
+  const written = await tool("fs_write", {
+    device_id: deviceId, path: file, content_base64: Buffer.from("platform-ok").toString("base64"), create_parents: true,
+  });
+  assert.equal(written.ok, true, JSON.stringify(written));
+  const read = await tool("fs_read", { device_id: deviceId, path: file });
+  assert.equal(read.content, "platform-ok");
+  const outside = await tool("fs_read", { device_id: deviceId, path: path.join(os.homedir(), "never-allowed.txt") });
+  assert.equal(typeof outside.error, "string", "a path outside the allowed root is refused");
+  console.log("platform-e2e: file write/read and root boundary ok");
+
+  // An approved command.
+  const command = windows ? "cmd /c echo platform-exec-ok" : "echo platform-exec-ok";
+  const action = { kind: "process_exec", command, cwd: tempRoot, timeoutMs: 20_000 };
+  const { approvalToken } = await jsonFetch("/api/approvals", {
+    method: "POST", body: JSON.stringify({ deviceId, action, ttlSeconds: 120 }),
+  });
+  const executed = await tool("process_exec", {
+    device_id: deviceId, command, cwd: tempRoot, timeout_ms: 20_000, approval_token: approvalToken,
+  });
+  assert.equal(executed.success, true, JSON.stringify(executed).slice(0, 400));
+  assert.match(executed.stdout, /platform-exec-ok/);
+  const unapproved = await tool("process_exec", { device_id: deviceId, command, cwd: tempRoot });
+  assert.equal(unapproved.error, "approval_required", JSON.stringify(unapproved).slice(0, 300));
+  console.log("platform-e2e: approved command ok, unapproved refused");
+
+  // Offline: the fleet view says so once the agent stops.
+  agent.kill();
+  await waitFor("fleet item offline", async () => {
+    const item = (await jsonFetch("/api/fleet/health")).items.find((i) => i.id === deviceId);
+    return item?.status === "offline" && item.rttMs === null ? item : null;
+  }, 60_000);
+  console.log("platform-e2e: offline after the agent stopped");
+  console.log(`platform-e2e (${process.platform}): all checks passed`);
+} catch (error) {
+  console.error(agentLog.slice(-4000));
+  throw error;
+} finally {
+  if (agent && agent.exitCode === null) agent.kill();
+  fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

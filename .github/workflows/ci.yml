@@ -384,6 +384,8 @@ jobs:
           exit 1
       - name: Run real-agent E2E
         run: node gateway/test/agent-e2e.mjs
+      - name: Platform-neutral real-agent smoke (same test as Windows and macOS)
+        run: node gateway/test/agent-platform-e2e.mjs
       - name: Local stdio MCP mode (no gateway)
         run: node gateway/test/local-stdio-e2e.mjs
       - name: Verify real Rust Agent and Gateway SIGKILL/restart checkpoint handoff
@@ -1933,6 +1935,60 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # The real Windows agent against a real gateway: enrollment, the İzleme
+  # numbers, process_list, files, an approved command and going offline.
+  agent-e2e-windows:
+    runs-on: windows-latest
+    env:
+      DATABASE_URL: postgres://postgres:root@127.0.0.1:5432/commender
+      CONTROL_API_KEY: ci-control-key-0123456789-0123456789
+      APPROVAL_SIGNING_SECRET: ci-approval-secret-0123456789-012345 # gitleaks:allow -- synthetic CI value
+      PUBLIC_BASE_URL: http://127.0.0.1:8787
+      HOST: 127.0.0.1
+      PORT: 8787
+      AGENT_PING_INTERVAL_MS: 1000
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: gateway/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Start the runner's PostgreSQL
+        shell: pwsh
+        run: |
+          $service = Get-Service -Name 'postgresql*' | Select-Object -First 1
+          Set-Service -InputObject $service -StartupType Manual
+          Start-Service -InputObject $service
+          & "$env:PGBIN\pg_isready.exe" -h 127.0.0.1 -p 5432 -t 60
+          if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL did not start' }
+          $env:PGPASSWORD = 'root'
+          & "$env:PGBIN\createdb.exe" -h 127.0.0.1 -U postgres commender
+          if ($LASTEXITCODE -ne 0) { throw 'createdb failed' }
+      - run: npm ci
+        working-directory: gateway
+      - run: npm run build
+        working-directory: gateway
+      - name: Build native agent
+        run: cargo build -p webrising-commender-agent
+      - name: Run gateway and the Windows agent smoke
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'gateway.log'
+          $gateway = Start-Process -FilePath node -ArgumentList 'dist/index.js' -WorkingDirectory gateway `
+            -RedirectStandardOutput $log -RedirectStandardError "$log.err" -PassThru -NoNewWindow
+          try {
+            $up = $false
+            foreach ($i in 1..60) {
+              try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8787/health | Out-Null; $up = $true; break } catch { Start-Sleep -Seconds 1 }
+            }
+            if (-not $up) { Get-Content $log, "$log.err" -ErrorAction SilentlyContinue; throw 'gateway did not start' }
+            node gateway/test/agent-platform-e2e.mjs
+            if ($LASTEXITCODE -ne 0) { Get-Content $log, "$log.err" -Tail 80 -ErrorAction SilentlyContinue; throw 'platform smoke failed' }
+          } finally {
+            Stop-Process -Id $gateway.Id -Force -ErrorAction SilentlyContinue
+          }
   windows-service-smoke:
     runs-on: windows-latest
     steps:

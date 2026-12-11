@@ -195,6 +195,47 @@ jobs:
           path: dist/*
           retention-days: 14
 
+  # The real macOS agent against a real gateway (same smoke as Windows and
+  # Linux). Informational: it never blocks the macOS package, because Mac
+  # runner capacity is scarce (plans/MONITORING_AND_OPERATIONS_PLAN.md, decision 8).
+  agent-e2e-macos:
+    runs-on: macos-latest
+    continue-on-error: true
+    env:
+      DATABASE_URL: postgres://commender@127.0.0.1:5432/commender
+      CONTROL_API_KEY: ci-control-key-0123456789-0123456789
+      APPROVAL_SIGNING_SECRET: ci-approval-secret-0123456789-012345 # gitleaks:allow -- synthetic CI value
+      PUBLIC_BASE_URL: http://127.0.0.1:8787
+      HOST: 127.0.0.1
+      PORT: 8787
+      AGENT_PING_INTERVAL_MS: 1000
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: gateway/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Start PostgreSQL
+        run: |
+          brew install postgresql@16
+          PG="$(brew --prefix postgresql@16)/bin"
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U commender --auth=trust >/dev/null
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -l "$RUNNER_TEMP/pg.log" -o "-p 5432" start
+          "$PG/pg_isready" -h 127.0.0.1 -p 5432 -t 60
+          "$PG/createdb" -h 127.0.0.1 -U commender commender
+      - run: npm ci
+        working-directory: gateway
+      - run: npm run build
+        working-directory: gateway
+      - run: cargo build -p webrising-commender-agent
+      - name: Run gateway and the macOS agent smoke
+        run: |
+          (cd gateway && node dist/index.js > "$RUNNER_TEMP/gateway.log" 2>&1 &)
+          for i in $(seq 60); do curl -fsS http://127.0.0.1:8787/health >/dev/null && break; sleep 1; done
+          node gateway/test/agent-platform-e2e.mjs || { tail -80 "$RUNNER_TEMP/gateway.log"; exit 1; }
+
   ios-app:
     # WECOMMANDER for iPhone (mobile/ios, SwiftUI on CenterCore): builds for
     # the simulator, unsigned. Installing on a phone is done from Xcode.
