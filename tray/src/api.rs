@@ -244,6 +244,33 @@ impl Api {
         Ok(body)
     }
 
+    /// A call whose refusals the caller reads itself (Süreçler, scheduled
+    /// tasks): the HTTP status and the JSON body (Null when there is none),
+    /// refusals included, so the server's own `error` / `message` text can be
+    /// shown. Only a network failure or a 401 is an error.
+    pub async fn raw(
+        &self,
+        token: &str,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<(u16, Value), ApiError> {
+        let mut req = self
+            .http
+            .request(method, format!("{}{}", self.base, path))
+            .bearer_auth(token);
+        if let Some(body) = body {
+            req = req.json(&body);
+        }
+        let response = req.send().await.map_err(|e| ApiError::Network(short(&e)))?;
+        let status = response.status().as_u16();
+        let body: Value = response.json().await.unwrap_or(Value::Null);
+        if status == 401 {
+            return Err(ApiError::Unauthorized);
+        }
+        Ok((status, body))
+    }
+
     fn get(&self, token: &str, path: &str) -> reqwest::RequestBuilder {
         self.http
             .get(format!("{}{}", self.base, path))
