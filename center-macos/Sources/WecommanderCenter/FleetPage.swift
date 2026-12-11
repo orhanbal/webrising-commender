@@ -304,8 +304,12 @@ struct FleetCardView: View {
                     }
                 }
                 details(health)
-                if let address = FleetText.primaryAddress(health) {
-                    FleetAddressButton(address: address)
+                HStack(spacing: 8) {
+                    if let address = FleetText.primaryAddress(health) {
+                        FleetAddressButton(address: address)
+                    }
+                    Spacer(minLength: 0)
+                    processesButton
                 }
             } else if item.status == .unresponsive {
                 Text(item.errorText ?? L.t("Yanıt vermiyor"))
@@ -314,16 +318,34 @@ struct FleetCardView: View {
                     Text(latency).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             } else if item.status == .online {
-                Text(L.t("ölçülüyor")).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text(L.t("ölçülüyor")).font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    processesButton
+                }
             }
         }
         .padding(12)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
         .contextMenu {
+            if item.status == .online {
+                Button(L.t("Süreçler…")) { openProcesses() }
+            }
             if let address = FleetText.primaryAddress(item.health) {
                 Button(L.t("IP adresini kopyala")) { FleetAddressButton.copy(address) }
             }
         }
+    }
+
+    /// "Süreçler": the device's processes in their own window (online devices only).
+    private var processesButton: some View {
+        Button(L.t("Süreçler")) { openProcesses() }
+            .controlSize(.small)
+            .help(L.t("Bu cihazdaki süreçleri gör ve gerekirse sonlandır."))
+    }
+
+    private func openProcesses() {
+        DeviceProcessesWindows.show(app: app, deviceId: item.id, name: item.name)
     }
 
     private var statusColor: Color {

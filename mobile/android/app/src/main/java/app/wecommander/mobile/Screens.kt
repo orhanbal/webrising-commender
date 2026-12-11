@@ -349,7 +349,14 @@ fun minutesFor(choice: String, now: ZonedDateTime = ZonedDateTime.now()): Int? =
 // ---- devices ----
 
 @Composable
-fun DevicesScreen(state: UiState, modifier: Modifier, model: AppModel, onRefresh: () -> Unit) {
+fun DevicesScreen(
+    state: UiState,
+    modifier: Modifier,
+    model: AppModel,
+    onRefresh: () -> Unit,
+    onProcesses: (String) -> Unit = {},
+    onTasks: () -> Unit = {},
+) {
     val forever = stringResource(R.string.forever)
     var refreshing by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Device?>(null) }
@@ -383,6 +390,22 @@ fun DevicesScreen(state: UiState, modifier: Modifier, model: AppModel, onRefresh
             }
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
+                item(key = "scheduled-tasks") {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(onClick = onTasks).padding(horizontal = Gap, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.tasks_title), style = MaterialTheme.typography.titleSmall, color = Brand.Accent)
+                            Text(
+                                stringResource(R.string.tasks_entry_help), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider()
+                }
                 items(state.devices, key = { it.id }) { device ->
                     Row(
                         Modifier.fillMaxWidth().clickable { editing = device }.padding(horizontal = Gap, vertical = 12.dp),
@@ -414,7 +437,12 @@ fun DevicesScreen(state: UiState, modifier: Modifier, model: AppModel, onRefresh
                                 onUpdate = { confirmUpdate = it },
                             )
                         }
-                        TextButton(onClick = { editing = device }) { Text(stringResource(R.string.permissions)) }
+                        Column(horizontalAlignment = Alignment.End) {
+                            TextButton(onClick = { editing = device }) { Text(stringResource(R.string.permissions)) }
+                            if (device.online) {
+                                TextButton(onClick = { onProcesses(device.id) }) { Text(stringResource(R.string.processes_button)) }
+                            }
+                        }
                     }
                     HorizontalDivider()
                 }

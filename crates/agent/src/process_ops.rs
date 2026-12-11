@@ -463,14 +463,19 @@ async fn exec_with_timeout_bounds(
 pub fn list() -> Result<Value> {
     // sysinfo measures CPU between two refreshes: a single refresh reports 0
     // for every process. Two samples ~250 ms apart, as health_snapshot does.
+    // The default refresh leaves out the owner: ask for it explicitly.
+    let kind = sysinfo::ProcessRefreshKind::everything()
+        .without_environ()
+        .without_cmd()
+        .with_user(sysinfo::UpdateKind::OnlyIfNotSet);
     let mut system = System::new();
     system.refresh_cpu_usage();
-    system.refresh_processes(ProcessesToUpdate::All, true);
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     std::thread::sleep(
         sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.max(std::time::Duration::from_millis(250)),
     );
     system.refresh_cpu_usage();
-    system.refresh_processes(ProcessesToUpdate::All, true);
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     let cpus = system.cpus().len().max(1) as f32;
     let users = sysinfo::Users::new_with_refreshed_list();
 
@@ -501,7 +506,7 @@ pub fn list() -> Result<Value> {
 // process_kill is a HIGH-risk, approval-gated operation. Never allow it to
 // terminate the Agent, its supervisors, or PID 1. Snapshot descendants before
 // sending signals so a parent cannot orphan its still-running children.
-pub fn kill(pid: u32) -> Result<Value> {
+pub fn kill(pid: u32, expected_start_time: Option<u64>) -> Result<Value> {
     if pid <= 1 {
         return Err(anyhow!("protected process cannot be terminated"));
     }
@@ -528,6 +533,11 @@ pub fn kill(pid: u32) -> Result<Value> {
         .process(target)
         .ok_or_else(|| anyhow!("process not found"))?;
     let target_start = original.start_time();
+    if expected_start_time.is_some_and(|expected| expected != target_start) {
+        return Err(anyhow!(
+            "process {pid} is no longer the one that was listed (it restarted or the PID was reused)"
+        ));
+    }
 
     let mut children: std::collections::HashMap<Pid, Vec<Pid>> = std::collections::HashMap::new();
     for (child_pid, process) in system.processes() {
@@ -810,9 +820,35 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn process_kill_refuses_a_reused_pid() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let err = kill(child.id(), Some(1)).unwrap_err().to_string();
+        assert!(err.contains("no longer the one"), "{err}");
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "the process was not touched"
+        );
+        let mut system = System::new();
+        system.refresh_processes(ProcessesToUpdate::All, true);
+        let start = system
+            .process(Pid::from_u32(child.id()))
+            .unwrap()
+            .start_time();
+        assert_eq!(
+            kill(child.id(), Some(start)).unwrap()["terminationConfirmed"],
+            true
+        );
+        let _ = child.wait();
+    }
+
+    #[test]
     fn process_kill_rejects_agent_and_system_processes() {
-        assert!(kill(1).unwrap_err().to_string().contains("protected"));
-        assert!(kill(std::process::id())
+        assert!(kill(1, None).unwrap_err().to_string().contains("protected"));
+        assert!(kill(std::process::id(), None)
             .unwrap_err()
             .to_string()
             .contains("protected"));
@@ -851,7 +887,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(25));
         }
-        let result = kill(child.id());
+        let result = kill(child.id(), None);
         if result.is_err() {
             let _ = child.kill();
             let _ = child.wait();
@@ -916,7 +952,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         };
         assert!(sleep_observed, "TERM-ignoring grandchild was not ready");
-        let result = kill(child.id()).unwrap();
+        let result = kill(child.id(), None).unwrap();
         assert!(result["escalatedProcesses"].as_u64().unwrap_or(0) >= 1);
         assert_eq!(result["terminationConfirmed"], true);
         assert!(
@@ -1142,7 +1178,7 @@ mod kill_freeze_tests {
         }
         assert!(ready.exists(), "shell did not start its children");
         std::thread::sleep(Duration::from_millis(200));
-        let result = kill(child.id()).unwrap();
+        let result = kill(child.id(), None).unwrap();
         assert_eq!(result["terminationConfirmed"], true, "{result}");
         let _ = child.wait();
         std::thread::sleep(Duration::from_millis(200));
@@ -1187,6 +1223,11 @@ mod kill_freeze_tests {
             .expect("own process listed");
         assert!(mine["cpu"].as_f64().unwrap() > 0.0, "{mine}");
         assert!(mine["startTime"].as_u64().unwrap() > 0, "{mine}");
-        assert!(mine.get("user").is_some(), "{mine}");
+        // The owner is named wherever the platform can say who it is.
+        #[cfg(unix)]
+        assert!(
+            mine["user"].as_str().is_some_and(|u| !u.is_empty()),
+            "{mine}"
+        );
     }
 }

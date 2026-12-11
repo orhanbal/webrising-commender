@@ -81,7 +81,14 @@ enum class MonitorSegment { Devices, Live }
 /** İzleme: two segments, the device cards ("Cihazlar") and the live AI activity ("Canlı Akış"). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MonitorScreen(state: UiState, monitor: MonitorState, live: LiveState, modifier: Modifier, model: AppModel) {
+fun MonitorScreen(
+    state: UiState,
+    monitor: MonitorState,
+    live: LiveState,
+    modifier: Modifier,
+    model: AppModel,
+    onProcesses: (String) -> Unit = {},
+) {
     var segment by rememberSaveable { mutableStateOf(MonitorSegment.Devices) }
     val progress = mergedProgress(state.devices, monitor.items)
     val running = runningUpdateCount(progress.values)
@@ -109,7 +116,7 @@ fun MonitorScreen(state: UiState, monitor: MonitorState, live: LiveState, modifi
             )
         }
         when (segment) {
-            MonitorSegment.Devices -> MonitorDevices(state, monitor, progress, Modifier.weight(1f), model)
+            MonitorSegment.Devices -> MonitorDevices(state, monitor, progress, Modifier.weight(1f), model, onProcesses)
             MonitorSegment.Live -> LiveActivityScreen(state, monitor, live, Modifier.weight(1f), model)
         }
     }
@@ -131,6 +138,7 @@ private fun MonitorDevices(
     progress: Map<String, UpdateProgress?>,
     modifier: Modifier,
     model: AppModel,
+    onProcesses: (String) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -190,6 +198,7 @@ private fun MonitorDevices(
                         canUpdate = canUpdate, updating = item.id in state.updating,
                         progress = progress[item.id],
                         onUpdate = { confirm = it },
+                        onProcesses = { onProcesses(item.id) },
                     )
                 }
             }
@@ -272,6 +281,7 @@ fun MonitorCard(
     updating: Boolean,
     progress: UpdateProgress?,
     onUpdate: (Device) -> Unit,
+    onProcesses: (() -> Unit)? = null,
 ) {
     Card(
         Modifier.fillMaxWidth(),
@@ -326,6 +336,14 @@ fun MonitorCard(
                     HealthDetails(health, rate)
                     CardFacts(item, health)
                 }
+            }
+            // Süreçler: only for a connected agent (the server answers 409 for an offline one).
+            if (onProcesses != null && item.status != FleetStatus.Offline) {
+                OutlinedButton(
+                    onClick = onProcesses,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    modifier = Modifier.height(34.dp),
+                ) { Text(stringResource(R.string.processes_button)) }
             }
         }
     }

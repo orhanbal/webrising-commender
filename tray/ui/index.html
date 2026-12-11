@@ -41,6 +41,7 @@
     <button data-tab="autonomy" role="tab">Otonom mod</button>
     <button data-tab="devices" role="tab">Cihazlar</button>
     <button data-tab="monitor" role="tab">İzleme</button>
+    <button data-tab="tasks" role="tab" title="Zamanlanmış görevler">Görevler</button>
     <button data-tab="ssh" role="tab" id="sshTabButton" hidden>SSH</button>
     <button data-tab="settings" role="tab">Ayarlar</button>
   </nav>
@@ -154,6 +155,52 @@
         <button id="liveNew" class="newlines" hidden>↑ Yeni satırlar</button>
       </div>
     </div>
+  </div>
+
+  <!-- Zamanlanmış görevler: WECOMMANDER's own scheduled tasks (sched.rs); read when the tab opens. -->
+  <div id="tab-tasks" class="tab" hidden>
+    <div id="taskMain">
+      <h2 class="screen-title">Zamanlanmış görevler</h2>
+      <p id="taskSubtitle" class="small muted"></p>
+      <div class="row monhead">
+        <span id="taskStatus" class="small muted"></span>
+        <span class="row tight"><button id="taskRefresh">Yenile</button><button id="taskNew" class="primary">Yeni görev</button></span>
+      </div>
+      <div id="taskNotice" hidden></div>
+      <p id="taskReadOnly" class="card small" hidden></p>
+      <ul id="taskList" class="list"></ul>
+      <p id="taskEmpty" class="empty" hidden></p>
+    </div>
+    <div id="taskPane" hidden></div>
+  </div>
+
+  <!-- Süreçler: one online device's processes (procs.rs); read every 5 s while on screen. -->
+  <div id="procScreen" hidden>
+    <div class="screenhead">
+      <button id="procBack" class="icon" title="Geri (Esc)" aria-label="Geri">←</button>
+      <h2 id="procTitle" class="screen-title ellipsis"></h2>
+    </div>
+    <div class="monfilter">
+      <input type="search" id="procSearch" placeholder="Ad, kullanıcı ya da PID ara" aria-label="Süreç ara" autocomplete="off" spellcheck="false">
+      <select id="procSort" aria-label="Sıralama" title="Sıralama">
+        <option value="cpu">İşlemci</option>
+        <option value="memory">Bellek</option>
+        <option value="name">Ad</option>
+      </select>
+      <button id="procRefresh">Yenile</button>
+    </div>
+    <p id="procStatus" class="small muted"></p>
+    <div id="procNotice" hidden></div>
+    <div id="procConfirm" class="card warn" hidden>
+      <p id="procConfirmText" class="small"></p>
+      <div class="row"><button id="procConfirmYes" class="danger">Sonlandır</button><button id="procConfirmNo" class="ghost">Vazgeç</button></div>
+    </div>
+    <p id="procError" class="error" role="alert" hidden></p>
+    <table id="procTable" class="proctable" hidden>
+      <thead><tr><th>Ad</th><th class="num">PID</th><th class="num">İşlemci</th><th class="num">Bellek</th><th></th></tr></thead>
+      <tbody id="procRows"></tbody>
+    </table>
+    <p id="procEmpty" class="empty" hidden></p>
   </div>
 
   <!-- Linux: SSH servers shared with remote AI through this computer (hybrid.js). -->

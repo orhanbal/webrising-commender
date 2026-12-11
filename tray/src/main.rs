@@ -16,6 +16,8 @@ mod hybrid;
 mod hybrid;
 mod live;
 mod oplog;
+mod procs;
+mod sched;
 mod selfupdate;
 mod store;
 
@@ -2505,6 +2507,19 @@ fn main() {
             device_update,
             set_monitor,
             set_monitor_filter,
+            procs::processes_load,
+            procs::processes_view,
+            procs::processes_close,
+            procs::process_kill,
+            sched::sched_list,
+            sched::sched_set_enabled,
+            sched::sched_run,
+            sched::sched_delete,
+            sched::sched_runs,
+            sched::sched_editor,
+            sched::sched_check,
+            sched::sched_save,
+            sched::sched_preview,
             refresh,
             hide_panel,
             default_name,

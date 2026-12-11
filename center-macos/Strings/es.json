@@ -312,5 +312,15 @@
  "Ad, ana makine adı veya IP ara": "Buscar nombre, hostname o IP",
  "Eşleşen cihaz yok.": "Ningún dispositivo coincide.",
  "IP adresini kopyala": "Copiar dirección IP",
- "Filtre": "Filtro"
+ "Filtre": "Filtro",
+ "Bu cihazdaki süreçleri gör ve gerekirse sonlandır.": "Ver los procesos de este dispositivo y finalizar uno si hace falta.",
+ "Bu görevi sunucuyu kaydeden bilgisayardaki WECOMMANDER uygulaması çalıştırır; o sırada uygulama açık ve oturumu açık olmalı.": "La app WECOMMANDER del ordenador que guardó el servidor ejecuta esta tarea; en ese momento la app debe estar abierta y con la sesión iniciada.",
+ "Bu sunucu süreç listesini henüz desteklemiyor.": "Este servidor aún no admite la lista de procesos.",
+ "Cihaz çevrimdışı; süreçleri okunamıyor.": "El dispositivo está sin conexión; no se pueden leer sus procesos.",
+ "Süreç ve başlattığı alt süreçler hemen kapanır; kaydedilmemiş işleri kaybolabilir.": "El proceso y los procesos hijos que inició se cierran de inmediato; el trabajo sin guardar puede perderse.",
+ "Süreçleri yalnız sahip ve yöneticiler sonlandırabilir.": "Solo los propietarios y administradores pueden finalizar procesos.",
+ "Süreçler…": "Procesos…",
+ "Sırala": "Ordenar",
+ "WECOMMANDER bu görevleri zamanı gelince kendisi çalıştırır: cihazlarda ajan, kayıtlı SSH sunucularında o sunucuyu kaydeden bilgisayardaki uygulama.": "WECOMMANDER ejecuta estas tareas por sí mismo cuando toca: el agente en los dispositivos y, en los servidores SSH guardados, la app del ordenador que guardó ese servidor.",
+ "{0} sıraya alındı; sunucuyu kaydeden bilgisayardaki uygulama çalıştırır.": "{0} se puso en cola; la app del ordenador que guardó el servidor la ejecutará."
 }

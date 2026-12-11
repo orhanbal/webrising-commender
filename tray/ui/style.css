@@ -179,3 +179,40 @@ button.current:disabled { color: var(--muted); }
 .details { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 4px; }
 button.addr { height: auto; padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; }
 button.addr:hover { text-decoration: underline; background: transparent !important; }
+
+/* Süreçler and Zamanlanmış görevler. */
+.screen-title { font: 600 16px/22px "Segoe UI Variable Display", "Segoe UI", sans-serif; margin: 4px 0 6px; }
+.screenhead { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; min-width: 0; }
+.screenhead .screen-title { margin: 0; min-width: 0; }
+.monfilter select { flex: none; }
+button.mini { height: 26px; padding: 0 8px; font-size: 12px; }
+.cardactions { margin-top: 8px; }
+.row.tight { margin-top: 0; gap: 6px; }
+.proctable { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
+.proctable th { position: sticky; top: 0; background: var(--surface); color: var(--muted); font-weight: 600; text-align: left; padding: 4px; border-bottom: 1px solid var(--stroke); }
+.proctable td { padding: 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.proctable th:nth-child(1) { width: auto; }
+.proctable th:nth-child(2) { width: 54px; }
+.proctable th:nth-child(3) { width: 54px; }
+.proctable th:nth-child(4) { width: 62px; }
+.proctable th:nth-child(5) { width: 84px; }
+.proctable .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.proctable .pname { min-width: 0; }
+.rbadge { flex: none; display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; line-height: 16px; font-weight: 600; color: #fff; background: #8a8a8a; white-space: nowrap; }
+.rbadge.good { background: var(--ok); }
+.rbadge.bad { background: var(--danger); }
+.rbadge.warn { background: #c27c0e; }
+.rbadge.busy { background: var(--accent); }
+@media (prefers-color-scheme: dark) { .rbadge.good, .rbadge.bad, .rbadge.busy, .rbadge.warn { color: #000; } }
+code.oneline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
+pre.output { margin: 4px 0 8px; padding: 8px 10px; max-height: 220px; overflow: auto; border-radius: 4px; background: var(--code); font: 12px/18px "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; }
+.field { margin-bottom: 4px; }
+.field select, .field textarea, .field input[type=number], .field input[type=time], .field input[type=datetime-local] { width: 100%; }
+textarea, input[type=number], input[type=time], input[type=datetime-local] { padding: 6px 10px; border: 1px solid var(--stroke); border-bottom-color: var(--muted); border-radius: 4px; background: var(--card); color: var(--text); font: inherit; outline: none; }
+input[type=number], input[type=time], input[type=datetime-local] { height: 32px; }
+textarea { resize: vertical; min-height: 72px; }
+textarea:focus { border-bottom: 2px solid var(--accent); }
+.mono { font-family: "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace; font-size: 12px; }
+.runs { max-height: 200px; overflow: auto; margin-bottom: 6px; }
+.runline { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; min-height: 28px; padding: 4px 6px; border: 0; background: transparent; text-align: left; }
+.runline.active { background: var(--code); }

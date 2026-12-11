@@ -51,7 +51,8 @@ const commandSchema = z.string().min(1).max(4000)
 
 const taskFields = {
   name: z.string().trim().min(1).max(80),
-  description: z.string().trim().max(500),
+  // The Windows and macOS apps send null for an empty description; store it as "".
+  description: z.preprocess((v) => (v === null ? "" : v), z.string().trim().max(500)),
   target: targetSchema,
   command: commandSchema,
   schedule: scheduleSchema,

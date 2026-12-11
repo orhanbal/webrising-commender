@@ -204,6 +204,26 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
     public async Task<DeviceUpdateReply> RequestDeviceUpdateAsync(string token, string deviceId, CancellationToken ct = default) =>
         Read<DeviceUpdateReply>(await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/update", token, new { }, ct).ConfigureAwait(false));
 
+    /// <summary>Süreçler: a device's processes (viewer and up). 409 device_offline, 404 device_not_found, 422 the device failed.</summary>
+    public async Task<DeviceProcessList> DeviceProcessesAsync(string token, string deviceId, CancellationToken ct = default) =>
+        DeviceProcesses.Parse(await SendAsync(HttpMethod.Get, $"/api/devices/{DeviceGuid(deviceId):D}/processes", token, null, ct).ConfigureAwait(false))
+        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    /// <summary>
+    /// Ends a listed process and its children (admin or owner; 403 otherwise).
+    /// The start time makes the device refuse a PID reused since the list: a
+    /// 422 whose <see cref="GatewayException.Code"/> is the device's own sentence.
+    /// </summary>
+    public async Task EndDeviceProcessAsync(string token, string deviceId, DeviceProcess process, CancellationToken ct = default)
+    {
+        var node = await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/processes/kill", token, DeviceProcesses.KillBody(process), ct).ConfigureAwait(false);
+        if (node?["ok"]?.GetValueKind() == JsonValueKind.False)
+        {
+            var error = node["error"]?.GetValueKind() == JsonValueKind.String ? node["error"]!.GetValue<string>() : "";
+            throw new GatewayException(GatewayErrorKind.Http, 422, error, error.Length > 0 ? error : L.T("Sunucudan beklenmeyen yanıt."));
+        }
+    }
+
     /// <summary>This app's own update progress for its device (downloading, installing, restarting, failed). Callers ignore failures.</summary>
     public async Task ReportUpdateProgressAsync(string token, string deviceId, string stage, int? percent, string? message, CancellationToken ct = default)
     {

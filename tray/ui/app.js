@@ -149,6 +149,7 @@ function renderDevices() {
          d.agentVersion ? "sürüm " + d.agentVersion : null,
          d.trustLevel === "full" ? `otonom (${until(d.trustFullUntil)})` : d.trustLevel === "strict" ? "sıkı" : "standart"]
           .filter(Boolean).join(" · ")),
+      d.online ? el("div", { class: "row cardactions" }, procsButton(d)) : null,
       updateControls(d, progressFor(d.id))))));
 }
 
@@ -401,6 +402,7 @@ function monitorCard(c) {
       c.address ? el("button", { class: "addr", title: "Kopyala", onclick: (e) => copyText(c.address, e.currentTarget, c.address) }, c.address) : null,
       ...details.map((d) => el("span", {}, d))));
   }
+  if (stateName === "online") body.push(el("div", { class: "row cardactions" }, procsButton({ id: c.id, name: c.name })));
   return el("li", { class: "item mon" }, head, ...body,
     updateControls(Object.assign({ id: c.id, name: c.name, online: c.online }, device), progressFor(c.id, c.updateView)));
 }
@@ -800,6 +802,439 @@ $("oplogRetention").addEventListener("change", async () => {
   renderOplog();
 });
 
+// ---- Süreçler: one device's processes (procs.rs sorts, filters and words them) ----
+const procs = { device: null, sort: "cpu", timer: null, view: null, loading: false, killing: false, confirm: null, notice: null };
+
+function errorText(error) {
+  return typeof error === "string" ? error : (error && error.message) || String(error);
+}
+
+function noticeNode(notice) {
+  if (!notice) return null;
+  return el("div", { class: "card small " + (notice.ok ? "oktext" : "warntext"), role: "status" }, notice.text);
+}
+
+function procsOpen() { return !!procs.device; }
+
+// Opened from an online device (İzleme card or Cihazlar list): the screen
+// takes the whole panel until "←" or Esc.
+function openProcs(device) {
+  procs.device = { id: device.id, name: device.name };
+  procs.view = null; procs.confirm = null; procs.notice = null; procs.killing = false;
+  $("procSearch").value = "";
+  $("procSort").value = procs.sort;
+  document.querySelector(".tabs").hidden = true;
+  for (const panel of document.querySelectorAll(".tab")) panel.hidden = true;
+  $("procScreen").hidden = false;
+  // İzleme and Canlı Akış stop reading while they are not on screen.
+  invoke("set_monitor_open", { open: false }).catch(() => {});
+  invoke("set_live_open", { open: false }).catch(() => {});
+  renderProcs();
+  loadProcs(false);
+  restartProcTimer(5);
+}
+
+function closeProcs() {
+  if (!procsOpen()) return;
+  procs.device = null; procs.view = null; procs.confirm = null; procs.notice = null;
+  clearInterval(procs.timer); procs.timer = null;
+  invoke("processes_close").catch(() => {});
+  $("procScreen").hidden = true;
+  document.querySelector(".tabs").hidden = false;
+  selectTab(tab);
+}
+
+function restartProcTimer(seconds) {
+  clearInterval(procs.timer);
+  // Reads only while the screen is open and the panel on screen (the app
+  // also skips a read while its window is hidden).
+  procs.timer = setInterval(() => { if (procsOpen() && !document.hidden) loadProcs(true); }, Math.max(2, seconds) * 1000);
+}
+
+function procArgs() {
+  return { id: procs.device.id, sort: $("procSort").value, query: $("procSearch").value };
+}
+
+async function loadProcs(auto) {
+  if (!procsOpen() || procs.loading) return;
+  procs.loading = true;
+  const id = procs.device.id;
+  try {
+    const view = await invoke("processes_load", Object.assign(procArgs(), { auto }));
+    if (procsOpen() && procs.device.id === id) {
+      if (!procs.view || procs.view.refreshSecs !== view.refreshSecs) restartProcTimer(view.refreshSecs || 5);
+      procs.view = view;
+    }
+  } catch (error) {
+    if (procsOpen() && procs.device.id === id) procs.view = { error: errorText(error), rows: [], title: procs.device.name + " · Süreçler" };
+  } finally {
+    procs.loading = false;
+  }
+  renderProcs();
+}
+
+async function reviewProcs() {
+  if (!procsOpen()) return;
+  try { procs.view = await invoke("processes_view", procArgs()); } catch (_) { /* keep the last view */ }
+  renderProcs();
+}
+
+function renderProcs() {
+  if (!procsOpen()) return;
+  const v = procs.view;
+  $("procTitle").textContent = (v && v.title) || procs.device.name + " · Süreçler";
+  const loading = !v || v.loading;
+  $("procStatus").textContent = loading
+    ? "Süreçler okunuyor…"
+    : v.error ? "" : [v.countText, v.observedText].filter(Boolean).join(" · ");
+  $("procError").hidden = !(v && v.error);
+  $("procError").textContent = (v && v.error) || "";
+  const notice = noticeNode(procs.notice);
+  $("procNotice").hidden = !notice;
+  $("procNotice").replaceChildren(...(notice ? [notice] : []));
+  const c = procs.confirm;
+  $("procConfirm").hidden = !c;
+  if (c) $("procConfirmText").textContent = `${c.name} (PID ${c.pid}) ve alt süreçleri sonlandırılsın mı?`;
+  $("procConfirmYes").disabled = procs.killing;
+  $("procConfirmYes").textContent = procs.killing ? "Sonlandırılıyor…" : "Sonlandır";
+  const rows = (v && !v.error && v.rows) || [];
+  $("procTable").hidden = rows.length === 0;
+  $("procEmpty").hidden = loading || !!v.error || rows.length > 0;
+  $("procEmpty").textContent = v && v.noMatch ? "Bu aramayla eşleşen süreç yok." : "Süreç yok.";
+  const admin = canUpdate();
+  $("procRows").replaceChildren(...rows.map((r) => el("tr", {},
+    el("td", { class: "pname" },
+      el("div", { class: "ellipsis", title: r.exe || r.name }, r.name),
+      el("div", { class: "small muted ellipsis", title: r.startedAt ? "Başlangıç: " + r.startedAt : null },
+        [r.user || "—", r.startedText].join(" · "))),
+    el("td", { class: "num" }, r.pid == null ? "—" : String(r.pid)),
+    el("td", { class: "num" }, r.cpuText),
+    el("td", { class: "num" }, r.memoryText),
+    el("td", { class: "num" }, el("button", {
+      class: "ghost mini",
+      disabled: procs.killing || !r.canKill || !admin,
+      title: !admin ? "Süreç sonlandırmak için yönetici ya da sahip rolü gerekiyor." : !r.canKill ? "Bu süreç sonlandırılamaz." : null,
+      onclick: () => { procs.confirm = r; procs.notice = null; renderProcs(); },
+    }, "Sonlandır")))));
+}
+
+async function killProc() {
+  const r = procs.confirm;
+  if (!r || procs.killing || !procsOpen()) return;
+  procs.killing = true;
+  renderProcs();
+  try {
+    const text = await invoke("process_kill", { id: procs.device.id, pid: r.pid, startTime: r.startTime, name: r.name });
+    procs.notice = { ok: true, text };
+  } catch (error) {
+    procs.notice = { ok: false, text: errorText(error) };
+  } finally {
+    procs.killing = false;
+    procs.confirm = null;
+  }
+  renderProcs();
+  await loadProcs(false);
+}
+
+$("procBack").addEventListener("click", closeProcs);
+$("procRefresh").addEventListener("click", () => loadProcs(false));
+$("procSearch").addEventListener("input", reviewProcs);
+$("procSort").addEventListener("change", () => { procs.sort = $("procSort").value; reviewProcs(); });
+$("procConfirmNo").addEventListener("click", () => { procs.confirm = null; renderProcs(); });
+$("procConfirmYes").addEventListener("click", killProc);
+
+function procsButton(device) {
+  return el("button", { class: "mini", title: "Bu cihazda çalışan süreçler", onclick: () => openProcs(device) }, "Süreçler");
+}
+
+// ---- Zamanlanmış görevler (sched.rs words everything; the window renders) ----
+const tasks = { view: null, loading: false, error: null, notice: null, deleting: null, busy: new Set(), pane: null, previewTimer: null, previewSeq: 0 };
+
+async function loadTasks() {
+  if (tasks.loading) return;
+  tasks.loading = true;
+  renderTasks();
+  try {
+    tasks.view = await invoke("sched_list");
+    tasks.error = null;
+  } catch (error) {
+    tasks.error = errorText(error);
+  } finally {
+    tasks.loading = false;
+  }
+  renderTasks();
+}
+
+function toneBadge(tone, text, title) {
+  return el("span", { class: "rbadge " + (tone || "none"), title: title || null }, text);
+}
+
+async function taskAction(id, command, args) {
+  tasks.busy.add(id);
+  renderTasks();
+  try {
+    tasks.notice = { ok: true, text: await invoke(command, Object.assign({ id }, args || {})) };
+  } catch (error) {
+    tasks.notice = { ok: false, text: errorText(error) };
+  } finally {
+    tasks.busy.delete(id);
+  }
+  await loadTasks();
+}
+
+function taskRow(t, canEdit) {
+  const busy = tasks.busy.has(t.id);
+  const deleting = tasks.deleting === t.id;
+  const actions = deleting
+    ? el("div", { class: "confirm card warn" },
+        el("p", { class: "small" }, el("strong", {}, `${t.name} silinsin mi?`), " Görev ve çalışma geçmişi silinir; bu geri alınamaz."),
+        el("div", { class: "row" },
+          el("button", { class: "danger", onclick: () => { tasks.deleting = null; taskAction(t.id, "sched_delete"); } }, "Sil"),
+          el("button", { class: "ghost", onclick: () => { tasks.deleting = null; renderTasks(); } }, "Vazgeç")))
+    : el("div", { class: "row" },
+        el("label", { class: "inline small", title: t.enabled ? "Açık" : "Kapalı" },
+          el("input", { type: "checkbox", checked: t.enabled, disabled: !canEdit || busy,
+            onchange: (e) => taskAction(t.id, "sched_set_enabled", { enabled: e.currentTarget.checked }) }),
+          t.enabled ? "Açık" : "Kapalı"),
+        el("button", { class: "mini", disabled: !canEdit || busy, onclick: () => taskAction(t.id, "sched_run") }, "Şimdi çalıştır"),
+        el("button", { class: "mini", onclick: () => openRuns(t) }, "Çalışma geçmişi"),
+        el("button", { class: "mini", disabled: !canEdit || busy, onclick: () => openEditor(t.id) }, "Düzenle"),
+        el("button", { class: "mini ghost", disabled: !canEdit || busy, onclick: () => { tasks.deleting = t.id; renderTasks(); } }, "Sil"));
+  return el("li", { class: "item" },
+    el("div", { class: "meta" },
+      el("strong", { class: "grow ellipsis", title: t.description || t.name }, t.name),
+      toneBadge(t.tone, t.statusText, t.lastText)),
+    el("div", { class: "small muted" }, t.whereWhen),
+    el("div", { class: "small muted" }, t.nextText + (t.lastText ? " · " + t.lastText : "")),
+    el("code", { class: "oneline", title: t.command }, t.command),
+    actions);
+}
+
+function renderTasks() {
+  if (!state || state.phase !== "signedIn") return;
+  const v = tasks.view;
+  $("taskMain").hidden = !!tasks.pane;
+  $("taskPane").hidden = !tasks.pane;
+  $("taskSubtitle").textContent = v ? v.subtitle : "";
+  $("taskRefresh").disabled = tasks.loading;
+  $("taskNew").disabled = !v || !v.canEdit;
+  $("taskStatus").classList.toggle("warntext", !!tasks.error);
+  $("taskStatus").textContent = tasks.loading && !v ? "Görevler okunuyor…" : tasks.error || (v ? `${v.items.length} görev` : "");
+  $("taskReadOnly").hidden = !(v && v.readOnly);
+  $("taskReadOnly").textContent = (v && v.readOnly) || "";
+  const notice = noticeNode(tasks.notice);
+  $("taskNotice").hidden = !notice;
+  $("taskNotice").replaceChildren(...(notice ? [notice] : []));
+  const items = (v && !tasks.error && v.items) || [];
+  $("taskList").replaceChildren(...items.map((t) => taskRow(t, v.canEdit)));
+  $("taskEmpty").hidden = !v || !!tasks.error || items.length > 0;
+  $("taskEmpty").textContent = v ? v.empty : "";
+}
+
+function closePane() {
+  tasks.pane = null;
+  clearTimeout(tasks.previewTimer);
+  $("taskPane").replaceChildren();
+  renderTasks();
+}
+
+$("taskRefresh").addEventListener("click", () => { tasks.notice = null; loadTasks(); });
+$("taskNew").addEventListener("click", () => openEditor(null));
+
+// The run history of one task.
+async function openRuns(t) {
+  tasks.pane = { kind: "runs" };
+  const box = $("taskPane");
+  box.replaceChildren(el("h2", { class: "screen-title" }, `${t.name}: çalışma geçmişi`), el("p", { class: "small muted" }, "Okunuyor…"));
+  renderTasks();
+  let view;
+  try {
+    view = await invoke("sched_runs", { id: t.id });
+  } catch (error) {
+    box.replaceChildren(el("h2", { class: "screen-title" }, `${t.name}: çalışma geçmişi`),
+      el("p", { class: "error" }, errorText(error)),
+      el("div", { class: "row" }, el("button", { onclick: closePane }, "Kapat")));
+    return;
+  }
+  if (!tasks.pane || tasks.pane.kind !== "runs") return;
+  let selected = view.runs.length ? view.runs[0].id : null;
+  const output = el("pre", { class: "output" });
+  const list = el("ul", { class: "plain runs" });
+  const draw = () => {
+    list.replaceChildren(...view.runs.map((r) => el("li", {},
+      el("button", { class: "runline" + (r.id === selected ? " active" : ""), onclick: () => { selected = r.id; draw(); } },
+        toneBadge(r.tone, r.statusText), el("span", { class: "small muted ellipsis" }, r.line)))));
+    const run = view.runs.find((r) => r.id === selected);
+    output.textContent = run ? run.details : "";
+  };
+  draw();
+  box.replaceChildren(
+    el("h2", { class: "screen-title" }, view.title),
+    ...(view.runs.length
+      ? [list, el("p", { class: "small muted" }, "Çıktı (stdout ve stderr, en fazla 64 KiB, sonu tutulur)"), output]
+      : [el("p", { class: "empty" }, "Bu görev henüz hiç çalışmadı.")]),
+    el("div", { class: "row" }, el("button", { onclick: closePane }, "Kapat")));
+}
+
+// Create / edit: the same fields as the Windows and macOS apps, then
+// "Komutu onayla" with the exact command and target before saving.
+async function openEditor(id, keep) {
+  let editor;
+  try {
+    editor = await invoke("sched_editor", { id });
+  } catch (error) {
+    tasks.notice = { ok: false, text: errorText(error) };
+    renderTasks();
+    return;
+  }
+  const form = keep ? keep.form : editor.form;
+  tasks.pane = { kind: "editor", id, editor };
+  drawEditor(id, editor, form, keep ? keep.error : null);
+  renderTasks();
+}
+
+function field(label, control, hint) {
+  return el("div", { class: "field" }, el("label", {}, label), control, hint || null);
+}
+
+function drawEditor(id, editor, form, error) {
+  const box = $("taskPane");
+  const input = (type, value, attrs) => el("input", Object.assign({ type, value: value == null ? "" : String(value) }, attrs || {}));
+  const select = (value, options) => {
+    const s = el("select", {}, ...options.map(([v, label]) => el("option", { value: String(v) }, label)));
+    s.value = String(value);
+    return s;
+  };
+  const f = {
+    name: input("text", form.name, { maxlength: "80", placeholder: "Gece yedeği" }),
+    description: input("text", form.description, { maxlength: "500" }),
+    target: editor.choices.length
+      ? select(form.target, editor.choices.map((c) => [c.key, c.label]))
+      : select("", [["", "Hedef yok: önce bir cihaz bağla"]]),
+    command: el("textarea", { rows: "4", spellcheck: "false", class: "mono" }),
+    mode: select(form.mode, [[0, "Her gün saat …"], [1, "Her hafta …"], [2, "Her N dakikada bir"], [3, "Bir kez …"], [4, "Gelişmiş: cron"]]),
+    weekday: select(form.weekday, editor.week.map(([d, name]) => [d, name])),
+    clock: input("time", `${String(form.hour).padStart(2, "0")}:${String(form.minute).padStart(2, "0")}`),
+    minutes: input("number", form.minutes, { min: "5", max: "10080", step: "5" }),
+    onceAt: input("datetime-local", form.onceAt),
+    expr: input("text", form.expr, { placeholder: "0 3 * * *", spellcheck: "false", class: "mono" }),
+    timezone: input("text", form.timezone, { spellcheck: "false" }),
+    timeout: input("number", form.timeoutSec, { min: "10", max: "3600", step: "10" }),
+    notify: select(form.notify, editor.notify),
+    enabled: el("input", { type: "checkbox", checked: form.enabled }),
+  };
+  f.command.value = form.command || "";
+  const hint = el("p", { class: "small muted" });
+  const preview = el("pre", { class: "output small" });
+  const errorBox = el("p", { class: "error", role: "alert", hidden: !error }, error || "");
+  const rows = {
+    weekday: field("Gün", f.weekday),
+    clock: field("Saat", f.clock),
+    minutes: field("Kaç dakikada bir (5–10080)", f.minutes),
+    onceAt: field("Tarih", f.onceAt),
+    expr: field("Cron ifadesi (dakika saat gün ay haftanın günü)", f.expr),
+  };
+  const read = () => {
+    const [hour, minute] = (f.clock.value || "03:00").split(":").map(Number);
+    return {
+      name: f.name.value, description: f.description.value, target: f.target.value, command: f.command.value,
+      mode: Number(f.mode.value), hour: hour || 0, minute: minute || 0, weekday: Number(f.weekday.value),
+      minutes: Math.round(Number(f.minutes.value) || 0), onceAt: f.onceAt.value, expr: f.expr.value,
+      timezone: f.timezone.value, timeoutSec: Math.round(Number(f.timeout.value) || 0), notify: f.notify.value,
+      enabled: f.enabled.checked,
+    };
+  };
+  const sync = () => {
+    const mode = Number(f.mode.value);
+    rows.weekday.hidden = mode !== 1;
+    rows.clock.hidden = mode !== 0 && mode !== 1;
+    rows.minutes.hidden = mode !== 2;
+    rows.onceAt.hidden = mode !== 3;
+    rows.expr.hidden = mode !== 4;
+    const choice = editor.choices.find((c) => c.key === f.target.value);
+    hint.textContent = choice ? choice.hint : "";
+    hint.hidden = !choice;
+  };
+  const refreshPreview = () => {
+    clearTimeout(tasks.previewTimer);
+    const seq = ++tasks.previewSeq;
+    tasks.previewTimer = setTimeout(async () => {
+      preview.textContent = "Hesaplanıyor…";
+      let text;
+      try { text = await invoke("sched_preview", { form: read() }); } catch (e) { text = errorText(e); }
+      if (seq === tasks.previewSeq) preview.textContent = text;
+    }, 500);
+  };
+  for (const key of ["mode", "weekday", "clock", "minutes", "onceAt", "expr", "timezone"]) {
+    f[key].addEventListener("input", refreshPreview);
+    f[key].addEventListener("change", refreshPreview);
+  }
+  f.mode.addEventListener("change", sync);
+  f.target.addEventListener("change", sync);
+  const proceed = el("button", { class: "primary", onclick: async () => {
+    const current = read();
+    proceed.disabled = true;
+    try {
+      const confirm = await invoke("sched_check", { id, form: current });
+      drawConfirm(id, editor, current, confirm);
+    } catch (e) {
+      errorBox.textContent = errorText(e);
+      errorBox.hidden = false;
+      errorBox.scrollIntoView({ block: "nearest" });
+    } finally {
+      proceed.disabled = false;
+    }
+  } }, "Devam");
+  box.replaceChildren(
+    el("h2", { class: "screen-title" }, editor.title),
+    errorBox,
+    field("Ad", f.name),
+    field("Açıklama (isteğe bağlı)", f.description),
+    field("Hedef", f.target, hint),
+    field("Komut", f.command),
+    field("Zamanlama", f.mode),
+    rows.weekday, rows.clock, rows.minutes, rows.onceAt, rows.expr,
+    field("Saat dilimi (IANA, ör. Europe/Istanbul)", f.timezone),
+    field("Sonraki 5 çalışma (bu bilgisayarın saatiyle)", preview),
+    field("Zaman aşımı (saniye, 10–3600)", f.timeout),
+    field("Bildirim (e-posta ve uygulama içi)", f.notify),
+    el("label", { class: "switch" }, f.enabled, " Etkin (zamanı gelince çalışsın)"),
+    el("div", { class: "row" }, proceed, el("button", { class: "ghost", onclick: closePane }, "Vazgeç")));
+  sync();
+  refreshPreview();
+}
+
+function drawConfirm(id, editor, form, confirm) {
+  tasks.pane = { kind: "confirm", id };
+  clearTimeout(tasks.previewTimer);
+  const save = el("button", { class: "primary", onclick: async () => {
+    save.disabled = true;
+    try {
+      const text = await invoke("sched_save", { id, form });
+      tasks.notice = { ok: true, text };
+      closePane();
+      loadTasks();
+    } catch (e) {
+      // Refused: the editor again with the same fields and why.
+      tasks.pane = { kind: "editor", id, editor };
+      drawEditor(id, editor, form, errorText(e));
+    }
+  } }, confirm.saveLabel);
+  $("taskPane").replaceChildren(
+    el("h2", { class: "screen-title" }, "Komutu onayla"),
+    el("p", { class: "small" }, "Bu komut aşağıdaki hedefte, zamanı geldikçe her seferinde onay sorulmadan çalışacak. Kaydetmeden önce kontrol et."),
+    el("p", {}, el("strong", {}, confirm.targetText)),
+    el("p", { class: "small" }, confirm.scheduleText),
+    el("p", { class: "small muted" }, "Komut:"),
+    el("pre", { class: "output" }, confirm.command),
+    el("p", { class: "small muted" }, confirm.footer),
+    ...(confirm.disabledNote ? [el("p", { class: "small muted" }, confirm.disabledNote)] : []),
+    el("div", { class: "row" },
+      save,
+      el("button", { onclick: () => { tasks.pane = { kind: "editor", id, editor }; drawEditor(id, editor, form, null); } }, "Geri dön"),
+      el("button", { class: "ghost", onclick: closePane }, "Vazgeç")));
+}
+
 let lastPhase = null;
 
 function render(next) {
@@ -807,7 +1242,9 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
+    if (state.phase !== "signedIn") { closeProcs(); tasks.view = null; tasks.pane = null; tasks.notice = null; }
     if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
+    if (state.phase === "signedIn" && tab === "tasks") loadTasks();
   }
   $("signedOut").hidden = state.phase !== "signedOut";
   $("linking").hidden = state.phase !== "linking";
@@ -834,6 +1271,8 @@ function render(next) {
     renderOplog();
     renderMonitorSettings();
     renderMonitor();
+    renderTasks();
+    if (procsOpen() && !$("procScreen").hidden) renderProcs();
     if (!$("monLive").hidden) renderLiveDevices();
     $("about").textContent = `Sürüm ${state.version}${me ? " · bu merkez: " + me.name : ""} · ${state.server}`;
   } else {
@@ -849,6 +1288,7 @@ function selectTab(name) {
   for (const button of document.querySelectorAll(".tabs button")) button.classList.toggle("active", button.dataset.tab === name);
   for (const panel of document.querySelectorAll(".tab")) panel.hidden = panel.id !== "tab-" + name;
   if (name === "ssh" && window.hybridShow) window.hybridShow();
+  if (name === "tasks") loadTasks();
   syncMonitorViews();
 }
 
@@ -896,7 +1336,11 @@ $("agentOffNo").addEventListener("click", () => { $("agentConfirm").hidden = tru
 $("agentOffYes").addEventListener("click", async () => { $("agentConfirm").hidden = true; await call("set_agent", { enabled: false }); });
 $("closePanel").addEventListener("click", () => invoke("hide_panel"));
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") invoke("hide_panel");
+  if (event.key !== "Escape") return;
+  // Esc leaves Süreçler or a task form first, then hides the panel.
+  if (procsOpen()) { closeProcs(); return; }
+  if (tab === "tasks" && tasks.pane) { closePane(); return; }
+  invoke("hide_panel");
 });
 
 // Countdown text updates without a round trip.

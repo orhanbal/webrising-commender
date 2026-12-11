@@ -244,11 +244,18 @@ struct AutonomyView: View {
 struct DevicesView: View {
     @EnvironmentObject var model: AppModel
     @State private var editing: Device?
+    @State private var processes: ProcessesTarget?
 
     var body: some View {
         NavigationStack {
             List {
                 ErrorBanner()
+                NavigationLink {
+                    ScheduledTasksView()
+                } label: {
+                    Label(L.t("Zamanlanmış görevler"), systemImage: "calendar.badge.clock")
+                }
+                .brandRow()
                 if model.devices.isEmpty { Text(L.t("Henüz cihaz yok.")).foregroundStyle(.secondary) }
                 ForEach(model.devices) { d in
                     DeviceListRow(device: d)
@@ -259,6 +266,10 @@ struct DevicesView: View {
                                 Button(L.t("Güncelle")) { model.askUpdate(d) }
                                     .tint(Brand.accent)
                             }
+                            if d.online {
+                                Button(L.t("Süreçler")) { processes = ProcessesTarget(id: d.id, name: d.name) }
+                                    .tint(Brand.surfaceHigh)
+                            }
                         }
                 }
             }
@@ -266,6 +277,7 @@ struct DevicesView: View {
             .brandScreen()
             .refreshable { await model.refresh() }
             .sheet(item: $editing) { device in PermissionsView(device: device) }
+            .navigationDestination(item: $processes) { target in DeviceProcessesView(target: target) }
         }
     }
 }

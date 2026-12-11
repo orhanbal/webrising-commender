@@ -47,6 +47,29 @@ data class MonitorState(
     val error: String? = null,
 )
 
+/** Süreçler: the last process list of one device; [error] replaces the list (never a false empty list). */
+data class ProcessesState(
+    val deviceId: String? = null,
+    val items: List<ProcessInfo> = emptyList(),
+    val loaded: Boolean = false,
+    val refreshing: Boolean = false,
+    val error: String? = null,
+    /** PIDs being ended, so their button stays disabled. */
+    val killing: Set<Long> = emptySet(),
+    val observedAt: String? = null,
+)
+
+/** Zamanlanmış görevler: the task list and the actions in flight. */
+data class ScheduledState(
+    val tasks: List<ScheduledTask> = emptyList(),
+    val loaded: Boolean = false,
+    val refreshing: Boolean = false,
+    val error: String? = null,
+    /** Tasks with a toggle, run or delete being sent. */
+    val busy: Set<String> = emptySet(),
+    val saving: Boolean = false,
+)
+
 /** Canlı Akış: the lines kept in memory (the last 1000) and why the poll stopped, if it did. */
 data class LiveState(
     val lines: List<LiveLine> = emptyList(),
@@ -77,6 +100,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val _live = MutableStateFlow(LiveState())
     val live: StateFlow<LiveState> = _live.asStateFlow()
     private val liveCursor = LiveCursor()
+    private val _processes = MutableStateFlow(ProcessesState())
+    val processes: StateFlow<ProcessesState> = _processes.asStateFlow()
+    private val _scheduled = MutableStateFlow(ScheduledState())
+    val scheduled: StateFlow<ScheduledState> = _scheduled.asStateFlow()
 
     /** A long poll cannot be interrupted; a reply that arrives after the loop restarted is dropped. */
     @Volatile
@@ -206,6 +233,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun signedOut(message: String?) {
         _monitor.value = MonitorState()
+        _processes.value = ProcessesState()
+        _scheduled.value = ScheduledState()
         liveGeneration++
         synchronized(liveCursor) { liveCursor.reset() }
         _live.value = LiveState()
@@ -553,4 +582,198 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Wait a moment, for the first frame after a sign-in. */
     suspend fun settle() = delay(50)
+
+    // ---- Süreçler: polled every 5 s only while the screen is shown and the app is in front ----
+
+    suspend fun runProcesses(deviceId: String) {
+        if (_processes.value.deviceId != deviceId) _processes.value = ProcessesState(deviceId = deviceId)
+        while (true) {
+            if (_state.value.phase == Phase.SignedIn) pollProcesses(deviceId)
+            delay(5_000)
+        }
+    }
+
+    fun refreshProcesses(deviceId: String) = viewModelScope.launch {
+        _processes.update { it.copy(refreshing = true) }
+        pollProcesses(deviceId)
+        _processes.update { it.copy(refreshing = false) }
+    }
+
+    private suspend fun pollProcesses(deviceId: String) {
+        val api = store.api() ?: return
+        try {
+            val list = io { api.processes(deviceId) }
+            _processes.update {
+                if (it.deviceId != deviceId) it
+                else it.copy(items = list.items, observedAt = list.observedAt, loaded = true, error = null)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is Api.Error.Unauthorized) {
+                fail(e)
+                return
+            }
+            _processes.update { if (it.deviceId != deviceId) it else it.copy(loaded = true, error = processErrorText(e)) }
+        }
+    }
+
+    /** The person's language; a device's own reason (422) is shown as the server wrote it. */
+    private fun processErrorText(e: Throwable): String {
+        if (e !is Api.Error.Http) return errorText(app, e)
+        return when (processError(e.status, e.code)) {
+            ProcessError.Offline -> app.getString(R.string.processes_offline)
+            ProcessError.NotFound -> app.getString(R.string.processes_not_found)
+            ProcessError.Forbidden -> app.getString(R.string.error_role)
+            ProcessError.Device -> e.code
+            ProcessError.Other -> errorText(app, e)
+        }
+    }
+
+    /** Ends one process (after the person confirmed), then lists again. */
+    fun killProcess(deviceId: String, process: ProcessInfo) {
+        val api = store.api() ?: return
+        if (process.pid in _processes.value.killing) return
+        _processes.update { it.copy(killing = it.killing + process.pid) }
+        viewModelScope.launch {
+            try {
+                io { api.killProcess(deviceId, process) }
+                _state.update { it.copy(message = app.getString(R.string.process_killed, process.label, process.pid)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is Api.Error.Unauthorized) fail(e)
+                else _state.update { it.copy(error = app.getString(R.string.process_kill_failed, processErrorText(e))) }
+            } finally {
+                _processes.update { it.copy(killing = it.killing - process.pid) }
+            }
+            pollProcesses(deviceId)
+        }
+    }
+
+    // ---- Zamanlanmış görevler ----
+
+    /** While the screen is shown: the list now, then every 15 s (last run and next run change on the server). */
+    suspend fun runScheduled() {
+        while (true) {
+            if (_state.value.phase == Phase.SignedIn) loadScheduled()
+            delay(15_000)
+        }
+    }
+
+    fun refreshScheduled() = viewModelScope.launch {
+        _scheduled.update { it.copy(refreshing = true) }
+        loadScheduled()
+        refreshDevices()
+        _scheduled.update { it.copy(refreshing = false) }
+    }
+
+    private suspend fun loadScheduled() {
+        val api = store.api() ?: return
+        try {
+            val tasks = io { api.scheduledTasks() }
+            _scheduled.update { it.copy(tasks = tasks, loaded = true, error = null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is Api.Error.Unauthorized) fail(e)
+            else _scheduled.update { it.copy(loaded = true, error = taskErrorText(e)) }
+        }
+    }
+
+    fun taskErrorText(e: Throwable): String {
+        if (e !is Api.Error.Http) return errorText(app, e)
+        return when (taskErrorKind(e.status, e.code, e.serverMessage)) {
+            TaskErrorKind.ReadOnly -> app.getString(R.string.tasks_read_only)
+            TaskErrorKind.Unsupported -> app.getString(R.string.tasks_unsupported)
+            TaskErrorKind.Billing -> app.getString(R.string.tasks_billing)
+            TaskErrorKind.Invalid -> e.serverMessage.orEmpty()
+            TaskErrorKind.Limit -> e.serverMessage ?: errorText(app, e)
+            TaskErrorKind.Other -> errorText(app, e)
+        }
+    }
+
+    /** Runs one action on a task; its error goes to the snackbar. */
+    private fun taskAction(task: ScheduledTask, action: (Api) -> Unit, done: () -> String) {
+        val api = store.api() ?: return
+        if (task.id in _scheduled.value.busy) return
+        _scheduled.update { it.copy(busy = it.busy + task.id) }
+        viewModelScope.launch {
+            try {
+                io { action(api) }
+                _state.update { it.copy(message = done()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is Api.Error.Unauthorized) fail(e)
+                else _state.update { it.copy(error = taskErrorText(e)) }
+            } finally {
+                _scheduled.update { it.copy(busy = it.busy - task.id) }
+            }
+            loadScheduled()
+        }
+    }
+
+    fun setTaskEnabled(task: ScheduledTask, enabled: Boolean) = taskAction(
+        task, { it.updateScheduledTask(task.id, org.json.JSONObject().put("enabled", enabled)) },
+    ) { app.getString(if (enabled) R.string.task_enabled_message else R.string.task_disabled_message, task.name) }
+
+    fun runTaskNow(task: ScheduledTask) = taskAction(task, { it.runScheduledTask(task.id) }) {
+        app.getString(if (task.target.isSsh) R.string.task_queued_ssh else R.string.task_queued_device, task.name)
+    }
+
+    fun deleteTask(task: ScheduledTask) = taskAction(task, { it.deleteScheduledTask(task.id) }) {
+        app.getString(R.string.task_deleted, task.name)
+    }
+
+    /** The last runs of a task (newest first); the error text on failure. */
+    suspend fun taskRuns(task: ScheduledTask): Result<List<TaskRun>> {
+        val api = store.api() ?: return Result.failure(Api.Error.Unauthorized)
+        return try {
+            Result.success(io { api.scheduledTaskRuns(task.id) })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is Api.Error.Unauthorized) fail(e)
+            Result.failure(e)
+        }
+    }
+
+    /** The server's next run times for the form's preview; failure carries the error. */
+    suspend fun previewSchedule(schedule: TaskSchedule, timezone: String): Result<List<Long>> {
+        val api = store.api() ?: return Result.failure(Api.Error.Unauthorized)
+        return try {
+            Result.success(io { api.previewSchedule(schedule, timezone) })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Creates ([existing] null) or saves a task. [done] gets null when saved, else the error text
+     * (the form stays open with what was typed, as on Windows).
+     */
+    fun saveTask(existing: ScheduledTask?, draft: TaskDraft, done: (String?) -> Unit) {
+        val api = store.api() ?: return
+        if (_scheduled.value.saving) return
+        _scheduled.update { it.copy(saving = true) }
+        viewModelScope.launch {
+            val error = try {
+                io { if (existing == null) api.createScheduledTask(draft) else api.updateScheduledTask(existing.id, draft.toJson()) }
+                val name = draft.name.trim()
+                _state.update { it.copy(message = app.getString(if (existing == null) R.string.task_created else R.string.task_saved, name)) }
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is Api.Error.Unauthorized) fail(e)
+                taskErrorText(e)
+            }
+            _scheduled.update { it.copy(saving = false) }
+            done(error)
+            if (error == null) loadScheduled()
+        }
+    }
 }

@@ -253,6 +253,10 @@ pub enum AgentAction {
     ProcessList,
     ProcessKill {
         pid: u32,
+        /// The start time the caller saw (process_list `startTime`): a PID
+        /// reused by another program since then is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_start_time: Option<u64>,
     },
     TaskStart {
         command: String,

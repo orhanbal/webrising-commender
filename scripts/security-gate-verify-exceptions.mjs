@@ -22,7 +22,7 @@ for (const [path, objectId] of vendor) {
 
 // Non-production test values, split so the verifier itself never creates a detector hit.
 const fixtureValues = [
-  ["APPROVAL_SIGNING_SECRET", ["ci", "approval", "secret", "0123456789", "012345"].join("-"), 6],
+  ["APPROVAL_SIGNING_SECRET", ["ci", "approval", "secret", "0123456789", "012345"].join("-"), 7],
   ["APPROVAL_SIGNING_SECRET", ["ci", "compose", "approval", "secret", "0123456789012345"].join("-"), 1],
   ["PADDLE_WEBHOOK_SECRET", ["ci", "test", "secret", "paddle", "signatures", "2026"].join("-"), 1],
   ["MAIL_OUTBOX_KEY", Array(4).fill("0123456789abcdef").join(""), 3],
@@ -47,6 +47,9 @@ for (const path of ["crates/agent/src/redact.rs", "crates/wc-app-core/src/mcp/re
   register(path, 'let jwt = "' + syntheticJwt + '";', 1);
 }
 register("docs/QUICKSTART.md", "RELAY_CLUSTER_SECRET=<same cluster secret>", 1);
+// The informational macOS real-agent smoke (macos.yml, agent-e2e-macos) uses the same CI value.
+register(".github/workflows/macos.yml",
+  "APPROVAL_SIGNING_SECRET: " + ["ci", "approval", "secret", "0123456789", "012345"].join("-"), 1);
 
 const result = execFileSync("git", ["grep", "-n", "-F", "--", annotation, "--", "."],
   { encoding: "utf8" });
@@ -70,5 +73,5 @@ for (const row of result.trimEnd().split("\n")) {
 for (const [key, missing] of expected) {
   assert.equal(missing, 0, "Missing synthetic fixture exception: " + key.split("\0")[0]);
 }
-assert.equal(scanned, 16, "Exactly 16 synthetic fixture lines should be exempt");
-console.log("Security Gate: 16 synthetic fixture lines and 2 pinned vendor bundles verified");
+assert.equal(scanned, 18, "Exactly 18 synthetic fixture lines should be exempt");
+console.log("Security Gate: 18 synthetic fixture lines and 2 pinned vendor bundles verified");

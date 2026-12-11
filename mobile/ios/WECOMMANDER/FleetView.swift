@@ -33,6 +33,8 @@ struct FleetView: View {
     @EnvironmentObject var model: AppModel
     @State private var tab = FleetTab.devices
     @State private var query = ""
+    /// The device whose "Süreçler" is open (pushed onto this navigation).
+    @State private var processes: ProcessesTarget?
 
     var body: some View {
         NavigationStack {
@@ -52,6 +54,7 @@ struct FleetView: View {
             }
             .background(Brand.background)
             .navigationTitle(L.t("İzleme"))
+            .navigationDestination(item: $processes) { target in DeviceProcessesView(target: target) }
         }
         .onAppear { model.fleetVisible = true }
         .onDisappear { model.fleetVisible = false }
@@ -96,7 +99,8 @@ struct FleetView: View {
                 }
             }
             ForEach(visible) { item in
-                FleetCardRow(item: item, device: model.devices.first { $0.id == item.id })
+                FleetCardRow(item: item, device: model.devices.first { $0.id == item.id },
+                             openProcesses: { processes = ProcessesTarget(id: item.id, name: item.name) })
                     .listRowBackground(
                         RoundedRectangle(cornerRadius: 18).fill(Brand.surfaceHigh)
                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Brand.stroke, lineWidth: 1))
@@ -121,6 +125,8 @@ struct FleetCardRow: View {
     @EnvironmentObject var model: AppModel
     let item: FleetItem
     let device: Device?
+    /// "Süreçler" of an online device.
+    var openProcesses: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -159,9 +165,15 @@ struct FleetCardRow: View {
                 if !parts.isEmpty {
                     Text(parts.joined(separator: "  ·  ")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-                if let address = FleetText.primaryAddress(health) {
-                    FleetAddressButton(address: address)
+                HStack(spacing: 8) {
+                    if let address = FleetText.primaryAddress(health) {
+                        FleetAddressButton(address: address)
+                    }
+                    Spacer(minLength: 0)
+                    processesButton
                 }
+            } else if item.status == .online {
+                HStack { Spacer(minLength: 0); processesButton }
             } else if item.status == .unresponsive {
                 Text(item.errorText ?? L.t("Yanıt vermiyor")).font(.caption).foregroundStyle(Brand.warning)
                 if let latency = FleetText.latency(item.rttMs) {
@@ -170,6 +182,24 @@ struct FleetCardRow: View {
             }
         }
         .padding(.vertical, 4)
+        .contextMenu {
+            if item.status == .online, let openProcesses {
+                Button { openProcesses() } label: { Label(L.t("Süreçler"), systemImage: "list.bullet.rectangle") }
+            }
+        }
+    }
+
+    /// "Süreçler": the device's processes, listed and ended over the server.
+    @ViewBuilder
+    private var processesButton: some View {
+        if let openProcesses {
+            Button { openProcesses() } label: {
+                Label(L.t("Süreçler"), systemImage: "list.bullet.rectangle")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .tint(Brand.accent)
+        }
     }
 
     private var statusColor: Color {
