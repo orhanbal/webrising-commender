@@ -434,6 +434,11 @@ struct HostsPage: View {
                                         app.openURL(AgentDevices.filesURL(server: app.settings.server, deviceId: device.id))
                                     }
                                     Button(L.t("Yapay zekâ yetkileri…")) { app.openDevicePermissions(device.id) }
+                                    if device.online {
+                                        Button(L.t("Süreçler…")) {
+                                            DeviceProcessesWindows.show(app: app, deviceId: device.id, name: device.name)
+                                        }
+                                    }
                                     if FleetUpdate.action(device, progress: device.update) == .update && app.canUpdateDevices {
                                         Button(L.t("Güncelle")) { app.askUpdate(device) }
                                     }
