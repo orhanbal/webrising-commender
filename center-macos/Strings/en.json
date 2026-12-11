@@ -322,5 +322,9 @@
  "Süreçler…": "Processes…",
  "Sırala": "Sort",
  "WECOMMANDER bu görevleri zamanı gelince kendisi çalıştırır: cihazlarda ajan, kayıtlı SSH sunucularında o sunucuyu kaydeden bilgisayardaki uygulama.": "WECOMMANDER runs these tasks itself when they're due: the agent on devices, and on saved SSH servers the app on the computer that saved that server.",
- "{0} sıraya alındı; sunucuyu kaydeden bilgisayardaki uygulama çalıştırır.": "{0} was queued; the app on the computer that saved the server will run it."
+ "{0} sıraya alındı; sunucuyu kaydeden bilgisayardaki uygulama çalıştırır.": "{0} was queued; the app on the computer that saved the server will run it.",
+ "{0} üzerinden": "via {0}",
+ "Bilgisayar çevrimdışı": "Computer offline",
+ "SSH sunucusu": "SSH server",
+ "Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.": "This device's agent is out of date; update the agent to end processes."
 }

@@ -114,6 +114,42 @@ final class AgentProcessesTests: XCTestCase {
         }
     }
 
+    func testEndOnAnOldAgentShowsTheServersMessage() async {
+        let text = "Bu cihazın ajanı süreç sonlandırmayı güvenle yapamayacak kadar eski. Önce ajanı güncelleyin."
+        let fake = FakeTransport { _ in (422, "{\"ok\":false,\"error\":\"agent_update_required\",\"message\":\"\(text)\"}") }
+        let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
+        do {
+            try await client.endDeviceProcess(token: "tok", deviceId: deviceId,
+                                              process: DeviceProcess(pid: 412, name: "nginx", startTime: 1_800_000_000))
+            XCTFail("expected the refusal")
+        } catch {
+            XCTAssertEqual(DeviceProcesses.error(error), text, "the message, not the code")
+        }
+    }
+
+    func testEndOkFalseOnA200PrefersTheMessage() async {
+        let fake = FakeTransport { _ in (200, "{\"ok\":false,\"error\":\"agent_update_required\",\"message\":\"update first\"}") }
+        let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
+        do {
+            try await client.endDeviceProcess(token: "tok", deviceId: deviceId,
+                                              process: DeviceProcess(pid: 412, name: "nginx", startTime: 1_800_000_000))
+            XCTFail("expected the refusal")
+        } catch {
+            XCTAssertEqual(DeviceProcesses.error(error), "update first")
+        }
+    }
+
+    func testOldAgentTurnsSonlandirOff() {
+        XCTAssertTrue(DeviceProcesses.agentTooOld(false))
+        XCTAssertFalse(DeviceProcesses.agentTooOld(true))
+        XCTAssertFalse(DeviceProcesses.agentTooOld(nil), "opened from Cihazlar: the server decides")
+        XCTAssertFalse(DeviceProcesses.endAllowed(role: "owner", agentCanEnd: false))
+        XCTAssertTrue(DeviceProcesses.endAllowed(role: "owner", agentCanEnd: true))
+        XCTAssertTrue(DeviceProcesses.endAllowed(role: "admin", agentCanEnd: nil))
+        XCTAssertFalse(DeviceProcesses.endAllowed(role: "viewer", agentCanEnd: true))
+        XCTAssertEqual(DeviceProcesses.agentTooOldText, "Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.")
+    }
+
     func testListErrorsInWords() async {
         func failure(_ status: Int, _ body: String) async -> String {
             let fake = FakeTransport { _ in (status, body) }

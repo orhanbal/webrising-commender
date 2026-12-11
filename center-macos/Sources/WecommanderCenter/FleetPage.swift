@@ -274,21 +274,30 @@ struct FleetCardView: View {
             HStack(spacing: 8) {
                 Circle().fill(statusColor).frame(width: 8, height: 8)
                 Text(item.name).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.tail)
+                if item.isSSH {
+                    FleetSSHBadge()
+                }
                 Spacer(minLength: 4)
                 Text(item.statusText(now: app.now))
                     .font(.caption).foregroundStyle(item.status == .unresponsive ? Color.orange : Color.secondary)
                     .lineLimit(1)
             }
-            let platform = AgentDevices.platformName(item.platform)
-            let version = item.agentVersion ?? device?.agentVersion
-            let subtitle = [platform, version.map { L.f("Sürüm {0}", $0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            if let viaText = item.viaText {
+                Text(viaText).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            }
             if !subtitle.isEmpty {
                 Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            if let device {
-                FleetUpdateRow(app: app, device: device, progress: item.update)
-            } else if let progress = item.update {
-                FleetProgressBar(progress: progress, now: app.now)
+            if let os = item.health?.osVersion {
+                Text(os).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            }
+            // SSH servers have no agent: no update button or progress.
+            if !item.isSSH {
+                if let device {
+                    FleetUpdateRow(app: app, device: device, progress: item.update)
+                } else if let progress = item.update {
+                    FleetProgressBar(progress: progress, now: app.now)
+                }
             }
             if item.status == .online, let health = item.health {
                 FleetMeter(title: L.t("İşlemci"), value: health.cpuPercent)
@@ -314,7 +323,7 @@ struct FleetCardView: View {
             } else if item.status == .unresponsive {
                 Text(item.errorText ?? L.t("Yanıt vermiyor"))
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                if let latency = FleetText.latency(item.rttMs) {
+                if !item.isSSH, let latency = FleetText.latency(item.rttMs) {
                     Text(latency).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             } else if item.status == .online {
@@ -328,7 +337,7 @@ struct FleetCardView: View {
         .padding(12)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
         .contextMenu {
-            if item.status == .online {
+            if item.status == .online && !item.isSSH {
                 Button(L.t("Süreçler…")) { openProcesses() }
             }
             if let address = FleetText.primaryAddress(item.health) {
@@ -337,15 +346,26 @@ struct FleetCardView: View {
         }
     }
 
-    /// "Süreçler": the device's processes in their own window (online devices only).
+    /// "Platform · Sürüm 1.2.3"; an SSH server has no agent version.
+    private var subtitle: String {
+        let platform = AgentDevices.platformName(item.platform)
+        let version = item.isSSH ? nil : (item.agentVersion ?? device?.agentVersion)
+        return [platform, version.map { L.f("Sürüm {0}", $0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// "Süreçler": the device's processes in their own window (online agent devices only).
+    @ViewBuilder
     private var processesButton: some View {
-        Button(L.t("Süreçler")) { openProcesses() }
-            .controlSize(.small)
-            .help(L.t("Bu cihazdaki süreçleri gör ve gerekirse sonlandır."))
+        if !item.isSSH {
+            Button(L.t("Süreçler")) { openProcesses() }
+                .controlSize(.small)
+                .help(L.t("Bu cihazdaki süreçleri gör ve gerekirse sonlandır."))
+        }
     }
 
     private func openProcesses() {
-        DeviceProcessesWindows.show(app: app, deviceId: item.id, name: item.name)
+        guard !item.isSSH else { return }
+        DeviceProcessesWindows.show(app: app, deviceId: item.id, name: item.name, agentCanEnd: item.canEndProcesses)
     }
 
     private var statusColor: Color {
@@ -367,14 +387,17 @@ struct FleetCardView: View {
 
     @ViewBuilder
     private func details(_ health: FleetHealth) -> some View {
-        let parts = [
-            FleetMath.networkText(rx: card.rx, tx: card.tx).map { L.f("Ağ {0}", $0) },
+        // SSH servers: no network speed or ping (nothing is shown, never 0).
+        let ssh = item.isSSH
+        let candidates: [String?] = [
+            ssh ? nil : FleetMath.networkText(rx: card.rx, tx: card.tx).map { L.f("Ağ {0}", $0) },
             FleetText.load(health, platform: item.platform),
             FleetText.swap(health),
             FleetMath.uptimeText(health.uptimeSeconds).map { L.f("Açık {0}", $0) },
-            FleetText.latency(item.rttMs),
+            ssh ? nil : FleetText.latency(item.rttMs),
             FleetText.networkErrors(health.networkErrors),
-        ].compactMap { $0 }
+        ]
+        let parts = candidates.compactMap { $0 }
         if !parts.isEmpty {
             Text(parts.joined(separator: "  ·  ")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -428,6 +451,19 @@ struct FleetUpdateRow: View {
                 .controlSize(.small)
                 .disabled(true)
         }
+    }
+}
+
+/// The small "SSH" mark of a saved SSH server's card.
+private struct FleetSSHBadge: View {
+    var body: some View {
+        Text("SSH")
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .foregroundStyle(Color.accentColor)
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .accessibilityLabel(L.t("SSH sunucusu"))
     }
 }
 

@@ -135,7 +135,8 @@ final class FleetMonitor: ObservableObject {
             card.item = item
             if stale { card.cpuHistory = []; card.memoryHistory = [] }
             let health = item.online ? item.health : nil
-            let rates = liveRates.update(id: item.id, health: health, at: now)
+            // SSH servers have no network counters: no speed is tracked for them.
+            let rates = liveRates.update(id: item.id, health: item.rateHealth, at: now)
             card.rx = rates.rx
             card.tx = rates.tx
             if let cpu = health?.cpuPercent { Self.push(cpu, to: &card.cpuHistory) }

@@ -12,6 +12,7 @@ const snapshot = {
   processCount: 120,
   cpu: { count: 4, usagePercent: 12.5, loadAverage: { one: 0.5, five: 0.4, fifteen: 0.3 } },
   hostname: "web-1",
+  os: "Linux 24.04 Ubuntu",
   memory: { totalBytes: 8e9, availableBytes: 2e9, usedPercent: 75, swapTotalBytes: 2e9, swapUsedBytes: 5e8 },
   disks: [
     { mount: "/boot/efi", totalBytes: 5e8, availableBytes: 1e8, usedPercent: 80 },
@@ -42,6 +43,7 @@ test("summarizeHealth picks the system disk and real interfaces", () => {
   assert.equal(h.networkErrors, 3, "container interfaces are not counted");
   assert.deepEqual(h.addresses, ["203.0.113.5", "2001:db8::5"]);
   assert.equal(h.hostname, "web-1");
+  assert.equal(h.osVersion, "Linux 24.04 Ubuntu");
   const win = fleet.summarizeHealth({ cpu: { usagePercent: 3, loadAverage: null }, disks: [
     { mount: "D:\\", totalBytes: 2e12, usedPercent: 10 }, { mount: "C:\\", totalBytes: 5e11, usedPercent: 40 }] });
   assert.equal(win.diskMount, "C:\\");
@@ -60,7 +62,7 @@ test("fleetHealth asks online devices only, reports failures, and caches briefly
   let now = 1_000_000;
   const deps = {
     devices: async () => [
-      { id: "a", name: "A", platform: "linux", agent_version: "1.0.5", capabilities: [], root_capable: true, last_seen_at: new Date("2026-12-10T07:00:00Z") },
+      { id: "a", name: "A", platform: "linux", agent_version: "1.0.5", capabilities: ["process", "process-kill-start-time"], root_capable: true, last_seen_at: new Date("2026-12-10T07:00:00Z") },
       { id: "b", name: "B", platform: "windows", agent_version: "1.0.5", capabilities: [], root_capable: false },
       { id: "c", name: "C", platform: "macos", agent_version: "1.0.5", capabilities: [], root_capable: false },
     ],
@@ -83,6 +85,9 @@ test("fleetHealth asks online devices only, reports failures, and caches briefly
   assert.equal(items[2]!.rttMs, null, "no round trip for an offline device");
   assert.equal(items[0]!.lastSeenAt, "2026-12-10T07:00:00.000Z");
   assert.equal(items[1]!.lastSeenAt, null);
+  assert.deepEqual(items.map((i) => i.canEndProcesses), [true, false, false], "only agents that check the start time");
+  assert.ok(items.every((i) => i.kind === "agent"));
+  assert.equal(fleet.hasCapability(null, "process"), false);
   await fleet.fleetHealth("org", deps);
   assert.equal(calls, 2, "served from the cache");
   now += 5_000;
@@ -125,4 +130,55 @@ test("a Center may read the fleet and ask for updates", () => {
   assert.equal(centerMayAccess("POST", `/api/devices/${id}/processes`), false);
   assert.equal(centerMayAccess("GET", `/api/devices/${id}/processes/kill`), false);
   assert.equal(centerMayAccess("POST", "/api/device/request"), false, "no generic device actions");
+});
+
+test("SSH servers: overview numbers, offline computers and a 30 s cache", async () => {
+  fleet.resetFleetCache();
+  const h = fleet.summarizeOverview({
+    hostname: "db-1", os: "Ubuntu 24.04 LTS", uptimeSecs: 7200, load: [0.5, 0.4, 0.3], cpus: 2, cpuPercent: 31.5,
+    memTotalKb: 4_000_000, memAvailableKb: 1_000_000, swapTotalKb: 1_000_000, swapFreeKb: 750_000,
+    disks: [{ mount: "/boot", sizeKb: 500_000, usedKb: 400_000, availKb: 100_000 },
+      { mount: "/", sizeKb: 100_000_000, usedKb: 40_000_000, availKb: 60_000_000 }],
+    processes: 140, zombies: 0,
+  }, "2026-12-11T10:00:00.000Z");
+  assert.equal(h.cpuPercent, 31.5);
+  assert.equal(h.memoryPercent, 75);
+  assert.equal(h.memoryTotalBytes, 4_096_000_000);
+  assert.equal(h.diskMount, "/");
+  assert.equal(h.diskPercent, 40);
+  assert.equal(h.swapPercent, 25);
+  assert.equal(h.load5, 0.4);
+  assert.equal(h.osVersion, "Ubuntu 24.04 LTS");
+  assert.equal(h.networkReceivedBytes, null, "no network counters over SSH");
+  assert.equal(h.observedAt, "2026-12-11T10:00:00.000Z");
+  const empty = fleet.summarizeOverview(null, "x");
+  assert.equal(empty.cpuCount, null);
+  assert.equal(empty.memoryPercent, null);
+
+  let calls = 0;
+  let now = 5_000_000;
+  const deps = {
+    targets: async () => [
+      { target_id: "ssh-a", name: "db", center_name: "Laptop", online: true },
+      { target_id: "ssh-b", name: "web", center_name: "Laptop", online: true },
+      { target_id: "ssh-c", name: "old", center_name: "Desktop", online: false },
+    ],
+    overview: async (id: string) => {
+      calls++;
+      return id === "ssh-a" ? { ok: true as const, data: { cpuPercent: 5 } } : { ok: false as const, error: "ssh_failed" };
+    },
+    now: () => now,
+  };
+  const items = await fleet.sshFleetHealth("org:user", deps);
+  assert.deepEqual(items.map((i) => [i.kind, i.status, i.via]),
+    [["ssh", "online", "Laptop"], ["ssh", "unresponsive", "Laptop"], ["ssh", "offline", "Desktop"]]);
+  assert.equal(items[0]!.health!.cpuPercent, 5);
+  assert.equal(items[1]!.error, "ssh_failed");
+  assert.equal(calls, 2, "no overview for a computer that is offline");
+  assert.ok(items.every((i) => i.canEndProcesses === false && i.update === null));
+  now += 20_000;
+  await fleet.sshFleetHealth("org:user", deps);
+  assert.equal(calls, 2, "cached for 30 s");
+  await fleet.sshFleetHealth("org:other", deps);
+  assert.equal(calls, 4, "per person: SSH servers are personal");
 });

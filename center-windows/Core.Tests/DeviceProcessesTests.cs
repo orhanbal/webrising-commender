@@ -197,4 +197,24 @@ public class DeviceProcessesTests
         var denied = await Assert.ThrowsAsync<GatewayException>(() => soft.EndDeviceProcessAsync("tok", DeviceId, P(1234, "node")));
         Assert.Equal("denied by policy", denied.Code);
     }
+
+    [Fact]
+    public async Task AnOldAgentRefusalShowsTheServersSentence()
+    {
+        const string sentence = "Bu cihazın ajanı süreç sonlandırmayı güvenle yapamayacak kadar eski. Önce ajanı güncelleyin.";
+        var gateway = new GatewayClient(new HttpClient(new FakeHandler(_ =>
+            (HttpStatusCode.UnprocessableEntity, $$"""{"ok":false,"error":"agent_update_required","message":"{{sentence}}"}"""))), "https://wecommander.app");
+        var refused = await Assert.ThrowsAsync<GatewayException>(() => gateway.EndDeviceProcessAsync("tok", DeviceId, P(1234, "node")));
+        Assert.Equal("agent_update_required", refused.Code);
+        Assert.Equal(sentence, DeviceProcesses.EndError(refused));
+        // Without a message: still a sentence, never the code.
+        var bare = new GatewayException(GatewayErrorKind.Http, 422, "agent_update_required", "x");
+        Assert.DoesNotContain("agent_update_required", DeviceProcesses.EndError(bare));
+        // Any other 422: the message when present, else the error.
+        var withMessage = new GatewayException(GatewayErrorKind.Http, 422, "kill_failed", "x", "Permission denied");
+        Assert.Equal("Süreç sonlandırılamadı: Permission denied", DeviceProcesses.EndError(withMessage));
+        Assert.Equal("Süreçler okunamadı: Permission denied", DeviceProcesses.ListError(withMessage));
+        Assert.Equal("Süreç sonlandırılamadı: kill_failed", DeviceProcesses.EndError(new GatewayException(GatewayErrorKind.Http, 422, "kill_failed", "x")));
+        Assert.False(string.IsNullOrWhiteSpace(DeviceProcesses.OldAgentHint));
+    }
 }

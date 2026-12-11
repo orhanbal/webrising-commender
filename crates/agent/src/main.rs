@@ -629,6 +629,9 @@ async fn connected_loop(
         "task".into(),
         "pty".into(),
         "system".into(),
+        // process_kill honours expectedStartTime (refuses a reused PID); the
+        // gateway ends processes from the apps only on agents that say so.
+        "process-kill-start-time".into(),
     ];
     if root_capable {
         hello_capabilities.push("root-capable".into());

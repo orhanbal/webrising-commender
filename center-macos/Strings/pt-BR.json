@@ -322,5 +322,9 @@
  "Süreçler…": "Processos…",
  "Sırala": "Ordenar",
  "WECOMMANDER bu görevleri zamanı gelince kendisi çalıştırır: cihazlarda ajan, kayıtlı SSH sunucularında o sunucuyu kaydeden bilgisayardaki uygulama.": "O WECOMMANDER executa essas tarefas sozinho na hora certa: o agente nos dispositivos e, nos servidores SSH salvos, o app do computador que salvou o servidor.",
- "{0} sıraya alındı; sunucuyu kaydeden bilgisayardaki uygulama çalıştırır.": "{0} entrou na fila; o app do computador que salvou o servidor vai executá-la."
+ "{0} sıraya alındı; sunucuyu kaydeden bilgisayardaki uygulama çalıştırır.": "{0} entrou na fila; o app do computador que salvou o servidor vai executá-la.",
+ "{0} üzerinden": "via {0}",
+ "Bilgisayar çevrimdışı": "Computador offline",
+ "SSH sunucusu": "Servidor SSH",
+ "Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.": "O agente deste dispositivo está desatualizado; atualize o agente para encerrar processos."
 }

@@ -678,7 +678,7 @@
  "Windows'tan": "Pelo Windows:",
  "Linux'tan": "Pelo Linux:",
  "Başka bir Yönetim Merkezinden": "Por outro Management Center:",
- "{0} üzerinden": "Por {0}:",
+ "{0} üzerinden": "via {0}",
  "Bu bilgisayarda WECOMMANDER ajanı kurulu değil. Kurmak için wecommander.app panelindeki Cihazlar sayfasındaki Windows komutunu kullan.": "O agente do WECOMMANDER não está instalado neste computador. Para instalar, use o comando para Windows na página Dispositivos do painel wecommander.app.",
  "Bu bilgisayar henüz hesabına bağlı değil. Giriş yaptığında uygulama onu kendiliğinden bağlar; ayrıca bir şey kurman gerekmez.": "Este computador ainda não está conectado à sua conta. Quando você entrar, o app o conecta automaticamente; não é preciso instalar mais nada.",
  "Ajan bu uygulamanın içinde, arka planda çalışıyor. Durursa uygulama onu yeniden başlatır. Tepsiden Çıkış yaparsan ajan da durur.": "O agente roda em segundo plano dentro deste app. Se ele parar, o app o reinicia. Se você escolher Encerrar na bandeja, o agente também para.",
@@ -1579,5 +1579,9 @@
  "{0} (PID {1}) sonlandırıldı.": "{0} (PID {1}) encerrado.",
  "{0} (PID {1}) ve alt süreçleri sonlandırılsın mı?": "Encerrar {0} (PID {1}) e seus processos filhos?",
  "{0} / {1} süreç": "{0} / {1} processos",
- "{0} süreç": "{0} processos"
+ "{0} süreç": "{0} processos",
+ "Bilgisayar çevrimdışı": "Computador offline",
+ "Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.": "O agente deste dispositivo está desatualizado; atualize o agente para encerrar processos.",
+ "Bu cihazın ajanı süreç sonlandırmayı güvenle yapamayacak kadar eski. Önce ajanı güncelleyin.": "O agente deste dispositivo é antigo demais para encerrar processos com segurança. Atualize o agente primeiro.",
+ "Ad, ana makine adı, IP veya sistem ara": "Pesquisar nome, nome do host, IP ou sistema"
 }

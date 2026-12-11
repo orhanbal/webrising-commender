@@ -53,12 +53,16 @@ export type FleetHealth = {
   /** Up to 4 addresses of the real interfaces (no loopback, no link-local). */
   addresses: string[];
   hostname: string | null;
+  /** Operating system name and version as the agent reads it, e.g. "Linux 24.04 Ubuntu". */
+  osVersion: string | null;
   uptimeSeconds: number | null;
   processCount: number | null;
   observedAt: string | null;
 };
 
 export type FleetItem = {
+  /** agent: a device with the WECOMMANDER agent; ssh: a saved SSH server shared through the person's computer. */
+  kind: "agent" | "ssh";
   id: string;
   name: string;
   platform: string | null;
@@ -72,9 +76,17 @@ export type FleetItem = {
   /** Last WebSocket ping round trip in ms (null when unknown). */
   rttMs: number | null;
   lastSeenAt: string | null;
+  /**
+   * The agent refuses a reused PID when ending a process (Süreçler →
+   * Sonlandır). False on older agents: the apps disable the button and ask
+   * for an agent update, and the gateway refuses the request.
+   */
+  canEndProcesses: boolean;
   health: FleetHealth | null;
   error: string | null;
   update: UpdateProgress | null;
+  /** ssh only: the computer (WECOMMANDER app) that reaches this server. */
+  via?: string | null;
 };
 
 export type UpdateVia = "installer" | "app" | "needs_root";
@@ -85,6 +97,11 @@ function num(value: unknown): number | null {
 
 function capabilityList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
+/** Whether the device's last hello advertised this capability. */
+export function hasCapability(value: unknown, capability: string): boolean {
+  return capabilityList(value).includes(capability);
 }
 
 const VIRTUAL_NET = /^(lo|lo0|loopback.*|container\/virtual interfaces)$/i;
@@ -140,6 +157,7 @@ export function summarizeHealth(raw: unknown): FleetHealth {
     networkErrors: anyErrors ? errors : null,
     addresses,
     hostname: typeof s.hostname === "string" ? s.hostname.slice(0, 255) : null,
+    osVersion: typeof s.os === "string" && s.os.trim() ? s.os.trim().slice(0, 120) : null,
     uptimeSeconds: num(s.uptimeSeconds),
     processCount: num(s.processCount),
     observedAt: typeof s.observedAt === "string" ? s.observedAt.slice(0, 40) : null,
@@ -176,10 +194,12 @@ async function collect(organizationId: string, deps: FleetDeps): Promise<FleetIt
   const online = await deps.online(rows.map((r) => r.id));
   return Promise.all(rows.map(async (row): Promise<FleetItem> => {
     const base = {
+      kind: "agent" as const,
       id: row.id, name: row.name, platform: row.platform, agentVersion: row.agent_version,
       online: online.has(row.id),
       rttMs: online.has(row.id) ? deps.rttMs?.(row.id) ?? null : null,
       lastSeenAt: isoOrNull(row.last_seen_at),
+      canEndProcesses: hasCapability(row.capabilities, "process-kill-start-time"),
       update: updateProgress({
         update_stage: row.update_stage ?? null, update_percent: row.update_percent ?? null,
         update_message: row.update_message ?? null, update_started_at: row.update_started_at ?? null,
@@ -215,6 +235,87 @@ export function fleetHealth(organizationId: string, deps: FleetDeps): Promise<Fl
 
 export function resetFleetCache() {
   cache.clear();
+  sshCache.clear();
+}
+
+/** The dashboard numbers from a server_overview reply (an SSH server, via the person's computer). */
+export function summarizeOverview(raw: unknown, observedAt: string): FleetHealth {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
+  const kb = (v: unknown) => { const n = num(v); return n === null ? null : n * 1024; };
+  const memTotal = kb(o.memTotalKb), memAvail = kb(o.memAvailableKb);
+  const swapTotal = kb(o.swapTotalKb), swapFree = kb(o.swapFreeKb);
+  const disks: any[] = Array.isArray(o.disks) ? o.disks : [];
+  const real = disks.filter((d) => (num(d?.sizeKb) ?? 0) * 1024 >= 1_000_000_000);
+  const pct = (d: any) => { const size = num(d?.sizeKb), used = num(d?.usedKb);
+    return size && used !== null ? Math.round((used / size) * 1000) / 10 : null; };
+  const system = real.find((d) => d.mount === "/") ?? [...real].sort((a, b) => (pct(b) ?? 0) - (pct(a) ?? 0))[0];
+  const load: unknown[] = Array.isArray(o.load) ? o.load : [];
+  const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+  return {
+    cpuPercent: num(o.cpuPercent),
+    memoryPercent: memTotal && memAvail !== null ? Math.round(((memTotal - memAvail) / memTotal) * 1000) / 10 : null,
+    memoryTotalBytes: memTotal,
+    diskPercent: system ? pct(system) : null,
+    diskMount: system && typeof system.mount === "string" ? system.mount.slice(0, 200) : null,
+    diskTotalBytes: system ? kb(system.sizeKb) : null,
+    diskAvailableBytes: system ? kb(system.availKb) : null,
+    networkReceivedBytes: null,
+    networkTransmittedBytes: null,
+    load1: num(load[0]),
+    load5: num(load[1]),
+    load15: num(load[2]),
+    cpuCount: num(o.cpus) || null,
+    swapPercent: swapTotal && swapFree !== null ? Math.round(((swapTotal - swapFree) / swapTotal) * 1000) / 10 : null,
+    swapTotalBytes: swapTotal,
+    networkErrors: null,
+    addresses: [],
+    hostname: text(o.hostname, 255),
+    osVersion: text(o.os, 120),
+    uptimeSeconds: num(o.uptimeSecs),
+    processCount: num(o.processes),
+    observedAt,
+  };
+}
+
+export type SshFleetTarget = { target_id: string; name: string; center_name: string; online: boolean };
+
+export type SshFleetDeps = {
+  /** The SSH servers this person shared through their own computers (personal). */
+  targets(): Promise<SshFleetTarget[]>;
+  /** server_overview on that server, through the person's computer. */
+  overview(targetId: string): Promise<{ ok: true; data: unknown } | { ok: false; error: string }>;
+  now(): number;
+};
+
+// An overview runs a script over SSH from the person's computer: read every
+// 30 s at most, whoever asks, and never two at once for the same person.
+const SSH_CACHE_MS = 30_000;
+const sshCache = new Map<string, { at: number; value: Promise<FleetItem[]> }>();
+
+async function collectSsh(deps: SshFleetDeps): Promise<FleetItem[]> {
+  const targets = await deps.targets();
+  return Promise.all(targets.map(async (t): Promise<FleetItem> => {
+    const base = {
+      kind: "ssh" as const, id: t.target_id, name: t.name, platform: "linux", agentVersion: null,
+      online: t.online, rttMs: null, lastSeenAt: null, canEndProcesses: false, update: null, via: t.center_name,
+    };
+    if (!t.online) return { ...base, status: "offline", health: null, error: "connector_offline" };
+    const reply = await deps.overview(t.target_id).catch((e) => ({ ok: false as const, error: shortError(e) }));
+    if (!reply.ok) return { ...base, status: "unresponsive", health: null, error: shortError(reply.error) };
+    return { ...base, status: "online", health: summarizeOverview(reply.data, new Date(deps.now()).toISOString()), error: null };
+  }));
+}
+
+/** Live health of the person's shared SSH servers (cached per person for 30 s). */
+export function sshFleetHealth(personKey: string, deps: SshFleetDeps): Promise<FleetItem[]> {
+  const now = deps.now();
+  for (const [key, entry] of sshCache) if (now - entry.at > 5 * 60_000) sshCache.delete(key);
+  const hit = sshCache.get(personKey);
+  if (hit && now - hit.at < SSH_CACHE_MS) return hit.value;
+  const value = collectSsh(deps);
+  sshCache.set(personKey, { at: now, value });
+  value.catch(() => sshCache.delete(personKey));
+  return value;
 }
 
 /** The build number of an agent version ("1.0.2146" → 2146, "0.1.2052" → 2052). */

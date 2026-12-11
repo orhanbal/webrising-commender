@@ -100,7 +100,9 @@ struct FleetView: View {
             }
             ForEach(visible) { item in
                 FleetCardRow(item: item, device: model.devices.first { $0.id == item.id },
-                             openProcesses: { processes = ProcessesTarget(id: item.id, name: item.name) })
+                             openProcesses: {
+                                 processes = ProcessesTarget(id: item.id, name: item.name, agentCanEnd: item.canEndProcesses)
+                             })
                     .listRowBackground(
                         RoundedRectangle(cornerRadius: 18).fill(Brand.surfaceHigh)
                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Brand.stroke, lineWidth: 1))
@@ -133,18 +135,30 @@ struct FleetCardRow: View {
             HStack(spacing: 8) {
                 Circle().fill(statusColor).frame(width: 10, height: 10)
                 Text(item.name).font(.headline).lineLimit(1)
+                if item.isSSH {
+                    FleetSSHBadge()
+                }
                 Spacer()
                 Text(item.statusText(now: model.now)).font(.caption)
                     .foregroundStyle(item.status == .unresponsive ? Brand.warning : Color.secondary)
                     .lineLimit(1)
             }
+            if let viaText = item.viaText {
+                Text(viaText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
             if !subtitle.isEmpty {
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
-            if let device {
-                FleetUpdateLine(device: device, progress: item.update)
-            } else if let progress = item.update {
-                UpdateProgressBar(progress: progress, now: model.now)
+            if let os = item.health?.osVersion {
+                Text(os).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            // SSH servers have no agent: no update button or progress.
+            if !item.isSSH {
+                if let device {
+                    FleetUpdateLine(device: device, progress: item.update)
+                } else if let progress = item.update {
+                    UpdateProgressBar(progress: progress, now: model.now)
+                }
             }
             if item.status == .online, let health = item.health {
                 FleetBar(title: L.t("İşlemci"), value: health.cpuPercent)
@@ -153,15 +167,7 @@ struct FleetCardRow: View {
                 if let disk = FleetMath.diskText(health) {
                     Text(disk).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
-                let rates = model.fleetRates[item.id]
-                let parts = [
-                    FleetMath.networkText(rx: rates?.rx, tx: rates?.tx).map { L.f("Ağ {0}", $0) },
-                    FleetText.load(health, platform: item.platform),
-                    FleetText.swap(health),
-                    FleetMath.uptimeText(health.uptimeSeconds).map { L.f("Açık {0}", $0) },
-                    FleetText.latency(item.rttMs),
-                    FleetText.networkErrors(health.networkErrors),
-                ].compactMap { $0 }
+                let parts = detailParts(health)
                 if !parts.isEmpty {
                     Text(parts.joined(separator: "  ·  ")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
@@ -176,14 +182,14 @@ struct FleetCardRow: View {
                 HStack { Spacer(minLength: 0); processesButton }
             } else if item.status == .unresponsive {
                 Text(item.errorText ?? L.t("Yanıt vermiyor")).font(.caption).foregroundStyle(Brand.warning)
-                if let latency = FleetText.latency(item.rttMs) {
+                if !item.isSSH, let latency = FleetText.latency(item.rttMs) {
                     Text(latency).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
         }
         .padding(.vertical, 4)
         .contextMenu {
-            if item.status == .online, let openProcesses {
+            if item.status == .online, !item.isSSH, let openProcesses {
                 Button { openProcesses() } label: { Label(L.t("Süreçler"), systemImage: "list.bullet.rectangle") }
             }
         }
@@ -192,7 +198,7 @@ struct FleetCardRow: View {
     /// "Süreçler": the device's processes, listed and ended over the server.
     @ViewBuilder
     private var processesButton: some View {
-        if let openProcesses {
+        if !item.isSSH, let openProcesses {
             Button { openProcesses() } label: {
                 Label(L.t("Süreçler"), systemImage: "list.bullet.rectangle")
             }
@@ -210,10 +216,41 @@ struct FleetCardRow: View {
         }
     }
 
+    /// "Platform · Sürüm 1.2.3"; an SSH server has no agent version.
     private var subtitle: String {
         let platform = AgentDevices.platformName(item.platform)
-        let version = (item.agentVersion ?? device?.agentVersion).map { L.f("Sürüm {0}", $0) } ?? ""
+        let agentVersion = item.isSSH ? nil : (item.agentVersion ?? device?.agentVersion)
+        let version = agentVersion.map { L.f("Sürüm {0}", $0) } ?? ""
         return [platform, version].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Network, load, swap, uptime, ping and network errors; SSH servers have no
+    /// network speed or ping (nothing is shown, never 0).
+    private func detailParts(_ health: FleetHealth) -> [String] {
+        let ssh = item.isSSH
+        let rates = ssh ? nil : model.fleetRates[item.id]
+        let candidates: [String?] = [
+            ssh ? nil : FleetMath.networkText(rx: rates?.rx, tx: rates?.tx).map { L.f("Ağ {0}", $0) },
+            FleetText.load(health, platform: item.platform),
+            FleetText.swap(health),
+            FleetMath.uptimeText(health.uptimeSeconds).map { L.f("Açık {0}", $0) },
+            ssh ? nil : FleetText.latency(item.rttMs),
+            FleetText.networkErrors(health.networkErrors),
+        ]
+        return candidates.compactMap { $0 }
+    }
+}
+
+/// The small "SSH" mark of a saved SSH server's card.
+struct FleetSSHBadge: View {
+    var body: some View {
+        Text("SSH")
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .foregroundStyle(Brand.accent)
+            .background(Brand.accent.opacity(0.16), in: Capsule())
+            .accessibilityLabel(L.t("SSH sunucusu"))
     }
 }
 

@@ -149,6 +149,9 @@ pub fn health_snapshot(top: Option<usize>) -> Result<Value> {
         "observedAt": rfc3339(observed),
         "source": "agent",
         "hostname": System::host_name(),
+        "agentVersion": env!("CARGO_PKG_VERSION"),
+        "os": System::long_os_version(),
+        "kernel": System::kernel_version(),
         "uptimeSeconds": System::uptime(),
         "cpu": {
             "count": system.cpus().len(),

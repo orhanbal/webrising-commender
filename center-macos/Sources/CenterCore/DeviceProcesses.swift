@@ -198,6 +198,18 @@ public enum DeviceProcesses {
 
     public static var offlineText: String { L.t("Cihaz çevrimdışı; süreçleri okunamıyor.") }
 
+    /// The hint above the list when the device's agent is too old to end a process safely.
+    public static var agentTooOldText: String { L.t("Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.") }
+
+    /// Whether the screen shows the old-agent hint: only when it was opened from an İzleme
+    /// card that said `canEndProcesses: false` (nil: opened elsewhere, the server decides).
+    public static func agentTooOld(_ agentCanEnd: Bool?) -> Bool { agentCanEnd == false }
+
+    /// Whether "Sonlandır" can be pressed: the role allows it and the agent is not known to be too old.
+    public static func endAllowed(role: String?, agentCanEnd: Bool?) -> Bool {
+        canEnd(role: role) && !agentTooOld(agentCanEnd)
+    }
+
     /// A failed list or end request in words: the server's own text when the device refused.
     public static func error(_ e: Error) -> String {
         guard let g = e as? GatewayError else { return e.localizedDescription }
@@ -210,7 +222,10 @@ public enum DeviceProcesses {
         case 403:
             return L.t("Süreçleri yalnız sahip ve yöneticiler sonlandırabilir.")
         case 422:
-            // { ok:false, error } — the agent's own explanation (e.g. the PID was reused); shown as it is.
+            // { ok:false, error, message? }: the server's `message` when there is one (e.g.
+            // agent_update_required), else the agent's own explanation in `error`, shown as it is.
+            let message = (g.serverMessage ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !message.isEmpty { return message }
             let detail = g.code.trimmingCharacters(in: .whitespacesAndNewlines)
             return detail.isEmpty ? g.message : detail
         default:
@@ -244,7 +259,7 @@ extension GatewayClient {
         let body: [String: Any] = ["pid": process.pid, "startTime": start, "name": String(process.name.prefix(200))]
         let json = try await sendJSON("POST", "/api/devices/" + uuid + "/processes/kill", token: token, body: body) as? [String: Any]
         if let ok = json?["ok"] as? Bool, !ok {
-            let why = DeviceProcesses.text(json?["error"]) ?? L.t("Süreç sonlandırılamadı.")
+            let why = DeviceProcesses.text(json?["message"]) ?? DeviceProcesses.text(json?["error"]) ?? L.t("Süreç sonlandırılamadı.")
             throw DeviceProcessKillError(message: why)
         }
     }

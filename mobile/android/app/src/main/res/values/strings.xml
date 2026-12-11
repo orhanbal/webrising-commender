@@ -137,6 +137,10 @@
     <string name="monitor_latency">Latency %1$d ms</string>
     <string name="monitor_network_errors">Network errors %1$d</string>
     <string name="monitor_copy_address">Copy address %1$s</string>
+    <string name="monitor_os">System</string>
+    <string name="monitor_ssh_badge" translatable="false">SSH</string>
+    <string name="monitor_ssh_via">Via %1$s</string>
+    <string name="monitor_ssh_computer_offline">Computer offline</string>
     <string name="fleet_filter_all">All</string>
     <string name="fleet_filter_problems">Issues</string>
     <string name="fleet_filter_online">Online</string>
@@ -213,6 +217,7 @@
     <string name="processes_started">Started %1$s</string>
     <string name="processes_offline">The device is offline; its processes cannot be read.</string>
     <string name="processes_not_found">Device not found (it may have been removed).</string>
+    <string name="processes_agent_outdated">This device\'s agent is outdated; update the agent to end processes.</string>
     <string name="process_kill">End</string>
     <string name="process_kill_title">End the process</string>
     <string name="process_kill_confirm">End %1$s (PID %2$d) and its child processes?</string>

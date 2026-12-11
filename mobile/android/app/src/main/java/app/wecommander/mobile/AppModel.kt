@@ -464,7 +464,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 rateTracker.retain(items.map { it.id }.toSet())
                 for (item in items) {
                     val health = item.health
-                    if (!item.online || health == null) {
+                    if (!tracksNetworkRate(item) || health == null) {
                         rateTracker.forget(item.id)
                         continue
                     }
@@ -625,7 +625,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             ProcessError.Offline -> app.getString(R.string.processes_offline)
             ProcessError.NotFound -> app.getString(R.string.processes_not_found)
             ProcessError.Forbidden -> app.getString(R.string.error_role)
-            ProcessError.Device -> e.code
+            ProcessError.Device -> processErrorDetail(e.code, e.serverMessage)
             ProcessError.Other -> errorText(app, e)
         }
     }

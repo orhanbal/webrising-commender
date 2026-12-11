@@ -37,6 +37,8 @@ public sealed class FleetHealth
     /// <summary>Up to four IP addresses (may be empty).</summary>
     [JsonPropertyName("addresses")] public List<string>? Addresses { get; set; }
     [JsonPropertyName("hostname")] public string? Hostname { get; set; }
+    /// <summary>"Linux 24.04 Ubuntu", "Windows 11 Pro", "Ubuntu 24.04 LTS" (null: not known, or an older gateway).</summary>
+    [JsonPropertyName("osVersion")] public string? OsVersion { get; set; }
 }
 
 /// <summary>One device of the account on the İzleme page.</summary>
@@ -58,6 +60,15 @@ public sealed class FleetItem
     [JsonPropertyName("rttMs")] public double? RttMs { get; set; }
     /// <summary>When the device was last connected (ISO, as sent; null: never or not known).</summary>
     [JsonPropertyName("lastSeenAt")] public string? LastSeenAt { get; set; }
+    /// <summary>"agent" (a device with the WECOMMANDER agent) or "ssh" (a saved SSH server shared through one of the person's computers); older gateways omit it (agent).</summary>
+    [JsonPropertyName("kind")] public string? Kind { get; set; }
+    /// <summary>SSH servers only: the computer whose WECOMMANDER app reaches the server ("Orhan's MacBook").</summary>
+    [JsonPropertyName("via")] public string? Via { get; set; }
+    /// <summary>The agent refuses a reused PID when ending a process. Missing (older gateway) and every SSH server: false.</summary>
+    [JsonPropertyName("canEndProcesses")] public bool? CanEndProcesses { get; set; }
+
+    /// <summary>A saved SSH server (no agent: no processes, update, version, ping or network speed).</summary>
+    [JsonIgnore] public bool IsSsh => string.Equals(Kind, "ssh", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class FleetReply
@@ -385,7 +396,8 @@ public static class MonitorHistory
         foreach (var item in items)
         {
             if (!item.Online || item.Health is not { } h) { rates.Forget(item.Id); continue; }
-            var (rx, tx) = rates.Update(item.Id, h.NetworkReceivedBytes, h.NetworkTransmittedBytes, FleetMonitor.SampleTime(h, now));
+            // SSH servers send no network counters: no rate is kept for them.
+            var (rx, tx) = item.IsSsh ? (null, null) : rates.Update(item.Id, h.NetworkReceivedBytes, h.NetworkTransmittedBytes, FleetMonitor.SampleTime(h, now));
             rows.Add((RelativePath(item.Name, date), Line(now, h, rx, tx)));
         }
         return rows;
@@ -526,14 +538,31 @@ public static class FleetView
         };
     }
 
-    /// <summary>The search box: part of the name, the host name or any address, ignoring case. Empty matches all.</summary>
+    /// <summary>The search box: part of the name, the host name, any address or the OS version, ignoring case. Empty matches all.</summary>
     public static bool Matches(FleetItem item, string? query)
     {
         var q = query?.Trim();
         if (string.IsNullOrEmpty(q)) return true;
         bool Has(string? text) => !string.IsNullOrEmpty(text) && text.Contains(q, StringComparison.OrdinalIgnoreCase);
-        return Has(item.Name) || Has(item.Health?.Hostname) || (item.Health?.Addresses?.Any(Has) ?? false);
+        return Has(item.Name) || Has(item.Health?.Hostname) || (item.Health?.Addresses?.Any(Has) ?? false) || Has(item.Health?.OsVersion);
     }
+
+    /// <summary>Ending processes is offered only when the agent refuses a reused PID; never for SSH servers or when not known.</summary>
+    public static bool CanEndProcesses(FleetItem item) => !item.IsSsh && item.CanEndProcesses == true;
+
+    /// <summary>Süreçler is an agent's: an online agent device only.</summary>
+    public static bool ShowsProcesses(FleetItem item) => !item.IsSsh && StatusOf(item) == FleetStatus.Online;
+
+    /// <summary>The network speed is measured for agent devices only.</summary>
+    public static bool HasNetworkRate(FleetItem item) => !item.IsSsh;
+
+    /// <summary>"Orhan's MacBook üzerinden" for an SSH server; "" otherwise or when not known.</summary>
+    public static string ViaText(FleetItem item) =>
+        item.IsSsh && !string.IsNullOrWhiteSpace(item.Via) ? L.F("{0} üzerinden", item.Via.Trim()) : "";
+
+    /// <summary>The OS version line ("Ubuntu 24.04 LTS"), "" when not known or offline.</summary>
+    public static string OsVersion(FleetItem item) =>
+        StatusOf(item) != FleetStatus.Offline && item.Health?.OsVersion is { } os && !string.IsNullOrWhiteSpace(os) ? os.Trim() : "";
 
     /// <summary>The cards to show, in order.</summary>
     public static List<FleetItem> Apply(IEnumerable<FleetItem> items, FleetFilter filter, string? query) =>
@@ -565,10 +594,11 @@ public static class FleetView
         _ => L.T("Tümü"),
     };
 
-    /// <summary>"Yanıt vermiyor", "Son görülme: 5 dk önce", "Çevrimdışı" or "" for an online device.</summary>
+    /// <summary>"Yanıt vermiyor", "Son görülme: 5 dk önce", "Çevrimdışı" ("Bilgisayar çevrimdışı" for an SSH server) or "" for an online device.</summary>
     public static string StatusText(FleetItem item, DateTimeOffset now) => StatusOf(item) switch
     {
         FleetStatus.Unresponsive => L.T("Yanıt vermiyor"),
+        FleetStatus.Offline when item.IsSsh => L.T("Bilgisayar çevrimdışı"),
         FleetStatus.Offline => LastSeen(item.LastSeenAt, now),
         _ => "",
     };
@@ -576,7 +606,7 @@ public static class FleetView
     /// <summary>Why an unresponsive device did not answer, short ("zaman aşımı", or the gateway's text cut to 60 characters).</summary>
     public static string UnresponsiveReason(string? error) => error switch
     {
-        null or "" or "offline" => "",
+        null or "" or "offline" or "connector_offline" => "",
         "timeout" => L.T("zaman aşımı"),
         _ => error.Length > 60 ? error[..59].TrimEnd() + "…" : error,
     };
@@ -624,7 +654,7 @@ public static class FleetView
             if (h.SwapTotalBytes is > 0 && h.SwapPercent is { } swap && !double.IsNaN(swap)) parts.Add(L.F("Takas {0}", FleetText.Percent(swap)));
             if (Load(h, culture) is { Length: > 0 } load) parts.Add(L.F("Yük: {0}", load));
         }
-        if (StatusOf(item) != FleetStatus.Offline && item.RttMs is { } rtt && !double.IsNaN(rtt) && rtt >= 0)
+        if (!item.IsSsh && StatusOf(item) != FleetStatus.Offline && item.RttMs is { } rtt && !double.IsNaN(rtt) && rtt >= 0)
             parts.Add(L.F("Gecikme {0} ms", Math.Round(rtt, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture)));
         if (h?.NetworkErrors is { } errors && errors > 0)
             parts.Add(L.F("Ağ hatası: {0}", Math.Round(errors).ToString("0", CultureInfo.InvariantCulture)));

@@ -40,7 +40,7 @@ import {
 import { auditRetentionDays, db, housekeeping, migrate, ready } from "./db.js";
 import { getPublicPlans, publicPaddleConfig, createPaddleCheckout, createPaddlePortal, consumePaddleWebhook, syncPlanCatalog } from "./paddle.js";
 import { getDownloads, peekMacosBuild, peekReleaseTag } from "./downloads.js";
-import { fleetHealth, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
+import { fleetHealth, hasCapability, sshFleetHealth, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
 import { appReport, UPDATE_COLUMNS, updateProgress, updateRunning, publishUpdateLine, storeUpdateAvailable } from "./device-update.js";
 import { readLive } from "./live-activity.js";
 import { scrubUserPaths } from "./scrub.js";
@@ -58,7 +58,7 @@ import { RelayCancellationRegistry } from "./relay-cancellation.js";
 import { enqueueMail, mailConfigured, publicSignupSetting, startMailWorker } from "./mail.js";
 import { handleMcp } from "./mcp.js";
 import { currentCall } from "./mcp-call-context.js";
-import { claimCalls, CONNECTOR_ONLINE_SECONDS, finishCall, parseResult, parseTargets, publishTargets, SSH_PERMISSION_COLUMNS } from "./ssh-connector.js";
+import { claimCalls, CONNECTOR_ONLINE_SECONDS, finishCall, listSshTargets, parseResult, parseTargets, publishTargets, SSH_PERMISSION_COLUMNS, sshTargetCall } from "./ssh-connector.js";
 import { handleOAuthHttp, oauthChallenge } from "./oauth.js";
 import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
@@ -4476,7 +4476,20 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         snapshot: (deviceId, signal) => deviceRouter.request(deviceId, { kind: "health_snapshot", top: 1 }, undefined, signal),
         now: () => Date.now(),
       });
-      return void json(res, 200, { items, observedAt: new Date().toISOString() });
+      // The person's own SSH servers, shared through their computers. Polling
+      // is not an AI call: nothing is audited, and only the read-only
+      // overview runs.
+      const ssh = await sshFleetHealth(`${principal!.organizationId}:${principal!.actor}`, {
+        targets: () => listSshTargets(principal!),
+        overview: async (targetId) => {
+          const out = await sshTargetCall(principal!, "server_overview", {}, targetId, async () => {});
+          if (!out.isError) return { ok: true, data: out.data };
+          const data = out.data as { error?: string; message?: string };
+          return { ok: false, error: String(data?.error ?? data?.message ?? "error") };
+        },
+        now: () => Date.now(),
+      }).catch(() => []);
+      return void json(res, 200, { items: [...items, ...ssh], observedAt: new Date().toISOString() });
     }
 
     // Remote agent update from the apps (see fleet.ts for the two routes).
@@ -4548,10 +4561,17 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       const killing = Boolean(processesMatch[2]);
       if (!requireRole(principal!, killing ? "admin" : "viewer", res)) return;
       const deviceId = processesMatch[1]!.toLowerCase();
-      const found = await db.query("select 1 from devices where id=$1 and organization_id=$2 and revoked_at is null",
+      const found = await db.query<{ capabilities: unknown }>(
+        "select capabilities from devices where id=$1 and organization_id=$2 and revoked_at is null",
         [deviceId, principal!.organizationId]);
       if (!found.rowCount) return void json(res, 404, { error: "device_not_found" });
       if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline" });
+      // An older agent ignores the start time and would end whatever now has
+      // that PID; such a device has to update its agent first.
+      if (killing && !hasCapability(found.rows[0]!.capabilities, "process-kill-start-time")) {
+        return void json(res, 422, { ok: false, error: "agent_update_required",
+          message: "Bu cihazın ajanı süreç sonlandırmayı güvenle yapamayacak kadar eski. Önce ajanı güncelleyin." });
+      }
       const context = { organizationId: principal!.organizationId, actor: principal!.actor };
       if (!killing) {
         try {

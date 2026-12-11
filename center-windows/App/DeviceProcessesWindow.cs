@@ -13,7 +13,11 @@ namespace Wecommander.Center;
 /// (GET /api/devices/{id}/processes), with search, order (CPU, memory, name)
 /// and "Sonlandır" per row (POST …/processes/kill with that row's PID, start
 /// time and name, after a confirmation). Opened from the device's İzleme card
-/// or its line in the panel; one window per device. Reads every 5 s while
+/// or its line in the panel; one window per device. Opened from an İzleme
+/// card whose agent cannot end a process safely (canEndProcesses false), every
+/// Sonlandır is off and one hint line says why; the list still reads. From the
+/// panel the buttons stay, and an "agent_update_required" refusal shows the
+/// server's own sentence. Reads every 5 s while
 /// the window is shown and not minimized, and stops when it closes. Errors
 /// (offline, the device failed) replace the list; it never shows a false 0.
 /// Reading, order, search and the texts are Core/DeviceProcesses.cs.
@@ -22,14 +26,19 @@ public sealed class DeviceProcessesWindow : Window
 {
     private static readonly Dictionary<string, DeviceProcessesWindow> OpenWindows = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Opens the device's Süreçler window (a second call brings it forward).</summary>
-    public static void OpenFor(string deviceId, string deviceName)
+    /// <summary>
+    /// Opens the device's Süreçler window (a second call brings it forward).
+    /// <paramref name="canEnd"/>: the İzleme card's canEndProcesses (false turns
+    /// every Sonlandır off); null from elsewhere (the server decides).
+    /// </summary>
+    public static void OpenFor(string deviceId, string deviceName, bool? canEnd = null)
     {
         if (!OpenWindows.TryGetValue(deviceId, out var window))
         {
             window = new DeviceProcessesWindow(deviceId, deviceName);
             OpenWindows[deviceId] = window;
         }
+        window.SetEndBlocked(canEnd == false);
         window.AppWindow.Show();
         window.Activate();
         window.Resume();
@@ -37,6 +46,9 @@ public sealed class DeviceProcessesWindow : Window
 
     private readonly string _deviceId;
     private readonly TextBlock _summary = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    /// <summary>"Bu cihazın ajanı eski; …" over the list while ending is off for an old agent.</summary>
+    private readonly TextBlock _hint = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0) };
+    private bool _endBlocked;
     private readonly TextBlock _error = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, IsTextSelectionEnabled = true };
     private readonly InfoBar _info = new() { IsClosable = true, IsOpen = false };
     private readonly TextBox _search = new() { Width = 280 };
@@ -54,6 +66,7 @@ public sealed class DeviceProcessesWindow : Window
 
     private static Brush Secondary => (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
     private static readonly Windows.UI.Color Danger = ColorHelper.FromArgb(255, 0xFF, 0x6B, 0x7A);
+    private static readonly Windows.UI.Color Warning = ColorHelper.FromArgb(255, 0xFB, 0xBF, 0x24);
     private const int MaxRows = 300;
 
     private DeviceProcessesWindow(string deviceId, string deviceName)
@@ -76,6 +89,9 @@ public sealed class DeviceProcessesWindow : Window
         _summary.Foreground = Secondary;
         _summary.Text = L.T("Yükleniyor…");
         head.Children.Add(_summary);
+        _hint.Text = DeviceProcesses.OldAgentHint;
+        _hint.Foreground = new SolidColorBrush(Warning);
+        head.Children.Add(_hint);
         root.Children.Add(head);
 
         Grid.SetRow(_info, 1);
@@ -148,6 +164,13 @@ public sealed class DeviceProcessesWindow : Window
             _timer.Stop();
             OpenWindows.Remove(_deviceId);
         };
+    }
+
+    private void SetEndBlocked(bool blocked)
+    {
+        _endBlocked = blocked;
+        _hint.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
+        Render();
     }
 
     private bool OnScreen =>
@@ -334,9 +357,10 @@ public sealed class DeviceProcessesWindow : Window
             v.Memory.Text = DeviceProcesses.Memory(p.Memory);
             v.User.Text = DeviceProcesses.User(p.User);
             v.Started.Text = DeviceProcesses.Started(p.StartTime, now);
-            v.End.IsEnabled = canEnd && p.CanEnd && !_ending;
+            v.End.IsEnabled = canEnd && p.CanEnd && !_ending && !_endBlocked;
             ToolTipService.SetToolTip(v.End,
-                !canEnd ? L.T("Bunun için yönetici veya sahip rolü gerekir")
+                _endBlocked ? DeviceProcesses.OldAgentHint
+                : !canEnd ? L.T("Bunun için yönetici veya sahip rolü gerekir")
                 : !p.CanEnd ? L.T("Bu süreç buradan sonlandırılamaz.")
                 : null);
         }
@@ -348,7 +372,7 @@ public sealed class DeviceProcessesWindow : Window
 
     private async Task EndProcess(RowView view)
     {
-        if (view.Process is not { } p || _ending || _dialogOpen || _closed) return;
+        if (view.Process is not { } p || _ending || _dialogOpen || _closed || _endBlocked) return;
         var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,

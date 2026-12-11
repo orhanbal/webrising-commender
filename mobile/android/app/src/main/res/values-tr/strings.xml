@@ -136,6 +136,9 @@
     <string name="monitor_latency">Gecikme %1$d ms</string>
     <string name="monitor_network_errors">Ağ hatası %1$d</string>
     <string name="monitor_copy_address">%1$s adresini kopyala</string>
+    <string name="monitor_os">Sistem</string>
+    <string name="monitor_ssh_via">%1$s üzerinden</string>
+    <string name="monitor_ssh_computer_offline">Bilgisayar çevrimdışı</string>
     <string name="fleet_filter_all">Tümü</string>
     <string name="fleet_filter_problems">Sorunlu</string>
     <string name="fleet_filter_online">Çevrimiçi</string>
@@ -212,6 +215,7 @@
     <string name="processes_started">Başladı: %1$s</string>
     <string name="processes_offline">Cihaz çevrimdışı; süreçleri okunamıyor.</string>
     <string name="processes_not_found">Cihaz bulunamadı (kaldırılmış olabilir).</string>
+    <string name="processes_agent_outdated">Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.</string>
     <string name="process_kill">Sonlandır</string>
     <string name="process_kill_title">Süreci sonlandır</string>
     <string name="process_kill_confirm">%1$s (PID %2$d) ve alt süreçleri sonlandırılsın mı?</string>

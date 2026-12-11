@@ -53,8 +53,14 @@ public partial class App
                     _fleetRateNow.Remove(item.Id);
                     continue;
                 }
-                var at = FleetMonitor.SampleTime(h, now);
-                _fleetRateNow[item.Id] = _fleetRates.Update(item.Id, h.NetworkReceivedBytes, h.NetworkTransmittedBytes, at);
+                // SSH servers have no network counters: no per-item speed is kept for them.
+                if (FleetView.HasNetworkRate(item))
+                    _fleetRateNow[item.Id] = _fleetRates.Update(item.Id, h.NetworkReceivedBytes, h.NetworkTransmittedBytes, FleetMonitor.SampleTime(h, now));
+                else
+                {
+                    _fleetRates.Forget(item.Id);
+                    _fleetRateNow.Remove(item.Id);
+                }
                 FleetHistory.Add(item.Id, h, h.ObservedAt ?? now.ToString("O"));
             }
             ObserveFleetAlerts(reply.Items);

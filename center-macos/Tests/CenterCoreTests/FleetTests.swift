@@ -504,6 +504,102 @@ final class FleetTests: XCTestCase {
         XCTAssertEqual(FleetFilter.allCases.map(\.title), ["Tümü", "Sorunlu", "Çevrimiçi", "Çevrimdışı"])
     }
 
+    // MARK: OS version, SSH servers, safe ending
+
+    func testKindViaCanEndAndOsVersionDecode() throws {
+        let json = """
+        [
+          {"id":"a1","name":"venture","platform":"linux","online":true,"kind":"agent","canEndProcesses":true,
+           "health":{"cpuPercent":5,"osVersion":"  Linux 24.04 Ubuntu "}},
+          {"id":"a2","name":"old","platform":"windows","online":true,"health":{"cpuPercent":5}},
+          {"id":"s1","name":"db-ssh","platform":"linux","agentVersion":null,"online":true,"status":"online",
+           "kind":"ssh","via":"Orhan's MacBook","canEndProcesses":true,"rttMs":null,"lastSeenAt":null,"update":null,
+           "health":{"cpuPercent":10,"networkReceivedBytes":null,"addresses":[],"osVersion":"Ubuntu 24.04 LTS"}},
+          {"id":"s2","name":"gone","online":false,"status":"offline","kind":"ssh","via":" ","health":null,
+           "error":"connector_offline"},
+          {"id":"x","name":"odd","online":true,"kind":"robot","canEndProcesses":"yes","via":7,"health":{"osVersion":""}}
+        ]
+        """
+        let items = try GatewayDates.decoder().decode([FleetItem].self, from: Data(json.utf8))
+        XCTAssertEqual(items.map(\.kind), [.agent, .agent, .ssh, .ssh, .agent])
+        XCTAssertEqual(items[0].health?.osVersion, "Linux 24.04 Ubuntu")
+        XCTAssertTrue(items[0].canEndProcesses)
+        // An older gateway: no kind (an agent), no canEndProcesses (false), no osVersion.
+        XCTAssertFalse(items[1].canEndProcesses)
+        XCTAssertNil(items[1].health?.osVersion)
+        XCTAssertFalse(items[1].isSSH)
+        // SSH: never ends processes, whatever the server says.
+        XCTAssertTrue(items[2].isSSH)
+        XCTAssertFalse(items[2].canEndProcesses)
+        XCTAssertEqual(items[2].via, "Orhan's MacBook")
+        XCTAssertEqual(items[2].health?.osVersion, "Ubuntu 24.04 LTS")
+        XCTAssertNil(items[3].via)
+        XCTAssertNil(items[3].viaText)
+        // Unknown kind or wrong types fall back to the defaults.
+        XCTAssertFalse(items[4].canEndProcesses)
+        XCTAssertNil(items[4].via)
+        XCTAssertNil(items[4].health?.osVersion)
+        XCTAssertFalse(FleetItem(id: "s", name: "s", online: true, kind: .ssh, canEndProcesses: true).canEndProcesses)
+    }
+
+    func testSshTexts() {
+        L.use("tr")
+        let now = GatewayDates.parse("2026-12-10T12:00:00.000Z")!
+        let viaMac = FleetItem(id: "s", name: "db", online: true, health: FleetHealth(cpuPercent: 1), kind: .ssh, via: "Orhan's MacBook")
+        XCTAssertEqual(viaMac.viaText, "Orhan's MacBook üzerinden")
+        XCTAssertNil(FleetItem(id: "a", name: "a", online: true, via: "Mac").viaText, "agents are not reached through a computer")
+        let off = FleetItem(id: "s", name: "db", online: false, error: "connector_offline",
+                            lastSeenAt: "2026-12-10T11:55:00.000Z", kind: .ssh, via: "Mac")
+        XCTAssertEqual(off.statusText(now: now), "Bilgisayar çevrimdışı")
+        XCTAssertEqual(off.errorText, "Bilgisayar çevrimdışı")
+        let stuck = FleetItem(id: "s", name: "db", online: true, error: "ssh_failed", status: .unresponsive, kind: .ssh)
+        XCTAssertEqual(stuck.statusText(now: now), "Yanıt vermiyor")
+        XCTAssertNil(stuck.errorText, "a code like ssh_failed is not shown; the card says Yanıt vermiyor")
+        L.use("en")
+        XCTAssertEqual(viaMac.viaText, "via Orhan's MacBook")
+        XCTAssertEqual(off.statusText(now: now), "Computer offline")
+    }
+
+    func testSshSortsFiltersAndSearchesLikeAgents() {
+        let ssh = FleetItem(id: "s", name: "db-ssh", platform: "linux", online: true,
+                            health: FleetHealth(cpuPercent: 95, osVersion: "Ubuntu 24.04 LTS"), kind: .ssh, via: "Mac")
+        let sshOff = FleetItem(id: "o", name: "backup", online: false, error: "connector_offline", kind: .ssh)
+        let agent = FleetItem(id: "a", name: "web", online: true,
+                              health: FleetHealth(cpuPercent: 5, osVersion: "Windows 11 Pro"))
+        let all = [sshOff, agent, ssh]
+        XCTAssertEqual(FleetSort.visible(all, filter: .all, query: "").map(\.id), ["s", "a", "o"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .problems, query: "").map(\.id), ["s"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .online, query: "").map(\.id), ["s", "a"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .offline, query: "").map(\.id), ["o"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .all, query: "ubuntu 24").map(\.id), ["s"])
+        XCTAssertEqual(FleetSort.visible(all, filter: .all, query: "WINDOWS 11").map(\.id), ["a"])
+    }
+
+    func testSshHasNoNetworkSpeed() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let ssh = FleetItem(id: "s", name: "db", online: true,
+                            health: FleetHealth(networkReceivedBytes: 1000, networkTransmittedBytes: 1000), kind: .ssh)
+        let agent = FleetItem(id: "a", name: "web", online: true,
+                              health: FleetHealth(networkReceivedBytes: 1000, networkTransmittedBytes: 1000))
+        XCTAssertNil(ssh.rateHealth)
+        XCTAssertNotNil(agent.rateHealth)
+        XCTAssertNil(FleetItem(id: "o", name: "o", online: false, health: FleetHealth()).rateHealth)
+        var tracker = FleetRateTracker()
+        _ = tracker.update(id: "s", health: ssh.rateHealth, at: t0)
+        let later = FleetHealth(networkReceivedBytes: 3000, networkTransmittedBytes: 2000)
+        let r = tracker.update(id: "s", health: FleetItem(id: "s", name: "db", online: true, health: later, kind: .ssh).rateHealth,
+                               at: t0.addingTimeInterval(2))
+        XCTAssertNil(r.rx)
+        XCTAssertNil(r.tx)
+        // The history line of an SSH server has its numbers but empty network columns.
+        var rates = FleetRateTracker()
+        let rows = FleetHistory.rows([FleetItem(id: "s", name: "db", online: true,
+                                                health: FleetHealth(cpuPercent: 12, networkReceivedBytes: 5), kind: .ssh)],
+                                     at: t0, rates: &rates, timeZone: istanbul)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(rows[0].line.contains(",12,"))
+    }
+
     func testFleetFilterSetting() throws {
         XCTAssertNil(try JSONDecoder().decode(CenterSettings.self, from: Data("{}".utf8)).fleetFilter)
         var s = CenterSettings()

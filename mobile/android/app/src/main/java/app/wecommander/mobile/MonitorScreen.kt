@@ -302,13 +302,35 @@ fun MonitorCard(
                     item.name, style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                if (item.isSsh) {
+                    Text(
+                        stringResource(R.string.monitor_ssh_badge), style = MaterialTheme.typography.labelSmall, color = Brand.Accent,
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .background(Brand.Accent.copy(alpha = 0.14f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
                 platformName(item.platform)?.let {
                     Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            UpdateControls(device, device?.agentVersion ?: item.agentVersion, canUpdate, updating, progress, onUpdate)
+            if (item.isSsh) {
+                item.via?.let {
+                    Text(
+                        stringResource(R.string.monitor_ssh_via, it), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                // No agent on an SSH server: no version, no update.
+                UpdateControls(device, device?.agentVersion ?: item.agentVersion, canUpdate, updating, progress, onUpdate)
+            }
             val health = item.health
             when {
+                item.status == FleetStatus.Offline && item.isSsh -> Text(
+                    stringResource(R.string.monitor_ssh_computer_offline), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 item.status == FleetStatus.Offline -> {
                     val ago = formatAgo(item.lastSeenAt?.let(::parseTime), System.currentTimeMillis(), agoTexts())
                     Text(
@@ -333,12 +355,12 @@ fun MonitorCard(
                     CardFacts(item, null)
                 }
                 else -> {
-                    HealthDetails(health, rate)
+                    HealthDetails(health, if (item.isSsh) null else rate, showNetwork = !item.isSsh)
                     CardFacts(item, health)
                 }
             }
-            // Süreçler: only for a connected agent (the server answers 409 for an offline one).
-            if (onProcesses != null && item.status != FleetStatus.Offline) {
+            // Süreçler: only for a connected agent (the server answers 409 for an offline one; never for SSH).
+            if (onProcesses != null && showsProcessesButton(item)) {
                 OutlinedButton(
                     onClick = onProcesses,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
@@ -350,7 +372,7 @@ fun MonitorCard(
 }
 
 @Composable
-private fun HealthDetails(health: FleetHealth, rate: NetRate?) {
+private fun HealthDetails(health: FleetHealth, rate: NetRate?, showNetwork: Boolean = true) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MetricBar(stringResource(R.string.monitor_cpu), health.cpuPercent, null)
         MetricBar(
@@ -365,12 +387,14 @@ private fun HealthDetails(health: FleetHealth, rate: NetRate?) {
                 else -> health.diskMount
             },
         )
-        val down = formatRate(rate?.rxPerSecond)
-        val up = formatRate(rate?.txPerSecond)
-        InfoRow(
-            stringResource(R.string.monitor_network),
-            if (down == null && up == null) "" else "↓ ${down ?: "–"}   ↑ ${up ?: "–"}",
-        )
+        if (showNetwork) {
+            val down = formatRate(rate?.rxPerSecond)
+            val up = formatRate(rate?.txPerSecond)
+            InfoRow(
+                stringResource(R.string.monitor_network),
+                if (down == null && up == null) "" else "↓ ${down ?: "–"}   ↑ ${up ?: "–"}",
+            )
+        }
         if (health.load5 == null || health.load15 == null) {
             health.load1?.let { InfoRow(stringResource(R.string.monitor_load), formatLoad(it)) }
         }
@@ -380,6 +404,7 @@ private fun HealthDetails(health: FleetHealth, rate: NetRate?) {
             )
             InfoRow(stringResource(R.string.monitor_uptime), formatUptime(seconds, units))
         }
+        health.osVersion?.let { InfoRow(stringResource(R.string.monitor_os), it) }
     }
 }
 

@@ -678,7 +678,7 @@
  "Windows'tan": "A Windows PC",
  "Linux'tan": "A Linux PC",
  "Başka bir Yönetim Merkezinden": "Another Management Center",
- "{0} üzerinden": "{0}",
+ "{0} üzerinden": "via {0}",
  "Bu bilgisayarda WECOMMANDER ajanı kurulu değil. Kurmak için wecommander.app panelindeki Cihazlar sayfasındaki Windows komutunu kullan.": "The WECOMMANDER agent isn't installed on this computer. To install it, use the Windows command on the Devices page of the wecommander.app panel.",
  "Bu bilgisayar henüz hesabına bağlı değil. Giriş yaptığında uygulama onu kendiliğinden bağlar; ayrıca bir şey kurman gerekmez.": "This computer isn't connected to your account yet. When you sign in, the app connects it automatically; you don't need to install anything else.",
  "Ajan bu uygulamanın içinde, arka planda çalışıyor. Durursa uygulama onu yeniden başlatır. Tepsiden Çıkış yaparsan ajan da durur.": "The agent runs in the background inside this app. If it stops, the app restarts it. If you choose Exit from the tray, the agent stops too.",
@@ -1579,5 +1579,9 @@
  "{0} (PID {1}) sonlandırıldı.": "{0} (PID {1}) ended.",
  "{0} (PID {1}) ve alt süreçleri sonlandırılsın mı?": "End {0} (PID {1}) and its child processes?",
  "{0} / {1} süreç": "{0} / {1} processes",
- "{0} süreç": "{0} processes"
+ "{0} süreç": "{0} processes",
+ "Bilgisayar çevrimdışı": "Computer offline",
+ "Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.": "This device's agent is out of date; update the agent to end processes.",
+ "Bu cihazın ajanı süreç sonlandırmayı güvenle yapamayacak kadar eski. Önce ajanı güncelleyin.": "This device's agent is too old to end processes safely. Update the agent first.",
+ "Ad, ana makine adı, IP veya sistem ara": "Search name, host name, IP or OS"
 }

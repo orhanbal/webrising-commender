@@ -67,6 +67,9 @@ pub struct Health {
     #[serde(deserialize_with = "null_as_empty")]
     pub addresses: Vec<String>,
     pub hostname: Option<String>,
+    /// "Linux 24.04 Ubuntu", "Windows 11 Pro", "Ubuntu 24.04 LTS"; missing
+    /// from older gateways.
+    pub os_version: Option<String>,
     pub uptime_seconds: Option<f64>,
     pub process_count: Option<f64>,
     pub observed_at: Option<String>,
@@ -82,6 +85,14 @@ fn null_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, 
 pub struct FleetItem {
     pub id: String,
     pub name: String,
+    /// "agent" or "ssh" (a saved SSH server reached through one of the
+    /// person's computers); missing from older gateways (see `is_ssh`).
+    pub kind: Option<String>,
+    /// SSH only: the computer whose WECOMMANDER app reaches the server.
+    pub via: Option<String>,
+    /// The agent refuses a reused PID when ending a process. False on
+    /// older agents and gateways and on every SSH item.
+    pub can_end_processes: bool,
     pub platform: Option<String>,
     pub agent_version: Option<String>,
     pub online: bool,
@@ -97,6 +108,14 @@ pub struct FleetItem {
     pub error: Option<String>,
     /// A remote update running or just finished.
     pub update: Option<UpdateProgress>,
+}
+
+impl FleetItem {
+    /// A saved SSH server rather than a device with the agent; anything but
+    /// "ssh" (or nothing, older gateways) is an agent device.
+    pub fn is_ssh(&self) -> bool {
+        self.kind.as_deref() == Some("ssh")
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -136,8 +155,14 @@ pub struct Card {
     pub details: Vec<String>,
     /// The first IP address (click to copy).
     pub address: Option<String>,
-    /// Lowercase name, hostname and addresses, one per line, for the search box.
+    /// Lowercase name, hostname, addresses and OS version, one per line, for
+    /// the search box.
     pub search_text: String,
+    /// A saved SSH server: an "SSH" badge, no Süreçler, Güncelle, agent
+    /// version, latency or network speed.
+    pub ssh: bool,
+    /// SSH only: "Orhan's MacBook üzerinden".
+    pub via_text: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -421,7 +446,7 @@ impl Monitor {
         let mut cards = Vec::with_capacity(response.items.len());
         for item in &response.items {
             let (rx_rate, tx_rate) = match (&item.health, item.online) {
-                (Some(h), true) => self.view_rates.update(
+                (Some(h), true) if !item.is_ssh() => self.view_rates.update(
                     &item.id,
                     h.network_received_bytes,
                     h.network_transmitted_bytes,
@@ -503,12 +528,17 @@ impl Monitor {
                 self.csv_rates.forget(&item.id);
                 continue;
             };
-            let (rx, tx) = self.csv_rates.update(
-                &item.id,
-                health.network_received_bytes,
-                health.network_transmitted_bytes,
-                reading_at(health, now),
-            );
+            // SSH servers have no network counters: no rate to keep.
+            let (rx, tx) = if item.is_ssh() {
+                (None, None)
+            } else {
+                self.csv_rates.update(
+                    &item.id,
+                    health.network_received_bytes,
+                    health.network_transmitted_bytes,
+                    reading_at(health, now),
+                )
+            };
             rows.push((
                 csv_path(root, &item.name, day),
                 csv_line(time, health, rx, tx),
@@ -618,6 +648,8 @@ pub fn status_text(item: &FleetItem, now: f64) -> Option<String> {
                 None => "Yanıt vermiyor".into(),
             },
         ),
+        // The computer that reaches the server is not connected.
+        "offline" if item.is_ssh() => Some("Bilgisayar çevrimdışı".into()),
         "offline" => Some(match item.last_seen_at.as_deref().and_then(epoch_seconds) {
             Some(at) => format!("Son görülme: {}", ago_text(now - at)),
             None => "Çevrimdışı".into(),
@@ -626,10 +658,23 @@ pub fn status_text(item: &FleetItem, now: f64) -> Option<String> {
     }
 }
 
-/// Swap, load, latency and network errors; each left out when unknown.
+/// The OS version, trimmed; None when unknown or empty.
+pub fn os_version(item: &FleetItem) -> Option<&str> {
+    item.health
+        .as_ref()
+        .and_then(|h| h.os_version.as_deref())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+}
+
+/// OS version, swap, load, latency and network errors; each left out when
+/// unknown.
 pub fn details(item: &FleetItem) -> Vec<String> {
     let mut out = Vec::new();
     let finite = |v: Option<f64>| v.filter(|v| v.is_finite());
+    if let Some(os) = os_version(item) {
+        out.push(os.to_owned());
+    }
     if let Some(h) = item.health.as_ref().filter(|_| status(item) == "online") {
         if let (Some(swap), Some(total)) = (finite(h.swap_percent), finite(h.swap_total_bytes)) {
             if total > 0.0 {
@@ -647,7 +692,7 @@ pub fn details(item: &FleetItem) -> Vec<String> {
             _ => {}
         }
     }
-    if status(item) != "offline" {
+    if status(item) != "offline" && !item.is_ssh() {
         if let Some(rtt) = finite(item.rtt_ms).filter(|r| *r >= 0.0) {
             out.push(format!("Gecikme {} ms", rtt.round()));
         }
@@ -663,7 +708,7 @@ pub fn details(item: &FleetItem) -> Vec<String> {
     out
 }
 
-/// Name, hostname and addresses, lowercase, for the search box.
+/// Name, hostname, addresses and OS version, lowercase, for the search box.
 pub fn search_text(item: &FleetItem) -> String {
     let mut parts = vec![item.name.to_lowercase()];
     if let Some(h) = &item.health {
@@ -672,7 +717,21 @@ pub fn search_text(item: &FleetItem) -> String {
         }
         parts.extend(h.addresses.iter().map(|a| a.to_lowercase()));
     }
+    if let Some(os) = os_version(item) {
+        parts.push(os.to_lowercase());
+    }
     parts.join("\n")
+}
+
+/// SSH only: "Orhan's MacBook üzerinden"; None for agent devices or an
+/// unknown computer.
+pub fn via_text(item: &FleetItem) -> Option<String> {
+    let via = item
+        .via
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())?;
+    item.is_ssh().then(|| format!("{via} üzerinden"))
 }
 
 /// A card's derived fields (the rates, sparklines and update bar are added
@@ -691,6 +750,8 @@ pub fn card_for(item: &FleetItem, now: f64) -> Card {
             .as_ref()
             .and_then(|h| h.addresses.iter().find(|a| !a.is_empty()).cloned()),
         search_text: search_text(item),
+        ssh: item.is_ssh(),
+        via_text: via_text(item),
         ..Card::default()
     }
 }
@@ -1721,5 +1782,123 @@ mod tests {
             card_for(&named("x", None, false, None), 0.0).search_text,
             "x"
         );
+    }
+
+    #[test]
+    fn parses_kind_via_and_os_version_tolerantly() {
+        let response: FleetResponse = serde_json::from_value(json!({
+            "items": [
+                {"id":"a","name":"venture","kind":"agent","canEndProcesses":true,"online":true,
+                 "health":{"cpuPercent":10,"osVersion":"Linux 24.04 Ubuntu"}},
+                {"id":"s","name":"db","kind":"ssh","via":"Orhan's MacBook","platform":"linux",
+                 "agentVersion":null,"rttMs":null,"lastSeenAt":null,"update":null,
+                 "canEndProcesses":false,"online":true,"status":"online",
+                 "health":{"cpuPercent":5,"osVersion":"Ubuntu 24.04 LTS",
+                           "networkReceivedBytes":null,"addresses":[]}},
+                {"id":"o","name":"eski","online":true,"health":{"cpuPercent":1}}
+            ]
+        }))
+        .unwrap();
+        let [agent, ssh, old] = &response.items[..] else {
+            panic!("three items")
+        };
+        assert!(!agent.is_ssh() && agent.can_end_processes);
+        assert_eq!(
+            agent.health.as_ref().unwrap().os_version.as_deref(),
+            Some("Linux 24.04 Ubuntu")
+        );
+        assert!(ssh.is_ssh() && !ssh.can_end_processes);
+        assert_eq!(ssh.via.as_deref(), Some("Orhan's MacBook"));
+        // Older gateway: an agent device that cannot end processes safely.
+        assert!(!old.is_ssh() && !old.can_end_processes && old.kind.is_none());
+        assert_eq!(old.health.as_ref().unwrap().os_version, None);
+        // The window gets the new fields in camelCase.
+        let card = serde_json::to_value(card_for(ssh, 0.0)).unwrap();
+        assert_eq!(card["kind"], "ssh");
+        assert_eq!(card["canEndProcesses"], false);
+        assert_eq!(card["ssh"], true);
+        assert_eq!(card["viaText"], "Orhan's MacBook üzerinden");
+        assert_eq!(card["health"]["osVersion"], "Ubuntu 24.04 LTS");
+    }
+
+    #[test]
+    fn os_version_in_details_and_search() {
+        let mut item = named(
+            "Web",
+            Some("online"),
+            true,
+            Some(Health {
+                os_version: Some(" Windows 11 Pro ".into()),
+                load1: Some(0.5),
+                ..Health::default()
+            }),
+        );
+        item.rtt_ms = Some(12.0);
+        let card = card_for(&item, 0.0);
+        assert_eq!(card.details, ["Windows 11 Pro", "Yük 0,5", "Gecikme 12 ms"]);
+        assert_eq!(card.search_text, "web\nwindows 11 pro");
+        assert!(!card.ssh && card.via_text.is_none());
+        // Empty: left out.
+        item.health.as_mut().unwrap().os_version = Some("  ".into());
+        assert_eq!(card_for(&item, 0.0).details, ["Yük 0,5", "Gecikme 12 ms"]);
+    }
+
+    #[test]
+    fn ssh_cards() {
+        let mut ssh = named(
+            "db",
+            Some("online"),
+            true,
+            Some(Health {
+                cpu_percent: Some(95.0),
+                os_version: Some("Ubuntu 24.04 LTS".into()),
+                ..Health::default()
+            }),
+        );
+        ssh.kind = Some("ssh".into());
+        ssh.via = Some("Orhan's MacBook".into());
+        ssh.rtt_ms = Some(30.0); // never shown for SSH
+        let card = card_for(&ssh, 0.0);
+        assert!(card.ssh && card.problem && card.importance == 1);
+        assert_eq!(card.via_text.as_deref(), Some("Orhan's MacBook üzerinden"));
+        assert_eq!(card.details, ["Ubuntu 24.04 LTS"]);
+        assert!(card.search_text.contains("ubuntu 24.04 lts"));
+
+        let mut off = named("db2", Some("offline"), false, None);
+        off.kind = Some("ssh".into());
+        off.error = Some("connector_offline".into());
+        off.last_seen_at = Some("2026-12-10T10:00:00Z".into());
+        let card = card_for(&off, 0.0);
+        assert_eq!(card.status_text.as_deref(), Some("Bilgisayar çevrimdışı"));
+        assert_eq!(card.importance, 4);
+
+        let mut stuck = named("db3", Some("unresponsive"), true, None);
+        stuck.kind = Some("ssh".into());
+        stuck.error = Some("ssh_failed".into());
+        assert_eq!(
+            card_for(&stuck, 0.0).status_text.as_deref(),
+            Some("Yanıt vermiyor · ssh_failed")
+        );
+
+        // No network speed kept for SSH, even with counters.
+        let health = |rx: f64| Health {
+            network_received_bytes: Some(rx),
+            network_transmitted_bytes: Some(rx),
+            ..Health::default()
+        };
+        let mut monitor = Monitor::default();
+        let mut poll = |rx: f64, at: f64| {
+            let mut s = named("s", Some("online"), true, Some(health(rx)));
+            s.kind = Some("ssh".into());
+            let response = FleetResponse {
+                observed_at: None,
+                items: vec![s],
+            };
+            monitor.ingest(&response, at);
+            let card = monitor.view.cards[0].clone();
+            (card.rx_rate, card.tx_rate)
+        };
+        assert_eq!(poll(0.0, 100.0), (None, None));
+        assert_eq!(poll(5000.0, 105.0), (None, None));
     }
 }

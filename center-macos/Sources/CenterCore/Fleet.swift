@@ -37,6 +37,8 @@ public struct FleetHealth: Decodable, Equatable, Sendable {
     /// Up to 4 addresses of the real interfaces; empty when unknown.
     public var addresses: [String]
     public var hostname: String?
+    /// The operating system and its version, e.g. "Ubuntu 24.04 LTS" or "Windows 11 Pro"; nil when unknown.
+    public var osVersion: String?
 
     public init(cpuPercent: Double? = nil, memoryPercent: Double? = nil, memoryTotalBytes: Double? = nil,
                 diskPercent: Double? = nil, diskMount: String? = nil, diskTotalBytes: Double? = nil,
@@ -44,7 +46,8 @@ public struct FleetHealth: Decodable, Equatable, Sendable {
                 networkTransmittedBytes: Double? = nil, load1: Double? = nil, uptimeSeconds: Double? = nil,
                 processCount: Double? = nil, observedAt: String? = nil, load5: Double? = nil, load15: Double? = nil,
                 cpuCount: Double? = nil, swapPercent: Double? = nil, swapTotalBytes: Double? = nil,
-                networkErrors: Double? = nil, addresses: [String] = [], hostname: String? = nil) {
+                networkErrors: Double? = nil, addresses: [String] = [], hostname: String? = nil,
+                osVersion: String? = nil) {
         self.cpuPercent = cpuPercent; self.memoryPercent = memoryPercent; self.memoryTotalBytes = memoryTotalBytes
         self.diskPercent = diskPercent; self.diskMount = diskMount; self.diskTotalBytes = diskTotalBytes
         self.diskAvailableBytes = diskAvailableBytes; self.networkReceivedBytes = networkReceivedBytes
@@ -52,13 +55,13 @@ public struct FleetHealth: Decodable, Equatable, Sendable {
         self.processCount = processCount; self.observedAt = observedAt
         self.load5 = load5; self.load15 = load15; self.cpuCount = cpuCount
         self.swapPercent = swapPercent; self.swapTotalBytes = swapTotalBytes; self.networkErrors = networkErrors
-        self.addresses = addresses; self.hostname = hostname
+        self.addresses = addresses; self.hostname = hostname; self.osVersion = osVersion
     }
 
     enum CodingKeys: String, CodingKey {
         case cpuPercent, memoryPercent, memoryTotalBytes, diskPercent, diskMount, diskTotalBytes, diskAvailableBytes
         case networkReceivedBytes, networkTransmittedBytes, load1, uptimeSeconds, processCount, observedAt
-        case load5, load15, cpuCount, swapPercent, swapTotalBytes, networkErrors, addresses, hostname
+        case load5, load15, cpuCount, swapPercent, swapTotalBytes, networkErrors, addresses, hostname, osVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -97,6 +100,7 @@ public struct FleetHealth: Decodable, Equatable, Sendable {
             addresses = []
         }
         hostname = text(.hostname)
+        osVersion = text(.osVersion)
     }
 }
 
@@ -108,6 +112,14 @@ public enum FleetStatus: String, Equatable, Sendable {
     case unresponsive
     /// Not connected.
     case offline
+}
+
+/// What an İzleme card stands for.
+public enum FleetItemKind: String, Equatable, Sendable {
+    /// A device with the WECOMMANDER agent.
+    case agent
+    /// A saved SSH server the person shared through their own computer (`via`).
+    case ssh
 }
 
 /// One device on the İzleme page.
@@ -128,16 +140,29 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
     public let rttMs: Double?
     /// When the device was last connected (ISO 8601), as the server sent it.
     public let lastSeenAt: String?
+    /// An agent device or an SSH server; an older gateway leaves it out (an agent).
+    public let kind: FleetItemKind
+    /// SSH servers: the name of the computer whose WECOMMANDER app reaches it.
+    public let via: String?
+    /// The agent refuses a reused PID when ending a process. False when not said
+    /// (older gateway or agent) and for SSH servers: "Sonlandır" stays off.
+    public let canEndProcesses: Bool
 
-    enum CodingKeys: String, CodingKey { case id, name, platform, agentVersion, online, health, error, update, status, rttMs, lastSeenAt }
+    enum CodingKeys: String, CodingKey {
+        case id, name, platform, agentVersion, online, health, error, update, status, rttMs, lastSeenAt
+        case kind, via, canEndProcesses
+    }
 
     public init(id: String, name: String, platform: String? = nil, agentVersion: String? = nil, online: Bool,
                 health: FleetHealth? = nil, error: String? = nil, update: DeviceUpdateProgress? = nil,
-                status: FleetStatus? = nil, rttMs: Double? = nil, lastSeenAt: String? = nil) {
+                status: FleetStatus? = nil, rttMs: Double? = nil, lastSeenAt: String? = nil,
+                kind: FleetItemKind = .agent, via: String? = nil, canEndProcesses: Bool = false) {
         self.id = id; self.name = name; self.platform = platform; self.agentVersion = agentVersion
         self.online = online; self.health = health; self.error = error; self.update = update
         self.status = status ?? Self.derivedStatus(online: online, health: health)
         self.rttMs = rttMs; self.lastSeenAt = lastSeenAt
+        self.kind = kind; self.via = via
+        self.canEndProcesses = kind == .ssh ? false : canEndProcesses
     }
 
     public init(from decoder: Decoder) throws {
@@ -161,6 +186,29 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
         }
         let seen = try? c.decodeIfPresent(String.self, forKey: .lastSeenAt)
         lastSeenAt = seen.flatMap { $0.isEmpty ? nil : $0 }
+        let rawKind = try? c.decodeIfPresent(String.self, forKey: .kind)
+        let itemKind = rawKind.flatMap { FleetItemKind(rawValue: $0) } ?? .agent
+        kind = itemKind
+        let rawVia = try? c.decodeIfPresent(String.self, forKey: .via)
+        let trimmedVia = rawVia?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        via = trimmedVia.isEmpty ? nil : trimmedVia
+        let canEnd = try? c.decodeIfPresent(Bool.self, forKey: .canEndProcesses)
+        canEndProcesses = itemKind == .ssh ? false : (canEnd ?? false)
+    }
+
+    /// A saved SSH server (no agent: no Süreçler, no Güncelle, no version, ping or network speed).
+    public var isSSH: Bool { kind == .ssh }
+
+    /// "Orhan's MacBook üzerinden" for an SSH server; nil otherwise or when the computer is not named.
+    public var viaText: String? {
+        guard isSSH, let via else { return nil }
+        return L.f("{0} üzerinden", via)
+    }
+
+    /// The health the network-speed tracker reads: none for SSH servers (no counters) or offline devices.
+    public var rateHealth: FleetHealth? {
+        guard online, !isSSH else { return nil }
+        return health
     }
 
     /// What an older gateway without `status` means.
@@ -171,6 +219,8 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
     /// What the card says instead of the numbers when the device did not answer.
     public var errorText: String? {
         guard let error, !error.isEmpty else { return nil }
+        // An SSH server's codes ("ssh_failed"…) are not for people: the card says "Yanıt vermiyor".
+        if isSSH { return error == "connector_offline" ? L.t("Bilgisayar çevrimdışı") : nil }
         switch error {
         case "timeout": return L.t("Yanıt vermedi")
         case "offline": return L.t("Çevrimdışı")
@@ -185,6 +235,7 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
         case .online: return L.t("Çevrimiçi")
         case .unresponsive: return L.t("Yanıt vermiyor")
         case .offline:
+            if isSSH { return L.t("Bilgisayar çevrimdışı") }
             guard let seen = lastSeenAt.flatMap({ GatewayDates.parse($0) }) else { return L.t("Çevrimdışı") }
             return L.f("Son görülme: {0}", FleetText.ago(seen, now: now))
         }
@@ -389,11 +440,11 @@ public enum FleetSort {
         }
     }
 
-    /// The name, the host name or any address contains `query`, ignoring case; an empty query matches all.
+    /// The name, the host name, the OS version or any address contains `query`, ignoring case; an empty query matches all.
     public static func matches(_ item: FleetItem, query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return true }
-        let fields = [item.name, item.health?.hostname ?? ""] + (item.health?.addresses ?? [])
+        let fields = [item.name, item.health?.hostname ?? "", item.health?.osVersion ?? ""] + (item.health?.addresses ?? [])
         return fields.contains { $0.range(of: q, options: [.caseInsensitive]) != nil }
     }
 
@@ -754,7 +805,8 @@ public enum FleetHistory {
                 _ = rates.update(id: item.id, health: nil, at: date)
                 continue
             }
-            let r = rates.update(id: item.id, health: health, at: date)
+            // SSH servers have no network counters: no rate, never a made-up 0.
+            let r = rates.update(id: item.id, health: item.rateHealth, at: date)
             rows.append(Row(path: relativePath(deviceName: item.name, at: date, timeZone: timeZone),
                             line: line(at: date, health: health, rxRate: r.rx, txRate: r.tx, timeZone: timeZone)))
         }

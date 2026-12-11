@@ -379,9 +379,11 @@ function monitorCard(c) {
   const head = el("div", { class: "meta" },
     el("span", { class: dot[0], title: dot[1] }),
     el("strong", {}, c.name + (mine ? " (bu bilgisayar)" : "")),
-    el("span", { class: "badge" }, [platformName(c.platform), c.agentVersion].filter(Boolean).join(" · ")),
+    c.ssh ? el("span", { class: "rbadge", title: "SSH ile bağlanılan sunucu" }, "SSH") : null,
+    el("span", { class: "badge" }, [platformName(c.platform), c.ssh ? null : c.agentVersion].filter(Boolean).join(" · ")),
     c.statusText ? el("span", { class: stateName === "unresponsive" ? "time warntext" : "time", title: c.error || null }, c.statusText) : null);
   const body = [];
+  if (c.viaText) body.push(el("div", { class: "small muted" }, c.viaText));
   if (stateName === "online" && h) {
     const disk = [h.diskMount, h.diskAvailableBytes != null ? bytes(h.diskAvailableBytes) + " boş" : null].filter(Boolean).join(" · ");
     body.push(el("div", { class: "meters" },
@@ -392,9 +394,10 @@ function monitorCard(c) {
       body.push(el("div", { class: "sparkrow" }, sparkline(c.cpuHistory, c.memoryHistory),
         el("div", { class: "small muted legend" }, el("span", { class: "k cpu" }, "İşlemci"), el("span", { class: "k mem" }, "Bellek"), " · son 10 dk")));
     }
-    body.push(el("div", { class: "small muted" },
-      [`↓ ${rate(c.rxRate)}  ↑ ${rate(c.txRate)}`,
-       h.uptimeSeconds != null ? "Açık " + uptime(h.uptimeSeconds) : null].filter(Boolean).join(" · ")));
+    // SSH servers have no network counters: no speed at all, never "–".
+    const facts = [c.ssh ? null : `↓ ${rate(c.rxRate)}  ↑ ${rate(c.txRate)}`,
+      h.uptimeSeconds != null ? "Açık " + uptime(h.uptimeSeconds) : null].filter(Boolean);
+    if (facts.length) body.push(el("div", { class: "small muted" }, facts.join(" · ")));
   }
   const details = c.details || [];
   if (details.length || c.address) {
@@ -402,7 +405,12 @@ function monitorCard(c) {
       c.address ? el("button", { class: "addr", title: "Kopyala", onclick: (e) => copyText(c.address, e.currentTarget, c.address) }, c.address) : null,
       ...details.map((d) => el("span", {}, d))));
   }
-  if (stateName === "online") body.push(el("div", { class: "row cardactions" }, procsButton({ id: c.id, name: c.name })));
+  // SSH servers have no agent: no Süreçler, no Güncelle.
+  if (c.ssh) return el("li", { class: "item mon" }, head, ...body);
+  if (stateName === "online") {
+    body.push(el("div", { class: "row cardactions" },
+      procsButton({ id: c.id, name: c.name, canEndProcesses: c.canEndProcesses === true })));
+  }
   return el("li", { class: "item mon" }, head, ...body,
     updateControls(Object.assign({ id: c.id, name: c.name, online: c.online }, device), progressFor(c.id, c.updateView)));
 }
@@ -816,10 +824,15 @@ function noticeNode(notice) {
 
 function procsOpen() { return !!procs.device; }
 
+const OLD_AGENT_HINT = "Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.";
+
 // Opened from an online device (İzleme card or Cihazlar list): the screen
-// takes the whole panel until "←" or Esc.
+// takes the whole panel until "←" or Esc. From İzleme the card says whether
+// the agent can end a process safely (refuses a reused PID); when it cannot,
+// every "Sonlandır" is off. From Cihazlar nothing is known: the buttons stay
+// and the server's answer says if the agent is too old.
 function openProcs(device) {
-  procs.device = { id: device.id, name: device.name };
+  procs.device = { id: device.id, name: device.name, oldAgent: device.canEndProcesses === false };
   procs.view = null; procs.confirm = null; procs.notice = null; procs.killing = false;
   $("procSearch").value = "";
   $("procSort").value = procs.sort;
@@ -887,6 +900,7 @@ function renderProcs() {
   $("procStatus").textContent = loading
     ? "Süreçler okunuyor…"
     : v.error ? "" : [v.countText, v.observedText].filter(Boolean).join(" · ");
+  $("procOldAgent").hidden = !procs.device.oldAgent;
   $("procError").hidden = !(v && v.error);
   $("procError").textContent = (v && v.error) || "";
   const notice = noticeNode(procs.notice);
@@ -912,15 +926,16 @@ function renderProcs() {
     el("td", { class: "num" }, r.memoryText),
     el("td", { class: "num" }, el("button", {
       class: "ghost mini",
-      disabled: procs.killing || !r.canKill || !admin,
-      title: !admin ? "Süreç sonlandırmak için yönetici ya da sahip rolü gerekiyor." : !r.canKill ? "Bu süreç sonlandırılamaz." : null,
+      disabled: procs.killing || !r.canKill || !admin || procs.device.oldAgent,
+      title: procs.device.oldAgent ? OLD_AGENT_HINT
+        : !admin ? "Süreç sonlandırmak için yönetici ya da sahip rolü gerekiyor." : !r.canKill ? "Bu süreç sonlandırılamaz." : null,
       onclick: () => { procs.confirm = r; procs.notice = null; renderProcs(); },
     }, "Sonlandır")))));
 }
 
 async function killProc() {
   const r = procs.confirm;
-  if (!r || procs.killing || !procsOpen()) return;
+  if (!r || procs.killing || !procsOpen() || procs.device.oldAgent) return;
   procs.killing = true;
   renderProcs();
   try {
