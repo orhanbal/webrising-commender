@@ -95,6 +95,8 @@ try {
   assert.ok(real.every((n) => Array.isArray(n.addresses) && typeof n.receiveErrors === "number"),
     JSON.stringify(health.network).slice(0, 400));
   assert.ok(real.flatMap((n) => n.addresses).every((a) => a !== "127.0.0.1" && a !== "::1" && !/^fe80:/i.test(a)));
+  assert.equal(typeof health.agentVersion, "string", "the snapshot names the agent version");
+  assert.ok(typeof health.os === "string" && health.os.length > 0, `os ${health.os}`);
   console.log(`platform-e2e: health_snapshot ok (cpu ${health.cpu.usagePercent}%, mem ${health.memory.usedPercent}%)`);
 
   // /api/fleet/health: status, ping round trip and the summary fields.
@@ -107,6 +109,8 @@ try {
   assert.equal(typeof fleetItem.health.cpuPercent, "number");
   assert.equal(fleetItem.health.cpuCount, health.cpu.count);
   assert.ok(Array.isArray(fleetItem.health.addresses));
+  assert.equal(fleetItem.canEndProcesses, true, "this agent checks the start time when ending a process");
+  assert.ok(typeof fleetItem.health.osVersion === "string" && fleetItem.health.osVersion.length > 0);
   assert.equal(typeof fleetItem.health.hostname === "string" || fleetItem.health.hostname === null, true);
   if (windows) assert.equal(fleetItem.health.load5, null);
   console.log(`platform-e2e: fleet status online, ping ${fleetItem.rttMs} ms`);

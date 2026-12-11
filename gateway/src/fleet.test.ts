@@ -12,6 +12,7 @@ const snapshot = {
   processCount: 120,
   cpu: { count: 4, usagePercent: 12.5, loadAverage: { one: 0.5, five: 0.4, fifteen: 0.3 } },
   hostname: "web-1",
+  os: "Linux 24.04 Ubuntu",
   memory: { totalBytes: 8e9, availableBytes: 2e9, usedPercent: 75, swapTotalBytes: 2e9, swapUsedBytes: 5e8 },
   disks: [
     { mount: "/boot/efi", totalBytes: 5e8, availableBytes: 1e8, usedPercent: 80 },
@@ -42,6 +43,7 @@ test("summarizeHealth picks the system disk and real interfaces", () => {
   assert.equal(h.networkErrors, 3, "container interfaces are not counted");
   assert.deepEqual(h.addresses, ["203.0.113.5", "2001:db8::5"]);
   assert.equal(h.hostname, "web-1");
+  assert.equal(h.osVersion, "Linux 24.04 Ubuntu");
   const win = fleet.summarizeHealth({ cpu: { usagePercent: 3, loadAverage: null }, disks: [
     { mount: "D:\\", totalBytes: 2e12, usedPercent: 10 }, { mount: "C:\\", totalBytes: 5e11, usedPercent: 40 }] });
   assert.equal(win.diskMount, "C:\\");
@@ -60,7 +62,7 @@ test("fleetHealth asks online devices only, reports failures, and caches briefly
   let now = 1_000_000;
   const deps = {
     devices: async () => [
-      { id: "a", name: "A", platform: "linux", agent_version: "1.0.5", capabilities: [], root_capable: true, last_seen_at: new Date("2026-12-10T07:00:00Z") },
+      { id: "a", name: "A", platform: "linux", agent_version: "1.0.5", capabilities: ["process", "process-kill-start-time"], root_capable: true, last_seen_at: new Date("2026-12-10T07:00:00Z") },
       { id: "b", name: "B", platform: "windows", agent_version: "1.0.5", capabilities: [], root_capable: false },
       { id: "c", name: "C", platform: "macos", agent_version: "1.0.5", capabilities: [], root_capable: false },
     ],
@@ -83,6 +85,8 @@ test("fleetHealth asks online devices only, reports failures, and caches briefly
   assert.equal(items[2]!.rttMs, null, "no round trip for an offline device");
   assert.equal(items[0]!.lastSeenAt, "2026-12-10T07:00:00.000Z");
   assert.equal(items[1]!.lastSeenAt, null);
+  assert.deepEqual(items.map((i) => i.canEndProcesses), [true, false, false], "only agents that check the start time");
+  assert.equal(fleet.hasCapability(null, "process"), false);
   await fleet.fleetHealth("org", deps);
   assert.equal(calls, 2, "served from the cache");
   now += 5_000;

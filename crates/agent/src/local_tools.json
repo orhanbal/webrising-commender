@@ -20,7 +20,7 @@
  {
   "name": "health_snapshot",
   "title": "Health snapshot",
-  "description": "Read-only health snapshot of a device: CPU usage and load, memory and swap, disks, network counters, and the top processes by CPU and memory. Includes observedAt and limitations.",
+  "description": "Read-only health snapshot of a device: CPU usage and load, memory and swap, disks, network counters, and the top processes by CPU and memory. Includes the agent version, OS name and kernel, observedAt and limitations.",
   "inputSchema": {
    "type": "object",
    "properties": {

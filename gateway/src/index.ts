@@ -40,7 +40,7 @@ import {
 import { auditRetentionDays, db, housekeeping, migrate, ready } from "./db.js";
 import { getPublicPlans, publicPaddleConfig, createPaddleCheckout, createPaddlePortal, consumePaddleWebhook, syncPlanCatalog } from "./paddle.js";
 import { getDownloads, peekMacosBuild, peekReleaseTag } from "./downloads.js";
-import { fleetHealth, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
+import { fleetHealth, hasCapability, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
 import { appReport, UPDATE_COLUMNS, updateProgress, updateRunning, publishUpdateLine, storeUpdateAvailable } from "./device-update.js";
 import { readLive } from "./live-activity.js";
 import { scrubUserPaths } from "./scrub.js";
@@ -4548,10 +4548,17 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       const killing = Boolean(processesMatch[2]);
       if (!requireRole(principal!, killing ? "admin" : "viewer", res)) return;
       const deviceId = processesMatch[1]!.toLowerCase();
-      const found = await db.query("select 1 from devices where id=$1 and organization_id=$2 and revoked_at is null",
+      const found = await db.query<{ capabilities: unknown }>(
+        "select capabilities from devices where id=$1 and organization_id=$2 and revoked_at is null",
         [deviceId, principal!.organizationId]);
       if (!found.rowCount) return void json(res, 404, { error: "device_not_found" });
       if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline" });
+      // An older agent ignores the start time and would end whatever now has
+      // that PID; such a device has to update its agent first.
+      if (killing && !hasCapability(found.rows[0]!.capabilities, "process-kill-start-time")) {
+        return void json(res, 422, { ok: false, error: "agent_update_required",
+          message: "Bu cihazın ajanı süreç sonlandırmayı güvenle yapamayacak kadar eski. Önce ajanı güncelleyin." });
+      }
       const context = { organizationId: principal!.organizationId, actor: principal!.actor };
       if (!killing) {
         try {

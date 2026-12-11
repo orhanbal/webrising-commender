@@ -53,6 +53,8 @@ export type FleetHealth = {
   /** Up to 4 addresses of the real interfaces (no loopback, no link-local). */
   addresses: string[];
   hostname: string | null;
+  /** Operating system name and version as the agent reads it, e.g. "Linux 24.04 Ubuntu". */
+  osVersion: string | null;
   uptimeSeconds: number | null;
   processCount: number | null;
   observedAt: string | null;
@@ -72,6 +74,12 @@ export type FleetItem = {
   /** Last WebSocket ping round trip in ms (null when unknown). */
   rttMs: number | null;
   lastSeenAt: string | null;
+  /**
+   * The agent refuses a reused PID when ending a process (Süreçler →
+   * Sonlandır). False on older agents: the apps disable the button and ask
+   * for an agent update, and the gateway refuses the request.
+   */
+  canEndProcesses: boolean;
   health: FleetHealth | null;
   error: string | null;
   update: UpdateProgress | null;
@@ -85,6 +93,11 @@ function num(value: unknown): number | null {
 
 function capabilityList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
+/** Whether the device's last hello advertised this capability. */
+export function hasCapability(value: unknown, capability: string): boolean {
+  return capabilityList(value).includes(capability);
 }
 
 const VIRTUAL_NET = /^(lo|lo0|loopback.*|container\/virtual interfaces)$/i;
@@ -140,6 +153,7 @@ export function summarizeHealth(raw: unknown): FleetHealth {
     networkErrors: anyErrors ? errors : null,
     addresses,
     hostname: typeof s.hostname === "string" ? s.hostname.slice(0, 255) : null,
+    osVersion: typeof s.os === "string" && s.os.trim() ? s.os.trim().slice(0, 120) : null,
     uptimeSeconds: num(s.uptimeSeconds),
     processCount: num(s.processCount),
     observedAt: typeof s.observedAt === "string" ? s.observedAt.slice(0, 40) : null,
@@ -180,6 +194,7 @@ async function collect(organizationId: string, deps: FleetDeps): Promise<FleetIt
       online: online.has(row.id),
       rttMs: online.has(row.id) ? deps.rttMs?.(row.id) ?? null : null,
       lastSeenAt: isoOrNull(row.last_seen_at),
+      canEndProcesses: hasCapability(row.capabilities, "process-kill-start-time"),
       update: updateProgress({
         update_stage: row.update_stage ?? null, update_percent: row.update_percent ?? null,
         update_message: row.update_message ?? null, update_started_at: row.update_started_at ?? null,
