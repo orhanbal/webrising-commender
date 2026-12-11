@@ -109,4 +109,21 @@ class ProcessesTest {
         assertEquals(ProcessError.Device, processError(422, "process 42 is no longer the one that was listed"))
         assertEquals(ProcessError.Other, processError(500, ""))
     }
+
+    @Test
+    fun deviceErrorPrefersServerMessage() {
+        val message = "Bu cihazın ajanı süreç sonlandırmayı güvenle yapamayacak kadar eski. Önce ajanı güncelleyin."
+        assertEquals(ProcessError.Device, processError(422, "agent_update_required"))
+        assertEquals(message, processErrorDetail("agent_update_required", message))
+        assertEquals("agent_update_required", processErrorDetail("agent_update_required", null))
+        assertEquals("agent_update_required", processErrorDetail("agent_update_required", "  "))
+    }
+
+    @Test
+    fun killBlockedOnlyFromMonitorWithAnOldAgent() {
+        assertTrue(processKillBlocked(openedFromMonitor = true, canEndProcesses = false))
+        assertTrue(processKillBlocked(openedFromMonitor = true, canEndProcesses = null))
+        assertFalse(processKillBlocked(openedFromMonitor = true, canEndProcesses = true))
+        assertFalse(processKillBlocked(openedFromMonitor = false, canEndProcesses = false))
+    }
 }

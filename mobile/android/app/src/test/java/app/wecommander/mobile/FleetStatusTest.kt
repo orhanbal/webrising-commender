@@ -192,4 +192,63 @@ class FleetStatusTest {
         assertEquals("snapshot failed", shortError("snapshot failed\nstack…"))
         assertEquals("abcd…", shortError("abcdefgh", max = 5))
     }
+
+    @Test
+    fun sshItemsAndOsVersionParse() {
+        val items = parseFleetHealth(
+            JSONObject(
+                """{"items":[
+                {"id":"a","name":"venture","platform":"linux","online":true,"status":"online","kind":"agent",
+                 "canEndProcesses":true,"health":{"cpuPercent":12,"osVersion":"Linux 24.04 Ubuntu"}},
+                {"id":"ssh:c1:h1","name":"db-1","platform":"linux","agentVersion":null,"online":true,"status":"online",
+                 "kind":"ssh","via":"Orhan's MacBook","canEndProcesses":false,"rttMs":null,"lastSeenAt":null,"update":null,
+                 "health":{"cpuPercent":40,"osVersion":"Ubuntu 24.04 LTS","networkReceivedBytes":null,"addresses":[]}},
+                {"id":"ssh:c1:h2","name":"db-2","online":false,"status":"offline","kind":"ssh","via":"Orhan's MacBook",
+                 "error":"connector_offline","health":null},
+                {"id":"old","name":"old","online":true,"health":{"cpuPercent":1,"osVersion":"  "}}
+                ]}""",
+            ),
+        )
+        assertEquals(4, items.size)
+        val (agent, ssh, sshOff, old) = items
+        assertEquals(FleetKind.Agent, agent.kind)
+        assertTrue(agent.canEndProcesses)
+        assertEquals("Linux 24.04 Ubuntu", agent.health?.osVersion)
+        assertTrue(ssh.isSsh)
+        assertEquals("Orhan's MacBook", ssh.via)
+        assertFalse(ssh.canEndProcesses)
+        assertEquals("Ubuntu 24.04 LTS", ssh.health?.osVersion)
+        assertNull(ssh.health?.networkReceivedBytes)
+        assertEquals(FleetStatus.Offline, sshOff.status)
+        assertEquals("connector_offline", sshOff.error)
+        // Older gateway: no kind, no canEndProcesses, blank osVersion.
+        assertEquals(FleetKind.Agent, old.kind)
+        assertNull(old.via)
+        assertFalse(old.canEndProcesses)
+        assertNull(old.health?.osVersion)
+        assertEquals(FleetKind.Agent, FleetKind.parse("something-new"))
+    }
+
+    @Test
+    fun searchMatchesOsVersion() {
+        val withOs = item("web-1", FleetStatus.Online, health().copy(osVersion = "Windows 11 Pro"))
+        assertTrue(matchesSearch(withOs, "windows 11"))
+        assertFalse(matchesSearch(item("web-2", FleetStatus.Online), "windows"))
+    }
+
+    @Test
+    fun sshItemsShareSortAndFiltersButNoProcessesOrRates() {
+        val ssh = item("db", FleetStatus.Online, health(cpu = 95.0)).copy(kind = FleetKind.Ssh, via = "Mac")
+        val sshOff = item("db-off", FleetStatus.Offline, null).copy(kind = FleetKind.Ssh)
+        val agent = item("web", FleetStatus.Online)
+        assertEquals(listOf("db", "web", "db-off"), sortFleet(listOf(agent, sshOff, ssh)).map { it.name })
+        assertEquals(listOf("db"), visibleFleet(listOf(agent, sshOff, ssh), FleetFilter.Problems, "").map { it.name })
+        assertEquals(listOf("db-off"), visibleFleet(listOf(agent, sshOff, ssh), FleetFilter.Offline, "").map { it.name })
+        assertFalse(showsProcessesButton(ssh))
+        assertTrue(showsProcessesButton(agent))
+        assertFalse(showsProcessesButton(item("x", FleetStatus.Offline, null)))
+        assertFalse(tracksNetworkRate(ssh))
+        assertTrue(tracksNetworkRate(agent))
+        assertFalse(tracksNetworkRate(item("y", FleetStatus.Online, null)))
+    }
 }

@@ -101,11 +101,11 @@ fun matchesFilter(item: FleetItem, filter: FleetFilter): Boolean = when (filter)
     FleetFilter.Offline -> item.status == FleetStatus.Offline
 }
 
-/** Case-insensitive substring of the name, the hostname or any address; a blank query matches all. */
+/** Case-insensitive substring of the name, the hostname, the OS version or any address; a blank query matches all. */
 fun matchesSearch(item: FleetItem, query: String): Boolean {
     val q = query.trim()
     if (q.isEmpty()) return true
-    val fields = listOfNotNull(item.name, item.health?.hostname) + (item.health?.addresses ?: emptyList())
+    val fields = listOfNotNull(item.name, item.health?.hostname, item.health?.osVersion) + (item.health?.addresses ?: emptyList())
     return fields.any { it.contains(q, ignoreCase = true) }
 }
 
@@ -114,6 +114,12 @@ fun visibleFleet(items: List<FleetItem>, filter: FleetFilter, query: String): Li
     sortFleet(items.filter { matchesFilter(it, filter) && matchesSearch(it, query) })
 
 // ---- the texts of a card ----
+
+/** Süreçler is for a connected agent only (never an SSH server; the server answers 409 for an offline agent). */
+fun showsProcessesButton(item: FleetItem): Boolean = !item.isSsh && item.status != FleetStatus.Offline
+
+/** Network speed comes from an agent's counters; an SSH server has none (nothing is shown, never 0). */
+fun tracksNetworkRate(item: FleetItem): Boolean = !item.isSsh && item.online && item.health != null
 
 /** The swap percent, only when the device has swap (total > 0). */
 fun swapPercentShown(health: FleetHealth): Double? =

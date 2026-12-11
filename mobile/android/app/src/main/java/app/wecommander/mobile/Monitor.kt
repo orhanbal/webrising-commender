@@ -35,6 +35,8 @@ data class FleetHealth(
     /** Up to 4 addresses of the real interfaces; may be empty. */
     val addresses: List<String> = emptyList(),
     val hostname: String? = null,
+    /** "Linux 24.04 Ubuntu", "Windows 11 Pro", "Ubuntu 24.04 LTS"; null when unknown or from older gateways. */
+    val osVersion: String? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = FleetHealth(
@@ -59,6 +61,7 @@ data class FleetHealth(
             networkErrors = json.optLongOrNull("networkErrors"),
             addresses = json.optStringList("addresses").take(4),
             hostname = json.optNullable("hostname"),
+            osVersion = json.optNullable("osVersion")?.trim()?.takeIf(String::isNotEmpty),
         )
     }
 }
@@ -79,7 +82,15 @@ data class FleetItem(
     val rttMs: Long? = null,
     /** When the device was last connected (ISO time). */
     val lastSeenAt: String? = null,
+    /** A device with the WECOMMANDER agent, or a saved SSH server reached through a computer. */
+    val kind: FleetKind = FleetKind.Agent,
+    /** ssh only: the name of the computer whose WECOMMANDER app reaches the server. */
+    val via: String? = null,
+    /** The agent refuses a reused PID when ending a process; false on older agents, every ssh item and older gateways. */
+    val canEndProcesses: Boolean = false,
 ) {
+    val isSsh: Boolean get() = kind == FleetKind.Ssh
+
     companion object {
         fun from(json: JSONObject): FleetItem {
             val online = json.optBoolean("online")
@@ -96,8 +107,22 @@ data class FleetItem(
                 status = deriveFleetStatus(json.optNullable("status"), online, health != null),
                 rttMs = json.optLongOrNull("rttMs"),
                 lastSeenAt = json.optNullable("lastSeenAt"),
+                kind = FleetKind.parse(json.optNullable("kind")),
+                via = json.optNullable("via")?.trim()?.takeIf(String::isNotEmpty),
+                canEndProcesses = json.optBooleanOrNull("canEndProcesses") ?: false,
             )
         }
+    }
+}
+
+/** What a fleet item is; older gateways omit `kind`, so anything else is [Agent]. */
+enum class FleetKind {
+    Agent,
+    Ssh,
+    ;
+
+    companion object {
+        fun parse(value: String?): FleetKind = if (value.equals("ssh", ignoreCase = true)) Ssh else Agent
     }
 }
 

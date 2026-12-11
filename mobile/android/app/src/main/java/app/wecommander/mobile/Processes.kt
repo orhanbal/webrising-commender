@@ -141,3 +141,14 @@ fun processError(status: Int, code: String): ProcessError = when {
     status == 422 && code.isNotBlank() -> ProcessError.Device
     else -> ProcessError.Other
 }
+
+/** The text of a failed call the device refused (422): the server's `message` when it has one, else its code. */
+fun processErrorDetail(code: String, message: String?): String = message?.trim()?.takeIf { it.isNotEmpty() } ?: code
+
+/**
+ * Sonlandır is disabled when Süreçler was opened from an İzleme card whose agent cannot end a
+ * process safely (it does not refuse a reused PID). Opened from elsewhere the buttons stay and
+ * the server's 422 agent_update_required is shown instead.
+ */
+fun processKillBlocked(openedFromMonitor: Boolean, canEndProcesses: Boolean?): Boolean =
+    openedFromMonitor && canEndProcesses != true

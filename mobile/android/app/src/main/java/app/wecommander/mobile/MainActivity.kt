@@ -102,6 +102,8 @@ fun Root(model: AppModel, activity: MainActivity) {
     var tab by rememberSaveable { mutableStateOf(Tab.Approvals) }
     // Screens opened over a tab: one device's processes, or the scheduled tasks.
     var processesDevice by rememberSaveable { mutableStateOf<String?>(null) }
+    // Opened from an İzleme card whose agent cannot end a process safely: Sonlandır is disabled.
+    var processesKillBlocked by rememberSaveable { mutableStateOf(false) }
     var tasksOpen by rememberSaveable { mutableStateOf(false) }
     val signedIn = state.phase == Phase.SignedIn
     LaunchedEffect(signedIn) {
@@ -209,7 +211,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                 onCancel = model::cancelSignIn,
             )
             Phase.SignedIn -> if (processesDevice != null) {
-                ProcessesScreen(processesDevice!!, state, processes, modifier, model)
+                ProcessesScreen(processesDevice!!, state, processes, modifier, model, killBlocked = processesKillBlocked)
             } else if (tasksOpen) {
                 ScheduledTasksScreen(state, scheduled, modifier, model)
             } else when (tab) {
@@ -225,10 +227,16 @@ fun Root(model: AppModel, activity: MainActivity) {
                     }
                 }
                 Tab.Autonomy -> AutonomyScreen(state, modifier, model::startAutonomy, model::stopAutonomy)
-                Tab.Monitor -> MonitorScreen(state, monitor, live, modifier, model, onProcesses = { processesDevice = it })
+                Tab.Monitor -> MonitorScreen(
+                    state, monitor, live, modifier, model,
+                    onProcesses = { id ->
+                        processesKillBlocked = processKillBlocked(true, monitor.items.firstOrNull { it.id == id }?.canEndProcesses)
+                        processesDevice = id
+                    },
+                )
                 Tab.Devices -> DevicesScreen(
                     state, modifier, model, onRefresh = { model.refresh() },
-                    onProcesses = { processesDevice = it }, onTasks = { tasksOpen = true },
+                    onProcesses = { processesKillBlocked = false; processesDevice = it }, onTasks = { tasksOpen = true },
                 )
                 Tab.Settings -> SettingsScreen(
                     state, modifier, model,

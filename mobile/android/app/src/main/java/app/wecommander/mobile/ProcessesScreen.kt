@@ -56,7 +56,15 @@ private val ProcessGap = 16.dp
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProcessesScreen(deviceId: String, state: UiState, processes: ProcessesState, modifier: Modifier, model: AppModel) {
+fun ProcessesScreen(
+    deviceId: String,
+    state: UiState,
+    processes: ProcessesState,
+    modifier: Modifier,
+    model: AppModel,
+    /** Opened from an İzleme card whose agent cannot end a process safely: every Sonlandır is disabled. */
+    killBlocked: Boolean = false,
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle, deviceId) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runProcesses(deviceId) }
@@ -123,6 +131,14 @@ fun ProcessesScreen(deviceId: String, state: UiState, processes: ProcessesState,
                     )
                 }
                 else -> {
+                    if (canKill && killBlocked) {
+                        item(key = "kill-blocked") {
+                            Text(
+                                stringResource(R.string.processes_agent_outdated), color = Brand.Warning,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                     item(key = "count") {
                         Text(
                             if (query.isBlank()) pluralStringResource(R.plurals.processes_count, processes.items.size, processes.items.size)
@@ -142,7 +158,7 @@ fun ProcessesScreen(deviceId: String, state: UiState, processes: ProcessesState,
                     items(visible, key = { "${it.pid}:${it.startTime ?: 0}" }) { process ->
                         ProcessRow(
                             process, formatStarted(process.startTime, now, ago),
-                            canKill = canKill, killing = process.pid in processes.killing,
+                            canKill = canKill, blocked = killBlocked, killing = process.pid in processes.killing,
                             onKill = { confirm = process },
                         )
                     }
@@ -167,8 +183,16 @@ fun ProcessesScreen(deviceId: String, state: UiState, processes: ProcessesState,
 }
 
 @Composable
-private fun ProcessRow(process: ProcessInfo, started: String?, canKill: Boolean, killing: Boolean, onKill: () -> Unit) {
+private fun ProcessRow(
+    process: ProcessInfo,
+    started: String?,
+    canKill: Boolean,
+    blocked: Boolean,
+    killing: Boolean,
+    onKill: () -> Unit,
+) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val enabled = !killing && !blocked && process.canKill
     Card(
         Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -204,13 +228,13 @@ private fun ProcessRow(process: ProcessInfo, started: String?, canKill: Boolean,
                 }
                 if (canKill) {
                     OutlinedButton(
-                        onClick = onKill, enabled = !killing && process.canKill,
+                        onClick = onKill, enabled = enabled,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                        border = BorderStroke(1.dp, if (!killing && process.canKill) Brand.Danger else MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(1.dp, if (enabled) Brand.Danger else MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.height(32.dp),
                     ) {
                         if (killing) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        else Text(stringResource(R.string.process_kill), color = if (process.canKill) Brand.Danger else muted)
+                        else Text(stringResource(R.string.process_kill), color = if (enabled) Brand.Danger else muted)
                     }
                 }
             }
