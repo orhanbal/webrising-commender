@@ -322,5 +322,9 @@
  "Süreçler…": "Processus…",
  "Sırala": "Trier",
  "WECOMMANDER bu görevleri zamanı gelince kendisi çalıştırır: cihazlarda ajan, kayıtlı SSH sunucularında o sunucuyu kaydeden bilgisayardaki uygulama.": "WECOMMANDER exécute lui-même ces tâches à l'heure prévue : l'agent sur les appareils et, sur les serveurs SSH enregistrés, l'app de l'ordinateur qui a enregistré ce serveur.",
- "{0} sıraya alındı; sunucuyu kaydeden bilgisayardaki uygulama çalıştırır.": "{0} a été mise en file d'attente ; l'app de l'ordinateur qui a enregistré le serveur l'exécutera."
+ "{0} sıraya alındı; sunucuyu kaydeden bilgisayardaki uygulama çalıştırır.": "{0} a été mise en file d'attente ; l'app de l'ordinateur qui a enregistré le serveur l'exécutera.",
+ "{0} üzerinden": "via {0}",
+ "Bilgisayar çevrimdışı": "Ordinateur hors ligne",
+ "SSH sunucusu": "Serveur SSH",
+ "Bu cihazın ajanı eski; süreç sonlandırmak için ajanı güncelleyin.": "L'agent de cet appareil est obsolète ; mettez l'agent à jour pour arrêter des processus."
 }

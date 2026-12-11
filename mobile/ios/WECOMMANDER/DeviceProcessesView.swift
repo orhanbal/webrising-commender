@@ -12,6 +12,9 @@ import CenterCore
 struct ProcessesTarget: Hashable, Identifiable {
     let id: String
     let name: String
+    /// The İzleme card's `canEndProcesses` (false: the agent is too old and "Sonlandır"
+    /// is off); nil when opened from Cihazlar (the server refuses if needed).
+    var agentCanEnd: Bool? = nil
 }
 
 @MainActor
@@ -116,12 +119,19 @@ struct DeviceProcessesView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var model: DeviceProcessesModel
     @State private var query = ""
+    private let agentCanEnd: Bool?
 
     init(target: ProcessesTarget) {
         _model = StateObject(wrappedValue: DeviceProcessesModel(deviceId: target.id, deviceName: target.name))
+        agentCanEnd = target.agentCanEnd
     }
 
-    private var canEnd: Bool { DeviceProcesses.canEnd(role: app.me?.role) }
+    /// The role allows ending processes.
+    private var roleCanEnd: Bool { DeviceProcesses.canEnd(role: app.me?.role) }
+    /// The agent is known to be too old to end a process safely (opened from İzleme).
+    private var agentTooOld: Bool { DeviceProcesses.agentTooOld(agentCanEnd) }
+    /// "Sonlandır" can be used at all.
+    private var canEnd: Bool { DeviceProcesses.endAllowed(role: app.me?.role, agentCanEnd: agentCanEnd) }
     private var shown: [DeviceProcess] { DeviceProcesses.visible(model.list?.items ?? [], sort: model.sort, query: query) }
 
     var body: some View {
@@ -134,6 +144,10 @@ struct DeviceProcessesView: View {
             }
             if let error = model.loadError {
                 Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Brand.danger)
+            }
+            if agentTooOld {
+                Label(DeviceProcesses.agentTooOldText, systemImage: "info.circle")
+                    .font(.footnote).foregroundStyle(Brand.warning)
             }
             Picker(L.t("Sırala"), selection: $model.sort) {
                 ForEach(DeviceProcessSort.allCases, id: \.self) { s in Text(s.title).tag(s) }
@@ -172,7 +186,7 @@ struct DeviceProcessesView: View {
                     Text(L.t("Süreçler okunuyor…")).foregroundStyle(.secondary)
                 }
             }
-            if !canEnd {
+            if !roleCanEnd {
                 Text(L.t("Süreçleri yalnız sahip ve yöneticiler sonlandırabilir."))
                     .font(.footnote).foregroundStyle(.secondary)
                     .listRowBackground(Color.clear)

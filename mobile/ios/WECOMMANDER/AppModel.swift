@@ -331,7 +331,8 @@ final class AppModel: ObservableObject {
             let items = try await gateway.fleetHealth(token: token)
             var rates: [String: (rx: Double?, tx: Double?)] = [:]
             for item in items {
-                rates[item.id] = fleetRateTracker.update(id: item.id, health: item.online ? item.health : nil, at: polled)
+                // SSH servers have no network counters (rateHealth is nil): no speed for them.
+                rates[item.id] = fleetRateTracker.update(id: item.id, health: item.rateHealth, at: polled)
             }
             fleetRateTracker.keep(only: Set(items.map(\.id)))
             fleet = items

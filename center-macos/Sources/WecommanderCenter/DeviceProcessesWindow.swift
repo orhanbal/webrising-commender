@@ -15,15 +15,18 @@ enum DeviceProcessesWindows {
     private static var models: [String: DeviceProcessesModel] = [:]
     private static var delegates: [String: ServerWindowDelegate] = [:]
 
+    /// `agentCanEnd`: the İzleme card's `canEndProcesses` (false: the agent is too old and
+    /// every "Sonlandır" is off); nil when opened elsewhere (the server refuses if needed).
     @discardableResult
-    static func show(app: AppModel, deviceId: String, name: String) -> NSWindow {
+    static func show(app: AppModel, deviceId: String, name: String, agentCanEnd: Bool? = nil) -> NSWindow {
         if let window = windows[deviceId] {
+            if let agentCanEnd { models[deviceId]?.agentCanEnd = agentCanEnd }
             models[deviceId]?.start()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return window
         }
-        let m = DeviceProcessesModel(app: app, deviceId: deviceId, deviceName: name)
+        let m = DeviceProcessesModel(app: app, deviceId: deviceId, deviceName: name, agentCanEnd: agentCanEnd)
         let hosting = NSHostingController(rootView: DeviceProcessesView(model: m))
         let w = NSWindow(contentViewController: hosting)
         w.title = DeviceProcesses.title(device: name)
@@ -67,6 +70,8 @@ final class DeviceProcessesModel: ObservableObject {
     @Published private(set) var endingId: String?
     @Published var message: ScheduledTasksModel.Message?
     @Published private(set) var now = Date()
+    /// The İzleme card's `canEndProcesses`; nil when opened from elsewhere.
+    @Published var agentCanEnd: Bool?
 
     /// Whether the window is on screen (not closed, minimised or covered); set by the window.
     var isOnScreen: () -> Bool = { true }
@@ -75,13 +80,21 @@ final class DeviceProcessesModel: ObservableObject {
     private var loop: Task<Void, Never>?
     private var lastLoad = Date.distantPast
 
-    init(app: AppModel, deviceId: String, deviceName: String) {
+    init(app: AppModel, deviceId: String, deviceName: String, agentCanEnd: Bool? = nil) {
         self.app = app
         self.deviceId = deviceId
         self.deviceName = deviceName
+        self.agentCanEnd = agentCanEnd
     }
 
-    var canEnd: Bool { DeviceProcesses.canEnd(role: app?.me?.role) }
+    /// The role allows ending processes (the hint for viewers is shown when not).
+    var roleCanEnd: Bool { DeviceProcesses.canEnd(role: app?.me?.role) }
+
+    /// The agent is known to be too old to end a process safely (opened from İzleme).
+    var agentTooOld: Bool { DeviceProcesses.agentTooOld(agentCanEnd) }
+
+    /// "Sonlandır" can be pressed at all.
+    var canEnd: Bool { DeviceProcesses.endAllowed(role: app?.me?.role, agentCanEnd: agentCanEnd) }
 
     var shown: [DeviceProcess] { DeviceProcesses.visible(list?.items ?? [], sort: sort, query: query) }
 
@@ -140,7 +153,7 @@ final class DeviceProcessesModel: ObservableObject {
     }
 
     func askEnd(_ p: DeviceProcess) {
-        guard p.canEnd, endingId == nil else { return }
+        guard p.canEnd, canEnd, endingId == nil else { return }
         confirming = p
     }
 
@@ -176,6 +189,9 @@ struct DeviceProcessesView: View {
                 }
                 if let error = model.loadError {
                     ServerNotice(title: nil, text: error, kind: .error, actionTitle: L.t("Yenile"), action: { model.refresh() })
+                }
+                if model.agentTooOld {
+                    ServerNotice(title: nil, text: DeviceProcesses.agentTooOldText, kind: .warning)
                 }
                 DeviceProcessTable(model: model)
             }
@@ -354,7 +370,7 @@ private struct DeviceProcessDetails: View {
         if let exe = p.exe {
             Text(exe).font(.caption.monospaced()).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
-        if !model.canEnd {
+        if !model.roleCanEnd {
             ServerNotice(title: nil, text: L.t("Süreçleri yalnız sahip ve yöneticiler sonlandırabilir."), kind: .info)
         }
         HStack(spacing: 8) {

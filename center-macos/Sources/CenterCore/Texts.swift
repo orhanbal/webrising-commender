@@ -46,7 +46,11 @@ public enum Texts {
             case "linux": place = L.t("Linux'tan")
             default:
                 let name = via.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                place = name.isEmpty ? L.t("Başka bir Yönetim Merkezinden") : L.f("{0} üzerinden", name)
+                if !name.isEmpty {
+                    // A whole sentence per verb (as on Windows): "{0} üzerinden" alone is İzleme's "via <computer>".
+                    return outcome.status == "denied" ? L.f("{0} üzerinden reddedildi", name) : L.f("{0} üzerinden onaylandı", name)
+                }
+                place = L.t("Başka bir Yönetim Merkezinden")
             }
         }
         return "\(place) \(verb)"
