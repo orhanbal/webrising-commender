@@ -273,10 +273,14 @@ pub fn view_rows(
 
 // ---- errors in words ----
 
-/// The server's own text (`error`, then `message`), short.
+/// The server's own text (`message`, else `error`), short.
 fn server_text(body: &Value) -> Option<String> {
-    ["error", "message"]
-        .iter()
+    text_of(body, &["message", "error"])
+}
+
+/// The first non-empty text among `keys`, at most 300 characters.
+fn text_of(body: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter()
         .filter_map(|k| body.get(*k).and_then(Value::as_str))
         .map(str::trim)
         .find(|t| !t.is_empty())
@@ -325,6 +329,11 @@ pub fn kill_error(status: u16, body: &Value, device: &str) -> String {
             format!("{device} çevrimdışı; süreç sonlandırılamadı.")
         }
         (404, "device_not_found") => format!("{device} bulunamadı (kaldırılmış olabilir)."),
+        // The agent cannot refuse a reused PID: the server's sentence as is.
+        // (Only `message`: `error` is the code.)
+        (_, "agent_update_required") => {
+            text_of(body, &["message"]).unwrap_or_else(|| AGENT_UPDATE_REQUIRED.to_owned())
+        }
         (422, _) | (400, _) => match server_text(body) {
             Some(text) => format!("Sonlandırılamadı: {text}"),
             None => "Sonlandırılamadı.".into(),
@@ -332,6 +341,10 @@ pub fn kill_error(status: u16, body: &Value, device: &str) -> String {
         _ => ApiError::Http { status, code }.message(),
     }
 }
+
+/// When the server sends no text with `agent_update_required`.
+pub const AGENT_UPDATE_REQUIRED: &str =
+    "Bu cihazın ajanı süreç sonlandırmayı güvenle yapamayacak kadar eski. Önce ajanı güncelleyin.";
 
 pub fn kill_done(name: &str, pid: u64) -> String {
     format!("{name} (PID {pid}) sonlandırıldı.")
@@ -633,6 +646,26 @@ mod tests {
             "Sonlandırılamadı: process 42 is no longer the one that was listed"
         );
         assert!(kill_error(403, &json!({"error": "forbidden"}), "Web").contains("yönetici"));
+        // An old agent: the server's message, never the code.
+        let old = json!({"ok": false, "error": "agent_update_required",
+            "message": "Bu cihazın ajanı eski. Önce ajanı güncelleyin."});
+        assert_eq!(
+            kill_error(422, &old, "Web"),
+            "Bu cihazın ajanı eski. Önce ajanı güncelleyin."
+        );
+        assert_eq!(
+            kill_error(422, &json!({"error": "agent_update_required"}), "Web"),
+            AGENT_UPDATE_REQUIRED
+        );
+        // A 422 with both: `message` wins over `error`.
+        assert_eq!(
+            kill_error(
+                422,
+                &json!({"error": "pid_reused", "message": "Süreç değişmiş."}),
+                "Web"
+            ),
+            "Sonlandırılamadı: Süreç değişmiş."
+        );
         assert!(kill_error(500, &Value::Null, "Web").contains("500"));
         assert_eq!(kill_done("nginx", 10), "nginx (PID 10) sonlandırıldı.");
         assert_eq!(
