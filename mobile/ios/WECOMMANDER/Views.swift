@@ -71,18 +71,28 @@ struct MainTabs: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        TabView {
+        // Six tabs: on an iPhone the last two (Cihazlar, Ayarlar) sit under "More".
+        TabView(selection: $model.tab) {
             ApprovalsView()
                 .tabItem { Label(L.t("Onaylar"), systemImage: "checkmark.shield") }
                 .badge(model.pending.count)
+                .tag(MainTab.approvals)
+            PhoneAlertsView()
+                .tabItem { Label(L.t("Alarmlar"), systemImage: "bell.badge") }
+                .badge(model.openAlertCount)
+                .tag(MainTab.alerts)
             AutonomyView()
                 .tabItem { Label(L.t("Otonom mod"), systemImage: "bolt.shield") }
-            DevicesView()
-                .tabItem { Label(L.t("Cihazlar"), systemImage: "desktopcomputer") }
+                .tag(MainTab.autonomy)
             FleetView()
                 .tabItem { Label(L.t("İzleme"), systemImage: "waveform.path.ecg") }
+                .tag(MainTab.fleet)
+            DevicesView()
+                .tabItem { Label(L.t("Cihazlar"), systemImage: "desktopcomputer") }
+                .tag(MainTab.devices)
             SettingsView()
                 .tabItem { Label(L.t("Ayarlar"), systemImage: "gearshape") }
+                .tag(MainTab.settings)
         }
         .modifier(FleetUpdateDialogs(model: model))
     }

@@ -330,6 +330,46 @@ class Api(base: String, private val token: String? = null) {
         return parsePreview(request("POST", "/api/scheduled-tasks/preview", body))
     }
 
+    // ---- Alarmlar: the server's alerts (gateway/src/alerts-api.ts; Alerts.kt) ----
+    // Every member reads and acknowledges; rules and mutes need an admin (403 forbidden as [Error.Http]).
+
+    /** state "open" (open and acknowledged) or "all"; [since]: the previous reply's observedAt. */
+    fun alerts(state: String, since: String? = null): AlertPage = parseAlertPage(request("GET", alertListPath(state, since)))
+
+    fun alert(id: String): AlertItem? {
+        requireId(id)
+        return AlertItem.from(request("GET", "/api/alerts/${id.lowercase()}"))
+    }
+
+    /** 409 already_resolved comes as [Error.Http]. */
+    fun acknowledgeAlert(id: String): AlertItem? {
+        requireId(id)
+        return AlertItem.from(request("POST", "/api/alerts/${id.lowercase()}/acknowledge", JSONObject()))
+    }
+
+    fun alertSettings(): AlertSettings = parseAlertSettings(request("GET", "/api/alert-settings"))
+
+    fun putAlertRule(body: JSONObject) {
+        request("PUT", "/api/alert-settings/rules", body)
+    }
+
+    fun addAlertMute(body: JSONObject) {
+        request("POST", "/api/alert-settings/mutes", body)
+    }
+
+    fun removeAlertMute(id: String) {
+        requireId(id)
+        request("DELETE", "/api/alert-settings/mutes/${id.lowercase()}")
+    }
+
+    fun putAlertPreferences(body: JSONObject): AlertPreferences {
+        val json = request("PUT", "/api/alert-settings/preferences", body)
+        return AlertPreferences(
+            push = json.optBoolean("push", true), email = json.optBoolean("email", false),
+            minSeverity = if (json.optString("minSeverity") == "critical") "critical" else "warning",
+        )
+    }
+
     private fun items(json: JSONObject): List<JSONObject> {
         val array = json.optJSONArray("items") ?: return emptyList()
         return (0 until array.length()).mapNotNull { array.optJSONObject(it) }

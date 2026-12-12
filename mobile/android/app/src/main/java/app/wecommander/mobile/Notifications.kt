@@ -15,6 +15,10 @@ import androidx.core.content.ContextCompat
 object Notifications {
     const val CHANNEL_APPROVALS = "approvals"
     const val CHANNEL_RESULTS = "results"
+    const val CHANNEL_ALERTS = "alerts"
+    /** On the intent that opens the app: which screen ([OPEN_ALERTS]). */
+    const val EXTRA_OPEN = "open"
+    const val OPEN_ALERTS = "alerts"
     const val EXTRA_ID = "approvalId"
     const val EXTRA_APPROVE = "approve"
 
@@ -29,6 +33,12 @@ object Notifications {
         )
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_RESULTS, context.getString(R.string.channel_results), NotificationManager.IMPORTANCE_LOW),
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ALERTS, context.getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = context.getString(R.string.channel_alerts_help)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+            },
         )
     }
 
@@ -131,6 +141,77 @@ object Notifications {
         }
     }
 
+    /** Tapping an alert notification opens Alarmlar. */
+    private fun openAlerts(context: Context, requestCode: Int): PendingIntent = PendingIntent.getActivity(
+        context, requestCode,
+        Intent(context, MainActivity::class.java)
+            .putExtra(EXTRA_OPEN, OPEN_ALERTS)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun alertTag(id: String) = "alert:$id"
+
+    /**
+     * One alert, read over the app's own connection: "web-01 · Disk %92 dolu", or "… düzeldi" once
+     * it resolved (which replaces the open one).
+     */
+    fun showAlert(context: Context, item: AlertItem) {
+        if (!allowed(context)) return
+        val place = item.targetName.ifEmpty { context.getString(R.string.unknown_device) }
+        val text = alertRuleText(item, alertTexts(context))
+        val title = if (item.isOpen) {
+            context.getString(if (item.isCritical) R.string.alert_notification_critical else R.string.alert_notification_warning, place)
+        } else {
+            context.getString(R.string.alert_notification_resolved, place)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(if (item.isOpen) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL_ALERTS)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(context.getString(R.string.alert_notification_public))
+                    .build(),
+            )
+            .setWhen(if (item.isOpen) item.openedAt else (item.resolvedAt ?: System.currentTimeMillis()))
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setContentIntent(openAlerts(context, notificationId(item.id) + 3))
+            .apply { if (!item.isOpen) setTimeoutAfter(6 * 60 * 60 * 1000L) }
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(alertTag(item.id), notificationId(item.id), notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    /** Many alerts at once: only how many ("3 yeni alarm"). */
+    fun showAlertDigest(context: Context, id: String, count: Int) {
+        if (!allowed(context) || count <= 0) return
+        val text = context.resources.getQuantityString(R.plurals.alert_digest, count, count)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(text)
+            .setContentText(context.getString(R.string.alert_digest_help))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(openAlerts(context, notificationId(id) + 3))
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify("alert-digest", 9, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancelAlert(context: Context, id: String) {
+        NotificationManagerCompat.from(context).cancel(alertTag(id), notificationId(id))
+    }
+
     /** A short result after deciding from a notification ("Onaylandı" / an error). */
     fun showResult(context: Context, id: String, text: String) {
         cancelApproval(context, id)
@@ -147,6 +228,17 @@ object Notifications {
         }
     }
 }
+
+/** The rule lines of Alarmlar, in the app's language. */
+fun alertTexts(context: Context) = AlertTexts(
+    diskFull = context.getString(R.string.alert_rule_disk_full),
+    cpuHigh = context.getString(R.string.alert_rule_cpu_high),
+    memoryHigh = context.getString(R.string.alert_rule_memory_high),
+    offline = context.getString(R.string.alert_rule_offline),
+    serviceFailed = context.getString(R.string.alert_rule_service_failed),
+    containerDown = context.getString(R.string.alert_rule_container_down),
+    zombies = context.getString(R.string.alert_rule_zombies),
+)
 
 fun kindLabel(context: Context, kind: String): String {
     val res = when (kind) {
