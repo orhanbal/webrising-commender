@@ -214,17 +214,26 @@ try {
     assert.equal(started.status, 200, JSON.stringify(session));
     const sid = session.sessionId;
     try {
+      // The command text never contains the marker itself (cmd's ^ and the
+      // POSIX shell's '' vanish), so seeing it proves the shell ran it.
       const marker = "app-terminal-ok";
+      const command = windows ? "echo app-terminal^-ok\r\n" : "echo app-terminal''-ok\n";
       const typed = await send(`${dev}/terminal/${sid}/input`, "POST",
-        { dataBase64: Buffer.from(`echo ${marker}${windows ? "\r\n" : "\n"}`).toString("base64") });
+        { dataBase64: Buffer.from(command).toString("base64") });
       assert.equal(typed.status, 200, JSON.stringify(await typed.clone().json()));
       let output = "";
-      await waitFor("terminal output", async () => {
-        const chunk = await jsonFetch(`${dev}/terminal/${sid}`);
-        output += chunk.text ?? "";
-        // The echoed command line and its output: the marker twice.
-        return output.split(marker).length > 2;
-      });
+      // Strip escape sequences: ConPTY repaints the screen with them.
+      const plain = (t) => t.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, "").replace(/\x1b./g, "");
+      try {
+        await waitFor("terminal output", async () => {
+          const chunk = await jsonFetch(`${dev}/terminal/${sid}`);
+          output += chunk.dataBase64 ? Buffer.from(chunk.dataBase64, "base64").toString("utf8") : (chunk.text ?? "");
+          return plain(output).includes(marker);
+        });
+      } catch (error) {
+        console.error("terminal output so far:", JSON.stringify(output.slice(-2000)));
+        throw error;
+      }
       assert.equal((await send(`${dev}/terminal/${sid}/resize`, "POST", { cols: 120, rows: 40 })).status, 200);
       const sessions = await jsonFetch(`${dev}/terminal`);
       assert.ok(sessions.items.some((s) => String(s.sessionId ?? s.id) === sid), JSON.stringify(sessions));
