@@ -204,6 +204,69 @@
     <p id="procEmpty" class="empty" hidden></p>
   </div>
 
+  <!-- Terminal: a shell on one online device (workspace.rs turns its output into plain text). -->
+  <div id="termScreen" hidden>
+    <div class="screenhead">
+      <button id="termBack" class="icon" title="Geri (Esc)" aria-label="Geri">←</button>
+      <h2 id="termTitle" class="screen-title ellipsis"></h2>
+    </div>
+    <p id="termStatus" class="small muted" hidden></p>
+    <p id="termError" class="error" role="alert" hidden></p>
+    <div id="termClosed" class="row tight" hidden>
+      <span id="termClosedText" class="small warntext"></span>
+      <button id="termRestart" class="mini">Yeniden başlat</button>
+    </div>
+    <pre id="termOut" class="term" tabindex="0" aria-label="Terminal çıktısı"></pre>
+    <div class="row tight termkeys" id="termKeys">
+      <button class="mini" data-key="&#9;" title="Tab">Tab</button>
+      <button class="mini" data-key="&#3;" title="Ctrl+C">Ctrl+C</button>
+      <button class="mini" data-key="esc" title="Esc">Esc</button>
+      <button class="mini" data-key="up" title="Yukarı ok">↑</button>
+      <button class="mini" data-key="down" title="Aşağı ok">↓</button>
+      <button class="mini" data-key="&#4;" title="Ctrl+D">Ctrl+D</button>
+    </div>
+    <div class="row tight termline">
+      <input type="text" id="termInput" class="mono" placeholder="Komut yazıp Enter'a basın" aria-label="Komut" autocomplete="off" spellcheck="false">
+      <button id="termSend">Gönder</button>
+    </div>
+  </div>
+
+  <!-- Dosyalar: the device's allowed folders, a folder, and a file's text (workspace.rs). -->
+  <div id="fileScreen" hidden>
+    <div class="screenhead">
+      <button id="fileBack" class="icon" title="Geri (Esc)" aria-label="Geri">←</button>
+      <h2 id="fileTitle" class="screen-title ellipsis"></h2>
+    </div>
+    <p id="filePath" class="small muted mono ellipsis"></p>
+    <div class="row tight fileactions" id="fileActions">
+      <button id="fileUp" class="mini" title="Üst klasör">↑ Yukarı</button>
+      <button id="fileRefresh" class="mini">Yenile</button>
+      <button id="fileNewFolder" class="mini">Yeni klasör</button>
+      <button id="fileNewFile" class="mini">Yeni dosya</button>
+    </div>
+    <p id="fileWritesOff" class="small warntext" hidden>Bu cihazda dosya yazma kapalı.</p>
+    <div id="fileNotice" hidden></div>
+    <div id="filePrompt" class="card" hidden>
+      <p id="filePromptText" class="small"></p>
+      <input type="text" id="filePromptInput" autocomplete="off" spellcheck="false" aria-label="Ad">
+      <div class="row"><button id="filePromptOk" class="primary">Tamam</button><button id="filePromptNo" class="ghost">Vazgeç</button></div>
+    </div>
+    <div id="fileConfirm" class="card warn" hidden>
+      <p id="fileConfirmText" class="small"></p>
+      <div class="row"><button id="fileConfirmYes" class="danger">Sil</button><button id="fileConfirmNo" class="ghost">Vazgeç</button></div>
+    </div>
+    <p id="fileError" class="error" role="alert" hidden></p>
+    <p id="fileStatus" class="small muted" hidden></p>
+    <ul id="fileList" class="list filelist"></ul>
+    <p id="fileEmpty" class="empty" hidden></p>
+    <div id="fileEditor" hidden>
+      <div class="row monhead"><strong id="fileName" class="ellipsis"></strong><span id="fileSize" class="small muted"></span></div>
+      <p id="fileBinary" class="small muted" hidden>Bu dosya metin değil.</p>
+      <textarea id="fileText" class="mono filetext" spellcheck="false" aria-label="Dosya içeriği"></textarea>
+      <div class="row"><button id="fileSave" class="primary">Kaydet</button><button id="fileCloseEditor" class="ghost">Kapat</button></div>
+    </div>
+  </div>
+
   <!-- Linux: SSH servers shared with remote AI through this computer (hybrid.js). -->
   <div id="tab-ssh" class="tab" hidden></div>
 
