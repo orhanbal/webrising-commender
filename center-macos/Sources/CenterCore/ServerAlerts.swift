@@ -117,6 +117,43 @@ public struct ServerAlertRule: Decodable, Equatable, Identifiable, Sendable {
         if ["service_failed", "container_down", "zombies", "tls_expiry"].contains(rule) { return 1 }
         return ["endpoint_down", "endpoint_slow"].contains(rule) ? 10 : 60
     }
+
+    /// What the threshold counts (percent, ms, days, °C or a count); nil for a state rule.
+    public var thresholdUnit: ServerAlertThresholdUnit? { ServerAlerts.thresholdUnit(rule: rule, kind: kind) }
+}
+
+/// The unit of a rule's threshold in the alarm settings.
+public enum ServerAlertThresholdUnit: Equatable, Sendable {
+    case percent, milliseconds, days, celsius, count
+
+    /// "Eşik (%)", "Eşik (ms)", "Eşik (gün)", "Eşik (°C)", "Eşik (adet)".
+    public var label: String {
+        switch self {
+        case .percent: return L.t("Eşik (%)")
+        case .milliseconds: return L.t("Eşik (ms)")
+        case .days: return L.t("Eşik (gün)")
+        case .celsius: return L.t("Eşik (°C)")
+        case .count: return L.t("Eşik (adet)")
+        }
+    }
+
+    /// The values the editors accept.
+    public var range: ClosedRange<Int> {
+        switch self {
+        case .percent: return 1...100
+        case .celsius: return 30...120
+        default: return 1...100_000
+        }
+    }
+
+    /// The stepper's step.
+    public var step: Int {
+        switch self {
+        case .percent, .celsius: return 1
+        case .milliseconds: return 250
+        default: return 5
+        }
+    }
 }
 
 public struct ServerAlertTarget: Decodable, Equatable, Identifiable, Sendable {
@@ -231,7 +268,10 @@ public struct ServerAlertNotice: Equatable, Sendable {
 public enum ServerAlerts {
     public static let open = "open", acknowledged = "acknowledged", resolved = "resolved"
     public static let warning = "warning", critical = "critical"
-    public static let rules = ["disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies"]
+    public static let rules = ["disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies",
+                               "gpu_temp_high", "cpu_temp_high"]
+    /// The temperature rules (P5d): the alert's value is the temperature in °C.
+    public static let temperatureRules: Set<String> = ["gpu_temp_high", "cpu_temp_high"]
     /// Resolved alerts stay in the list this long.
     public static let recentResolved: TimeInterval = 24 * 3600
     /// The background poll and the settings' re-read.
@@ -252,6 +292,27 @@ public enum ServerAlerts {
         return String(Int(value.rounded()))
     }
 
+    /// A rule's threshold unit from its name and the server's kind; nil for a state rule.
+    public static func thresholdUnit(rule: String, kind: String) -> ServerAlertThresholdUnit? {
+        if temperatureRules.contains(rule) || ["celsius", "temperature", "temp"].contains(kind) { return .celsius }
+        if kind == "state" { return nil }
+        if kind == "percent" { return .percent }
+        if rule == "endpoint_slow" || kind == "ms" { return .milliseconds }
+        if rule == "tls_expiry" || kind == "days" { return .days }
+        return .count
+    }
+
+    /// "GPU sıcaklığı 92 °C" / "İşlemci sıcaklığı 91 °C" ("?" when the value is missing); nil for other rules.
+    public static func temperatureText(rule: String, value: Double?) -> String? {
+        let n: String
+        if let value, value.isFinite { n = String(Int(value.rounded())) } else { n = "?" }
+        switch rule {
+        case "gpu_temp_high": return L.f("GPU sıcaklığı {0} °C", n)
+        case "cpu_temp_high": return L.f("İşlemci sıcaklığı {0} °C", n)
+        default: return nil
+        }
+    }
+
     /// "Disk %92 dolu", "Servis durdu: nginx.service", "Çevrimdışı", "Konteyner durdu: web".
     public static func ruleText(_ item: ServerAlert) -> String {
         switch item.rule {
@@ -263,6 +324,7 @@ public enum ServerAlerts {
         case "container_down": return L.f("Konteyner durdu: {0}", item.subject)
         case "zombies": return L.f("Zombi süreç: {0}", count(item.value))
         case "restart_failed": return L.t("Yeniden başlatma sonrası dönmedi")
+        case "gpu_temp_high", "cpu_temp_high": return temperatureText(rule: item.rule, value: item.value) ?? item.rule
         default:
             if let text = EndpointChecks.alertText(rule: item.rule, name: item.name, value: item.value) { return text }
             return item.message.isEmpty ? item.rule : item.message
@@ -280,6 +342,8 @@ public enum ServerAlerts {
         case "container_down": return L.t("Duran konteyner")
         case "zombies": return L.t("Zombi süreçler")
         case "restart_failed": return L.t("Dönmeyen yeniden başlatma")
+        case "gpu_temp_high": return L.t("GPU sıcaklığı")
+        case "cpu_temp_high": return L.t("İşlemci sıcaklığı")
         default: return EndpointChecks.ruleName(rule) ?? rule
         }
     }

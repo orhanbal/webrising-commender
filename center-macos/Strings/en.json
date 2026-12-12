@@ -617,5 +617,16 @@
  "Sertifikanın süresi dolmuş": "Certificate has expired",
  "Sertifika bu ada ait değil": "Certificate does not match this name",
  "Yönlendirme izlenemedi": "Redirect could not be followed",
- "Hedef geçersiz": "Invalid target"
+ "Hedef geçersiz": "Invalid target",
+ "GPU {0}": "GPU {0}",
+ "{0} / {1} GB": "{0} / {1} GB",
+ "+{0} GPU": "+{0} GPU",
+ "CPU {0} °C": "CPU {0} °C",
+ "Eşik (°C)": "Threshold (°C)",
+ "GPU sıcaklığı {0} °C": "GPU temperature {0} °C",
+ "İşlemci sıcaklığı {0} °C": "CPU temperature {0} °C",
+ "GPU sıcaklığı": "GPU temperature",
+ "İşlemci sıcaklığı": "CPU temperature",
+ "GPU °C": "GPU °C",
+ "CPU °C": "CPU °C"
 }

@@ -46,6 +46,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -526,7 +529,11 @@ fun MonitorCard(
 @Composable
 private fun HealthDetails(health: FleetHealth, rate: NetRate?, showNetwork: Boolean = true) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        MetricBar(stringResource(R.string.monitor_cpu), health.cpuPercent, null)
+        // "72 °C" next to the CPU use when the device sends it (orange from 90 °C).
+        MetricBar(
+            stringResource(R.string.monitor_cpu), health.cpuPercent, formatTemperature(health.cpuTemperatureC),
+            detailColor = if (cpuTempLevel(health.cpuTemperatureC) == Level.Warning) Brand.Warning else null,
+        )
         MetricBar(
             stringResource(R.string.monitor_memory), health.memoryPercent,
             health.memoryTotalBytes?.let { formatBytes(it) },
@@ -539,6 +546,7 @@ private fun HealthDetails(health: FleetHealth, rate: NetRate?, showNetwork: Bool
                 else -> health.diskMount
             },
         )
+        GpuLines(health)
         if (showNetwork) {
             val down = formatRate(rate?.rxPerSecond)
             val up = formatRate(rate?.txPerSecond)
@@ -598,15 +606,42 @@ private fun CardFacts(item: FleetItem, health: FleetHealth?) {
     }
 }
 
+/** One line per GPU (at most two, then "+N"): name · use · VRAM · temperature (orange from 85 °C, red from 95 °C). */
 @Composable
-private fun MetricBar(label: String, percent: Double?, detail: String?) {
+private fun GpuLines(health: FleetHealth) {
+    val (gpus, more) = shownGpus(health)
+    if (gpus.isEmpty()) return
+    val label = stringResource(R.string.monitor_gpu)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val moreText = moreGpusText(more)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        gpus.forEachIndexed { i, gpu ->
+            val temperature = formatTemperature(gpu.temperatureC)
+            val level = gpuTempLevel(gpu.temperatureC)
+            val text = buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(label) }
+                append("  ")
+                withStyle(SpanStyle(color = muted)) { append(gpuSummary(gpu)) }
+                if (temperature != null) {
+                    withStyle(SpanStyle(color = muted)) { append(" · ") }
+                    withStyle(SpanStyle(color = if (level == Level.Normal) muted else levelColor(level))) { append(temperature) }
+                }
+                if (i == gpus.lastIndex && moreText != null) withStyle(SpanStyle(color = muted)) { append("  $moreText") }
+            }
+            Text(text, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun MetricBar(label: String, percent: Double?, detail: String?, detailColor: Color? = null) {
     val color = levelColor(percentLevel(percent))
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
             detail?.let {
                 Text(
-                    it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    it, style = MaterialTheme.typography.labelSmall, color = detailColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 8.dp),
                 )
             }

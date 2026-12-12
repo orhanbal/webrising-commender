@@ -105,6 +105,8 @@ legend { font-size: 13px; padding: 0; margin-bottom: 6px; }
 .meter-head strong { color: var(--text); font-weight: 600; }
 .meter-head strong.warn { color: var(--warn); }
 .meter-head strong.danger { color: var(--danger); }
+.meter-head span.warn, .gpus span.warn { color: var(--warn); }
+.gpus { margin-top: 4px; }
 .bar { height: 4px; margin: 4px 0 2px; border-radius: 2px; background: var(--code); overflow: hidden; }
 .bar span { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
 .bar span.warn { background: var(--warn); }

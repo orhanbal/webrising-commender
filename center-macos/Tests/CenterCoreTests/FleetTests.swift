@@ -550,4 +550,80 @@ final class FleetTests: XCTestCase {
         let back = try JSONDecoder().decode(CenterSettings.self, from: try JSONEncoder().encode(s))
         XCTAssertEqual(FleetFilter(saved: back.fleetFilter), .offline)
     }
+
+    // MARK: GPU and temperatures (P5d)
+
+    private func health(_ json: String) throws -> FleetHealth {
+        try JSONDecoder().decode(FleetHealth.self, from: Data(json.utf8))
+    }
+
+    func testGpusAndTemperaturesDecode() throws {
+        let h = try health("""
+        {"cpuPercent":10,"gpus":[
+          {"index":0,"name":"NVIDIA GeForce RTX 4090","vendor":"nvidia","utilization":45.4,"memoryUsedMb":10444.8,
+           "memoryTotalMb":24576,"temperatureC":72,"powerW":210.5},
+          {"index":1,"name":"Radeon RX 7900","vendor":"AMD","utilization":null,"memoryUsedMb":null,"memoryTotalMb":0,
+           "temperatureC":"hot","powerW":-1},
+          "broken",
+          {"index":2,"name":"","vendor":"matrox","utilization":250}
+        ],"temperatures":{"cpuC":91.6}}
+        """)
+        XCTAssertEqual(h.gpus.count, 3)
+        XCTAssertEqual(h.gpus[0].name, "NVIDIA GeForce RTX 4090")
+        XCTAssertEqual(h.gpus[0].vendor, "nvidia")
+        XCTAssertEqual(h.gpus[0].temperatureC, 72)
+        XCTAssertEqual(h.gpus[1].vendor, "amd")
+        XCTAssertNil(h.gpus[1].utilization)
+        XCTAssertNil(h.gpus[1].memoryTotalMb)
+        XCTAssertNil(h.gpus[1].temperatureC)
+        XCTAssertNil(h.gpus[1].powerW)
+        XCTAssertEqual(h.gpus[2].vendor, "other")
+        XCTAssertEqual(h.gpus[2].utilization, 100)
+        XCTAssertEqual(h.cpuTemperatureC, 91.6)
+    }
+
+    func testOlderAgentHasNoGpusOrTemperature() throws {
+        let h = try health(#"{"cpuPercent":10,"gpus":"nope","temperatures":{"cpuC":null}}"#)
+        XCTAssertEqual(h.gpus, [])
+        XCTAssertNil(h.cpuTemperatureC)
+        XCTAssertNil(try health(#"{"temperatures":[1]}"#).cpuTemperatureC)
+        XCTAssertNil(FleetTemperature.cpuText(h))
+        XCTAssertTrue(FleetTemperature.shown(h).gpus.isEmpty)
+        let many = FleetHealth(gpus: (0..<20).map { FleetGpu(index: $0, name: "GPU") })
+        XCTAssertEqual(many.gpus.count, 16)
+    }
+
+    func testGpuTextsAndLevels() {
+        L.use("tr")
+        let gpu = FleetGpu(index: 0, name: "NVIDIA GeForce RTX 4090", vendor: "nvidia", utilization: 45.4,
+                           memoryUsedMb: 10444.8, memoryTotalMb: 24576, temperatureC: 72.4)
+        XCTAssertEqual(FleetTemperature.shortName(gpu), "RTX 4090")
+        XCTAssertEqual(FleetTemperature.shortName(FleetGpu(index: 1, name: "Intel(R) UHD Graphics 630")), "UHD Graphics 630")
+        XCTAssertEqual(FleetTemperature.shortName(FleetGpu(index: 3, name: "")), "GPU 3")
+        XCTAssertEqual(FleetTemperature.shortName(FleetGpu(name: "NVIDIA")), "NVIDIA")
+        XCTAssertEqual(FleetTemperature.shortName(FleetGpu(name: String(repeating: "x", count: 40))).count, 24)
+        XCTAssertEqual(FleetTemperature.vramText(gpu), "10,2 / 24,0 GB")
+        XCTAssertEqual(FleetTemperature.gpuText(gpu), "RTX 4090 · %45 · 10,2 / 24,0 GB · 72 °C")
+        XCTAssertEqual(FleetTemperature.gpuText(gpu, temperature: false), "RTX 4090 · %45 · 10,2 / 24,0 GB")
+        XCTAssertEqual(FleetTemperature.gpuText(FleetGpu(name: "Apple M2")), "Apple M2")
+        XCTAssertEqual(FleetTemperature.cpuText(FleetHealth(cpuTemperatureC: 64.6)), "CPU 65 °C")
+
+        XCTAssertEqual(FleetTemperature.gpuLevel(84.9), .normal)
+        XCTAssertEqual(FleetTemperature.gpuLevel(85), .warning)
+        XCTAssertEqual(FleetTemperature.gpuLevel(95), .danger)
+        XCTAssertEqual(FleetTemperature.gpuLevel(nil), .normal)
+        XCTAssertEqual(FleetTemperature.cpuLevel(89), .normal)
+        XCTAssertEqual(FleetTemperature.cpuLevel(90), .warning)
+        XCTAssertEqual(FleetTemperature.cpuLevel(120), .warning)
+
+        let three = FleetHealth(gpus: [gpu, gpu, gpu])
+        XCTAssertEqual(FleetTemperature.shown(three).gpus.count, 2)
+        XCTAssertEqual(FleetTemperature.shown(three).more, 1)
+        XCTAssertEqual(FleetTemperature.moreText(1), "+1 GPU")
+        XCTAssertNil(FleetTemperature.moreText(0))
+
+        L.use("en")
+        XCTAssertEqual(FleetTemperature.vramText(gpu), "10.2 / 24.0 GB")
+        XCTAssertEqual(FleetTemperature.gpuText(gpu), "RTX 4090 · 45% · 10.2 / 24.0 GB · 72 °C")
+    }
 }

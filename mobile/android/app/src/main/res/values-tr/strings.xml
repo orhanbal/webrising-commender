@@ -109,6 +109,7 @@
     <string name="monitor_timeout">Yanıt vermedi</string>
     <string name="monitor_no_data">Henüz veri yok</string>
     <string name="monitor_cpu">CPU</string>
+    <string name="monitor_gpu">GPU</string>
     <string name="monitor_memory">Bellek</string>
     <string name="monitor_disk">Disk</string>
     <string name="monitor_disk_free">%1$s · %2$s boş</string>
@@ -680,6 +681,8 @@
     <string name="alert_details_cpu">İşlemci %</string>
     <string name="alert_details_memory">Bellek %</string>
     <string name="alert_details_disk">Disk %</string>
+    <string name="alert_details_gpu_temp">GPU °C</string>
+    <string name="alert_details_cpu_temp">İşlemci °C</string>
     <string name="alert_details_timeline">Zaman çizelgesi</string>
     <string name="alert_details_no_events">Bu aralıkta kayıt yok.</string>
     <string name="alert_details_kind_opened">Alarm açıldı</string>
@@ -710,6 +713,11 @@
     <string name="alerts_settings_short">Ayarlar</string>
     <string name="alerts_threshold_ms">Eşik (ms)</string>
     <string name="alerts_threshold_days">Eşik (gün)</string>
+    <string name="alerts_threshold_celsius">Eşik (°C)</string>
+    <string name="alert_rule_gpu_temp_high">GPU sıcaklığı %1$s °C</string>
+    <string name="alert_rule_cpu_temp_high">İşlemci sıcaklığı %1$s °C</string>
+    <string name="alert_rule_name_gpu_temp_high">GPU sıcaklığı</string>
+    <string name="alert_rule_name_cpu_temp_high">İşlemci sıcaklığı</string>
     <string name="endpoints_title">Uç noktalar</string>
     <string name="endpoints_subtitle">Web sitelerin, API\'lerin ve portların düzenli kontrolü: erişilemezse, yavaşlarsa ya da TLS sertifikası bitmek üzereyse alarm açılır. 30 saniyede bir yenilenir.</string>
     <string name="endpoints_read_only">Uç noktaları yalnız sahip ve yöneticiler değiştirebilir; sen yalnız görüntüleyebilirsin.</string>

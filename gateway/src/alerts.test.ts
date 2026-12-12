@@ -18,7 +18,7 @@ function run(samples: Array<{ s: MetricSample; deep?: DeepSample }>, rules: Rule
   for (const { s, deep } of samples) {
     const t = ev.observe("a:dev", s, rules, open, { deep, ...(options.offlineRule === undefined ? {} : { offlineRule: options.offlineRule }) });
     for (const x of t) {
-      if (x.kind === "open") open.add(openKey(x.rule, x.subject)); else open.delete(openKey(x.rule, x.subject));
+      if (x.kind === "open") open.add(openKey(x.rule, x.subject)); else if (x.kind === "resolve") open.delete(openKey(x.rule, x.subject));
     }
     steps.push(t);
   }
@@ -159,6 +159,48 @@ test("overrides: workspace then target; a disabled rule resolves its open event;
   assert.deepEqual(off.steps[0]!.map((t) => `${t.kind}:${t.rule}`), ["resolve:cpu_high"]);
 });
 
+test("gpu_temp_high: 3 samples at 85 °C open a warning, 95 °C escalates once, below 80 resolves; no GPU keeps it open", () => {
+  const { steps, open } = run([
+    { s: up({ gpuTemp: 86 }) },
+    { s: up({ gpuTemp: 88 }) },
+    { s: up({ gpuTemp: 87 }) },
+    { s: up({ gpuTemp: 96 }) },
+    { s: up({ gpuTemp: 97 }) },
+    { s: up({ gpuTemp: null }) },
+    { s: up({ gpuTemp: 81 }) },
+    { s: up({ gpuTemp: 79.5 }) },
+  ]);
+  assert.deepEqual(steps[0], []);
+  assert.deepEqual(steps[1], []);
+  assert.deepEqual(steps[2], [{ kind: "open", rule: "gpu_temp_high", subject: "", severity: "warning", value: 87, message: "GPU sıcaklığı 87 °C" }]);
+  assert.deepEqual(steps[3], [{ kind: "escalate", rule: "gpu_temp_high", subject: "", severity: "critical", value: 96, message: "GPU sıcaklığı 96 °C" }]);
+  assert.deepEqual(steps[4], [], "escalated once");
+  assert.deepEqual(steps[5], [], "no reading: stays open");
+  assert.deepEqual(steps[6], [], "81 °C is inside the hysteresis band");
+  assert.deepEqual(steps[7], [{ kind: "resolve", rule: "gpu_temp_high", subject: "", value: 79.5 }]);
+  assert.equal(open.size, 0);
+  // Already at 95 °C when the streak completes: opens critical; a threshold over 95 moves the critical level.
+  const hot = run([{ s: up({ gpuTemp: 99 }) }, { s: up({ gpuTemp: 99 }) }, { s: up({ gpuTemp: 99 }) }]);
+  assert.equal(hot.steps[2]![0]!.kind === "open" && hot.steps[2]![0]!.severity, "critical");
+  const high = effectiveRules({}, { gpu_temp_high: { threshold: 100, samples: 1 } });
+  const t = run([{ s: up({ gpuTemp: 101 }) }], high).steps[0]![0]!;
+  assert.equal(t.kind === "open" && t.severity, "critical");
+  assert.equal(high.gpu_temp_high.clearBelow, 80, "clear level inherited");
+});
+
+test("cpu_temp_high: 3 samples at 90 °C, warning only, resolves below 85; offline or disabled", () => {
+  const { steps } = run([
+    { s: up({ cpuTemp: 91 }) }, { s: up({ cpuTemp: 92 }) }, { s: up({ cpuTemp: 99 }) }, { s: up({ cpuTemp: 86 }) }, { s: up({ cpuTemp: 84 }) },
+  ]);
+  assert.deepEqual(steps[2], [{ kind: "open", rule: "cpu_temp_high", subject: "", severity: "warning", value: 99, message: "İşlemci sıcaklığı 99 °C" }]);
+  assert.deepEqual(steps[3], []);
+  assert.deepEqual(steps[4], [{ kind: "resolve", rule: "cpu_temp_high", subject: "", value: 84 }]);
+  const off = run([{ s: up({ cpuTemp: 99 }) }], effectiveRules({ cpu_temp_high: { enabled: false } }), { open: new Set([openKey("cpu_temp_high")]) });
+  assert.deepEqual(off.steps[0], [{ kind: "resolve", rule: "cpu_temp_high", subject: "", value: null }]);
+  // Older agents send nothing: no temperature transitions.
+  assert.deepEqual(run([{ s: up() }, { s: up() }, { s: up() }]).steps.flat(), []);
+});
+
 test("override validation: ranges per rule kind", () => {
   const ok = (v: object) => ruleOverrideSchema.safeParse(v).success;
   assert.ok(ok({ rule: "disk_full", threshold: 1, samples: 1 }));
@@ -174,6 +216,11 @@ test("override validation: ranges per rule kind", () => {
   assert.ok(!ok({ rule: "service_failed", threshold: 5 }));
   assert.ok(!ok({ rule: "service_failed", samples: 2 }));
   assert.ok(!ok({ rule: "nope" }));
+  assert.ok(ok({ rule: "gpu_temp_high", deviceId: "8b0a4f8e-4f0c-4d7b-9a51-0d2b3c4e5f60", threshold: 80, samples: 5 }));
+  assert.ok(ok({ rule: "cpu_temp_high", sshTargetId: "ssh-0123456789abcdef01234567", threshold: 100, clearBelow: 95 }));
+  assert.ok(!ok({ rule: "gpu_temp_high", threshold: 20 }));
+  assert.ok(!ok({ rule: "gpu_temp_high", threshold: 131 }));
+  assert.ok(!ok({ rule: "cpu_temp_high", samples: 61 }));
   assert.ok(!ok({ rule: "disk_full", deviceId: "8b0a4f8e-4f0c-4d7b-9a51-0d2b3c4e5f60", sshTargetId: "ssh-0123456789abcdef01234567" }));
   assert.ok(!ok({ rule: "disk_full", extra: 1 }));
 });

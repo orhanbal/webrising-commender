@@ -2038,5 +2038,10 @@
  "{0} kritik": "{0} kritisch",
  "{0} kural": "{0} Regeln",
  "{0} port": "{0} Ports",
- "{0} uyarı": "{0} Warnungen"
+ "{0} uyarı": "{0} Warnungen",
+ "GPU sıcaklığı {0} °C": "GPU-Temperatur {0} °C",
+ "İşlemci sıcaklığı {0} °C": "CPU-Temperatur {0} °C",
+ "GPU sıcaklığı": "GPU-Temperatur",
+ "İşlemci sıcaklığı": "CPU-Temperatur",
+ "Eşik (°C)": "Schwelle (°C)"
 }

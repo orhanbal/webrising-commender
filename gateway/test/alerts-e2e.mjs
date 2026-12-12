@@ -4,6 +4,10 @@
 // in the next round. Also: the REST shapes the apps use, alerts_list over MCP,
 // RBAC (a viewer reads and acknowledges, only admins change rules and mutes),
 // and isolation (another workspace can neither read nor acknowledge).
+// P5d: the agent's GPU probe reads a fake nvidia-smi and a fake sysfs tree
+// (WECOMMANDER_TEST_HARDWARE_ROOT, honoured only in a power dry run: test
+// only); /api/fleet/health carries gpus and temperatures, samples store
+// them, and gpu_temp_high opens, becomes critical and resolves.
 //
 // Needs a running gateway (TEST_BASE_URL, CONTROL_API_KEY), DATABASE_URL and
 // the agent binary (AGENT_BINARY or target/debug), like agent-platform-e2e.mjs.
@@ -27,6 +31,18 @@ const agentBinary = process.env.AGENT_BINARY
   || path.join(repoRoot, "target", "debug", process.platform === "win32" ? "webrising-commender.exe" : "webrising-commender");
 const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "commender-alerts-e2e-")));
 const configPath = path.join(tempRoot, "agent.json");
+// The fake hardware: nvidia-smi prints gpu.csv; a coretemp package sensor.
+const hwRoot = path.join(tempRoot, "hw");
+const gpuCsv = path.join(hwRoot, "gpu.csv");
+function setGpu(tempC) {
+  fs.writeFileSync(gpuCsv, `0, NVIDIA E2E Test GPU, 42, 2048, 8192, ${tempC}, 120.5\n`);
+}
+fs.mkdirSync(path.join(hwRoot, "sys/class/hwmon/hwmon0"), { recursive: true });
+fs.writeFileSync(path.join(hwRoot, "sys/class/hwmon/hwmon0/name"), "coretemp\n");
+fs.writeFileSync(path.join(hwRoot, "sys/class/hwmon/hwmon0/temp1_label"), "Package id 0\n");
+fs.writeFileSync(path.join(hwRoot, "sys/class/hwmon/hwmon0/temp1_input"), "64000\n");
+fs.writeFileSync(path.join(hwRoot, "nvidia-smi"), `#!/bin/sh\ncat ${JSON.stringify(gpuCsv)}\n`, { mode: 0o755 });
+setGpu(70);
 const control = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
 await db.connect();
@@ -79,7 +95,8 @@ try {
   if (enroll.status !== 0) throw new Error(`enrollment failed: ${enroll.stderr || enroll.stdout}`);
   deviceId = JSON.parse(fs.readFileSync(configPath, "utf8")).deviceId;
   agent = spawn(agentBinary, ["--config", configPath, "run"], {
-    stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, RUST_LOG: "info", XDG_DATA_HOME: path.join(tempRoot, "xdg-data") },
+    stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, RUST_LOG: "info", XDG_DATA_HOME: path.join(tempRoot, "xdg-data"),
+      WECOMMANDER_POWER_DRY_RUN: "1", WECOMMANDER_TEST_HARDWARE_ROOT: hwRoot },
   });
   agent.stdout.on("data", (c) => { agentLog += c; });
   agent.stderr.on("data", (c) => { agentLog += c; });
@@ -247,6 +264,45 @@ try {
     assert.ok(audit.some((r) => r.tool === tool && r.outcome === "success"), `${tool} audited`);
   }
   await ok("/api/alert-settings/rules", { method: "PUT", body: { deviceId, rule: "disk_full", reset: true } });
+
+  // 8b. GPU and CPU temperatures (P5d). Unix only: the fake nvidia-smi is a shell script.
+  if (process.platform !== "win32") {
+    const caps = (await db.query("select capabilities from devices where id=$1", [deviceId])).rows[0].capabilities;
+    assert.ok(Array.isArray(caps) && caps.includes("gpu"), `gpu capability: ${JSON.stringify(caps)}`);
+    const fleetItem = await waitFor("fleet health with gpus", async () => {
+      const item = (await ok("/api/fleet/health")).items.find((i) => i.id === deviceId);
+      return item?.health?.gpus?.length ? item : null;
+    });
+    assert.deepEqual(fleetItem.health.gpus, [{ index: 0, name: "NVIDIA E2E Test GPU", vendor: "nvidia", utilization: 42,
+      memoryUsedMb: 2048, memoryTotalMb: 8192, temperatureC: 70, powerW: 120.5 }]);
+    if (process.platform === "linux") assert.deepEqual(fleetItem.health.temperatures, { cpuC: 64 });
+    else assert.ok("cpuC" in fleetItem.health.temperatures);
+    const snap = await mcp("health_snapshot", { device_id: deviceId, top: 1 });
+    assert.equal(snap.gpus[0].temperatureC, 70);
+    await ok("/api/alert-settings/rules", { method: "PUT", body: { deviceId, rule: "gpu_temp_high", samples: 1 } });
+    setGpu(90);
+    await round();
+    const gpuSample = (await db.query(
+      "select gpu_temp_max,gpu_util_max,gpu_mem_pct,cpu_temp from device_metric_samples where device_id=$1 order by at desc limit 1", [deviceId])).rows[0];
+    assert.deepEqual([gpuSample.gpu_temp_max, gpuSample.gpu_util_max, gpuSample.gpu_mem_pct], [90, 42, 25]);
+    if (process.platform === "linux") assert.equal(gpuSample.cpu_temp, 64);
+    const gpuEvent = (await ok("/api/alerts?state=open")).items.find((i) => i.deviceId === deviceId && i.rule === "gpu_temp_high");
+    assert.ok(gpuEvent, "gpu_temp_high open after one round");
+    assert.deepEqual([gpuEvent.severity, gpuEvent.value, gpuEvent.message], ["warning", 90, "GPU sıcaklığı 90 °C"]);
+    setGpu(97);
+    await round();
+    const hot = await ok(`/api/alerts/${gpuEvent.id}`);
+    assert.deepEqual([hot.state, hot.severity, hot.value, hot.message], ["open", "critical", 97, "GPU sıcaklığı 97 °C"]);
+    const gpuCtx = await ok(`/api/alerts/${gpuEvent.id}/context?minutes=10&log_lines=1`);
+    assert.ok(gpuCtx.metrics.samples.some((p) => p.gpuTempMax === 97), "incident_context samples carry gpuTempMax");
+    setGpu(60);
+    await round();
+    const cooled = await ok(`/api/alerts/${gpuEvent.id}`);
+    assert.equal(cooled.state, "resolved");
+    assert.equal(cooled.severity, "critical");
+    await ok("/api/alert-settings/rules", { method: "PUT", body: { deviceId, rule: "gpu_temp_high", reset: true } });
+    console.log("alerts-e2e: GPU probe ok; gpu_temp_high opened at 90 °C, critical at 97 °C, resolved at 60 °C");
+  }
 
   // 9. Offline: incident_context still answers, with the stored data only.
   agent.kill();

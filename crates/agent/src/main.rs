@@ -3,6 +3,7 @@ mod config;
 mod docx_ops;
 mod endpoint_ops;
 mod fs_ops;
+mod hardware_ops;
 mod image_ops;
 mod log_ops;
 mod macos_security;
@@ -647,6 +648,9 @@ async fn connected_loop(
         // listening_ports, firewall_status and security_summary (Ağ ve
         // güvenlik in the apps).
         "network-security".into(),
+        // gpus and temperatures in health_snapshot (GPU, VRAM and CPU
+        // temperature on İzleme; gpu_temp_high / cpu_temp_high alerts).
+        "gpu".into(),
     ];
     if root_capable {
         hello_capabilities.push("root-capable".into());

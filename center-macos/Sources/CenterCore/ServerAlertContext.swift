@@ -36,12 +36,22 @@ public struct ServerAlertContext: Equatable, Sendable {
         public var load1: Double?
         public var swap: Double?
         public var online: Bool?
+        /// The hottest GPU, °C (`gpuTempMax`).
+        public var gpuTemp: Double?
+        /// The busiest GPU, percent (`gpuUtilMax`).
+        public var gpuUtil: Double?
+        /// The fullest GPU memory, percent (`gpuMemPct`).
+        public var gpuMemory: Double?
+        /// The hottest CPU sensor, °C (`cpuTemp`).
+        public var cpuTemp: Double?
         public var id: Date { at }
 
         public init(at: Date, cpu: Double? = nil, memory: Double? = nil, disk: Double? = nil, load1: Double? = nil,
-                    swap: Double? = nil, online: Bool? = nil) {
+                    swap: Double? = nil, online: Bool? = nil, gpuTemp: Double? = nil, gpuUtil: Double? = nil,
+                    gpuMemory: Double? = nil, cpuTemp: Double? = nil) {
             self.at = at; self.cpu = cpu; self.memory = memory; self.disk = disk; self.load1 = load1
             self.swap = swap; self.online = online
+            self.gpuTemp = gpuTemp; self.gpuUtil = gpuUtil; self.gpuMemory = gpuMemory; self.cpuTemp = cpuTemp
         }
     }
 
@@ -134,7 +144,9 @@ public struct ServerAlertContext: Equatable, Sendable {
         samples = (metrics["samples"] as? [Any] ?? []).compactMap { item -> Sample? in
             guard let s = item as? [String: Any], let at = c.date(s["at"]) else { return nil }
             return Sample(at: at, cpu: c.number(s["cpu"]), memory: c.number(s["memory"]), disk: c.number(s["disk"]),
-                          load1: c.number(s["load1"]), swap: c.number(s["swap"]), online: s["online"] as? Bool)
+                          load1: c.number(s["load1"]), swap: c.number(s["swap"]), online: s["online"] as? Bool,
+                          gpuTemp: c.number(s["gpuTempMax"]), gpuUtil: c.number(s["gpuUtilMax"]),
+                          gpuMemory: c.number(s["gpuMemPct"]), cpuTemp: c.number(s["cpuTemp"]))
         }
         let failed = c.entries(o["services"], key: "failed")
         services = failed.0
@@ -163,6 +175,12 @@ public struct ServerAlertContext: Equatable, Sendable {
     public func lastSamples(_ count: Int = 10) -> [Sample] {
         Array(samples.sorted { $0.at > $1.at }.prefix(max(count, 0)))
     }
+
+    /// The metric table's "GPU °C" column: some of these samples carry a GPU temperature.
+    public static func showsGpuTemp(_ samples: [Sample]) -> Bool { samples.contains { $0.gpuTemp != nil } }
+
+    /// The metric table's "CPU °C" column: some of these samples carry a CPU temperature.
+    public static func showsCpuTemp(_ samples: [Sample]) -> Bool { samples.contains { $0.cpuTemp != nil } }
 }
 
 /// Texts, the request path and the small parsing helpers of `ServerAlertContext`.
@@ -196,6 +214,11 @@ public enum ServerAlertContexts {
     public static func percentText(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "–" }
         return Percent.text(value.rounded())
+    }
+
+    /// "72 °C", "–" when the device did not report it.
+    public static func temperatureText(_ value: Double?) -> String {
+        FleetTemperature.celsius(value) ?? "–"
     }
 
     /// A time of the bundle: "14:05" today, with the date otherwise.

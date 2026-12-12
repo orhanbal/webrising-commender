@@ -110,6 +110,7 @@
     <string name="monitor_timeout">No response</string>
     <string name="monitor_no_data">No data yet</string>
     <string name="monitor_cpu">CPU</string>
+    <string name="monitor_gpu">GPU</string>
     <string name="monitor_memory">Memory</string>
     <string name="monitor_disk">Disk</string>
     <string name="monitor_disk_free">%1$s · %2$s free</string>
@@ -682,6 +683,8 @@
     <string name="alert_details_cpu">CPU %</string>
     <string name="alert_details_memory">Mem. %</string>
     <string name="alert_details_disk">Disk %</string>
+    <string name="alert_details_gpu_temp">GPU °C</string>
+    <string name="alert_details_cpu_temp">CPU °C</string>
     <string name="alert_details_timeline">Timeline</string>
     <string name="alert_details_no_events">Nothing recorded in this period.</string>
     <string name="alert_details_kind_opened">Alert opened</string>
@@ -712,6 +715,11 @@
     <string name="alerts_settings_short">Settings</string>
     <string name="alerts_threshold_ms">Threshold (ms)</string>
     <string name="alerts_threshold_days">Threshold (days)</string>
+    <string name="alerts_threshold_celsius">Threshold (°C)</string>
+    <string name="alert_rule_gpu_temp_high">GPU temperature %1$s °C</string>
+    <string name="alert_rule_cpu_temp_high">CPU temperature %1$s °C</string>
+    <string name="alert_rule_name_gpu_temp_high">GPU temperature</string>
+    <string name="alert_rule_name_cpu_temp_high">CPU temperature</string>
     <string name="endpoints_title">Endpoints</string>
     <string name="endpoints_subtitle">Regular checks of your websites, APIs and ports: an alert opens when one is down, slow, or its TLS certificate is about to expire. Refreshed every 30 seconds.</string>
     <string name="endpoints_read_only">Only owners and admins can change endpoints; you can only view them.</string>

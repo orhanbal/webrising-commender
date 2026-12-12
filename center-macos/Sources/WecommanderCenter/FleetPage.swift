@@ -320,12 +320,14 @@ struct FleetCardView: View {
                 }
             }
             if item.status == .online, let health = item.health {
-                FleetMeter(title: L.t("İşlemci"), value: health.cpuPercent)
+                FleetMeter(title: L.t("İşlemci"), value: health.cpuPercent, note: FleetTemperature.cpuText(health),
+                           noteLevel: FleetTemperature.cpuLevel(health.cpuTemperatureC))
                 FleetMeter(title: L.t("Bellek"), value: health.memoryPercent)
                 FleetMeter(title: L.t("Disk"), value: health.diskPercent)
                 if let disk = FleetMath.diskText(health) {
                     Text(disk).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
+                FleetGpuLines(health: health)
                 if card.cpuHistory.count > 1 || card.memoryHistory.count > 1 {
                     HStack(spacing: 10) {
                         history(L.t("İşlemci"), card.cpuHistory, .accentColor)
@@ -612,15 +614,60 @@ private struct FleetAddressButton: View {
     }
 }
 
+/// One line per graphics card (at most two, "+N GPU" for the rest): name, use, VRAM and
+/// temperature (orange from 85 °C, red from 95 °C). Nothing when the device reported none.
+private struct FleetGpuLines: View {
+    let health: FleetHealth
+
+    var body: some View {
+        let shown = FleetTemperature.shown(health)
+        if !shown.gpus.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(shown.gpus.enumerated()), id: \.offset) { _, gpu in
+                    HStack(spacing: 6) {
+                        Text(FleetTemperature.gpuText(gpu, temperature: false))
+                            .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        if let temp = FleetTemperature.celsius(gpu.temperatureC) {
+                            Text(temp).foregroundStyle(FleetTemperatureColor.color(FleetTemperature.gpuLevel(gpu.temperatureC)))
+                        }
+                    }
+                    .font(.caption.monospacedDigit())
+                }
+                if let more = FleetTemperature.moreText(shown.more) {
+                    Text(more).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+/// A temperature's colour: secondary, orange or red.
+private enum FleetTemperatureColor {
+    static func color(_ level: FleetLevel) -> Color {
+        switch level {
+        case .danger: return .red
+        case .warning: return .orange
+        case .normal: return .secondary
+        }
+    }
+}
+
 private struct FleetMeter: View {
     let title: String
     let value: Double?
+    /// "CPU 72 °C" next to the bar; nil: nothing.
+    var note: String? = nil
+    var noteLevel: FleetLevel = .normal
 
     var body: some View {
         HStack(spacing: 8) {
             Text(title).font(.caption).lineLimit(1).truncationMode(.tail).frame(width: 64, alignment: .leading)
             ProgressView(value: min(max(value ?? 0, 0), 100), total: 100)
                 .tint(Self.color(value))
+            if let note {
+                Text(note).font(.caption.monospacedDigit()).lineLimit(1).fixedSize()
+                    .foregroundStyle(FleetTemperatureColor.color(noteLevel))
+            }
             Text(value.map { Percent.text($0) } ?? "–")
                 .font(.caption.monospacedDigit()).frame(width: 48, alignment: .trailing)
         }

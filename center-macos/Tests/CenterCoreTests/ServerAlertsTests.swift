@@ -246,4 +246,32 @@ final class ServerAlertsTests: XCTestCase {
             XCTAssertEqual(error.code, "already_resolved")
         }
     }
+
+    func testTemperatureRules() {
+        XCTAssertEqual(ServerAlerts.ruleText(alert("a", rule: "gpu_temp_high", value: 91.6)), "GPU sıcaklığı 92 °C")
+        XCTAssertEqual(ServerAlerts.ruleText(alert("a", rule: "cpu_temp_high", value: 90)), "İşlemci sıcaklığı 90 °C")
+        XCTAssertEqual(ServerAlerts.ruleText(alert("a", rule: "gpu_temp_high", value: nil)), "GPU sıcaklığı ? °C")
+        XCTAssertEqual(ServerAlerts.ruleName("gpu_temp_high"), "GPU sıcaklığı")
+        XCTAssertEqual(ServerAlerts.ruleName("cpu_temp_high"), "İşlemci sıcaklığı")
+        XCTAssertTrue(ServerAlerts.rules.contains("gpu_temp_high"))
+        XCTAssertEqual(ServerAlerts.destination("gpu_temp_high"), .monitor)
+
+        XCTAssertEqual(ServerAlertRule(rule: "gpu_temp_high", kind: "celsius").thresholdUnit, .celsius)
+        XCTAssertEqual(ServerAlertRule(rule: "cpu_temp_high", kind: "percent").thresholdUnit, .celsius)
+        XCTAssertEqual(ServerAlertRule(rule: "future", kind: "temperature").thresholdUnit, .celsius)
+        XCTAssertEqual(ServerAlertRule(rule: "cpu_high", kind: "percent").thresholdUnit, .percent)
+        XCTAssertEqual(ServerAlertRule(rule: "endpoint_slow", kind: "ms").thresholdUnit, .milliseconds)
+        XCTAssertEqual(ServerAlertRule(rule: "zombies", kind: "count").thresholdUnit, .count)
+        XCTAssertNil(ServerAlertRule(rule: "offline", kind: "state").thresholdUnit)
+        XCTAssertEqual(ServerAlertRule(rule: "gpu_temp_high", kind: "celsius").maxSamples, 60)
+        XCTAssertEqual(ServerAlertThresholdUnit.celsius.label, "Eşik (°C)")
+        XCTAssertEqual(ServerAlertThresholdUnit.celsius.range, 30...120)
+        XCTAssertEqual(ServerAlertThresholdUnit.percent.range, 1...100)
+        XCTAssertEqual(ServerAlertThresholdUnit.milliseconds.step, 250)
+
+        L.use("en")
+        XCTAssertEqual(ServerAlerts.ruleText(alert("a", rule: "gpu_temp_high", value: 96)), "GPU temperature 96 °C")
+        XCTAssertEqual(ServerAlerts.ruleText(alert("a", rule: "cpu_temp_high", value: 91)), "CPU temperature 91 °C")
+        XCTAssertEqual(ServerAlertThresholdUnit.celsius.label, "Threshold (°C)")
+    }
 }

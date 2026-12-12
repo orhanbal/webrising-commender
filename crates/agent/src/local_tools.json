@@ -20,7 +20,7 @@
  {
   "name": "health_snapshot",
   "title": "Health snapshot",
-  "description": "Read-only health snapshot of a device: CPU usage and load, memory and swap, disks, network counters, and the top processes by CPU and memory. Includes the agent version, OS name and kernel, observedAt and limitations.",
+  "description": "Read-only health snapshot of a device: CPU usage and load, memory and swap, disks, network counters, and the top processes by CPU and memory, GPUs (gpus: index, name, vendor, utilization %, memoryUsedMb, memoryTotalMb, temperatureC, powerW; NVIDIA through nvidia-smi on Linux and Windows, AMD on Linux; [] when none or not readable) and temperatures.cpuC (hottest CPU sensor in °C, Linux only, else null). Includes the agent version, OS name and kernel, observedAt and limitations.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -45,7 +45,7 @@
  {
   "name": "server_overview",
   "title": "Server overview",
-  "description": "Linux server overview, read-only: hostname, OS, kernel, uptime, load, CPU %, memory and swap, disks, whether a reboot is required, pending updates, process and zombie counts, and whether this agent can act as root (privilege). The same data as the app's Server management > Overview page.",
+  "description": "Linux server overview, read-only: hostname, OS, kernel, uptime, load, CPU %, memory and swap, disks, whether a reboot is required, pending updates, process and zombie counts, GPUs (gpus: NVIDIA through nvidia-smi, AMD through sysfs; utilization, VRAM, temperatureC, powerW) and temperatures.cpuC (hottest CPU sensor in °C or null), and whether this agent can act as root (privilege). The same data as the app's Server management > Overview page.",
   "inputSchema": {
    "type": "object",
    "properties": {},

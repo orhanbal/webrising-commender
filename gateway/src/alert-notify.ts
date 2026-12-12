@@ -93,6 +93,7 @@ async function phones(organizationId: string, userId: string, deps: NotifyDeps):
 const RULE_EN: Record<string, string> = {
   disk_full: "disk full", cpu_high: "high CPU", memory_high: "high memory", offline: "offline",
   service_failed: "service failed", container_down: "container down", zombies: "zombie processes",
+  gpu_temp_high: "GPU temperature high", cpu_temp_high: "CPU temperature high",
   restart_failed: "did not come back within 15 minutes of a restart",
   endpoint_down: "endpoint not reachable", endpoint_slow: "endpoint slow", tls_expiry: "TLS certificate expiring",
 };

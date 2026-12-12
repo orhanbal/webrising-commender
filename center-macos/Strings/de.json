@@ -617,5 +617,16 @@
  "Sertifikanın süresi dolmuş": "Zertifikat ist abgelaufen",
  "Sertifika bu ada ait değil": "Zertifikat passt nicht zu diesem Namen",
  "Yönlendirme izlenemedi": "Weiterleitung konnte nicht gefolgt werden",
- "Hedef geçersiz": "Ungültiges Ziel"
+ "Hedef geçersiz": "Ungültiges Ziel",
+ "GPU {0}": "GPU {0}",
+ "{0} / {1} GB": "{0} / {1} GB",
+ "+{0} GPU": "+{0} GPU",
+ "CPU {0} °C": "CPU {0} °C",
+ "Eşik (°C)": "Schwelle (°C)",
+ "GPU sıcaklığı {0} °C": "GPU-Temperatur {0} °C",
+ "İşlemci sıcaklığı {0} °C": "CPU-Temperatur {0} °C",
+ "GPU sıcaklığı": "GPU-Temperatur",
+ "İşlemci sıcaklığı": "CPU-Temperatur",
+ "GPU °C": "GPU °C",
+ "CPU °C": "CPU °C"
 }

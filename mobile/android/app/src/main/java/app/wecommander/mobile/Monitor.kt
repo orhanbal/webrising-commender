@@ -37,6 +37,10 @@ data class FleetHealth(
     val hostname: String? = null,
     /** "Linux 24.04 Ubuntu", "Windows 11 Pro", "Ubuntu 24.04 LTS"; null when unknown or from older gateways. */
     val osVersion: String? = null,
+    /** The graphics cards (at most 16, by index); empty when none, unknown or from older agents. */
+    val gpus: List<FleetGpu> = emptyList(),
+    /** The hottest CPU sensor in °C (`temperatures.cpuC`); null when unknown or from older agents. */
+    val cpuTemperatureC: Double? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = FleetHealth(
@@ -62,6 +66,43 @@ data class FleetHealth(
             addresses = json.optStringList("addresses").take(4),
             hostname = json.optNullable("hostname"),
             osVersion = json.optNullable("osVersion")?.trim()?.takeIf(String::isNotEmpty),
+            gpus = parseGpus(json),
+            cpuTemperatureC = json.optJSONObject("temperatures")?.optDoubleOrNull("cpuC"),
+        )
+
+        private fun parseGpus(json: JSONObject): List<FleetGpu> {
+            val array = json.optJSONArray("gpus") ?: return emptyList()
+            return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+                .mapNotNull { runCatching { FleetGpu.from(it) }.getOrNull() }
+                .take(16)
+                .sortedBy { it.index }
+        }
+    }
+}
+
+/** One graphics card of a device; each number null when unknown (INF-14). */
+data class FleetGpu(
+    val index: Int,
+    val name: String?,
+    /** nvidia, amd, intel, apple or other. */
+    val vendor: String?,
+    /** 0..100. */
+    val utilization: Double?,
+    val memoryUsedMb: Double?,
+    val memoryTotalMb: Double?,
+    val temperatureC: Double?,
+    val powerW: Double?,
+) {
+    companion object {
+        fun from(json: JSONObject) = FleetGpu(
+            index = json.optDoubleOrNull("index")?.toInt() ?: 0,
+            name = json.optNullable("name")?.trim()?.takeIf(String::isNotEmpty),
+            vendor = json.optNullable("vendor"),
+            utilization = json.optDoubleOrNull("utilization"),
+            memoryUsedMb = json.optDoubleOrNull("memoryUsedMb"),
+            memoryTotalMb = json.optDoubleOrNull("memoryTotalMb"),
+            temperatureC = json.optDoubleOrNull("temperatureC"),
+            powerW = json.optDoubleOrNull("powerW"),
         )
     }
 }

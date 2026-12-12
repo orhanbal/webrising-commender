@@ -70,6 +70,102 @@ pub struct Health {
     pub uptime_seconds: Option<f64>,
     pub process_count: Option<f64>,
     pub observed_at: Option<String>,
+    /// The graphics cards (at most 16); empty when unknown or from an older agent.
+    #[serde(deserialize_with = "lenient_gpus")]
+    pub gpus: Vec<Gpu>,
+    /// `{"cpuC": …}`; None from older agents.
+    #[serde(deserialize_with = "lenient_temperatures")]
+    pub temperatures: Option<Temperatures>,
+}
+
+/// The most graphics cards a health snapshot carries.
+pub const MAX_GPUS: usize = 16;
+/// The GPU lines a card shows; the rest are summed up as "+N GPU".
+pub const SHOWN_GPUS: usize = 2;
+/// GPU temperature: orange from 85 °C, red from 95 °C.
+pub const GPU_WARN_C: f64 = 85.0;
+pub const GPU_DANGER_C: f64 = 95.0;
+/// CPU temperature: orange from 90 °C.
+pub const CPU_WARN_C: f64 = 90.0;
+
+/// One graphics card; None where the agent could not read it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Gpu {
+    #[serde(deserialize_with = "lenient_index")]
+    pub index: u32,
+    #[serde(deserialize_with = "lenient_text")]
+    pub name: String,
+    /// nvidia, amd, intel, apple or other.
+    #[serde(deserialize_with = "lenient_text")]
+    pub vendor: String,
+    /// 0..100.
+    #[serde(deserialize_with = "lenient_number")]
+    pub utilization: Option<f64>,
+    #[serde(deserialize_with = "lenient_number")]
+    pub memory_used_mb: Option<f64>,
+    #[serde(deserialize_with = "lenient_number")]
+    pub memory_total_mb: Option<f64>,
+    #[serde(deserialize_with = "lenient_number")]
+    pub temperature_c: Option<f64>,
+    #[serde(deserialize_with = "lenient_number")]
+    pub power_w: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Temperatures {
+    /// The hottest CPU sensor, °C.
+    #[serde(rename = "cpuC", deserialize_with = "lenient_number")]
+    pub cpu_c: Option<f64>,
+}
+
+/// A finite number, or None for anything else (null, text, a missing field).
+fn lenient_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_f64()
+        .filter(|v| v.is_finite()))
+}
+
+fn lenient_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_str()
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default())
+}
+
+fn lenient_index<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?
+        .as_f64()
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.0, 1000.0) as u32)
+        .unwrap_or(0))
+}
+
+/// The cards that parse (an odd entry is skipped), at most `MAX_GPUS`; empty
+/// for a missing, null or odd list.
+fn lenient_gpus<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Gpu>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter(|v| v.is_object())
+                .filter_map(|v| serde_json::from_value::<Gpu>(v.clone()).ok())
+                .take(MAX_GPUS)
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+fn lenient_temperatures<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Temperatures>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value
+        .is_object()
+        .then(|| serde_json::from_value(value).ok())
+        .flatten())
 }
 
 /// A list that may be missing or null (older gateways).
@@ -173,11 +269,30 @@ pub struct Card {
     /// The card may offer Yeniden başlat / Kapat (the window also checks
     /// the role): canPower, online and nothing under way.
     pub power_menu: bool,
+    /// "CPU 72 °C" next to the CPU meter; None when unknown.
+    pub cpu_temp: Option<String>,
+    /// "warn" from 90 °C, else "".
+    pub cpu_temp_tone: &'static str,
+    /// One line per graphics card, at most two.
+    pub gpu_lines: Vec<GpuLine>,
+    /// "+2 GPU" when more cards than the lines; None otherwise.
+    pub gpu_more: Option<String>,
     /// SSH only: the card may offer Terminal (the window also checks the
     /// role): online and not shared read-only (the gateway's canPower is
     /// false for a read-only share). Dosyalar is always offered on an SSH
     /// card; a read-only share browses and reads only.
     pub ssh_terminal: bool,
+}
+
+/// A graphics card's line on a card: "RTX 4090 · %45 · 10,2 / 24,0 GB" and,
+/// on its own (coloured), "72 °C".
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuLine {
+    pub text: String,
+    pub temp: Option<String>,
+    /// "", "warn" (85 °C) or "bad" (95 °C).
+    pub tone: &'static str,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -634,6 +749,110 @@ pub fn details(item: &FleetItem) -> Vec<String> {
     out
 }
 
+/// "72 °C"; None when unknown.
+pub fn celsius_text(value: Option<f64>) -> Option<String> {
+    value
+        .filter(|v| v.is_finite())
+        .map(|v| format!("{} °C", v.round() as i64))
+}
+
+/// "", "warn" from 85 °C, "bad" from 95 °C.
+pub fn gpu_temp_tone(value: Option<f64>) -> &'static str {
+    match value.filter(|v| v.is_finite()) {
+        Some(v) if v >= GPU_DANGER_C => "bad",
+        Some(v) if v >= GPU_WARN_C => "warn",
+        _ => "",
+    }
+}
+
+/// "", or "warn" from 90 °C.
+pub fn cpu_temp_tone(value: Option<f64>) -> &'static str {
+    match value.filter(|v| v.is_finite()) {
+        Some(v) if v >= CPU_WARN_C => "warn",
+        _ => "",
+    }
+}
+
+/// "CPU 72 °C"; None when unknown.
+pub fn cpu_temp_text(health: &Health) -> Option<String> {
+    let c = health.temperatures.as_ref().and_then(|t| t.cpu_c)?;
+    celsius_text(Some(c)).map(|t| format!("CPU {t}"))
+}
+
+/// "NVIDIA GeForce RTX 4090" → "RTX 4090", at most 24 characters; "GPU 0"
+/// without a name.
+pub fn gpu_short_name(gpu: &Gpu) -> String {
+    let mut name = gpu.name.clone();
+    for mark in ["(R)", "(r)", "(TM)", "(tm)", "®", "™"] {
+        name = name.replace(mark, "");
+    }
+    const NOISE: [&str; 12] = [
+        "nvidia",
+        "amd",
+        "intel",
+        "geforce",
+        "corporation",
+        "corp.",
+        "ati",
+        "advanced",
+        "micro",
+        "devices,",
+        "inc.",
+        "[amd/ati]",
+    ];
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let mut kept: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !NOISE.contains(&w.to_lowercase().as_str()))
+        .collect();
+    if kept.is_empty() {
+        kept = words;
+    }
+    let short = kept.join(" ");
+    if short.is_empty() {
+        return format!("GPU {}", gpu.index);
+    }
+    if short.chars().count() > 24 {
+        let mut cut: String = short.chars().take(23).collect();
+        cut.push('…');
+        return cut;
+    }
+    short
+}
+
+/// Megabytes as gigabytes with one decimal, the Turkish way: "10,2".
+fn gigabytes(mb: f64) -> String {
+    format!("{:.1}", mb / 1024.0).replace('.', ",")
+}
+
+/// "RTX 4090 · %45 · 10,2 / 24,0 GB" (unknown parts left out); the
+/// temperature goes next to it on its own.
+pub fn gpu_line(gpu: &Gpu) -> GpuLine {
+    let mut parts = vec![gpu_short_name(gpu)];
+    if let Some(u) = gpu.utilization.filter(|v| v.is_finite()) {
+        parts.push(format!("%{}", u.clamp(0.0, 100.0).round() as i64));
+    }
+    if let (Some(used), Some(total)) = (
+        gpu.memory_used_mb.filter(|v| v.is_finite() && *v >= 0.0),
+        gpu.memory_total_mb.filter(|v| v.is_finite() && *v > 0.0),
+    ) {
+        parts.push(format!("{} / {} GB", gigabytes(used), gigabytes(total)));
+    }
+    GpuLine {
+        text: parts.join(" · "),
+        temp: celsius_text(gpu.temperature_c),
+        tone: gpu_temp_tone(gpu.temperature_c),
+    }
+}
+
+/// The card's GPU lines (at most two) and "+N GPU" for the rest.
+pub fn gpu_lines(health: &Health) -> (Vec<GpuLine>, Option<String>) {
+    let lines = health.gpus.iter().take(SHOWN_GPUS).map(gpu_line).collect();
+    let more = health.gpus.len().saturating_sub(SHOWN_GPUS);
+    (lines, (more > 0).then(|| format!("+{more} GPU")))
+}
+
 /// Name, hostname, addresses and OS version, lowercase, for the search box.
 pub fn search_text(item: &FleetItem) -> String {
     let mut parts = vec![item.name.to_lowercase()];
@@ -664,7 +883,17 @@ pub fn via_text(item: &FleetItem) -> Option<String> {
 /// by the monitor).
 pub fn card_for(item: &FleetItem, now: f64) -> Card {
     let importance = importance(item);
+    let online_health = item.health.as_ref().filter(|_| status(item) == "online");
+    let (gpu_lines, gpu_more) = online_health.map(gpu_lines).unwrap_or_default();
     Card {
+        cpu_temp: online_health.and_then(cpu_temp_text),
+        cpu_temp_tone: cpu_temp_tone(
+            online_health
+                .and_then(|h| h.temperatures.as_ref())
+                .and_then(|t| t.cpu_c),
+        ),
+        gpu_lines,
+        gpu_more,
         item: item.clone(),
         state: status(item),
         importance,
@@ -932,6 +1161,109 @@ mod tests {
             }),
             ..FleetItem::default()
         }
+    }
+
+    #[test]
+    fn parses_gpus_and_temperatures_leniently() {
+        let h: Health = serde_json::from_value(json!({
+            "cpuPercent": 10,
+            "gpus": [
+                {"index":0,"name":"NVIDIA GeForce RTX 4090","vendor":"nvidia","utilization":45.4,
+                 "memoryUsedMb":10444.8,"memoryTotalMb":24576,"temperatureC":72.4,"powerW":210.5},
+                {"index":1,"name":"Radeon RX 7900","vendor":"amd","utilization":null,"temperatureC":"hot"},
+                "broken",
+                {"index":"x","name":null}
+            ],
+            "temperatures": {"cpuC": 91.6}
+        }))
+        .unwrap();
+        assert_eq!(h.gpus.len(), 3);
+        assert_eq!(h.gpus[0].temperature_c, Some(72.4));
+        assert_eq!(h.gpus[1].temperature_c, None);
+        assert_eq!(h.gpus[2].index, 0);
+        assert_eq!(h.gpus[2].name, "");
+        assert_eq!(h.temperatures.as_ref().unwrap().cpu_c, Some(91.6));
+
+        // Older agents and odd values: no GPUs, no temperature, never an error.
+        let old: Health =
+            serde_json::from_value(json!({"cpuPercent": 1, "gpus": "x", "temperatures": [1]}))
+                .unwrap();
+        assert!(old.gpus.is_empty());
+        assert!(old.temperatures.is_none());
+        let none: Health = serde_json::from_value(json!({"gpus": null})).unwrap();
+        assert!(none.gpus.is_empty() && none.temperatures.is_none());
+        let many: Health = serde_json::from_value(json!({
+            "gpus": (0..20).map(|i| json!({"index": i, "name": "GPU"})).collect::<Vec<_>>()
+        }))
+        .unwrap();
+        assert_eq!(many.gpus.len(), MAX_GPUS);
+        // The window gets them back in camelCase.
+        let back = serde_json::to_value(&h).unwrap();
+        assert_eq!(back["gpus"][0]["memoryTotalMb"], 24576.0);
+        assert_eq!(back["temperatures"]["cpuC"], 91.6);
+    }
+
+    #[test]
+    fn gpu_lines_and_temperature_tones() {
+        let gpu = Gpu {
+            index: 0,
+            name: "NVIDIA GeForce RTX 4090".into(),
+            vendor: "nvidia".into(),
+            utilization: Some(45.4),
+            memory_used_mb: Some(10444.8),
+            memory_total_mb: Some(24576.0),
+            temperature_c: Some(86.0),
+            power_w: None,
+        };
+        assert_eq!(
+            gpu_line(&gpu),
+            GpuLine {
+                text: "RTX 4090 · %45 · 10,2 / 24,0 GB".into(),
+                temp: Some("86 °C".into()),
+                tone: "warn",
+            }
+        );
+        let named = |name: &str, index: u32| Gpu {
+            index,
+            name: name.into(),
+            ..Gpu::default()
+        };
+        assert_eq!(
+            gpu_short_name(&named("Intel(R) UHD Graphics 630", 0)),
+            "UHD Graphics 630"
+        );
+        assert_eq!(gpu_short_name(&named("", 3)), "GPU 3");
+        assert_eq!(gpu_short_name(&named("NVIDIA", 0)), "NVIDIA");
+        assert_eq!(
+            gpu_short_name(&named(&"x".repeat(40), 0)).chars().count(),
+            24
+        );
+        assert_eq!(gpu_line(&named("Apple M2", 0)).text, "Apple M2");
+        assert_eq!(gpu_line(&named("Apple M2", 0)).temp, None);
+        assert_eq!(gpu_temp_tone(Some(84.9)), "");
+        assert_eq!(gpu_temp_tone(Some(85.0)), "warn");
+        assert_eq!(gpu_temp_tone(Some(95.0)), "bad");
+        assert_eq!(gpu_temp_tone(None), "");
+        assert_eq!(cpu_temp_tone(Some(89.9)), "");
+        assert_eq!(cpu_temp_tone(Some(90.0)), "warn");
+
+        let mut device = item("a", true, Some(10.0), Some(20.0), Some(30.0));
+        if let Some(h) = device.health.as_mut() {
+            h.gpus = vec![gpu.clone(), gpu.clone(), gpu];
+            h.temperatures = Some(Temperatures { cpu_c: Some(91.4) });
+        }
+        let card = card_for(&device, 0.0);
+        assert_eq!(card.gpu_lines.len(), 2);
+        assert_eq!(card.gpu_more.as_deref(), Some("+1 GPU"));
+        assert_eq!(card.cpu_temp.as_deref(), Some("CPU 91 °C"));
+        assert_eq!(card.cpu_temp_tone, "warn");
+        let json = serde_json::to_value(&card).unwrap();
+        assert_eq!(json["gpuLines"][0]["tone"], "warn");
+        assert_eq!(json["cpuTemp"], "CPU 91 °C");
+
+        // No GPUs, no CPU sensor: nothing on the card.
+        let plain = card_for(&item("b", true, Some(1.0), None, None), 0.0);
+        assert!(plain.gpu_lines.is_empty() && plain.gpu_more.is_none() && plain.cpu_temp.is_none());
     }
 
     #[test]

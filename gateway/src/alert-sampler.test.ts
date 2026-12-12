@@ -11,8 +11,13 @@ function device(id: string, org: string, platform = "linux") {
   return { id, organization_id: org, name: `dev-${id.slice(-2)}`, platform, agent_version: "1.0.1", capabilities: [], root_capable: false, last_seen_at: null };
 }
 
-function health(disk: number) {
-  return { cpu: { usagePercent: 10 }, memory: { usedPercent: 20 }, disks: [{ mount: "/", totalBytes: 50e9, usedPercent: disk }] };
+function health(disk: number, hw?: { gpuTemp?: number; cpuTemp?: number }) {
+  return { cpu: { usagePercent: 10 }, memory: { usedPercent: 20 }, disks: [{ mount: "/", totalBytes: 50e9, usedPercent: disk }],
+    ...(hw?.gpuTemp !== undefined ? { gpus: [
+      { index: 0, name: "RTX", vendor: "nvidia", utilization: 50, memoryUsedMb: 2048, memoryTotalMb: 8192, temperatureC: hw.gpuTemp, powerW: 100 },
+      { index: 1, name: "RTX", vendor: "nvidia", utilization: 90, memoryUsedMb: 6144, memoryTotalMb: 8192, temperatureC: 40, powerW: 80 },
+    ] } : {}),
+    ...(hw?.cpuTemp !== undefined ? { temperatures: { cpuC: hw.cpuTemp } } : {}) };
 }
 
 function fake(options: {
@@ -20,6 +25,7 @@ function fake(options: {
   online?: string[];
   ssh?: SamplerSshTarget[];
   disk?: Record<string, number>;
+  hw?: Record<string, { gpuTemp?: number; cpuTemp?: number }>;
   fail?: string[];
   latencyMs?: number;
   overrides?: OverrideRow[];
@@ -30,6 +36,7 @@ function fake(options: {
   const samples: SampleRow[] = [];
   const opened: AlertChange[] = [];
   const resolved: AlertChange[] = [];
+  const escalated: AlertChange[] = [];
   const notified: AlertChange[][] = [];
   const open: OpenEventRow[] = [];
   let active = 0, maxActive = 0, released = 0;
@@ -44,7 +51,7 @@ function fake(options: {
       try {
         if (options.latencyMs) await new Promise((r) => setTimeout(r, options.latencyMs));
         if (options.fail?.includes(id)) throw new Error("boom");
-        if (action.kind === "health_snapshot") return health(options.disk?.[id] ?? 40);
+        if (action.kind === "health_snapshot") return health(options.disk?.[id] ?? 40, options.hw?.[id]);
         if (action.kind === "service_list") return { items: [{ unit: "a.service", activeState: "failed" }, { unit: "b.service", activeState: "active" }] };
         if (action.kind === "docker_containers_list") return { dockerInstalled: true, daemons: [{ daemon: "system", error: "", containers: [{ name: "web", state: "running", status: "Up 1 hour" }] }] };
         if (action.kind === "server_overview") return { zombies: 3 };
@@ -70,6 +77,13 @@ function fake(options: {
         open.push({ organization_id: target.organizationId, device_id: target.deviceId, ssh_target_id: target.sshTargetId, rule: t.rule, subject: t.subject });
         return change;
       },
+      escalate: async (target, t) => {
+        const row = open.find((o) => o.rule === t.rule && o.subject === t.subject && (o.device_id ?? o.ssh_target_id) === (target.deviceId ?? target.sshTargetId));
+        if (!row) return null;
+        const change: AlertChange = { ...target, id: "x", rule: t.rule, subject: t.subject, severity: "critical", state: "open", message: t.message, value: t.value };
+        escalated.push(change);
+        return change;
+      },
       resolve: async (target, t) => {
         const i = open.findIndex((o) => o.rule === t.rule && o.subject === t.subject && (o.device_id ?? o.ssh_target_id) === (target.deviceId ?? target.sshTargetId));
         if (i < 0) return null;
@@ -84,7 +98,7 @@ function fake(options: {
     log: () => {},
     concurrency: options.concurrency ?? 16,
   };
-  return { deps, calls, samples, opened, resolved, notified, open, stats: () => ({ maxActive, released }) };
+  return { deps, calls, samples, opened, resolved, escalated, notified, open, stats: () => ({ maxActive, released }) };
 }
 
 const id = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;
@@ -101,6 +115,44 @@ test("a round asks only online devices, writes one sample per target and release
   const s1 = f.samples.find((s) => s.deviceId === id(1))!;
   assert.deepEqual([s1.organizationId, s1.online, s1.cpu, s1.mem, s1.disk, s1.diskMount], [ORG_A, true, 10, 20, 40, "/"]);
   assert.equal(f.stats().released, 1);
+});
+
+test("GPU and CPU temperatures are sampled; gpu_temp_high opens as a warning, becomes critical at 95 °C and resolves below 80", async () => {
+  const hw: Record<string, { gpuTemp?: number; cpuTemp?: number }> = { [id(1)]: { gpuTemp: 86, cpuTemp: 70 } };
+  const f = fake({ devices: [device(id(1), ORG_A), device(id(2), ORG_A)], hw });
+  const state = newSamplerState();
+  await sampleRound(f.deps, state, { deep: false });
+  const s1 = f.samples.find((s) => s.deviceId === id(1))!;
+  assert.deepEqual([s1.gpuTempMax, s1.gpuUtilMax, s1.gpuMemPct, s1.cpuTemp], [86, 90, 75, 70]);
+  const s2 = f.samples.find((s) => s.deviceId === id(2))!;
+  assert.deepEqual([s2.gpuTempMax, s2.gpuUtilMax, s2.gpuMemPct, s2.cpuTemp], [null, null, null, null], "no GPU: nulls");
+  assert.equal(f.opened.length, 0, "3 samples in a row are needed");
+  await sampleRound(f.deps, state, { deep: false });
+  await sampleRound(f.deps, state, { deep: false });
+  assert.deepEqual(f.opened.map((o) => [o.rule, o.severity, o.value, o.message]), [["gpu_temp_high", "warning", 86, "GPU sıcaklığı 86 °C"]]);
+  hw[id(1)] = { gpuTemp: 96, cpuTemp: 70 };
+  await sampleRound(f.deps, state, { deep: false });
+  assert.deepEqual(f.escalated.map((o) => [o.rule, o.severity, o.value, o.message]), [["gpu_temp_high", "critical", 96, "GPU sıcaklığı 96 °C"]]);
+  await sampleRound(f.deps, state, { deep: false });
+  assert.equal(f.escalated.length, 1, "escalated once");
+  hw[id(1)] = { gpuTemp: 82, cpuTemp: 70 };
+  await sampleRound(f.deps, state, { deep: false });
+  assert.equal(f.resolved.length, 0, "82 °C is not below 80");
+  hw[id(1)] = { gpuTemp: 79, cpuTemp: 70 };
+  await sampleRound(f.deps, state, { deep: false });
+  assert.deepEqual(f.resolved.map((r) => [r.rule, r.value]), [["gpu_temp_high", 79]]);
+});
+
+test("cpu_temp_high follows its per-device override", async () => {
+  const overrides: OverrideRow[] = [{ organization_id: ORG_A, device_id: id(1), ssh_target_id: null, rule: "cpu_temp_high", enabled: null, threshold: 60, clear_below: null, samples: 1 }];
+  const hw: Record<string, { gpuTemp?: number; cpuTemp?: number }> = { [id(1)]: { cpuTemp: 65 }, [id(2)]: { cpuTemp: 65 } };
+  const f = fake({ devices: [device(id(1), ORG_A), device(id(2), ORG_A)], hw, overrides });
+  const state = newSamplerState();
+  await sampleRound(f.deps, state, { deep: false });
+  assert.deepEqual(f.opened.map((o) => [o.deviceId, o.rule, o.severity, o.message]), [[id(1), "cpu_temp_high", "warning", "İşlemci sıcaklığı 65 °C"]]);
+  hw[id(1)] = { cpuTemp: 54 };
+  await sampleRound(f.deps, state, { deep: false });
+  assert.deepEqual(f.resolved.map((r) => r.rule), ["cpu_temp_high"], "resolves below threshold - 5");
 });
 
 test("another instance holds the lock: the round is skipped", async () => {

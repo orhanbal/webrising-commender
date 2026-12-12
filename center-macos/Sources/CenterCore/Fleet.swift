@@ -6,6 +6,55 @@ import Foundation
 /// to the AI operation log). Same contract as the Windows app. Foundation only:
 /// this file is also compiled into the iPhone app.
 
+/// One graphics card of a device (`gpus` in the health): nil where the agent could not read it.
+public struct FleetGpu: Decodable, Equatable, Sendable {
+    public var index: Int
+    public var name: String
+    /// nvidia, amd, intel, apple or other.
+    public var vendor: String
+    /// 0…100.
+    public var utilization: Double?
+    public var memoryUsedMb: Double?
+    public var memoryTotalMb: Double?
+    public var temperatureC: Double?
+    public var powerW: Double?
+
+    public init(index: Int = 0, name: String = "", vendor: String = "other", utilization: Double? = nil,
+                memoryUsedMb: Double? = nil, memoryTotalMb: Double? = nil, temperatureC: Double? = nil, powerW: Double? = nil) {
+        self.index = index; self.name = name; self.vendor = vendor; self.utilization = utilization
+        self.memoryUsedMb = memoryUsedMb; self.memoryTotalMb = memoryTotalMb; self.temperatureC = temperatureC; self.powerW = powerW
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case index, name, vendor, utilization, memoryUsedMb, memoryTotalMb, temperatureC, powerW
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func number(_ key: CodingKeys) -> Double? {
+            guard let value = try? c.decodeIfPresent(Double.self, forKey: key), value.isFinite else { return nil }
+            return value
+        }
+        index = number(.index).map { Int(max(min($0, 1_000), 0)) } ?? 0
+        let rawName: String? = try? c.decodeIfPresent(String.self, forKey: .name)
+        name = rawName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let vendorText: String? = try? c.decodeIfPresent(String.self, forKey: .vendor)
+        let rawVendor = vendorText?.lowercased() ?? ""
+        vendor = ["nvidia", "amd", "intel", "apple"].contains(rawVendor) ? rawVendor : "other"
+        utilization = number(.utilization).map { min(max($0, 0), 100) }
+        memoryUsedMb = number(.memoryUsedMb).flatMap { $0 >= 0 ? $0 : nil }
+        memoryTotalMb = number(.memoryTotalMb).flatMap { $0 > 0 ? $0 : nil }
+        temperatureC = number(.temperatureC)
+        powerW = number(.powerW).flatMap { $0 >= 0 ? $0 : nil }
+    }
+}
+
+/// Reads a JSON array element by element so one odd entry is skipped instead of failing the list.
+private struct FleetLenient<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
 /// The dashboard numbers of one device; nil where the agent did not report it.
 /// Every field is optional: an older gateway leaves the newer ones out and a
 /// value of the wrong type is read as unknown, never as 0.
@@ -39,6 +88,10 @@ public struct FleetHealth: Decodable, Equatable, Sendable {
     public var hostname: String?
     /// The operating system and its version, e.g. "Ubuntu 24.04 LTS" or "Windows 11 Pro"; nil when unknown.
     public var osVersion: String?
+    /// The graphics cards (at most 16); empty when unknown or the agent is older.
+    public var gpus: [FleetGpu]
+    /// The hottest CPU sensor (`temperatures.cpuC`), °C; nil when unknown.
+    public var cpuTemperatureC: Double?
 
     public init(cpuPercent: Double? = nil, memoryPercent: Double? = nil, memoryTotalBytes: Double? = nil,
                 diskPercent: Double? = nil, diskMount: String? = nil, diskTotalBytes: Double? = nil,
@@ -47,7 +100,7 @@ public struct FleetHealth: Decodable, Equatable, Sendable {
                 processCount: Double? = nil, observedAt: String? = nil, load5: Double? = nil, load15: Double? = nil,
                 cpuCount: Double? = nil, swapPercent: Double? = nil, swapTotalBytes: Double? = nil,
                 networkErrors: Double? = nil, addresses: [String] = [], hostname: String? = nil,
-                osVersion: String? = nil) {
+                osVersion: String? = nil, gpus: [FleetGpu] = [], cpuTemperatureC: Double? = nil) {
         self.cpuPercent = cpuPercent; self.memoryPercent = memoryPercent; self.memoryTotalBytes = memoryTotalBytes
         self.diskPercent = diskPercent; self.diskMount = diskMount; self.diskTotalBytes = diskTotalBytes
         self.diskAvailableBytes = diskAvailableBytes; self.networkReceivedBytes = networkReceivedBytes
@@ -56,13 +109,17 @@ public struct FleetHealth: Decodable, Equatable, Sendable {
         self.load5 = load5; self.load15 = load15; self.cpuCount = cpuCount
         self.swapPercent = swapPercent; self.swapTotalBytes = swapTotalBytes; self.networkErrors = networkErrors
         self.addresses = addresses; self.hostname = hostname; self.osVersion = osVersion
+        self.gpus = Array(gpus.prefix(FleetTemperature.maxGpus)); self.cpuTemperatureC = cpuTemperatureC
     }
 
     enum CodingKeys: String, CodingKey {
         case cpuPercent, memoryPercent, memoryTotalBytes, diskPercent, diskMount, diskTotalBytes, diskAvailableBytes
         case networkReceivedBytes, networkTransmittedBytes, load1, uptimeSeconds, processCount, observedAt
         case load5, load15, cpuCount, swapPercent, swapTotalBytes, networkErrors, addresses, hostname, osVersion
+        case gpus, temperatures
     }
+
+    enum TemperatureKeys: String, CodingKey { case cpuC }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -101,6 +158,14 @@ public struct FleetHealth: Decodable, Equatable, Sendable {
         }
         hostname = text(.hostname)
         osVersion = text(.osVersion)
+        let cards: [FleetLenient<FleetGpu>]? = try? c.decodeIfPresent([FleetLenient<FleetGpu>].self, forKey: .gpus)
+        gpus = Array((cards ?? []).compactMap(\.value).prefix(FleetTemperature.maxGpus))
+        if let t = try? c.nestedContainer(keyedBy: TemperatureKeys.self, forKey: .temperatures),
+           let cpu = try? t.decodeIfPresent(Double.self, forKey: .cpuC), cpu.isFinite {
+            cpuTemperatureC = cpu
+        } else {
+            cpuTemperatureC = nil
+        }
     }
 }
 
@@ -380,6 +445,94 @@ public enum FleetText {
     /// The first address of the device (shown with a copy button).
     public static func primaryAddress(_ health: FleetHealth?) -> String? {
         health?.addresses.first
+    }
+}
+
+/// İzleme's GPU lines and temperatures (the same rules as the Windows app and the tray).
+public enum FleetTemperature {
+    /// The most graphics cards a health snapshot carries.
+    public static let maxGpus = 16
+    /// The GPU lines a card shows; more are summed up as "+N".
+    public static let shownGpus = 2
+    /// GPU: orange from 85 °C, red from 95 °C.
+    public static let gpuWarning = 85.0, gpuDanger = 95.0
+    /// CPU: orange from 90 °C.
+    public static let cpuWarning = 90.0
+
+    public static func gpuLevel(_ celsius: Double?) -> FleetLevel {
+        guard let c = celsius, c.isFinite else { return .normal }
+        return c >= gpuDanger ? .danger : c >= gpuWarning ? .warning : .normal
+    }
+
+    public static func cpuLevel(_ celsius: Double?) -> FleetLevel {
+        guard let c = celsius, c.isFinite else { return .normal }
+        return c >= cpuWarning ? .warning : .normal
+    }
+
+    /// "72 °C"; nil when unknown.
+    public static func celsius(_ value: Double?) -> String? {
+        guard let value, value.isFinite else { return nil }
+        return "\(Int(value.rounded())) °C"
+    }
+
+    /// "CPU 72 °C" next to the CPU meter; nil when unknown.
+    public static func cpuText(_ health: FleetHealth) -> String? {
+        guard let c = health.cpuTemperatureC, c.isFinite else { return nil }
+        return L.f("CPU {0} °C", Int(c.rounded()))
+    }
+
+    /// The card's name of a GPU: "NVIDIA GeForce RTX 4090" → "RTX 4090", at most 24 characters;
+    /// "GPU 0" when the agent sent no name.
+    public static func shortName(_ gpu: FleetGpu) -> String {
+        var name = gpu.name
+        for mark in ["(R)", "(r)", "(TM)", "(tm)", "®", "™"] { name = name.replacingOccurrences(of: mark, with: "") }
+        let noise: Set<String> = ["nvidia", "amd", "intel", "geforce", "corporation", "corp.", "ati", "advanced", "micro", "devices,", "inc.", "[amd/ati]"]
+        let words = name.split(whereSeparator: \.isWhitespace).map(String.init)
+        var kept = words.filter { !noise.contains($0.lowercased()) }
+        if kept.isEmpty { kept = words }
+        var short = kept.joined(separator: " ")
+        if short.isEmpty { return L.f("GPU {0}", gpu.index) }
+        if short.count > 24 { short = String(short.prefix(23)) + "…" }
+        return short
+    }
+
+    /// "10,2 / 24,0 GB" (one decimal, in the app's language); nil without both numbers.
+    public static func vramText(_ gpu: FleetGpu) -> String? {
+        guard let used = gpu.memoryUsedMb, let total = gpu.memoryTotalMb else { return nil }
+        return L.f("{0} / {1} GB", gigabytes(used), gigabytes(total))
+    }
+
+    private static func gigabytes(_ mb: Double) -> String {
+        let f = NumberFormatter()
+        f.locale = L.locale
+        f.numberStyle = .decimal
+        f.usesGroupingSeparator = false
+        f.minimumFractionDigits = 1
+        f.maximumFractionDigits = 1
+        f.roundingMode = .halfUp
+        let gb = mb / 1024
+        return f.string(from: NSNumber(value: gb)) ?? String(format: "%.1f", gb)
+    }
+
+    /// One GPU line: "RTX 4090 · %45 · 10,2 / 24,0 GB · 72 °C" (unknown parts left out);
+    /// without the temperature when the card shows it on its own, coloured.
+    public static func gpuText(_ gpu: FleetGpu, temperature: Bool = true) -> String {
+        var parts = [shortName(gpu)]
+        if let u = gpu.utilization { parts.append(Percent.text(u.rounded())) }
+        if let vram = vramText(gpu) { parts.append(vram) }
+        if temperature, let temp = celsius(gpu.temperatureC) { parts.append(temp) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The GPUs a card shows (at most two) and how many more there are ("+N").
+    public static func shown(_ health: FleetHealth) -> (gpus: [FleetGpu], more: Int) {
+        let list = Array(health.gpus.prefix(shownGpus))
+        return (list, max(health.gpus.count - list.count, 0))
+    }
+
+    /// "+2 GPU"; nil when every card is shown.
+    public static func moreText(_ count: Int) -> String? {
+        count > 0 ? L.f("+{0} GPU", count) : nil
     }
 }
 

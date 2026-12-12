@@ -20,8 +20,12 @@ public sealed class IncidentTarget
 /// <summary>One timeline fact: alert_opened, alert_resolved, alert_acknowledged, power, control, offline or online.</summary>
 public sealed record IncidentEvent(DateTimeOffset? At, string Kind, string Text);
 
-/// <summary>One 1-minute sample (percentages; null when the sample did not have it).</summary>
-public sealed record IncidentSample(DateTimeOffset? At, double? Cpu, double? Memory, double? Disk, double? Load1, double? Swap, bool? Online);
+/// <summary>
+/// One 1-minute sample (percentages and °C; null when the sample did not have
+/// it): the hottest GPU, the busiest GPU, the fullest VRAM and the CPU temperature (INF-14).
+/// </summary>
+public sealed record IncidentSample(DateTimeOffset? At, double? Cpu, double? Memory, double? Disk, double? Load1, double? Swap, bool? Online,
+    double? GpuTempMax = null, double? GpuUtilMax = null, double? GpuMemPct = null, double? CpuTemp = null);
 
 /// <summary>A failed service or an unhealthy container: its name and, when given, its state.</summary>
 public sealed record IncidentEntry(string Name, string Detail);
@@ -145,7 +149,8 @@ public static class IncidentContexts
         context.Timeline = Items(o["timeline"]).OfType<JsonObject>()
             .Select(e => new IncidentEvent(Time(e["at"]), Str(e["kind"]) ?? "", Str(e["text"]) ?? "")).ToList();
         context.Samples = Items(o["metrics"]?["samples"]).OfType<JsonObject>()
-            .Select(s => new IncidentSample(Time(s["at"]), Num(s["cpu"]), Num(s["memory"]), Num(s["disk"]), Num(s["load1"]), Num(s["swap"]), Bool(s["online"]))).ToList();
+            .Select(s => new IncidentSample(Time(s["at"]), Num(s["cpu"]), Num(s["memory"]), Num(s["disk"]), Num(s["load1"]), Num(s["swap"]), Bool(s["online"]),
+                Num(s["gpuTempMax"]), Num(s["gpuUtilMax"]), Num(s["gpuMemPct"]), Num(s["cpuTemp"]))).ToList();
         (context.FailedServices, context.ServicesError) = Section(o["services"], "failed");
         (context.UnhealthyContainers, context.ContainersError) = Section(o["containers"], "unhealthy");
         if (o["logs"] is JsonObject logs)
@@ -163,6 +168,12 @@ public static class IncidentContexts
     /// <summary>The newest samples, newest first.</summary>
     public static List<IncidentSample> LatestSamples(IncidentContext context, int count = ShownSamples) =>
         context.Samples.OrderByDescending(s => s.At ?? DateTimeOffset.MinValue).Take(count).ToList();
+
+    /// <summary>The table gets a GPU temperature column when any of these samples has one.</summary>
+    public static bool HasGpuTemp(IEnumerable<IncidentSample> samples) => samples.Any(s => s.GpuTempMax is { } t && !double.IsNaN(t));
+
+    /// <summary>The table gets a CPU temperature column when any of these samples has one.</summary>
+    public static bool HasCpuTemp(IEnumerable<IncidentSample> samples) => samples.Any(s => s.CpuTemp is { } t && !double.IsNaN(t));
 
     // ---- texts ----
 
@@ -193,6 +204,9 @@ public static class IncidentContexts
     /// <summary>"%92" in Turkish, "92%" in English; "–" when the sample did not have it.</summary>
     public static string Percent(double? value) =>
         value is { } v && !double.IsNaN(v) ? L.F("%{0}", Math.Round(v, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture)) : "–";
+
+    /// <summary>"72 °C"; "–" when the sample did not have it.</summary>
+    public static string Temperature(double? celsius) => FleetText.Temperature(celsius) is { Length: > 0 } t ? t : "–";
 
     /// <summary>A time as the person reads it: "14:30" today, with the date otherwise.</summary>
     public static string TimeText(DateTimeOffset? when, DateTimeOffset now)

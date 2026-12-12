@@ -63,6 +63,23 @@ export type FleetHealth = {
   bootTime: string | null;
   processCount: number | null;
   observedAt: string | null;
+  /** Graphics cards (P5d): NVIDIA through nvidia-smi, AMD through sysfs; [] when none or unknown (older agents too). At most 16. */
+  gpus: FleetGpu[];
+  /** The hottest CPU sensor in °C (Linux agents and SSH servers); null when unknown. */
+  temperatures: { cpuC: number | null };
+};
+
+export type GpuVendor = "nvidia" | "amd" | "intel" | "apple" | "other";
+export type FleetGpu = {
+  index: number;
+  name: string;
+  vendor: GpuVendor;
+  /** Percent busy, 0-100. */
+  utilization: number | null;
+  memoryUsedMb: number | null;
+  memoryTotalMb: number | null;
+  temperatureC: number | null;
+  powerW: number | null;
 };
 
 export type FleetItem = {
@@ -115,6 +132,56 @@ function capabilityList(value: unknown): string[] {
 /** Whether the device's last hello advertised this capability. */
 export function hasCapability(value: unknown, capability: string): boolean {
   return capabilityList(value).includes(capability);
+}
+
+export const MAX_GPUS = 16;
+const GPU_VENDORS: readonly GpuVendor[] = ["nvidia", "amd", "intel", "apple", "other"];
+
+/** The machine's `gpus`, checked and bounded (whatever an agent sends). */
+export function gpusOf(raw: unknown): FleetGpu[] {
+  if (!Array.isArray(raw)) return [];
+  const out: FleetGpu[] = [];
+  const range = (v: unknown, min: number, max: number) => { const n = num(v); return n !== null && n >= min && n <= max ? n : null; };
+  for (const g of raw) {
+    if (!g || typeof g !== "object") continue;
+    const index = num(g.index);
+    if (index === null || index < 0 || !Number.isInteger(index)) continue;
+    const name = typeof g.name === "string" ? g.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120) : "";
+    out.push({
+      index,
+      name: name || "GPU",
+      vendor: GPU_VENDORS.includes(g.vendor) ? g.vendor : "other",
+      utilization: range(g.utilization, 0, 100),
+      memoryUsedMb: range(g.memoryUsedMb, 0, 1e9),
+      memoryTotalMb: range(g.memoryTotalMb, 0, 1e9),
+      temperatureC: range(g.temperatureC, -50, 200),
+      powerW: range(g.powerW, 0, 1e5),
+    });
+    if (out.length >= MAX_GPUS) break;
+  }
+  return out;
+}
+
+/** The machine's `temperatures`, checked. */
+export function temperaturesOf(raw: unknown): { cpuC: number | null } {
+  const cpu = num((raw as { cpuC?: unknown } | null | undefined)?.cpuC);
+  return { cpuC: cpu !== null && cpu >= -50 && cpu <= 200 ? cpu : null };
+}
+
+/** The sampler's GPU and CPU temperature numbers from one health reading. */
+export function hardwareMetrics(h: Pick<FleetHealth, "gpus" | "temperatures"> | null | undefined) {
+  const gpus = h?.gpus ?? [];
+  const max = (values: Array<number | null>) => {
+    const v = values.filter((x): x is number => x !== null);
+    return v.length ? Math.max(...v) : null;
+  };
+  return {
+    gpuTempMax: max(gpus.map((g) => g.temperatureC)),
+    gpuUtilMax: max(gpus.map((g) => g.utilization)),
+    gpuMemPct: max(gpus.map((g) => g.memoryUsedMb !== null && g.memoryTotalMb
+      ? Math.round((g.memoryUsedMb / g.memoryTotalMb) * 1000) / 10 : null)),
+    cpuTemp: h?.temperatures?.cpuC ?? null,
+  };
 }
 
 const VIRTUAL_NET = /^(lo|lo0|loopback.*|container\/virtual interfaces)$/i;
@@ -176,6 +243,8 @@ export function summarizeHealth(raw: unknown): FleetHealth {
     bootTime: bootIso(s.bootTime),
     processCount: num(s.processCount),
     observedAt: typeof s.observedAt === "string" ? s.observedAt.slice(0, 40) : null,
+    gpus: gpusOf(s.gpus),
+    temperatures: temperaturesOf(s.temperatures),
   };
 }
 
@@ -312,6 +381,8 @@ export function summarizeOverview(raw: unknown, observedAt: string): FleetHealth
     bootTime: bootIso(o.bootTime),
     processCount: num(o.processes),
     observedAt,
+    gpus: gpusOf(o.gpus),
+    temperatures: temperaturesOf(o.temperatures),
   };
 }
 

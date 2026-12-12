@@ -422,6 +422,15 @@ public sealed partial class ServersWindow
         private readonly LiveMeter _disk = new("Disk", width: 140, height: 30, level: FleetColor);
         private readonly TextBlock _diskText = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 140 };
         private readonly TextBlock _net = new() { FontSize = 12 };
+        // "CPU 72 °C" under the CPU line (orange from 90 °C), only when the device sends it.
+        private readonly TextBlock _cpuTemp = new() { FontSize = 11, Visibility = Visibility.Collapsed };
+        // One line per GPU (at most two, then "+N"): name · use · VRAM · temperature (orange from 85 °C, red from 95 °C).
+        private readonly TextBlock[] _gpuLines =
+        [
+            new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis },
+            new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis },
+        ];
+        private readonly StackPanel _gpus = new() { Spacing = 2, Visibility = Visibility.Collapsed };
         // Swap, load, latency and network errors (each only when known), and the first IP address (click: copy).
         private readonly TextBlock _details = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         private readonly HyperlinkButton _address = new() { FontSize = 12, Padding = new Thickness(0), MinHeight = 0, VerticalAlignment = VerticalAlignment.Center };
@@ -579,6 +588,7 @@ public sealed partial class ServersWindow
             head.Children.Add(actions);
             var left = new StackPanel { Spacing = 6 };
             left.Children.Add(_cpu.Root);
+            left.Children.Add(_cpuTemp);
             left.Children.Add(_memory.Root);
             var right = new StackPanel { Spacing = 6 };
             right.Children.Add(_disk.Root);
@@ -604,6 +614,8 @@ public sealed partial class ServersWindow
             content.Children.Add(_error);
             content.Children.Add(_power);
             content.Children.Add(_meters);
+            foreach (var line in _gpuLines) _gpus.Children.Add(line);
+            content.Children.Add(_gpus);
             content.Children.Add(_detailsRow);
             content.Children.Add(foot);
             content.Children.Add(_progress.Root);
@@ -633,6 +645,42 @@ public sealed partial class ServersWindow
             label.Children.Add(Icons.Make(icon, size: 12));
             label.Children.Add(new TextBlock { Text = text, FontSize = 12 });
             return label;
+        }
+
+        /// <summary>The CPU temperature and the GPU lines, each only when the device sends them (INF-14).</summary>
+        private void ShowTemperatures(FleetItem item)
+        {
+            var cpu = FleetView.CpuTemperature(item);
+            _cpuTemp.Text = FleetText.CpuTemperature(cpu);
+            _cpuTemp.Foreground = FleetMonitor.CpuTempLevel(cpu) == FleetLevel.Warning ? new SolidColorBrush(FleetWarning) : Secondary;
+            _cpuTemp.Visibility = _cpuTemp.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            var (shown, more) = FleetView.Gpus(item);
+            for (var i = 0; i < _gpuLines.Length; i++)
+            {
+                var line = _gpuLines[i];
+                line.Inlines.Clear();
+                if (i >= shown.Count) { line.Visibility = Visibility.Collapsed; continue; }
+                var gpu = shown[i];
+                line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "GPU  " + FleetText.GpuSummary(gpu), Foreground = Secondary });
+                if (FleetText.Temperature(gpu.TemperatureC) is { Length: > 0 } temp)
+                {
+                    line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = " · ", Foreground = Secondary });
+                    line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+                    {
+                        Text = temp,
+                        Foreground = FleetMonitor.GpuTempLevel(gpu.TemperatureC) switch
+                        {
+                            FleetLevel.Danger => new SolidColorBrush(FleetDanger),
+                            FleetLevel.Warning => new SolidColorBrush(FleetWarning),
+                            _ => Secondary,
+                        },
+                    });
+                }
+                if (i == shown.Count - 1 && FleetText.MoreGpus(more) is { Length: > 0 } extra)
+                    line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "  " + extra, Foreground = Secondary });
+                line.Visibility = Visibility.Visible;
+            }
+            _gpus.Visibility = shown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         public void Update(FleetItem item, Device? device, DeviceUpdate? update, (double? Rx, double? Tx) rate, FleetHistory history, bool canUpdate, DateTimeOffset now)
@@ -711,6 +759,7 @@ public sealed partial class ServersWindow
                 var tx = FleetText.Rate(rate.Tx);
                 _net.Text = ssh ? "" : rx.Length == 0 && tx.Length == 0 ? L.T("Ağ: ölçülüyor…") : $"↓ {rx}   ↑ {tx}";
             }
+            ShowTemperatures(item);
             var address = FleetView.FirstAddress(h);
             _address.Content = address ?? "";
             _address.Visibility = address is null ? Visibility.Collapsed : Visibility.Visible;

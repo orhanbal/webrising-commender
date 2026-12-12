@@ -243,6 +243,8 @@ fun alertTexts(context: Context) = AlertTexts(
     endpointSlow = context.getString(R.string.alert_rule_endpoint_slow),
     tlsExpiry = context.getString(R.string.alert_rule_tls_expiry),
     tlsExpired = context.getString(R.string.alert_rule_tls_expired),
+    gpuTempHigh = context.getString(R.string.alert_rule_gpu_temp_high),
+    cpuTempHigh = context.getString(R.string.alert_rule_cpu_temp_high),
 )
 
 fun kindLabel(context: Context, kind: String): String {

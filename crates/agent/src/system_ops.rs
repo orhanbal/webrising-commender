@@ -145,6 +145,13 @@ pub fn health_snapshot(top: Option<usize>) -> Result<Value> {
                 .into(),
         );
     }
+    // GPUs and the CPU temperature (cached 15 s; never fails the snapshot).
+    let (gpus, temperatures) = crate::hardware_ops::probe().fields();
+    if cfg!(target_os = "macos") {
+        limitations.push("GPU and CPU temperature are not read on macOS".into());
+    } else if cfg!(windows) {
+        limitations.push("CPU temperature is not read on Windows".into());
+    }
     Ok(json!({
         "observedAt": rfc3339(observed),
         "source": "agent",
@@ -173,6 +180,8 @@ pub fn health_snapshot(top: Option<usize>) -> Result<Value> {
         "network": net_items,
         "topProcesses": { "byCpu": by_cpu, "byMemory": by_memory },
         "processCount": process_count,
+        "gpus": gpus,
+        "temperatures": temperatures,
         "limitations": limitations,
     }))
 }
@@ -458,6 +467,11 @@ mod tests {
         assert!(snap["topProcesses"]["byMemory"].as_array().unwrap().len() <= 3);
         assert!(snap["disks"].as_array().unwrap().len() <= 32);
         assert!(!snap["limitations"].as_array().unwrap().is_empty());
+        assert!(snap["gpus"].as_array().unwrap().len() <= 16);
+        assert!(snap["temperatures"]
+            .as_object()
+            .unwrap()
+            .contains_key("cpuC"));
         let wide = health_snapshot(Some(500)).unwrap();
         assert!(wide["topProcesses"]["byCpu"].as_array().unwrap().len() <= 20);
     }

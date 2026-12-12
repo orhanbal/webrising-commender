@@ -53,7 +53,27 @@ test("summarizeHealth picks the system disk and real interfaces", () => {
   assert.equal(win.networkErrors, null);
   const empty = fleet.summarizeHealth(null);
   assert.deepEqual(empty.addresses, []);
-  assert.deepEqual(Object.values(empty).filter((v) => v !== null && !Array.isArray(v)), []);
+  assert.deepEqual(empty.gpus, []);
+  assert.deepEqual(empty.temperatures, { cpuC: null });
+  const { gpus: _g, temperatures: _t, ...rest } = empty;
+  assert.deepEqual(Object.values(rest).filter((v) => v !== null && !Array.isArray(v)), []);
+});
+
+test("GPUs and temperatures pass through, checked and bounded (P5d)", () => {
+  const gpu = { index: 0, name: "NVIDIA GeForce RTX 4090", vendor: "nvidia", utilization: 37, memoryUsedMb: 10240, memoryTotalMb: 24564, temperatureC: 71, powerW: 215.4 };
+  const h = fleet.summarizeHealth({ ...snapshot, gpus: [gpu,
+    { index: 1, name: "x\u0007y", vendor: "matrox", utilization: 250, memoryUsedMb: null, memoryTotalMb: "8", temperatureC: 900, powerW: -1 },
+    { index: -1, name: "bad" }, null, "nope"],
+  temperatures: { cpuC: 64.5 } });
+  assert.deepEqual(h.gpus, [gpu, { index: 1, name: "xy", vendor: "other", utilization: null, memoryUsedMb: null, memoryTotalMb: null, temperatureC: null, powerW: null }]);
+  assert.deepEqual(h.temperatures, { cpuC: 64.5 });
+  const many = fleet.summarizeHealth({ gpus: Array.from({ length: 40 }, (_, i) => ({ ...gpu, index: i })) });
+  assert.equal(many.gpus.length, fleet.MAX_GPUS);
+  assert.deepEqual(fleet.summarizeHealth({ gpus: "x", temperatures: { cpuC: "70" } }).temperatures, { cpuC: null });
+  const o = fleet.summarizeOverview({ gpus: [gpu], temperatures: { cpuC: 55 } }, "2026-12-11T10:00:00.000Z");
+  assert.deepEqual([o.gpus, o.temperatures], [[gpu], { cpuC: 55 }]);
+  assert.deepEqual(fleet.hardwareMetrics(h), { gpuTempMax: 71, gpuUtilMax: 37, gpuMemPct: 41.7, cpuTemp: 64.5 });
+  assert.deepEqual(fleet.hardwareMetrics(null), { gpuTempMax: null, gpuUtilMax: null, gpuMemPct: null, cpuTemp: null });
 });
 
 test("fleetHealth asks online devices only, reports failures, and caches briefly", async () => {

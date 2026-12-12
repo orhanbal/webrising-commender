@@ -172,4 +172,25 @@ final class ServerAlertContextTests: XCTestCase {
         XCTAssertEqual(ServerAlertContexts.kindText("alert_resolved"), "Alert resolved")
         XCTAssertEqual(ServerAlertContexts.errorText("timeout"), "Could not be read: timeout")
     }
+
+    func testTemperatureSamples() throws {
+        let c = try parse("""
+        {"metrics":{"samples":[
+          {"at":"2026-12-12T09:58:00.000Z","cpu":10,"memory":20,"disk":30,"online":true},
+          {"at":"2026-12-12T09:59:00.000Z","cpu":12,"memory":20,"disk":30,"online":true,
+           "gpuTempMax":88.6,"gpuUtilMax":97,"gpuMemPct":42.5,"cpuTemp":71}
+        ]}}
+        """)
+        let last = c.lastSamples(10)
+        XCTAssertEqual(last.first?.gpuTemp, 88.6)
+        XCTAssertEqual(last.first?.gpuUtil, 97)
+        XCTAssertEqual(last.first?.gpuMemory, 42.5)
+        XCTAssertEqual(last.first?.cpuTemp, 71)
+        XCTAssertNil(last.last?.gpuTemp)
+        XCTAssertTrue(ServerAlertContext.showsGpuTemp(last))
+        XCTAssertTrue(ServerAlertContext.showsCpuTemp(last))
+        XCTAssertFalse(ServerAlertContext.showsGpuTemp(Array(last.dropFirst())))
+        XCTAssertEqual(ServerAlertContexts.temperatureText(88.6), "89 °C")
+        XCTAssertEqual(ServerAlertContexts.temperatureText(nil), "–")
+    }
 }

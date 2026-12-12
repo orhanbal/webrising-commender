@@ -245,6 +245,8 @@ fun alertRuleName(rule: String): String = when (rule) {
     "endpoint_down" -> stringResource(R.string.alert_rule_name_endpoint_down)
     "endpoint_slow" -> stringResource(R.string.alert_rule_name_endpoint_slow)
     "tls_expiry" -> stringResource(R.string.alert_rule_name_tls_expiry)
+    "gpu_temp_high" -> stringResource(R.string.alert_rule_name_gpu_temp_high)
+    "cpu_temp_high" -> stringResource(R.string.alert_rule_name_cpu_temp_high)
     else -> rule.replace('_', ' ')
 }
 
@@ -447,11 +449,14 @@ private fun RuleEditor(rule: AlertRuleView, ref: PermissionRef?, canEdit: Boolea
                             label = {
                                 Text(
                                     stringResource(
-                                        when (rule.kind) {
-                                            "percent" -> R.string.alerts_threshold_percent
-                                            "ms" -> R.string.alerts_threshold_ms
-                                            "days" -> R.string.alerts_threshold_days
-                                            else -> R.string.alerts_threshold_count
+                                        when {
+                                            rule.isTemperature -> R.string.alerts_threshold_celsius
+                                            else -> when (rule.kind) {
+                                                "percent" -> R.string.alerts_threshold_percent
+                                                "ms" -> R.string.alerts_threshold_ms
+                                                "days" -> R.string.alerts_threshold_days
+                                                else -> R.string.alerts_threshold_count
+                                            }
                                         },
                                     ),
                                 )
