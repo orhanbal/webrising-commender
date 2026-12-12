@@ -35,6 +35,8 @@ struct FleetView: View {
     @State private var query = ""
     /// The device whose "Süreçler" is open (pushed onto this navigation).
     @State private var processes: ProcessesTarget?
+    /// The device whose Terminal or Dosyalar is open.
+    @State private var workspace: WorkspaceTarget?
 
     var body: some View {
         NavigationStack {
@@ -55,6 +57,7 @@ struct FleetView: View {
             .background(Brand.background)
             .navigationTitle(L.t("İzleme"))
             .navigationDestination(item: $processes) { target in DeviceProcessesView(target: target) }
+            .navigationDestination(item: $workspace) { target in WorkspaceDestination(target: target) }
         }
         .onAppear { model.fleetVisible = true }
         .onDisappear { model.fleetVisible = false }
@@ -102,7 +105,9 @@ struct FleetView: View {
                 FleetCardRow(item: item, device: model.devices.first { $0.id == item.id },
                              openProcesses: {
                                  processes = ProcessesTarget(id: item.id, name: item.name, agentCanEnd: item.canEndProcesses)
-                             })
+                             },
+                             openTerminal: { workspace = WorkspaceTarget(deviceId: item.id, name: item.name, screen: .terminal) },
+                             openFiles: { workspace = WorkspaceTarget(deviceId: item.id, name: item.name, screen: .files) })
                     .listRowBackground(
                         RoundedRectangle(cornerRadius: 18).fill(Brand.surfaceHigh)
                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Brand.stroke, lineWidth: 1))
@@ -129,6 +134,9 @@ struct FleetCardRow: View {
     let device: Device?
     /// "Süreçler" of an online device.
     var openProcesses: (() -> Void)? = nil
+    /// "Terminal" and "Dosyalar" of an online device.
+    var openTerminal: (() -> Void)? = nil
+    var openFiles: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -189,22 +197,53 @@ struct FleetCardRow: View {
         }
         .padding(.vertical, 4)
         .contextMenu {
-            if item.status == .online, !item.isSSH, let openProcesses {
-                Button { openProcesses() } label: { Label(L.t("Süreçler"), systemImage: "list.bullet.rectangle") }
+            if item.status == .online, !item.isSSH {
+                if let openProcesses {
+                    Button { openProcesses() } label: { Label(L.t("Süreçler"), systemImage: "list.bullet.rectangle") }
+                }
+                if let openTerminal {
+                    Button { openTerminal() } label: { Label(L.t("Terminal"), systemImage: "terminal") }
+                }
+                if let openFiles {
+                    Button { openFiles() } label: { Label(L.t("Dosyalar"), systemImage: "folder") }
+                }
             }
         }
     }
 
     /// "Süreçler": the device's processes, listed and ended over the server.
+    /// "Terminal" and "Dosyalar" next to it, the same rule: online agent devices.
     @ViewBuilder
     private var processesButton: some View {
-        if !item.isSSH, let openProcesses {
-            Button { openProcesses() } label: {
-                Label(L.t("Süreçler"), systemImage: "list.bullet.rectangle")
+        if !item.isSSH {
+            if let openProcesses {
+                Button { openProcesses() } label: {
+                    Label(L.t("Süreçler"), systemImage: "list.bullet.rectangle")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(Brand.accent)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .tint(Brand.accent)
+            if let openTerminal {
+                Button { openTerminal() } label: {
+                    Label(L.t("Terminal"), systemImage: "terminal")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(Brand.accent)
+                .accessibilityLabel(L.t("Terminal"))
+            }
+            if let openFiles {
+                Button { openFiles() } label: {
+                    Label(L.t("Dosyalar"), systemImage: "folder")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(Brand.accent)
+                .accessibilityLabel(L.t("Dosyalar"))
+            }
         }
     }
 

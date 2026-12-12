@@ -418,27 +418,29 @@ struct HostsPage: View {
                 if !agents.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(L.t("Agent ile bağlı"))  ·  \(agents.count)").font(.headline)
-                        Text(L.t("Bu makinelerde WECOMMANDER agent'ı çalışıyor. Tıkla: terminali web panelinde açılır. Sağ tık: dosyalar, yapay zekâ yetkileri ya da SSH sunucusu olarak ekle."))
+                        Text(L.t("Bu makinelerde WECOMMANDER agent'ı çalışıyor. Tıkla: terminal açılır. Sağ tık: dosyalar, süreçler, yapay zekâ yetkileri ya da SSH sunucusu olarak ekle."))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 10)], spacing: 10) {
                         ForEach(agents) { device in
                             let saved = AgentDevices.hasSavedHost(device, hosts: model.hosts)
                             AgentDeviceCard(device: device, saved: saved, app: app)
-                                .onTapGesture { app.openURL(AgentDevices.terminalURL(server: app.settings.server, deviceId: device.id)) }
+                                .onTapGesture {
+                                    if device.online { DeviceTerminalWindows.show(app: app, deviceId: device.id, name: device.name) }
+                                }
                                 .contextMenu {
-                                    Button(L.t("Terminali web panelinde aç")) {
-                                        app.openURL(AgentDevices.terminalURL(server: app.settings.server, deviceId: device.id))
-                                    }
-                                    Button(L.t("Dosyaları web panelinde aç")) {
-                                        app.openURL(AgentDevices.filesURL(server: app.settings.server, deviceId: device.id))
-                                    }
-                                    Button(L.t("Yapay zekâ yetkileri…")) { app.openDevicePermissions(device.id) }
                                     if device.online {
+                                        Button(L.t("Terminal…")) {
+                                            DeviceTerminalWindows.show(app: app, deviceId: device.id, name: device.name)
+                                        }
+                                        Button(L.t("Dosyalar…")) {
+                                            DeviceFilesWindows.show(app: app, deviceId: device.id, name: device.name)
+                                        }
                                         Button(L.t("Süreçler…")) {
                                             DeviceProcessesWindows.show(app: app, deviceId: device.id, name: device.name)
                                         }
                                     }
+                                    Button(L.t("Yapay zekâ yetkileri…")) { app.openDevicePermissions(device.id) }
                                     if FleetUpdate.action(device, progress: device.update) == .update && app.canUpdateDevices {
                                         Button(L.t("Güncelle")) { app.askUpdate(device) }
                                     }
@@ -556,7 +558,7 @@ struct HostCard: View {
     }
 }
 
-/// An agent device in the Servers list: name, platform and state; the terminal opens in the web panel.
+/// An agent device in the Servers list: name, platform and state; a click opens its terminal (online devices).
 struct AgentDeviceCard: View {
     let device: Device
     let saved: Bool
@@ -584,7 +586,7 @@ struct AgentDeviceCard: View {
         .padding(12)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
         .contentShape(RoundedRectangle(cornerRadius: 10))
-        .help(L.t("Terminali web panelinde aç"))
+        .help(device.online ? L.t("Bu cihazda bir terminal aç.") : L.t("Cihaz çevrimdışı."))
     }
 }
 

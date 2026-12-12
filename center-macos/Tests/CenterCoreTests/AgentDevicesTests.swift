@@ -46,9 +46,7 @@ final class AgentDevicesTests: XCTestCase {
         XCTAssertFalse(AgentDevices.hasSavedHost(ten, hosts: [try host("x", "10.0.0.5")]))
     }
 
-    func testWebPanelLinksCarryTheDevice() {
-        XCTAssertEqual(AgentDevices.terminalURL(server: "https://wecommander.app/", deviceId: "a/b"), "https://wecommander.app/terminal?device=a%2Fb")
-        XCTAssertEqual(AgentDevices.filesURL(server: "https://wecommander.app", deviceId: "abc"), "https://wecommander.app/files?device=abc")
+    func testPermissionsLinkCarriesTheDevice() {
         XCTAssertEqual(AgentDevices.permissionsURL(server: "https://wecommander.app", deviceId: "abc"), "https://wecommander.app/devices?permissions=abc")
     }
 }
