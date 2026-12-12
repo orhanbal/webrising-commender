@@ -463,5 +463,10 @@
  "Bu sunucudaki Docker konteynerlerini gör, loglarını oku, başlat ya da durdur.": "Ver los contenedores Docker de este servidor, leer sus registros, iniciarlos o detenerlos.",
  "Bu sunucudaki systemd servislerini gör, başlat ya da durdur.": "Ver los servicios systemd de este servidor, iniciarlos o detenerlos.",
  "Olay Günlüğü": "Registro de eventos",
- "Birleşik Günlük": "Registro unificado"
+ "Birleşik Günlük": "Registro unificado",
+ "Sessize al": "Silenciar",
+ "Alarm bildirimleri": "Notificaciones de alertas",
+ "Disk {0} dolu": "Disco {0} lleno",
+ "İşlemci {0}": "CPU {0}",
+ "Bellek {0} dolu": "Memoria {0} llena"
 }

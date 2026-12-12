@@ -93,7 +93,7 @@ public class FleetViewTests
         // Swap alone never reaches the alert group (alerts are CPU, memory and disk).
         Assert.Equal(FleetGroup.Warning, FleetView.GroupOf(Item("s", swap: 99)));
         Assert.Equal(FleetGroup.Healthy, FleetView.GroupOf(Item("n", cpu: double.NaN)));
-        Assert.Equal(FleetAlerts.RaiseAt, FleetView.AlertAt);
+        Assert.Equal(90, FleetView.AlertAt);
     }
 
     [Fact]

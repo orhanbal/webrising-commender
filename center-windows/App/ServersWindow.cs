@@ -88,6 +88,8 @@ public sealed partial class ServersWindow : Window
         _nav.MenuItems.Add(_hostsItem);
         _nav.MenuItems.Add(_terminalsItem);
         _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("İzleme"), Tag = "monitor", Icon = Icons.Make(IconName.Activity) });
+        InitAlerts();
+        _nav.MenuItems.Add(_alertsItem);
         _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Anahtarlar"), Tag = "keys", Icon = Icons.Make(IconName.Key) });
         _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Kimlikler"), Tag = "identities", Icon = Icons.Make(IconName.Identity) });
         _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Parçacıklar"), Tag = "snippets", Icon = Icons.Make(IconName.Snippet) });
@@ -733,6 +735,7 @@ public sealed partial class ServersWindow : Window
             case "scheduled": _ = ShowScheduledTasks(); break;
             case "ai": _ = ShowAiPage(); break;
             case "monitor": ShowMonitorPage(); break;
+            case "alerts": ShowAlertsPage(); break;
             default:
                 // A fresh page each visit (a page built once, before the
                 // window was first shown, stayed collapsed with no size).

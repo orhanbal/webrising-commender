@@ -6,8 +6,7 @@ namespace Wecommander.Center;
 /// İzleme (Core/FleetMonitor.cs): the live health of the account's devices.
 /// The İzleme page reads it every 5 s while it is on screen; the monitoring
 /// history reads it every 60 s in the background when turned on in Settings →
-/// Kayıtlar; neither reads it otherwise. Alerts (a device at 90 % for three
-/// polls, or going offline) come from whichever of the two is reading.
+/// Kayıtlar; neither reads it otherwise. Alerts are the server's (App.Alerts.cs).
 /// Also here: a remote "Güncelle" for this computer, picked up from the
 /// device list and installed with the app's own update, whose progress is
 /// reported back so the other apps show its bar. And the Canlı Akış long
@@ -15,10 +14,8 @@ namespace Wecommander.Center;
 /// </summary>
 public partial class App
 {
-    private readonly FleetAlerts _fleetAlerts = new();
     private readonly NetRates _fleetRates = new();
     private readonly Dictionary<string, (double? Rx, double? Tx)> _fleetRateNow = [];
-    private DateTime _lastVisibleFleetPoll = DateTime.MinValue;
     private bool _fleetBusy;
 
     /// <summary>The devices as last read for the İzleme page.</summary>
@@ -40,7 +37,6 @@ public partial class App
         try
         {
             var reply = await c.Gateway.FleetHealthAsync(c.Token);
-            _lastVisibleFleetPoll = DateTime.UtcNow;
             var now = DateTimeOffset.Now;
             Fleet = reply.Items;
             FleetReadAt = DateTime.Now;
@@ -63,7 +59,6 @@ public partial class App
                 }
                 FleetHistory.Add(item.Id, h, h.ObservedAt ?? now.ToString("O"));
             }
-            ObserveFleetAlerts(reply.Items);
             return true;
         }
         catch (GatewayException e)
@@ -72,15 +67,6 @@ public partial class App
             return false;
         }
         finally { _fleetBusy = false; }
-    }
-
-    /// <summary>One notification per new alert (at most five a round), when "İzleme uyarıları" is on.</summary>
-    private void ObserveFleetAlerts(IReadOnlyList<FleetItem> items)
-    {
-        // Always observed, so turning alerts on later does not announce an old state.
-        var alerts = _fleetAlerts.Observe(items);
-        if (!Settings.MonitorAlerts) return;
-        foreach (var alert in alerts.Take(5)) Toast(alert.Text);
     }
 
     // ---- monitoring history (Settings → Kayıtlar) ----
@@ -114,8 +100,6 @@ public partial class App
         var folder = s.AuditLogFolder;
         var days = s.AuditLogRetentionDays;
         var prune = days > 0 && (s.AuditLogPrunedAt is not { } at || DateTime.UtcNow - at >= TimeSpan.FromDays(1));
-        // While the page polls every 5 s its reads drive the alerts; otherwise this one does.
-        var feedAlerts = DateTime.UtcNow - _lastVisibleFleetPoll > TimeSpan.FromSeconds(30);
         var gateway = Gateway;
         _ = Task.Run(async () =>
         {
@@ -144,7 +128,6 @@ public partial class App
                 }
                 _ui.TryEnqueue(() =>
                 {
-                    if (feedAlerts) ObserveFleetAlerts(reply.Items);
                     MonitorHistoryError = error;
                     if (error is null) { MonitorHistoryLastWrite = DateTime.Now; MonitorHistoryLastCount = written; }
                     if (pruned) { Settings.AuditLogPrunedAt = DateTime.UtcNow; SaveSettings(); }

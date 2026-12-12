@@ -21,6 +21,7 @@ struct ServersView: View {
     static let scheduledPage = "page:scheduled"
     static let aiPage = "page:ai"
     static let fleetPage = "page:fleet"
+    static let alertsPage = "page:alerts"
     static let settingsPage = "page:settings"
 
     var body: some View {
@@ -70,6 +71,7 @@ struct ServersView: View {
                 Label(L.t("Sunucular"), icon: .server, active: model.selection == Self.hostsPage).tag(Self.hostsPage)
                 Label(L.t("Terminaller"), icon: .terminal, active: model.selection == Self.terminalsPage).tag(Self.terminalsPage)
                 Label(L.t("İzleme"), icon: .activity, active: model.selection == Self.fleetPage).tag(Self.fleetPage)
+                AlertsSidebarRow(alerts: app.alerts, active: model.selection == Self.alertsPage).tag(Self.alertsPage)
                 Label(L.t("Anahtarlar"), icon: .key, active: model.selection == "page:keys").tag("page:keys")
                 Label(L.t("Kimlikler"), icon: .identity, active: model.selection == "page:identities").tag("page:identities")
                 Label(L.t("Parçacıklar"), icon: .snippet, active: model.selection == "page:snippets").tag("page:snippets")
@@ -212,6 +214,11 @@ struct ServersView: View {
             case "page:history": HistoryPage(model: model)
             case "page:terminals": TerminalsPage(model: model)
             case "page:fleet": FleetPage(app: app, fleet: app.fleet)
+            case "page:alerts":
+                AlertsPage(app: app, alerts: app.alerts) { name in
+                    app.fleetFocus = name
+                    model.selection = Self.fleetPage
+                }
             case "page:scheduled":
                 if let scheduled = model.scheduled { ScheduledTasksPage(model: scheduled) }
             case "page:ai":
@@ -1923,5 +1930,17 @@ struct TunnelsSheet: View {
         .padding(20)
         .frame(width: 600)
         .task { forwards = await model.forwards(session) }
+    }
+}
+
+/// "Alarmlar" in the sidebar with the open alerts as its badge (AlertMonitor
+/// publishes the count; ServersView itself only watches AppModel).
+struct AlertsSidebarRow: View {
+    @ObservedObject var alerts: AlertMonitor
+    let active: Bool
+
+    var body: some View {
+        Label(L.t("Alarmlar"), icon: .notification, active: active)
+            .badge(alerts.openCount)
     }
 }

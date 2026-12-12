@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import CenterCore
 
-/// İzleme: health decoding, network rates, alert debounce, the history CSV
+/// İzleme: health decoding, network rates, the history CSV
 /// (lines, file names, retention), "Güncelle" and the remote update pickup.
 final class FleetTests: XCTestCase {
     override func tearDown() { L.use("tr") }
@@ -152,63 +152,6 @@ final class FleetTests: XCTestCase {
         _ = tracker.update(id: "d", health: nil, at: t0.addingTimeInterval(25))
         r = tracker.update(id: "d", health: h(30000, nil, "2026-12-10T10:00:30Z"), at: t0.addingTimeInterval(30))
         XCTAssertNil(r.rx)
-    }
-
-    // MARK: alerts
-
-    func testAlertNeedsThreeHighPollsAndFiresOnce() {
-        L.use("tr")
-        var tracker = FleetAlertTracker()
-        XCTAssertEqual(tracker.evaluate([item(disk: 93)]), [])
-        XCTAssertEqual(tracker.evaluate([item(disk: 95)]), [])
-        let third = tracker.evaluate([item(disk: 93)])
-        XCTAssertEqual(third.map(\.kind), [.disk])
-        XCTAssertEqual(third.first?.value, 93)
-        XCTAssertTrue(third[0].text.hasPrefix("venture: disk "))
-        XCTAssertTrue(third[0].text.contains("93"))
-        XCTAssertTrue(third[0].text.hasSuffix("dolu"))
-        // Still high, or between 85 and 90: no repeat.
-        XCTAssertEqual(tracker.evaluate([item(disk: 96)]), [])
-        XCTAssertEqual(tracker.evaluate([item(disk: 87)]), [])
-        XCTAssertEqual(tracker.evaluate([item(disk: 91)]), [])
-        XCTAssertEqual(tracker.evaluate([item(disk: 91)]), [])
-        XCTAssertEqual(tracker.evaluate([item(disk: 91)]), [])
-        // Below 85 clears it; three high polls alert again.
-        XCTAssertEqual(tracker.evaluate([item(disk: 80)]), [])
-        XCTAssertEqual(tracker.evaluate([item(disk: 92)]), [])
-        XCTAssertEqual(tracker.evaluate([item(disk: 92)]), [])
-        XCTAssertEqual(tracker.evaluate([item(disk: 92)]).map(\.kind), [.disk])
-    }
-
-    func testAlertStreakBreaksOnLowOrMissingReading() {
-        var tracker = FleetAlertTracker()
-        XCTAssertEqual(tracker.evaluate([item(cpu: 99)]), [])
-        XCTAssertEqual(tracker.evaluate([item(cpu: 99)]), [])
-        XCTAssertEqual(tracker.evaluate([item(cpu: 50)]), [])
-        XCTAssertEqual(tracker.evaluate([item(cpu: 99)]), [])
-        XCTAssertEqual(tracker.evaluate([item(cpu: nil)]), [])
-        XCTAssertEqual(tracker.evaluate([item(cpu: 99)]), [])
-        XCTAssertEqual(tracker.evaluate([item(cpu: 99)]), [])
-        XCTAssertEqual(tracker.evaluate([item(cpu: 99, memory: 99)]).map(\.kind), [.cpu])
-        // Each device and value is counted on its own.
-        XCTAssertEqual(tracker.evaluate([item(cpu: 99, memory: 99), item("d2", name: "b", memory: 95)]), [])
-        XCTAssertEqual(tracker.evaluate([item(cpu: 99, memory: 99), item("d2", name: "b", memory: 95)]).map(\.kind), [.memory])
-        let both = tracker.evaluate([item(cpu: 99, memory: 99), item("d2", name: "b", memory: 95)])
-        XCTAssertEqual(both.map(\.deviceId), ["d2"])
-    }
-
-    func testOfflineAlertOnceUntilBackOnline() {
-        L.use("tr")
-        var tracker = FleetAlertTracker()
-        // Offline from the first poll: nothing (it was never seen online).
-        XCTAssertEqual(tracker.evaluate([item(online: false)]), [])
-        XCTAssertEqual(tracker.evaluate([item(online: true)]), [])
-        let gone = tracker.evaluate([item(online: false)])
-        XCTAssertEqual(gone.map(\.kind), [.offline])
-        XCTAssertEqual(gone.first?.text, "venture: çevrimdışı oldu")
-        XCTAssertEqual(tracker.evaluate([item(online: false)]), [])
-        XCTAssertEqual(tracker.evaluate([item(online: true)]), [])
-        XCTAssertEqual(tracker.evaluate([item(online: false)]).map(\.kind), [.offline])
     }
 
     // MARK: history CSV
@@ -451,7 +394,7 @@ final class FleetTests: XCTestCase {
     }
 
     func testGroups() {
-        XCTAssertEqual(FleetSort.alertPercent, FleetAlertTracker.threshold)
+        XCTAssertEqual(FleetSort.alertPercent, 90)
         XCTAssertEqual(FleetSort.group(item(cpu: 10, memory: 20, disk: 30)), .healthy)
         XCTAssertEqual(FleetSort.group(item(disk: 90)), .critical)
         XCTAssertEqual(FleetSort.group(item(memory: 95)), .critical)

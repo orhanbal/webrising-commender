@@ -2514,9 +2514,10 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
-    if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeSvcs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; }
+    if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeSvcs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; alerts.view = null; alerts.settings = null; alerts.notice = null; }
     if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
     if (state.phase === "signedIn" && tab === "tasks") loadTasks();
+    if (state.phase === "signedIn" && tab === "alerts") loadAlerts();
   }
   $("signedOut").hidden = state.phase !== "signedOut";
   $("linking").hidden = state.phase !== "linking";
@@ -2544,6 +2545,7 @@ function render(next) {
     renderMonitorSettings();
     renderMonitor();
     renderTasks();
+    renderAlertCount();
     if (procsOpen() && !$("procScreen").hidden) renderProcs();
     if (ctrsOpen() && !$("ctrScreen").hidden) renderCtrs();
     if (svcsOpen() && !$("svcScreen").hidden) renderSvcs();
@@ -2557,12 +2559,221 @@ function render(next) {
     : "";
 }
 
+// ---- Alarmlar: the server's alerts (alerts.rs) ----
+const alerts = { view: null, settings: null, error: null, notice: null, loading: false, sub: "list", scope: "", muteScope: "", busy: false };
+
+function renderAlertCount() {
+  const n = state && state.phase === "signedIn" ? state.openAlerts || 0 : 0;
+  $("alertCount").hidden = n === 0;
+  $("alertCount").textContent = String(n);
+}
+
+async function loadAlerts() {
+  if (alerts.loading) return;
+  alerts.loading = true;
+  renderAlerts();
+  try {
+    if (alerts.sub === "settings") alerts.settings = await invoke("alert_settings");
+    else alerts.view = await invoke("alerts_list");
+    alerts.error = null;
+  } catch (error) {
+    alerts.error = errorText(error);
+  } finally {
+    alerts.loading = false;
+  }
+  renderAlerts();
+}
+
+async function alertAction(command, args, reload) {
+  if (alerts.busy) return;
+  alerts.busy = true;
+  renderAlerts();
+  try {
+    alerts.notice = { ok: true, text: await invoke(command, args || {}) };
+  } catch (error) {
+    alerts.notice = { ok: false, text: errorText(error) };
+  } finally {
+    alerts.busy = false;
+  }
+  if (reload !== false) await loadAlerts();
+  else renderAlerts();
+}
+
+// A click on an alert: the device's İzleme card, its Servisler or its Konteynerler.
+function openAlert(a) {
+  const device = { kind: a.kind, id: a.targetId, name: a.target };
+  if (a.destination === "services" && a.targetId) { openSvcs(device); return; }
+  if (a.destination === "containers" && a.targetId) { openCtrs(device); return; }
+  monFilter = "all";
+  $("monSearch").value = a.target;
+  selectTab("monitor");
+  renderMonitor();
+}
+
+function alertRow(a) {
+  const tone = !a.open ? "good" : a.severity === "critical" ? "bad" : "warn";
+  return el("li", { class: "item" },
+    el("div", { class: "meta" },
+      el("span", { class: "dot " + (a.open ? (a.severity === "critical" ? "bad" : "warn") : "on") }),
+      el("strong", { class: "grow ellipsis", title: a.target }, a.target),
+      toneBadge(tone, a.stateText, a.open ? a.severityText : null)),
+    el("div", {}, a.text),
+    el("div", { class: "small muted" }, (a.open ? a.severityText + " · " : "") + a.when),
+    el("div", { class: "row" },
+      a.canAcknowledge
+        ? el("button", { class: "mini primary", disabled: alerts.busy, title: "Ekibe ilgilendiğini bildirir; cihazda hiçbir şey değişmez.",
+            onclick: () => alertAction("alert_ack", { id: a.id }) }, "Onayla")
+        : null,
+      el("button", { class: "mini", onclick: () => openAlert(a) }, a.destinationText)));
+}
+
+function prefsCard(v) {
+  const p = v.preferences;
+  const save = (args) => alertAction("alert_prefs", Object.assign({ push: null, email: null, minSeverity: null }, args));
+  const severity = el("select", { "aria-label": "En düşük önem", onchange: (e) => save({ minSeverity: e.currentTarget.value }) },
+    el("option", { value: "warning" }, "Tüm alarmlar (uyarı ve kritik)"),
+    el("option", { value: "critical" }, "Yalnız kritik alarmlar"));
+  severity.value = p.minSeverity === "critical" ? "critical" : "warning";
+  return el("div", { class: "card" },
+    el("strong", {}, "Bildirimlerim"),
+    el("label", { class: "switch" }, el("input", { type: "checkbox", checked: !!state.settings.monitorAlerts,
+      onchange: (e) => setMonitor({ alerts: e.currentTarget.checked }) }), " Bu bilgisayarda bildirim göster"),
+    el("label", { class: "switch" }, el("input", { type: "checkbox", checked: p.push, disabled: alerts.busy,
+      onchange: (e) => save({ push: e.currentTarget.checked }) }), " Telefona anlık bildirim"),
+    el("label", { class: "switch" }, el("input", { type: "checkbox", checked: p.email, disabled: alerts.busy,
+      onchange: (e) => save({ email: e.currentTarget.checked }) }), " E-posta"),
+    el("label", {}, "En düşük önem"),
+    severity);
+}
+
+function scopeSelect(v, selected, onchange) {
+  const select = el("select", { "aria-label": "Kapsam", onchange: (e) => onchange(e.currentTarget.value) },
+    ...v.scopes.map((sc) => el("option", { value: sc.key }, sc.key ? sc.name : (onchange === setMuteScope ? "Tüm çalışma alanı" : sc.name))));
+  select.value = v.scopes.some((sc) => sc.key === selected) ? selected : "";
+  return select;
+}
+
+function setMuteScope(key) { alerts.muteScope = key; }
+
+function mutesCard(v) {
+  const rows = v.mutes.length
+    ? v.mutes.map((m) => el("li", { class: "meta" },
+        el("span", { class: "grow small" }, m.text),
+        v.canEdit ? el("button", { class: "mini ghost", disabled: alerts.busy, onclick: () => alertAction("alert_unmute", { id: m.id }) }, "Kaldır") : null))
+    : [el("li", { class: "small muted" }, "Sessize alınmış bir şey yok.")];
+  const hours = el("input", { type: "number", min: "1", max: "720", value: "2", "aria-label": "Saat", style: "width: 64px" });
+  const mute = (minutes) => alertAction("alert_mute", { scope: alerts.muteScope, minutes });
+  return el("div", { class: "card" },
+    el("strong", {}, "Sessize alma"),
+    el("p", { class: "small muted" }, "Sessizken alarmlar yine kaydedilir, yalnız bildirim gönderilmez."),
+    el("ul", { class: "plain" }, ...rows),
+    v.canEdit
+      ? el("div", {},
+          scopeSelect(v, alerts.muteScope, setMuteScope),
+          el("div", { class: "row" },
+            ...v.muteChoices.map(([minutes, text]) => el("button", { class: "mini", disabled: alerts.busy, onclick: () => mute(minutes) }, text)),
+            hours,
+            el("button", { class: "mini", disabled: alerts.busy, onclick: () => {
+              const h = Math.round(Number(hours.value));
+              if (h >= 1 && h <= 720) mute(h * 60);
+            } }, "saat sessize al")))
+      : null);
+}
+
+function ruleCard(r, scopeKey, canEdit) {
+  const enabled = el("input", { type: "checkbox", checked: r.enabled, disabled: !canEdit || alerts.busy });
+  const threshold = r.kind === "state" ? null
+    : el("input", { type: "number", min: "1", max: r.kind === "percent" ? "100" : "100000", value: r.threshold == null ? "" : String(r.threshold),
+        disabled: !canEdit || alerts.busy, "aria-label": "Eşik", style: "width: 72px" });
+  const samples = el("input", { type: "number", min: "1", max: String(r.maxSamples), value: String(r.samples),
+    disabled: !canEdit || alerts.busy, "aria-label": "Art arda ölçüm", style: "width: 56px",
+    title: "Alarm açılmadan önce kaç ölçüm (dakikada bir) üst üste eşiği aşmalı." });
+  const save = () => {
+    const t = threshold && threshold.value !== "" ? Number(threshold.value) : null;
+    const n = samples.value !== "" ? Math.round(Number(samples.value)) : null;
+    alertAction("alert_rule_save", {
+      scope: scopeKey, rule: r.rule,
+      enabled: enabled.checked !== r.enabled ? enabled.checked : null,
+      threshold: t != null && t !== r.threshold ? t : null,
+      samples: n != null && n !== r.samples ? n : null,
+    });
+  };
+  return el("li", { class: "item" },
+    el("div", { class: "meta" },
+      el("strong", { class: "grow" }, r.name),
+      el("span", { class: "badge" }, r.severityText + " · " + r.sourceText)),
+    el("div", { class: "row" },
+      el("label", { class: "inline small" }, enabled, " Açık"),
+      threshold ? el("label", { class: "inline small" }, r.kind === "percent" ? "Eşik % " : "Eşik ", threshold) : null,
+      el("label", { class: "inline small" }, "Art arda ölçüm ", samples)),
+    canEdit
+      ? el("div", { class: "row" },
+          el("button", { class: "mini primary", disabled: alerts.busy, onclick: save }, "Kaydet"),
+          r.canReset ? el("button", { class: "mini ghost", disabled: alerts.busy, title: scopeKey
+            ? "Bu cihaza özel değer kalkar, çalışma alanının kuralı geçerli olur."
+            : "Çalışma alanının değeri kalkar, kural varsayılan değerlere döner.",
+            onclick: () => alertAction("alert_rule_reset", { scope: scopeKey, rule: r.rule }) }, "Varsayılana dön") : null)
+      : null);
+}
+
+function renderAlertSettings() {
+  const box = $("alertSettingsView");
+  const v = alerts.settings;
+  if (!v) {
+    box.replaceChildren(el("p", { class: alerts.error ? "small warntext" : "small muted" }, alerts.error || "Okunuyor…"));
+    return;
+  }
+  if (!v.scopes.some((sc) => sc.key === alerts.scope)) alerts.scope = "";
+  const scope = v.scopes.find((sc) => sc.key === alerts.scope) || v.scopes[0];
+  box.replaceChildren(
+    alerts.error ? el("p", { class: "small warntext" }, alerts.error) : null,
+    prefsCard(v),
+    v.canEdit ? null : el("p", { class: "card small" }, "Kuralları ve sessize almayı yalnız yöneticiler değiştirebilir; burada yalnız görüntülenir."),
+    mutesCard(v),
+    el("div", { class: "card" },
+      el("strong", {}, "Kurallar"),
+      el("p", { class: "small muted" }, "Çalışma alanının kuralları tüm cihazlara uygulanır; bir cihaz seçip yalnız ona özel değer verebilirsin."),
+      scopeSelect(v, alerts.scope, (key) => { alerts.scope = key; renderAlerts(); }),
+      el("ul", { class: "list" }, ...(scope ? scope.rules.map((r) => ruleCard(r, scope.key, v.canEdit)) : []))));
+}
+
+function renderAlerts() {
+  renderAlertCount();
+  if (!state || state.phase !== "signedIn") return;
+  for (const b of document.querySelectorAll("[data-al]")) b.classList.toggle("active", b.dataset.al === alerts.sub);
+  $("alertListView").hidden = alerts.sub !== "list";
+  $("alertSettingsView").hidden = alerts.sub !== "settings";
+  const notice = noticeNode(alerts.notice);
+  $("alertNotice").hidden = !notice;
+  $("alertNotice").replaceChildren(...(notice ? [notice] : []));
+  if (alerts.sub === "settings") { renderAlertSettings(); return; }
+  const v = alerts.view;
+  $("alertRefresh").disabled = alerts.loading;
+  $("alertStatus").classList.toggle("warntext", !!alerts.error);
+  $("alertStatus").textContent = alerts.loading && !v ? "Alarmlar okunuyor…" : alerts.error || (v ? v.status : "");
+  const items = (v && v.items) || [];
+  const firstResolved = items.findIndex((a) => !a.open);
+  const rows = items.map(alertRow);
+  if (firstResolved >= 0) rows.splice(firstResolved, 0, el("li", { class: "small muted" }, el("strong", {}, "Son 24 saatte düzelenler")));
+  $("alertList").replaceChildren(...rows);
+}
+
+document.querySelectorAll("[data-al]").forEach((b) => b.addEventListener("click", () => {
+  alerts.sub = b.dataset.al;
+  alerts.notice = null;
+  alerts.error = null;
+  renderAlerts();
+  loadAlerts();
+}));
+$("alertRefresh").addEventListener("click", () => { alerts.notice = null; invoke("alerts_refresh").catch(() => {}); loadAlerts(); });
+
 function selectTab(name) {
   tab = name;
   for (const button of document.querySelectorAll(".tabs button")) button.classList.toggle("active", button.dataset.tab === name);
   for (const panel of document.querySelectorAll(".tab")) panel.hidden = panel.id !== "tab-" + name;
   if (name === "ssh" && window.hybridShow) window.hybridShow();
   if (name === "tasks") loadTasks();
+  if (name === "alerts") loadAlerts();
   syncMonitorViews();
 }
 
@@ -2635,4 +2846,6 @@ setInterval(() => {
   await listen("state", (event) => render(event.payload));
   await listen("fleet", (event) => { fleet = event.payload; renderMonitor(); });
   await listen("live", (event) => onLive(event.payload));
+  // The background poll found something new: the list on screen follows.
+  await listen("alerts", () => { if (tab === "alerts" && alerts.sub === "list" && !alerts.busy) loadAlerts(); });
 })();

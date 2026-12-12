@@ -41,6 +41,7 @@
     <button data-tab="autonomy" role="tab">Otonom mod</button>
     <button data-tab="devices" role="tab">Cihazlar</button>
     <button data-tab="monitor" role="tab">İzleme</button>
+    <button data-tab="alerts" role="tab" title="Sunucunun alarmları">Alarmlar <span id="alertCount" class="count" hidden></span></button>
     <button data-tab="tasks" role="tab" title="Zamanlanmış görevler">Görevler</button>
     <button data-tab="ssh" role="tab" id="sshTabButton" hidden>SSH</button>
     <button data-tab="settings" role="tab">Ayarlar</button>
@@ -155,6 +156,24 @@
         <button id="liveNew" class="newlines" hidden>↑ Yeni satırlar</button>
       </div>
     </div>
+  </div>
+
+  <!-- Alarmlar: the server's alerts (alerts.rs reads them every 30 s); the list and the alert settings. -->
+  <div id="tab-alerts" class="tab" hidden>
+    <div class="seg" role="tablist">
+      <button data-al="list" class="active" role="tab">Alarmlar</button>
+      <button data-al="settings" role="tab">Alarm ayarları</button>
+    </div>
+    <div id="alertNotice" hidden></div>
+    <div id="alertListView">
+      <p class="small muted">Sunucunun izlediği sorunlar: dolan disk, yüksek işlemci ya da bellek, çevrimdışı cihaz, duran servis ya da konteyner.</p>
+      <div class="row monhead">
+        <span id="alertStatus" class="small muted"></span>
+        <button id="alertRefresh">Yenile</button>
+      </div>
+      <ul id="alertList" class="list"></ul>
+    </div>
+    <div id="alertSettingsView" hidden></div>
   </div>
 
   <!-- Zamanlanmış görevler: WECOMMANDER's own scheduled tasks (sched.rs); read when the tab opens. -->
@@ -448,8 +467,8 @@
     <label class="switch"><input type="checkbox" id="setNotify"> Yeni onay isteğinde bildirim göster</label>
     <label class="switch"><input type="checkbox" id="setOpen"> Bildirimler kapalıyken yeni istekte paneli aç</label>
     <label class="switch"><input type="checkbox" id="setAutostart"> Oturum açılışında başlat</label>
-    <label class="switch"><input type="checkbox" id="setMonitorAlerts"> İzleme uyarıları</label>
-    <p class="small muted">Bir cihazın işlemcisi, belleği ya da diski art arda üç ölçümde %90'ın üstünde kalırsa ya da çevrimiçi bir cihaz çevrimdışı olursa tek bir bildirim gösterilir. Uyarılar İzleme sekmesi açıkken ya da izleme geçmişi kaydedilirken çalışır.</p>
+    <label class="switch"><input type="checkbox" id="setMonitorAlerts"> Alarm bildirimleri</label>
+    <p class="small muted">Sunucu bir alarm açtığında ya da alarm düzeldiğinde bu bilgisayarda bildirim gösterilir (uygulama açıkken, 30 saniyede bir okunur). Kurallar, sessize alma ve en düşük önem Alarmlar sekmesinde.</p>
     <div id="oplogCard" class="card">
       <strong>Kayıtlar</strong>
       <label class="switch"><input type="checkbox" id="oplogSwitch"> Yapay zekâ işlemlerini bu bilgisayara kaydet</label>

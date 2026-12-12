@@ -62,6 +62,17 @@ public sealed partial class ServersWindow
     /// <summary>From the Dock, the tray or a device's menu: the İzleme page.</summary>
     public void OpenMonitor() => Navigate("monitor");
 
+    /// <summary>The search text (and the "Tümü" chip) the next İzleme visit starts with, from an alert.</summary>
+    private string? _monitorFocus;
+
+    /// <summary>From an alert: the İzleme page with that device's card found.</summary>
+    public void OpenMonitorFor(string name)
+    {
+        _monitorFocus = name;
+        _monitorLiveTab = false;
+        Navigate("monitor");
+    }
+
     private bool OnMonitorPage(int visit) =>
         visit == _monitorVisit && (_nav.SelectedItem as NavigationViewItem)?.Tag as string == "monitor";
 
@@ -99,11 +110,11 @@ public sealed partial class ServersWindow
         var alerts = new ToggleSwitch
         {
             IsOn = settings.MonitorAlerts,
-            OnContent = L.T("İzleme uyarıları açık"),
-            OffContent = L.T("İzleme uyarıları kapalı"),
+            OnContent = L.T("Alarm bildirimleri açık"),
+            OffContent = L.T("Alarm bildirimleri kapalı"),
             MinWidth = 0,
         };
-        ToolTipService.SetToolTip(alerts, L.T("Bir cihazın işlemci, bellek ya da diski 3 ölçüm üst üste %90'ın üstünde kalırsa ya da cihaz çevrimdışı olursa bildirim gösterilir."));
+        ToolTipService.SetToolTip(alerts, L.T("Sunucu bir alarm açtığında ya da alarm düzeldiğinde bu bilgisayarda bildirim gösterilir. Kurallar Alarmlar sayfasında."));
         alerts.Toggled += (_, _) =>
         {
             settings.MonitorAlerts = alerts.IsOn;
@@ -186,8 +197,9 @@ public sealed partial class ServersWindow
     private Grid MonitorFilterBar()
     {
         var settings = App.Current.Settings;
-        _monitorFilter = FleetView.ParseFilter(settings.MonitorFilter);
-        _monitorQuery = "";
+        _monitorFilter = _monitorFocus is null ? FleetView.ParseFilter(settings.MonitorFilter) : FleetFilter.All;
+        _monitorQuery = _monitorFocus ?? "";
+        _monitorFocus = null;
         var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var all = new List<(ToggleButton Chip, FleetFilter Filter)>();
         foreach (var filter in Enum.GetValues<FleetFilter>())
@@ -211,6 +223,7 @@ public sealed partial class ServersWindow
             };
         }
         var search = new TextBox { PlaceholderText = L.T("Ad, ana makine adı, IP veya sistem ara"), MinWidth = 200, MaxWidth = 320, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        search.Text = _monitorQuery;
         search.TextChanged += (_, _) =>
         {
             try

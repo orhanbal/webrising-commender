@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent;
+mod alerts;
 mod api;
 mod containers;
 mod embedded;
@@ -176,6 +177,8 @@ struct Snapshot {
     own_device_id: Option<String>,
     /// The update progress bar of each device that has one, by id.
     updates: HashMap<String, fleet::UpdateView>,
+    /// Open (and acknowledged) server alerts: the Alarmlar tab's count.
+    open_alerts: usize,
 }
 
 fn snapshot(app: &AppHandle) -> Snapshot {
@@ -216,6 +219,11 @@ fn snapshot(app: &AppHandle) -> Snapshot {
         monitor_log: inner.monitor_log.clone(),
         own_device_id: inner.own_device_id.clone(),
         updates: fleet::update_views(&inner.devices, now_seconds()),
+        open_alerts: if inner.token.is_some() {
+            alerts::open_now()
+        } else {
+            0
+        },
     }
 }
 
@@ -328,6 +336,10 @@ fn update_tray(app: &AppHandle) {
         };
         if autonomy > 0 {
             text.push_str(&format!(" · otonom mod açık ({autonomy} cihaz)"));
+        }
+        let open_alerts = alerts::open_now();
+        if open_alerts > 0 {
+            text.push_str(&format!(" · {open_alerts} açık alarm"));
         }
         text
     };
@@ -1458,7 +1470,7 @@ async fn monitor_loop(app: AppHandle) {
             _ = tokio::time::sleep(Duration::from_secs(1)) => {}
             _ = state.monitor_wake.notified() => { last_poll = None; }
         }
-        let (token, server, open, history_on, folder, alerts_on, retention, updating) = {
+        let (token, server, open, history_on, folder, retention, updating) = {
             let inner = state.inner.lock().unwrap();
             (
                 inner.token.clone(),
@@ -1466,7 +1478,6 @@ async fn monitor_loop(app: AppHandle) {
                 inner.monitor_open,
                 inner.settings.monitor_history,
                 inner.settings.oplog_folder.clone(),
-                inner.settings.monitor_alerts,
                 inner.settings.oplog_retention_days,
                 inner.monitor.updating() || devices_updating(&inner),
             )
@@ -1506,12 +1517,7 @@ async fn monitor_loop(app: AppHandle) {
             }
         };
         let now = now_seconds();
-        let alerts = state.inner.lock().unwrap().monitor.ingest(&response, now);
-        if alerts_on {
-            for text in alerts.iter().take(5) {
-                notify(&app, "WECOMMANDER İzleme", text);
-            }
-        }
+        state.inner.lock().unwrap().monitor.ingest(&response, now);
         if history_due {
             last_history = Some(Instant::now());
             let root = PathBuf::from(&folder);
@@ -1716,7 +1722,7 @@ async fn device_update(app: AppHandle, id: String) -> Result<fleet::UpdateOutcom
     Ok(outcome)
 }
 
-/// "İzleme uyarıları" and "İzleme geçmişini kaydet" (into the log folder).
+/// "Alarm bildirimleri" (server alerts, alerts.rs) and "İzleme geçmişini kaydet" (into the log folder).
 #[tauri::command]
 fn set_monitor(
     app: AppHandle,
@@ -2468,6 +2474,7 @@ fn main() {
             tauri::async_runtime::spawn(background(app.handle().clone()));
             tauri::async_runtime::spawn(oplog_loop(app.handle().clone()));
             tauri::async_runtime::spawn(monitor_loop(app.handle().clone()));
+            tauri::async_runtime::spawn(alerts::run(app.handle().clone()));
             tauri::async_runtime::spawn(live_loop(app.handle().clone()));
             Ok(())
         })
@@ -2554,6 +2561,15 @@ fn main() {
             sched::sched_check,
             sched::sched_save,
             sched::sched_preview,
+            alerts::alerts_list,
+            alerts::alerts_refresh,
+            alerts::alert_ack,
+            alerts::alert_settings,
+            alerts::alert_rule_save,
+            alerts::alert_rule_reset,
+            alerts::alert_mute,
+            alerts::alert_unmute,
+            alerts::alert_prefs,
             refresh,
             hide_panel,
             default_name,

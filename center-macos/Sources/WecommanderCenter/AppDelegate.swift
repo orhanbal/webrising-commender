@@ -50,6 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         model.onChange = { [weak self] in self?.updateStatusItem() }
         model.onLanguageChange = { [weak self] in DispatchQueue.main.async { self?.languageChanged() } }
         model.showPanel = { [weak self] in self?.showPanel() }
+        // A clicked alert notification: Alarmlar.
+        model.showAlerts = { [weak self] in self?.openPage(ServersView.alertsPage) }
         // İzleme polls every 5 seconds only while the main window is on screen.
         model.fleet.windowVisible = { [weak self] in
             guard let window = self?.serversWindow else { return false }
@@ -226,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             ? L.t("WECOMMANDER Yönetim Merkezi — oturum açılmadı")
             : (pending == 0 ? L.t("WECOMMANDER — bekleyen onay yok") : L.f("WECOMMANDER — {0} bekleyen onay", pending))
         if autonomy > 0 { tooltip += L.f(" · otonom mod açık ({0} cihaz)", autonomy) }
+        if model.phase == .signedIn && model.alerts.openCount > 0 { tooltip += " · " + L.f("{0} açık alarm", model.alerts.openCount) }
         if model.notificationsBlocked { tooltip += L.t(" · macOS bildirimleri kapalı") }
         if let agent = model.agent, agent.state == .stopped { tooltip += " · " + Texts.agentStateLabel(agent).lowercased() }
         button.toolTip = tooltip
@@ -388,6 +391,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(.separator())
         let pending = model.pending.count
         menu.addItem(item(!signedIn ? L.t("Oturum açılmadı") : pending == 0 ? L.t("Bekleyen onay yok") : L.f("Bekleyen onaylar: {0}", pending), #selector(menuOpen)))
+        let openAlerts = model.alerts.openCount
+        let alertsItem = item(openAlerts == 0 ? L.t("Alarmlar") : L.f("{0} açık alarm", openAlerts), #selector(menuAlerts))
+        alertsItem.isEnabled = signedIn
+        menu.addItem(alertsItem)
         menu.addItem(item(model.autonomy.isEmpty ? L.t("Otonom mod kapalı") : L.f("Otonom mod açık: {0} cihaz", model.autonomy.count), #selector(menuOpen)))
         let stop = item(L.t("Otonom modu durdur (tüm cihazlar)"), #selector(menuStopAutonomy))
         stop.isEnabled = signedIn && !model.autonomy.isEmpty
@@ -432,6 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc private func menuServerTimers() { openServerSection(.timers) }
     @objc private func menuDisk() { openServerSection(.disk) }
     @objc private func menuSettings() { openPage(ServersView.settingsPage) }
+    @objc private func menuAlerts() { openPage(ServersView.alertsPage) }
     @objc private func menuWhatsNew() { WhatsNew.showAll(model: model) }
 
     @objc private func menuConnectHost(_ sender: NSMenuItem) {

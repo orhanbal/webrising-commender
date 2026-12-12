@@ -179,7 +179,16 @@ struct FleetPage: View {
             }
         }
         .navigationTitle(L.t("İzleme"))
-        .onAppear { fleet.setShown(true) }
+        .onAppear {
+            fleet.setShown(true)
+            // "İzleme'de göster" on Alarmlar: the device's card.
+            if let focus = app.fleetFocus {
+                query = focus
+                tab = .devices
+                app.setFleetFilter(.all)
+                app.fleetFocus = nil
+            }
+        }
         .onDisappear { fleet.setShown(false) }
     }
 
@@ -252,9 +261,9 @@ struct FleetPage: View {
                 }
             }
             Spacer()
-            Toggle(L.t("İzleme uyarıları"), isOn: Binding(get: { app.settings.monitorAlerts }, set: { app.setMonitorAlerts($0) }))
+            Toggle(L.t("Alarm bildirimleri"), isOn: Binding(get: { app.settings.monitorAlerts }, set: { app.setMonitorAlerts($0) }))
                 .toggleStyle(.switch)
-                .help(L.t("İşlemci, bellek ya da disk 3 ölçüm boyunca %90'ın üstünde kalırsa ya da bir cihaz çevrimdışı olursa bir bildirim gelir."))
+                .help(L.t("Sunucu bir alarm açtığında ya da alarm düzeldiğinde bu bilgisayarda bildirim gösterilir. Kurallar Alarmlar sayfasında."))
             if app.canUpdateDevices && FleetUpdate.showsUpdateAll(app.devices) {
                 Button(L.t("Tümünü güncelle")) { app.askUpdateAll() }
             }
@@ -615,8 +624,8 @@ struct MonitorAlertsSection: View {
     @ObservedObject var app: AppModel
 
     var body: some View {
-        Toggle(L.t("İzleme uyarıları"), isOn: Binding(get: { app.settings.monitorAlerts }, set: { app.setMonitorAlerts($0) }))
-        Text(L.t("İşlemci, bellek ya da disk 3 ölçüm boyunca %90'ın üstünde kalırsa ya da bir cihaz çevrimdışı olursa bir bildirim gelir."))
+        Toggle(L.t("Alarm bildirimleri"), isOn: Binding(get: { app.settings.monitorAlerts }, set: { app.setMonitorAlerts($0) }))
+        Text(L.t("Sunucu bir alarm açtığında ya da alarm düzeldiğinde bu bilgisayarda bildirim gösterilir. Kurallar Alarmlar sayfasında."))
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

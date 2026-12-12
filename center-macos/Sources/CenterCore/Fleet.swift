@@ -408,7 +408,7 @@ public enum FleetFilter: String, CaseIterable, Sendable {
 /// Sorting, filtering and searching the İzleme cards: pure functions so both apps agree.
 public enum FleetSort {
     /// An alert: the same 90 % as the monitoring notifications.
-    public static let alertPercent = FleetAlertTracker.threshold
+    public static let alertPercent = 90.0
     /// A warning.
     public static let warningPercent = 80.0
 
@@ -502,86 +502,6 @@ public struct FleetRateTracker: Sendable {
     /// Forgets the devices that are no longer listed.
     public mutating func keep(only ids: Set<String>) {
         samples = samples.filter { ids.contains($0.key) }
-    }
-}
-
-/// One monitoring alert (desktop apps): a value stayed high or a device went offline.
-public struct FleetAlert: Equatable, Sendable {
-    public enum Kind: String, CaseIterable, Sendable { case cpu, memory, disk, offline }
-
-    public let deviceId: String
-    public let deviceName: String
-    public let kind: Kind
-    public let value: Double?
-
-    public init(deviceId: String, deviceName: String, kind: Kind, value: Double?) {
-        self.deviceId = deviceId; self.deviceName = deviceName; self.kind = kind; self.value = value
-    }
-
-    /// "venture: disk %93 dolu".
-    public var text: String {
-        let percent = value.map { Percent.text($0) } ?? ""
-        switch kind {
-        case .cpu: return L.f("{0}: işlemci {1}", deviceName, percent)
-        case .memory: return L.f("{0}: bellek {1} dolu", deviceName, percent)
-        case .disk: return L.f("{0}: disk {1} dolu", deviceName, percent)
-        case .offline: return L.f("{0}: çevrimdışı oldu", deviceName)
-        }
-    }
-}
-
-/// The alert rules: CPU, memory or disk at or above 90 % for 3 polls in a row
-/// alerts once; it can alert again only after the value dropped below 85 %.
-/// A device that was online and goes offline alerts once, until it is back.
-public struct FleetAlertTracker: Sendable {
-    public static let threshold = 90.0
-    public static let clearBelow = 85.0
-    public static let polls = 3
-
-    struct DeviceState: Sendable {
-        var streak: [FleetAlert.Kind: Int] = [:]
-        var fired: Set<FleetAlert.Kind> = []
-        var online = false
-    }
-
-    private var devices: [String: DeviceState] = [:]
-
-    public init() {}
-
-    /// The alerts this poll raises (at most one per device and kind until it clears).
-    public mutating func evaluate(_ items: [FleetItem]) -> [FleetAlert] {
-        var alerts: [FleetAlert] = []
-        var next: [String: DeviceState] = [:]
-        for item in items {
-            let known = devices[item.id]
-            var state = known ?? DeviceState()
-            if item.online {
-                state.fired.remove(.offline)
-            } else if known?.online == true, state.fired.insert(.offline).inserted {
-                alerts.append(FleetAlert(deviceId: item.id, deviceName: item.name, kind: .offline, value: nil))
-            }
-            state.online = item.online
-            let values: [(FleetAlert.Kind, Double?)] = [
-                (.cpu, item.health?.cpuPercent), (.memory, item.health?.memoryPercent), (.disk, item.health?.diskPercent),
-            ]
-            for (kind, value) in values {
-                // No reading (offline, no answer) breaks the streak but does not clear a raised alert.
-                guard item.online, let value, value.isFinite else { state.streak[kind] = 0; continue }
-                if value >= Self.threshold {
-                    let count = (state.streak[kind] ?? 0) + 1
-                    state.streak[kind] = count
-                    if count >= Self.polls, state.fired.insert(kind).inserted {
-                        alerts.append(FleetAlert(deviceId: item.id, deviceName: item.name, kind: kind, value: value))
-                    }
-                } else {
-                    state.streak[kind] = 0
-                    if value < Self.clearBelow { state.fired.remove(kind) }
-                }
-            }
-            next[item.id] = state
-        }
-        devices = next
-        return alerts
     }
 }
 
