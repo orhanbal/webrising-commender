@@ -419,6 +419,11 @@ public partial class App : Application
                 Toast(e.Message);
             }
         }
+        else if (action == "alerts")
+        {
+            ShowServers();
+            _servers?.OpenAlerts();
+        }
         else
         {
             _window?.ShowPanel();
@@ -514,6 +519,8 @@ public partial class App : Application
             try { PollAuditLog(); } catch (Exception e) { LogCrash(e); }
             // Monitoring history (App.Fleet.cs): in the background, never awaited here.
             try { PollMonitorHistory(); } catch (Exception e) { LogCrash(e); }
+            // Alarmlar (App.Alerts.cs): every 30 s while signed in, in the background.
+            try { PollAlerts(); } catch (Exception e) { LogCrash(e); }
             // How this copy was installed, for "Güncelleme var" on its own device (App.StoreUpdate.cs).
             try { ReportAppInfoIfDue(); } catch (Exception e) { LogCrash(e); }
             if (_link is not null) await PollLinkAsync();
@@ -907,6 +914,7 @@ public partial class App : Application
         _seen.Clear();
         _shown.Clear();
         _decidedHere.Clear();
+        ResetAlerts();
         Error = message;
         LocalStore.DeleteToken();
         try

@@ -83,69 +83,6 @@ public class FleetMonitorTests
         Assert.Equal(2, NetRates.Rate(10, 20, 5));
     }
 
-    // ---- alerts ----
-
-    [Fact]
-    public void AnAlertNeedsThreePollsInARowAndIsNotRepeatedUntilBelow85()
-    {
-        var alerts = new FleetAlerts();
-        Assert.Empty(alerts.Observe([Item("a", disk: 93)]));
-        Assert.Empty(alerts.Observe([Item("a", disk: 95)]));
-        var fired = alerts.Observe([Item("a", disk: 93)]);
-        var alert = Assert.Single(fired);
-        Assert.Equal(FleetAlerts.Disk, alert.Metric);
-        Assert.Equal("venture: disk %93 dolu", alert.Text);
-        // Still high, or back between 85 and 90: no new notification.
-        Assert.Empty(alerts.Observe([Item("a", disk: 97)]));
-        Assert.Empty(alerts.Observe([Item("a", disk: 87)]));
-        for (var i = 0; i < 3; i++) Assert.Empty(alerts.Observe([Item("a", disk: 92)]));
-        // Under 85 clears it; three more high polls announce it again.
-        Assert.Empty(alerts.Observe([Item("a", disk: 80)]));
-        Assert.Empty(alerts.Observe([Item("a", disk: 91)]));
-        Assert.Empty(alerts.Observe([Item("a", disk: 91)]));
-        Assert.Single(alerts.Observe([Item("a", disk: 91)]));
-    }
-
-    [Fact]
-    public void ABreakInTheStreakStartsItAgain()
-    {
-        var alerts = new FleetAlerts();
-        alerts.Observe([Item("a", cpu: 95)]);
-        alerts.Observe([Item("a", cpu: 95)]);
-        Assert.Empty(alerts.Observe([Item("a", cpu: 50)]));
-        Assert.Empty(alerts.Observe([Item("a", cpu: 95)]));
-        Assert.Empty(alerts.Observe([Item("a", cpu: null)]));
-        Assert.Empty(alerts.Observe([Item("a", cpu: 95)]));
-        Assert.Empty(alerts.Observe([Item("a", cpu: 95)]));
-        Assert.Equal(FleetAlerts.Cpu, Assert.Single(alerts.Observe([Item("a", cpu: 95)])).Metric);
-    }
-
-    [Fact]
-    public void MetricsAndDevicesAreCountedSeparately()
-    {
-        var alerts = new FleetAlerts();
-        for (var i = 0; i < 2; i++) Assert.Empty(alerts.Observe([Item("a", cpu: 95, mem: 95), Item("b", disk: 99, name: "db")]));
-        var fired = alerts.Observe([Item("a", cpu: 95, mem: 95), Item("b", disk: 99, name: "db")]);
-        Assert.Equal(3, fired.Count);
-        Assert.Contains(fired, f => f.DeviceId == "a" && f.Metric == FleetAlerts.Memory && f.Text == "venture: bellek %95 dolu");
-        Assert.Contains(fired, f => f.DeviceId == "b" && f.Metric == FleetAlerts.Disk);
-    }
-
-    [Fact]
-    public void GoingOfflineIsAnnouncedOnceUntilBackOnline()
-    {
-        var alerts = new FleetAlerts();
-        // Offline from the first poll: it was never seen online, nothing to announce.
-        Assert.Empty(alerts.Observe([Item("b", online: false)]));
-        Assert.Empty(alerts.Observe([Item("a")]));
-        var off = Assert.Single(alerts.Observe([Item("a", online: false)]));
-        Assert.Equal(FleetAlerts.Offline, off.Metric);
-        Assert.Equal("venture: çevrimdışı oldu", off.Text);
-        Assert.Empty(alerts.Observe([Item("a", online: false)]));
-        Assert.Empty(alerts.Observe([Item("a")]));
-        Assert.Single(alerts.Observe([Item("a", online: false)]));
-    }
-
     // ---- levels, texts, polling ----
 
     [Fact]

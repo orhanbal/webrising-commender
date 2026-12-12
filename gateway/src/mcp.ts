@@ -21,7 +21,8 @@ import {
 import { recordMcpCall } from "./growth.js";
 import { SCHEDULED_TASK_TOOL_NAMES, SCHEDULED_TASK_TOOLS, scheduledTaskTool } from "./mcp-scheduled-tasks.js";
 import type { ScheduledTasksContext } from "./scheduled-tasks-api.js";
-import { isJournalServiceUnit, isSshTargetId, listSshTargets, SSH_TARGET_TOOLS, sshTargetCall, targetView } from "./ssh-connector.js";
+import { isJournalServiceUnit, isSshTargetId, listSshTargets, principalUserId, SSH_TARGET_TOOLS, sshTargetCall, targetView } from "./ssh-connector.js";
+import { listAlerts, listQuerySchema } from "./alerts-api.js";
 import { maskJournal, serviceLogSource } from "./device-services.js";
 
 const SSH_CAPABLE = new Set<string>(SSH_TARGET_TOOLS);
@@ -58,6 +59,20 @@ export const tools = [
     name: "app_errors",
     description: "List recent errors the WECOMMANDER apps (Windows, macOS, Linux) of this workspace reported: newest first, with platform, build, message and stack. User folder names are removed. Read-only.",
     inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: false },
+    ...(process.env.MCP_OAUTH_ENABLED === "true" ? { securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }] } : {}),
+  },
+  {
+    name: "alerts_list",
+    description: "List this workspace's server-side alerts (the gateway checks every device and shared SSH server once a minute): disk_full, cpu_high, memory_high, offline, service_failed, container_down and zombies, newest first, each with id, deviceId or sshTargetId, targetName, rule, subject (a service or container name), severity (warning or critical), state (open, acknowledged or resolved), openedAt, acknowledgedAt, acknowledgedBy, resolvedAt, value and message. state open (default) lists open and acknowledged alerts; all includes resolved ones (kept 90 days). since (ISO time) returns only alerts changed since then. Read-only: an alert never runs anything by itself, and any fix you propose still needs the person's approval like every other change.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        state: { type: "string", enum: ["open", "all"], description: "open (default): open and acknowledged; all: resolved too." },
+        since: { type: "string", format: "date-time", description: "Only alerts changed since this ISO time (the previous observedAt)." },
+        limit: { type: "integer", minimum: 1, maximum: 500, description: "Default 100." },
+      },
+      additionalProperties: false,
+    },
     ...(process.env.MCP_OAUTH_ENABLED === "true" ? { securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }] } : {}),
   },
   tool("system_info", "Read system information from a device.", {}),
@@ -274,7 +289,7 @@ export const tools = [
   // Workspace tools: no device_id (mcp-scheduled-tasks.ts).
   ...SCHEDULED_TASK_TOOLS,
 ].map((entry) => {
-  if (entry.name === "devices_list" || entry.name === "app_errors" || entry.name === "targets_list" ||
+  if (entry.name === "devices_list" || entry.name === "app_errors" || entry.name === "targets_list" || entry.name === "alerts_list" ||
       SCHEDULED_TASK_TOOL_NAMES.has(entry.name)) return entry;
   if (SSH_CAPABLE.has(entry.name)) {
     // Agent devices and SSH targets: device_id or target (one of them).
@@ -754,6 +769,18 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
     );
     await audit(orgId, principal.actor, null, name, "low", "success", JSON.stringify({ reports: result.rowCount }));
     return ok(request.id, toolResult(result.rows));
+  }
+
+  if (name === "alerts_list") {
+    if (!roleAtLeast(principal, "viewer")) return ok(request.id, toolResult({ error: "forbidden" }, true));
+    const parsed = listQuerySchema.safeParse({ state: args.state, since: args.since, limit: args.limit });
+    if (!parsed.success) return ok(request.id, toolResult({ error: "invalid_arguments", message: parsed.error.issues.map((i) => i.message).join("; ").slice(0, 300) }, true));
+    const out = await listAlerts((text, values) => db.query(text, values as unknown[]), orgId, await principalUserId(principal), parsed.data);
+    await audit(orgId, principal.actor, null, name, "low", "success", JSON.stringify({ alerts: out.items.length, state: parsed.data.state }));
+    return ok(request.id, toolResult({
+      ...out,
+      note: "Alerts are information only: nothing runs because of an alert. Any fix (cleanup, restart, signal) is an ordinary tool call with its usual approval.",
+    }));
   }
 
   const deviceId = String(args.device_id || "");

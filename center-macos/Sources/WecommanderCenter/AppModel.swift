@@ -68,6 +68,12 @@ final class AppModel: ObservableObject {
     let fleet = FleetMonitor()
     /// Canlı Akış (LiveActivityView.swift): the AI's tool calls as they happen.
     let live = LiveActivityMonitor()
+    /// Alarmlar (AlertsPage.swift): the server's alerts, read every 30 s (AlertMonitor.swift).
+    let alerts = AlertMonitor()
+    /// İzleme opened from an alert: the search the page starts with (FleetPage reads and clears it).
+    var fleetFocus: String?
+    /// Opens the main window on Alarmlar (set by AppDelegate).
+    var showAlerts: (() -> Void)?
     /// "Güncelle" (FleetPage.swift): the device(s) waiting for confirmation, the
     /// last result, and the devices whose request is being sent.
     @Published var updateConfirm: FleetUpdateTarget?
@@ -111,6 +117,7 @@ final class AppModel: ObservableObject {
             Task { await self?.decideFromNotification(id: id, device: device, approve: approve) }
         }
         notifier.onOpen = { [weak self] in self?.showPanel?() }
+        notifier.onOpenAlerts = { [weak self] in self?.showAlerts?() }
         notifier.onStateChange = { [weak self] in
             guard let self else { return }
             self.notificationState = self.notifier.state
@@ -137,6 +144,7 @@ final class AppModel: ObservableObject {
         if Date().timeIntervalSince(lastAgentCheck) >= 10 { await checkAgent() }
         aiLog.tick(settings: settings, token: token, centerId: me?.centerId)
         fleet.tick(settings: settings, token: token, notifier: notifier)
+        alerts.tick(settings: settings, token: token, notifier: notifier)
         live.tick(visible: fleet.windowVisible(), server: settings.server, token: token)
         guard !syncing else { return }
         syncing = true
@@ -320,6 +328,7 @@ final class AppModel: ObservableObject {
         updateConfirm = nil
         fleet.reset()
         live.reset()
+        alerts.reset()
         error = message
         notifier.removeAllApprovals()
         publish()

@@ -49,6 +49,9 @@ public sealed partial class CenterPanel : UserControl
             UpdateStatus();
         };
         _clock.Start();
+        var alarms = new Button { Content = L.T("Alarmları aç") };
+        alarms.Click += (_, _) => { Center.ShowServers(); Center.OpenAlertsPage(); };
+        AlarmBar.ActionButton = alarms;
         Center.Changed += Render;
         Unloaded += (_, _) => Center.Changed -= Render;
         Loaded += (_, _) => { Center.Changed -= Render; Center.Changed += Render; };
@@ -116,6 +119,10 @@ public sealed partial class CenterPanel : UserControl
             RenderUpdateBar();
             NotificationBar.IsOpen = phase == Phase.SignedIn && Center.NotificationsBlocked;
             NotificationBar.Message = Texts.NotificationBlockedMessage(Center.NotificationSetting.ToString());
+            var openAlerts = phase == Phase.SignedIn ? Center.OpenAlertCount : 0;
+            AlarmBar.IsOpen = openAlerts > 0;
+            AlarmBar.Title = L.F("{0} açık alarm", openAlerts);
+            AlarmBar.Message = "";
             AutonomyBar.IsOpen = phase == Phase.SignedIn && Center.Autonomy.Count > 0;
             AutonomyBar.Message = L.F("{0} cihazda onay istenmiyor.", Center.Autonomy.Count);
             if (phase == Phase.SignedIn)

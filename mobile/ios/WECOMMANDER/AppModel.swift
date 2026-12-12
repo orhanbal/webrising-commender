@@ -2,6 +2,9 @@ import Foundation
 import UIKit
 import CenterCore
 
+/// The tabs of the signed-in app (a notification can switch to Alarmlar).
+enum MainTab: Hashable { case approvals, alerts, fleet, devices, autonomy, settings }
+
 /// The iPhone app's state: sign-in through the browser, the pending
 /// approvals, devices and autonomous mode. Same gateway calls and wording as
 /// the Mac app (CenterCore); refreshed every few seconds while the app is open.
@@ -59,6 +62,23 @@ final class AppModel: ObservableObject {
     @Published var updateOutcome: FleetUpdateOutcome?
     @Published private(set) var updatesInFlight = Set<String>()
 
+    @Published var tab = MainTab.approvals
+
+    // Alarmlar (PhoneAlertsView.swift, PhoneAlerts.swift): polled every 30 seconds while the app is open.
+    @Published private(set) var alerts: [PhoneAlerts.Item] = []
+    @Published private(set) var alertsLoaded = false
+    @Published private(set) var alertsError: String?
+    @Published private(set) var alertSettings: PhoneAlerts.Settings?
+    @Published var alertSettingsError: String?
+    @Published private(set) var alertSaving = false
+    @Published private(set) var acknowledging = Set<String>()
+    private var alertFeed = PhoneAlerts.Feed()
+    private var lastAlerts = Date.distantPast
+    private var lastAlertSettings = Date.distantPast
+    private var alertsFetching = false
+    /// The badge on Alarmlar.
+    var openAlertCount: Int { alerts.filter(\.isOpen).count }
+
     /// Canlı Akış (LiveView.swift): the AI's tool calls as they happen, while that tab is on screen.
     let live = LiveActivityMonitor()
 
@@ -76,6 +96,9 @@ final class AppModel: ObservableObject {
         token = Keychain.load(server: server)
         notifier.onDecision = { [weak self] id, approve in
             await self?.decideFromNotification(id: id, approve: approve)
+        }
+        notifier.onOpenAlerts = { [weak self] in
+            await self?.openAlerts()
         }
     }
 
@@ -107,6 +130,10 @@ final class AppModel: ObservableObject {
                 await refreshFleet()
                 fleetFetching = false
             }
+        }
+        if token != nil, !alertsFetching, Date().timeIntervalSince(lastAlerts) >= PhoneAlerts.pollEvery {
+            lastAlerts = Date()
+            Task { await refreshAlerts() }
         }
         if link != nil {
             if Date().timeIntervalSince(lastSync ?? .distantPast) >= 2 { lastSync = Date(); await pollLink() }
@@ -247,6 +274,16 @@ final class AppModel: ObservableObject {
         fleetError = nil
         fleetRateTracker = FleetRateTracker()
         live.reset()
+        alertFeed.reset()
+        alerts = []
+        alertsLoaded = false
+        alertsError = nil
+        alertSettings = nil
+        alertSettingsError = nil
+        acknowledging = []
+        lastAlerts = .distantPast
+        lastAlertSettings = .distantPast
+        tab = .approvals
         updateConfirm = nil
         error = message
         notifier.removeAll()
@@ -378,6 +415,149 @@ final class AppModel: ObservableObject {
         await sync()
         guard !lines.isEmpty else { return }
         updateOutcome = FleetUpdateOutcome(text: lines.joined(separator: "\n"), needsRoot: needsRoot)
+    }
+
+    // MARK: Alarmlar
+
+    private var alertClient: PhoneAlerts.Client? {
+        token.map { PhoneAlerts.Client(server: server, token: $0) }
+    }
+
+    /// A tapped alert notification.
+    func openAlerts() async {
+        tab = .alerts
+        await refreshAlerts()
+    }
+
+    /// The first time: everything still open and what resolved in the last 24 hours; then only what
+    /// changed since the last reply. New and resolved alerts are notified here (no Apple push yet).
+    func refreshAlerts() async {
+        guard let client = alertClient, !alertsFetching else { return }
+        alertsFetching = true
+        lastAlerts = Date()
+        defer { alertsFetching = false }
+        if alertSettings == nil || Date().timeIntervalSince(lastAlertSettings) >= PhoneAlerts.settingsEvery {
+            await loadAlertSettings()
+        }
+        let now = Date()
+        do {
+            var changes = PhoneAlerts.Changes()
+            if !alertFeed.loaded {
+                let open = try await client.list(state: "open", since: nil)
+                let recent = try await client.list(state: "all", since: PhoneAlerts.since(now.addingTimeInterval(-PhoneAlerts.resolvedKeep)))
+                _ = alertFeed.apply(PhoneAlerts.Page(items: recent.items, observedAt: nil), now: now, baseline: true)
+                _ = alertFeed.apply(open, now: now, baseline: true)
+            } else {
+                let page = try await client.list(state: "all", since: alertFeed.since)
+                changes = alertFeed.apply(page, now: now)
+            }
+            guard token != nil else { return }
+            alerts = alertFeed.items(now: now)
+            alertsLoaded = true
+            alertsError = nil
+            if notifications {
+                let shown = (changes.opened + changes.resolved).filter { PhoneAlerts.notifies($0, settings: alertSettings, now: now) }
+                for item in shown.prefix(5) { notifier.showAlert(item) }
+            }
+        } catch let e as GatewayError where e.kind == .unauthorized {
+            signOutLocally(message: e.message)
+        } catch let e as GatewayError {
+            alertsError = e.message
+            alertsLoaded = true
+        } catch {
+            alertsError = error.localizedDescription
+            alertsLoaded = true
+        }
+    }
+
+    func loadAlertSettings() async {
+        guard let client = alertClient else { return }
+        lastAlertSettings = Date()
+        do {
+            alertSettings = try await client.settings()
+            alertSettingsError = nil
+        } catch let e as GatewayError where e.kind == .unauthorized {
+            signOutLocally(message: e.message)
+        } catch let e as GatewayError {
+            alertSettingsError = e.message
+        } catch {
+            alertSettingsError = error.localizedDescription
+        }
+    }
+
+    /// "Onayla": someone is on it (changes nothing on the device).
+    func acknowledge(_ item: PhoneAlerts.Item) async {
+        guard let client = alertClient, acknowledging.insert(item.id).inserted else { return }
+        defer { acknowledging.remove(item.id) }
+        do {
+            if let updated = try await client.acknowledge(item.id) {
+                alertFeed.put(updated)
+                alerts = alertFeed.items(now: Date())
+            }
+            notifier.remove(["alert:" + item.id])
+        } catch let e as GatewayError where e.kind == .unauthorized {
+            signOutLocally(message: e.message)
+        } catch let e as GatewayError where e.code == "already_resolved" {
+            alertsError = L.t("Bu alarm zaten düzelmiş.")
+            await refreshAlerts()
+        } catch let e as GatewayError {
+            alertsError = e.message
+        } catch {
+            alertsError = error.localizedDescription
+        }
+    }
+
+    /// One settings change, then the settings read again (also after a failure: part may have gone through).
+    private func changeAlertSettings(_ call: (PhoneAlerts.Client) async throws -> Void) async {
+        guard let client = alertClient else { return }
+        alertSaving = true
+        defer { alertSaving = false }
+        do {
+            try await call(client)
+            alertSettingsError = nil
+        } catch let e as GatewayError where e.kind == .unauthorized {
+            signOutLocally(message: e.message)
+            return
+        } catch let e as GatewayError {
+            alertSettingsError = e.status == 403 ? L.t("Kuralları ve sessize almayı yalnız yöneticiler değiştirebilir; burada yalnız görüntülenir.")
+                : (e.code == "invalid_request" ? (e.serverMessage ?? e.message) : e.message)
+        } catch {
+            alertSettingsError = error.localizedDescription
+        }
+        let error = alertSettingsError
+        await loadAlertSettings()
+        if error != nil { alertSettingsError = error }
+    }
+
+    func setAlertRule(_ scope: PhoneAlerts.Scope, rule: String, enabled: Bool? = nil, threshold: Int? = nil, samples: Int? = nil) async {
+        await changeAlertSettings { try await $0.putRule(PhoneAlerts.ruleBody(scope, rule: rule, enabled: enabled, threshold: threshold, samples: samples)) }
+    }
+
+    func resetAlertRule(_ scope: PhoneAlerts.Scope, rule: String) async {
+        await changeAlertSettings { try await $0.putRule(PhoneAlerts.resetBody(scope, rule: rule)) }
+    }
+
+    /// "Varsayılana dön" for every rule this device or server overrides.
+    func resetAlertTarget(_ target: PhoneAlerts.Target) async {
+        let rules = target.rules.filter { $0.source == "target" }.map(\.rule)
+        guard !rules.isEmpty else { return }
+        await changeAlertSettings { client in
+            for rule in rules { try await client.putRule(PhoneAlerts.resetBody(target.scope, rule: rule)) }
+        }
+    }
+
+    func muteAlerts(_ scope: PhoneAlerts.Scope, minutes: Int) async {
+        await changeAlertSettings { try await $0.addMute(PhoneAlerts.muteBody(scope, minutes: minutes)) }
+    }
+
+    func unmuteAlerts(_ mute: PhoneAlerts.Mute) async {
+        await changeAlertSettings { try await $0.removeMute(mute.id) }
+    }
+
+    func setAlertPreferences(push: Bool? = nil, email: Bool? = nil, minSeverity: String? = nil) async {
+        await changeAlertSettings {
+            try await $0.putPreferences(PhoneAlerts.preferencesBody(push: push, email: email, minSeverity: minSeverity))
+        }
     }
 
     // MARK: helpers

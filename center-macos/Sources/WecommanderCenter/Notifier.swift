@@ -17,6 +17,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     var onDecision: ((_ id: String, _ device: String, _ approve: Bool) -> Void)?
     var onOpen: (() -> Void)?
+    /// A server alert's notification was clicked: Alarmlar opens.
+    var onOpenAlerts: (() -> Void)?
     var onStateChange: (() -> Void)?
 
     private var center: UNUserNotificationCenter { .current() }
@@ -83,6 +85,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
+    /// A server alert opened or resolved; a click opens Alarmlar.
+    func showAlert(_ title: String, _ body: String, id: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.threadIdentifier = "alerts"
+        content.sound = .default
+        content.userInfo = ["alert": id]
+        center.add(UNNotificationRequest(identifier: "alert-" + id + "-" + UUID().uuidString, content: content, trigger: nil))
+    }
+
     func remove(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         center.removeDeliveredNotifications(withIdentifiers: ids)
@@ -124,6 +137,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             switch response.actionIdentifier {
             case Self.approveAction where !id.isEmpty: self?.onDecision?(id, device, true)
             case Self.denyAction where !id.isEmpty: self?.onDecision?(id, device, false)
+            case UNNotificationDefaultActionIdentifier where info["alert"] != nil: self?.onOpenAlerts?()
             case UNNotificationDefaultActionIdentifier: self?.onOpen?()
             default: break
             }

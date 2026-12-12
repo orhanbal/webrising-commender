@@ -175,6 +175,7 @@ button.current:disabled { color: var(--muted); }
 .monfilter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 8px; }
 .monfilter input[type=search] { flex: 1; min-width: 160px; width: auto; }
 .dot.warn { background: var(--warn); opacity: 1; }
+.dot.bad { background: var(--danger); opacity: 1; }
 .time.warntext { margin-top: 0; }
 .details { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 4px; }
 button.addr { height: auto; padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; }

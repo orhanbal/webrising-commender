@@ -974,6 +974,92 @@ export async function migrate() {
     create index if not exists affiliate_ledger_open_idx on affiliate_ledger(affiliate_id,currency) where payout_id is null;
     create index if not exists affiliate_ledger_transaction_idx on affiliate_ledger(transaction_id);
 
+    -- P3 server-side alerts (alert-sampler.ts, alerts.ts). The gateway samples
+    -- every device once a minute; raw samples are kept 7 days (longer history
+    -- and rollups are P5). One open event per target, rule and subject.
+    create table if not exists device_metric_samples (
+      id bigserial primary key,
+      organization_id uuid not null references organizations(id) on delete cascade,
+      device_id uuid references devices(id) on delete cascade,
+      ssh_target_id text,
+      at timestamptz not null default now(),
+      online boolean not null,
+      cpu double precision,
+      mem double precision,
+      disk double precision,
+      disk_mount text,
+      load1 double precision,
+      swap double precision,
+      check ((device_id is null) <> (ssh_target_id is null))
+    );
+    create index if not exists device_metric_samples_device_idx
+      on device_metric_samples(device_id,at desc) where device_id is not null;
+    create index if not exists device_metric_samples_ssh_idx
+      on device_metric_samples(ssh_target_id,at desc) where ssh_target_id is not null;
+    create index if not exists device_metric_samples_at_idx on device_metric_samples(at);
+    create table if not exists alert_events (
+      id uuid primary key default gen_random_uuid(),
+      organization_id uuid not null references organizations(id) on delete cascade,
+      device_id uuid references devices(id) on delete cascade,
+      ssh_target_id text,
+      rule text not null,
+      subject text not null default '',
+      severity text not null check (severity in ('warning','critical')),
+      state text not null default 'open' check (state in ('open','acknowledged','resolved')),
+      opened_at timestamptz not null default now(),
+      acknowledged_at timestamptz,
+      acknowledged_by text,
+      resolved_at timestamptz,
+      value double precision,
+      message text not null default '',
+      last_notified_at timestamptz,
+      notified_state text,
+      updated_at timestamptz not null default now(),
+      check ((device_id is null) <> (ssh_target_id is null))
+    );
+    create unique index if not exists alert_events_open_uidx
+      on alert_events(organization_id,(coalesce(device_id::text,'')),(coalesce(ssh_target_id,'')),rule,subject)
+      where state <> 'resolved';
+    create index if not exists alert_events_org_updated_idx on alert_events(organization_id,updated_at desc);
+    create index if not exists alert_events_org_opened_idx on alert_events(organization_id,opened_at desc);
+    create index if not exists alert_events_resolved_idx on alert_events(resolved_at) where state='resolved';
+    create table if not exists alert_rule_overrides (
+      organization_id uuid not null references organizations(id) on delete cascade,
+      device_id uuid references devices(id) on delete cascade,
+      ssh_target_id text,
+      rule text not null,
+      enabled boolean,
+      threshold double precision,
+      clear_below double precision,
+      samples integer,
+      updated_by text not null,
+      updated_at timestamptz not null default now(),
+      check (not (device_id is not null and ssh_target_id is not null))
+    );
+    create unique index if not exists alert_rule_overrides_scope_uidx
+      on alert_rule_overrides(organization_id,(coalesce(device_id::text,'')),(coalesce(ssh_target_id,'')),rule);
+    create table if not exists alert_mutes (
+      id uuid primary key default gen_random_uuid(),
+      organization_id uuid not null references organizations(id) on delete cascade,
+      device_id uuid references devices(id) on delete cascade,
+      ssh_target_id text,
+      until timestamptz not null,
+      created_by text not null,
+      created_at timestamptz not null default now(),
+      check (not (device_id is not null and ssh_target_id is not null))
+    );
+    create unique index if not exists alert_mutes_scope_uidx
+      on alert_mutes(organization_id,(coalesce(device_id::text,'')),(coalesce(ssh_target_id,'')));
+    create table if not exists alert_preferences (
+      user_id uuid not null references users(id) on delete cascade,
+      organization_id uuid not null references organizations(id) on delete cascade,
+      push boolean not null default true,
+      email boolean not null default false,
+      min_severity text not null default 'warning' check (min_severity in ('warning','critical')),
+      updated_at timestamptz not null default now(),
+      primary key (user_id,organization_id)
+    );
+
     insert into organizations(name)
       select 'Self Hosted'
       where not exists(select 1 from organizations);
@@ -1097,6 +1183,18 @@ export async function housekeeping() {
   );
   await db.query(
     "delete from scheduled_task_runs where created_at < now() - interval '90 days' and status not in ('queued','running')",
+  );
+  // Alerts (P3): raw samples 7 days, resolved events 90 days, ended mutes a day.
+  await db.query("delete from device_metric_samples where at < now() - interval '7 days'");
+  await db.query("delete from alert_events where state='resolved' and resolved_at < now() - interval '90 days'");
+  await db.query("delete from alert_mutes where until < now() - interval '1 day'");
+  // Events of a revoked device or an SSH server no longer shared cannot clear by themselves.
+  await db.query(
+    `update alert_events e set state='resolved', resolved_at=now(), updated_at=now()
+      where e.state<>'resolved' and (
+        (e.device_id is not null and exists(select 1 from devices d where d.id=e.device_id and d.revoked_at is not null))
+        or (e.ssh_target_id is not null and not exists(
+          select 1 from connector_targets t where t.organization_id=e.organization_id and t.target_id=e.ssh_target_id)))`,
   );
   // Remote SSH calls are answered within minutes; nothing of them is kept.
   await db.query("delete from connector_calls where deadline < now() - interval '10 minutes'");

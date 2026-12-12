@@ -14,6 +14,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private let center = UNUserNotificationCenter.current()
     /// Called with (request id, approve) for a tapped action.
     var onDecision: ((String, Bool) async -> Void)?
+    /// A tapped alert notification: open Alarmlar.
+    var onOpenAlerts: (() async -> Void)?
 
     override init() {
         super.init()
@@ -39,6 +41,24 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.userInfo = ["id": item.id]
         content.interruptionLevel = .timeSensitive
         center.add(UNNotificationRequest(identifier: item.id, content: content, trigger: nil))
+    }
+
+    /// An alert that opened or resolved: "Kritik alarm · web-01" / "Disk %92 dolu". The resolution
+    /// replaces the open one (same identifier).
+    func showAlert(_ item: PhoneAlerts.Item) {
+        let content = UNMutableNotificationContent()
+        let place = item.targetName.isEmpty ? L.t("Cihaz") : item.targetName
+        if item.isOpen {
+            content.title = (item.isCritical ? L.t("Kritik alarm") : L.t("Alarm")) + " · " + place
+        } else {
+            content.title = L.f("{0}: düzeldi", place)
+        }
+        content.body = PhoneAlerts.ruleText(item)
+        if item.isOpen { content.sound = .default }
+        content.userInfo = ["alert": item.id]
+        content.threadIdentifier = "alerts"
+        if item.isOpen && item.isCritical { content.interruptionLevel = .timeSensitive }
+        center.add(UNNotificationRequest(identifier: "alert:" + item.id, content: content, trigger: nil))
     }
 
     func showPlain(_ title: String, _ body: String) {
@@ -68,6 +88,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         -> UNNotificationPresentationOptions { [.banner, .sound, .list] }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if response.notification.request.content.userInfo["alert"] != nil {
+            await onOpenAlerts?()
+            return
+        }
         guard let id = response.notification.request.content.userInfo["id"] as? String else { return }
         switch response.actionIdentifier {
         case Self.approve: await onDecision?(id, true)

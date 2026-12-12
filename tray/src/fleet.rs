@@ -3,7 +3,7 @@
 //! The window shows one card per device from GET /api/fleet/health. This
 //! module keeps what the cards need between polls: network rates from the
 //! byte counters, about ten minutes of CPU and memory for the sparklines,
-//! the alert debounce, and the CSV history rows written into the local log
+//! and the CSV history rows written into the local log
 //! folder (`<folder>/<device>/<YYYY-MM-DD> izleme.csv`). It also decides when
 //! a remote update request is meant for this computer's own agent, and what
 //! to say after a "Güncelle" click. Everything here is plain logic with unit
@@ -18,17 +18,14 @@ use std::path::{Path, PathBuf};
 pub const VISIBLE_EVERY_SECS: u64 = 5;
 /// While a device's update runs, on the visible screen.
 pub const UPDATE_EVERY_SECS: u64 = 3;
-/// History recording (and alerts) while the window is closed.
+/// History recording while the window is closed.
 pub const HISTORY_EVERY_SECS: u64 = 60;
 /// Sparkline length.
 pub const HISTORY_WINDOW_SECS: f64 = 600.0;
 /// A rate over a longer gap than this is left blank.
 pub const MAX_RATE_GAP_SECS: f64 = 600.0;
-/// Alert when a value stays at or above this for `ALERT_POLLS` polls…
+/// The problem level of the cards (the server's default CPU, memory and disk alert rules).
 pub const ALERT_AT: f64 = 90.0;
-pub const ALERT_POLLS: u32 = 3;
-/// …and not again until it drops below this.
-pub const CLEAR_BELOW: f64 = 85.0;
 /// İzleme order: a device at or above this (CPU, memory, disk or swap) comes
 /// before the healthy ones; at or above `ALERT_AT` (CPU, memory or disk)
 /// with the unresponsive ones on top.
@@ -255,92 +252,6 @@ fn reading_at(health: &Health, polled_at: f64) -> f64 {
         .unwrap_or(polled_at)
 }
 
-// ---- alerts ----
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Metric {
-    Cpu,
-    Memory,
-    Disk,
-}
-
-impl Metric {
-    fn value(self, health: &Health) -> Option<f64> {
-        match self {
-            Metric::Cpu => health.cpu_percent,
-            Metric::Memory => health.memory_percent,
-            Metric::Disk => health.disk_percent,
-        }
-    }
-
-    fn text(self, device: &str, value: f64) -> String {
-        let value = value.round();
-        match self {
-            Metric::Cpu => format!("{device}: işlemci %{value} kullanımda"),
-            Metric::Memory => format!("{device}: bellek %{value} dolu"),
-            Metric::Disk => format!("{device}: disk %{value} dolu"),
-        }
-    }
-}
-
-#[derive(Debug, Default)]
-struct MetricState {
-    /// Consecutive polls at or above ALERT_AT.
-    high: u32,
-    /// Announced; quiet until the value drops below CLEAR_BELOW.
-    fired: bool,
-}
-
-/// One notification per device and problem, debounced.
-#[derive(Debug, Default)]
-pub struct Alerts {
-    metrics: HashMap<(String, Metric), MetricState>,
-    online: HashMap<String, bool>,
-    offline_fired: HashSet<String>,
-}
-
-impl Alerts {
-    /// Feeds one poll; returns the notifications to show now.
-    pub fn observe(&mut self, items: &[FleetItem]) -> Vec<String> {
-        let mut out = Vec::new();
-        for item in items {
-            let was_online = self.online.insert(item.id.clone(), item.online);
-            if !item.online {
-                if was_online == Some(true) && self.offline_fired.insert(item.id.clone()) {
-                    out.push(format!("{}: çevrimdışı oldu", item.name));
-                }
-                for metric in [Metric::Cpu, Metric::Memory, Metric::Disk] {
-                    if let Some(state) = self.metrics.get_mut(&(item.id.clone(), metric)) {
-                        state.high = 0;
-                    }
-                }
-                continue;
-            }
-            self.offline_fired.remove(&item.id);
-            for metric in [Metric::Cpu, Metric::Memory, Metric::Disk] {
-                let value = item.health.as_ref().and_then(|h| metric.value(h));
-                let state = self.metrics.entry((item.id.clone(), metric)).or_default();
-                match value {
-                    Some(v) if v >= ALERT_AT => {
-                        state.high = state.high.saturating_add(1);
-                        if state.high >= ALERT_POLLS && !state.fired {
-                            state.fired = true;
-                            out.push(metric.text(&item.name, v));
-                        }
-                    }
-                    Some(v) if v < CLEAR_BELOW => {
-                        state.high = 0;
-                        state.fired = false;
-                    }
-                    // Between the two, or no reading: the streak ends.
-                    _ => state.high = 0,
-                }
-            }
-        }
-        out
-    }
-}
-
 // ---- CSV history ----
 
 /// A number with '.' as the decimal point whatever the locale, at most two
@@ -434,15 +345,13 @@ pub struct Monitor {
     view_rates: RateTracker,
     csv_rates: RateTracker,
     history: HashMap<String, VecDeque<Point>>,
-    pub alerts: Alerts,
     pub view: View,
     polled: bool,
 }
 
 impl Monitor {
     /// The cards for the window, after a poll at `now` (epoch seconds).
-    /// Returns the alert notifications this poll raises.
-    pub fn ingest(&mut self, response: &FleetResponse, now: f64) -> Vec<String> {
+    pub fn ingest(&mut self, response: &FleetResponse, now: f64) {
         let mut cards = Vec::with_capacity(response.items.len());
         for item in &response.items {
             let (rx_rate, tx_rate) = match (&item.health, item.online) {
@@ -488,7 +397,6 @@ impl Monitor {
             loading: false,
         };
         self.polled = true;
-        self.alerts.observe(&response.items)
     }
 
     pub fn failed(&mut self, message: String) {
@@ -1073,81 +981,6 @@ mod tests {
         assert_eq!(tracker.update("a", Some(9000.0), None, 115.0), (None, None));
         assert_eq!(epoch_seconds("1970-01-01T00:00:01.500Z"), Some(1.5));
         assert_eq!(epoch_seconds("dün"), None);
-    }
-
-    #[test]
-    fn alerts_fire_once_after_three_polls_and_rearm_below_85() {
-        let mut alerts = Alerts::default();
-        let poll = |alerts: &mut Alerts, disk: f64| {
-            alerts.observe(&[item("v", true, Some(10.0), Some(10.0), Some(disk))])
-        };
-        assert!(poll(&mut alerts, 93.0).is_empty());
-        assert!(poll(&mut alerts, 93.0).is_empty());
-        assert_eq!(poll(&mut alerts, 93.4), ["cihaz-v: disk %93 dolu"]);
-        // Still high, or dipping only to 85–90: no repeat.
-        assert!(poll(&mut alerts, 95.0).is_empty());
-        assert!(poll(&mut alerts, 87.0).is_empty());
-        for _ in 0..5 {
-            assert!(poll(&mut alerts, 96.0).is_empty());
-        }
-        // Below 85 re-arms; three more high polls announce again.
-        assert!(poll(&mut alerts, 80.0).is_empty());
-        assert!(poll(&mut alerts, 91.0).is_empty());
-        assert!(poll(&mut alerts, 91.0).is_empty());
-        assert_eq!(poll(&mut alerts, 91.0), ["cihaz-v: disk %91 dolu"]);
-
-        // A streak broken by a value between 85 and 90 starts over.
-        let mut alerts = Alerts::default();
-        let cpu =
-            |alerts: &mut Alerts, v: f64| alerts.observe(&[item("c", true, Some(v), None, None)]);
-        assert!(cpu(&mut alerts, 99.0).is_empty());
-        assert!(cpu(&mut alerts, 99.0).is_empty());
-        assert!(cpu(&mut alerts, 88.0).is_empty());
-        assert!(cpu(&mut alerts, 99.0).is_empty());
-        assert!(cpu(&mut alerts, 99.0).is_empty());
-        assert_eq!(cpu(&mut alerts, 99.0), ["cihaz-c: işlemci %99 kullanımda"]);
-
-        // Memory and disk on the same device are separate.
-        let mut alerts = Alerts::default();
-        let both = [item("m", true, None, Some(92.0), Some(92.0))];
-        alerts.observe(&both);
-        alerts.observe(&both);
-        assert_eq!(
-            alerts.observe(&both),
-            ["cihaz-m: bellek %92 dolu", "cihaz-m: disk %92 dolu"]
-        );
-    }
-
-    #[test]
-    fn offline_alert_once_until_back_online() {
-        let mut alerts = Alerts::default();
-        // Offline when first seen: nothing to say.
-        assert!(alerts
-            .observe(&[item("x", false, None, None, None)])
-            .is_empty());
-        assert!(alerts
-            .observe(&[item("x", true, None, None, None)])
-            .is_empty());
-        assert_eq!(
-            alerts.observe(&[item("x", false, None, None, None)]),
-            ["cihaz-x: çevrimdışı oldu"]
-        );
-        assert!(alerts
-            .observe(&[item("x", false, None, None, None)])
-            .is_empty());
-        assert!(alerts
-            .observe(&[item("x", true, None, None, None)])
-            .is_empty());
-        assert_eq!(
-            alerts.observe(&[item("x", false, None, None, None)]),
-            ["cihaz-x: çevrimdışı oldu"]
-        );
-        // An online device that does not answer (timeout) is not offline.
-        let mut timeout = item("x", true, None, None, None);
-        timeout.health = None;
-        timeout.error = Some("timeout".into());
-        assert!(alerts.observe(&[timeout.clone()]).is_empty());
-        assert!(alerts.observe(&[timeout]).is_empty());
     }
 
     #[test]

@@ -15,9 +15,9 @@ struct FleetCard: Identifiable, Equatable {
 
 /// İzleme (FleetPage.swift): reads GET /api/fleet/health every 5 seconds while
 /// the page is on screen, every minute in the background while the monitoring
-/// history is recorded, and never otherwise. Each reply feeds the cards, the
-/// alerts (one notification per device and value until it clears) and, once a
-/// minute, the history CSV in the Kayıtlar folder (FleetHistory in CenterCore).
+/// history is recorded, and never otherwise. Each reply feeds the cards and,
+/// once a minute, the history CSV in the Kayıtlar folder (FleetHistory in
+/// CenterCore). Alerts are the server's (AlertMonitor.swift).
 @MainActor
 final class FleetMonitor: ObservableObject {
     static let liveEvery: TimeInterval = 5
@@ -42,7 +42,6 @@ final class FleetMonitor: ObservableObject {
     private var lastPurge = Date.distantPast
     private var liveRates = FleetRateTracker()
     private var historyRates = FleetRateTracker()
-    private var alerts = FleetAlertTracker()
 
     /// Devices whose update is running: the page is read every 3 seconds meanwhile.
     var updatingCount: Int { UpdateProgressText.runningCount(cards.map { $0.item }) }
@@ -78,7 +77,6 @@ final class FleetMonitor: ObservableObject {
         lastUpdate = nil
         liveRates = FleetRateTracker()
         historyRates = FleetRateTracker()
-        alerts = FleetAlertTracker()
     }
 
     /// Called every second from AppModel's tick.
@@ -115,11 +113,6 @@ final class FleetMonitor: ObservableObject {
         }
         errorText = nil
         apply(items, at: now)
-        // Evaluated on every reply, so switching alerts on later does not raise old ones at once.
-        let raised = alerts.evaluate(items)
-        if settings.monitorAlerts {
-            for alert in raised.prefix(5) { notifier.showPlain("WECOMMANDER", alert.text) }
-        }
         if Self.recording(settings), now.timeIntervalSince(lastHistory) >= FleetHistory.interval - 1 {
             lastHistory = now
             await writeHistory(items, at: now, settings: settings)

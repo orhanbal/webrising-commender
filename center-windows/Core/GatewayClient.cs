@@ -424,6 +424,37 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
         }
     }
 
+    // ---- Alarmlar (server-side alerts; viewers read and acknowledge, admins change rules and mutes) ----
+
+    /// <summary>GET /api/alerts with the path of <see cref="Alerts.ListPath"/> or <see cref="AlertPoller.NextPath"/>.</summary>
+    public async Task<AlertList> AlertsAsync(string token, string path, CancellationToken ct = default) =>
+        Read<AlertList>(await SendAsync(HttpMethod.Get, path, token, null, ct).ConfigureAwait(false));
+
+    public async Task<AlertItem> AlertAsync(string token, string id, CancellationToken ct = default) =>
+        Read<AlertItem>(await SendAsync(HttpMethod.Get, "/api/alerts/" + Uuid(id), token, null, ct).ConfigureAwait(false));
+
+    /// <summary>"Onayla": someone is on it (changes nothing on the machine). 409 already_resolved.</summary>
+    public async Task<AlertItem> AcknowledgeAlertAsync(string token, string id, CancellationToken ct = default) =>
+        Read<AlertItem>(await SendAsync(HttpMethod.Post, $"/api/alerts/{Uuid(id)}/acknowledge", token, new { }, ct).ConfigureAwait(false));
+
+    public async Task<AlertSettings> AlertSettingsAsync(string token, CancellationToken ct = default) =>
+        Read<AlertSettings>(await SendAsync(HttpMethod.Get, "/api/alert-settings", token, null, ct).ConfigureAwait(false));
+
+    /// <summary>Admin: a body from <see cref="Alerts.RuleBody"/> or <see cref="Alerts.ResetBody"/>.</summary>
+    public async Task PutAlertRuleAsync(string token, JsonObject body, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Put, "/api/alert-settings/rules", token, body, ct).ConfigureAwait(false);
+
+    /// <summary>Admin: a body from <see cref="Alerts.MuteBody"/>.</summary>
+    public async Task AddAlertMuteAsync(string token, JsonObject body, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Post, "/api/alert-settings/mutes", token, body, ct).ConfigureAwait(false);
+
+    public async Task RemoveAlertMuteAsync(string token, string id, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Delete, "/api/alert-settings/mutes/" + Uuid(id), token, null, ct).ConfigureAwait(false);
+
+    /// <summary>The person's own: a body from <see cref="Alerts.PreferencesBody"/>.</summary>
+    public async Task<AlertPreferences> PutAlertPreferencesAsync(string token, JsonObject body, CancellationToken ct = default) =>
+        Read<AlertPreferences>(await SendAsync(HttpMethod.Put, "/api/alert-settings/preferences", token, body, ct).ConfigureAwait(false));
+
     // ---- WECOMMANDER scheduled tasks (owner/admin change them; viewer reads) ----
 
     public Task<List<ScheduledTask>> ScheduledTasksAsync(string token, CancellationToken ct = default) =>

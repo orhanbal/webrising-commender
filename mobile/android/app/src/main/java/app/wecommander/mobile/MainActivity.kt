@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Badge
@@ -54,7 +55,11 @@ import androidx.lifecycle.repeatOnLifecycle
 class MainActivity : FragmentActivity() {
     private val model: AppModel by viewModels()
 
+    /** A screen a notification asked for (Notifications.OPEN_ALERTS), until Root has opened it. */
+    val openRequest = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null) openRequest.value = intent?.getStringExtra(Notifications.EXTRA_OPEN)
         enableEdgeToEdge(
             statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -67,13 +72,18 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(Notifications.EXTRA_OPEN)?.let { openRequest.value = it }
+    }
+
     fun openInBrowser(url: String) {
         runCatching { CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(url)) }
             .onFailure { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
     }
 }
 
-enum class Tab { Approvals, Autonomy, Monitor, Devices, Settings }
+enum class Tab { Approvals, Autonomy, Monitor, Alerts, Devices, Settings }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,9 +100,14 @@ fun Root(model: AppModel, activity: MainActivity) {
     val files by model.workspace.files.collectAsStateWithLifecycle()
     val terminal by model.workspace.terminal.collectAsStateWithLifecycle()
     val permissions by model.permissions.state.collectAsStateWithLifecycle()
+    val alerts by model.alerts.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runWhileOpen() }
+    }
+    // Alarmlar: every 30 s while the app is in front (the badge), at once after a push.
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.alerts.runWhileOpen() }
     }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.error, state.message) {
@@ -139,6 +154,16 @@ fun Root(model: AppModel, activity: MainActivity) {
     }
     LaunchedEffect(signedIn) {
         if (!signedIn) closeSubScreens()
+    }
+    // A tapped alert notification opens Alarmlar.
+    val openRequest by activity.openRequest
+    LaunchedEffect(openRequest, signedIn) {
+        if (openRequest == Notifications.OPEN_ALERTS && signedIn) {
+            closeSubScreens()
+            tab = Tab.Alerts
+            model.alerts.refresh()
+        }
+        if (openRequest != null && signedIn) activity.openRequest.value = null
     }
     val subScreen = signedIn &&
         (processesDevice != null || containersRef != null || servicesRef != null || terminalDevice != null || filesDevice != null || permissionsRef != null || tasksOpen)
@@ -227,6 +252,9 @@ fun Root(model: AppModel, activity: MainActivity) {
                         tasksOpen -> IconButton(onClick = { model.refreshScheduled() }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
+                        tab == Tab.Alerts -> IconButton(onClick = { model.alerts.refresh() }) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                        }
                         tab == Tab.Monitor || tab == Tab.Devices -> IconButton(onClick = { tasksOpen = true }) {
                             Icon(Icons.Outlined.Schedule, stringResource(R.string.tasks_title))
                         }
@@ -248,6 +276,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                         tab == Tab.Approvals -> stringResource(R.string.tab_approvals)
                         tab == Tab.Autonomy -> stringResource(R.string.tab_autonomy)
                         tab == Tab.Monitor -> stringResource(R.string.tab_monitor)
+                        tab == Tab.Alerts -> stringResource(R.string.tab_alerts)
                         tab == Tab.Devices -> stringResource(R.string.tab_devices)
                         else -> stringResource(R.string.tab_settings)
                     },
@@ -281,6 +310,15 @@ fun Root(model: AppModel, activity: MainActivity) {
                         selected = tab == Tab.Monitor, onClick = { tab = Tab.Monitor; closeSubScreens() },
                         icon = { Icon(Icons.Outlined.MonitorHeart, null) },
                         label = { Text(stringResource(R.string.tab_monitor)) },
+                    )
+                    NavigationBarItem(
+                        selected = tab == Tab.Alerts, onClick = { tab = Tab.Alerts; closeSubScreens() },
+                        icon = {
+                            BadgedBox(badge = { if (alerts.openCount > 0) Badge { Text(alerts.openCount.toString()) } }) {
+                                Icon(Icons.Outlined.NotificationsActive, null)
+                            }
+                        },
+                        label = { Text(stringResource(R.string.tab_alerts), maxLines = 1, softWrap = false) },
                     )
                     NavigationBarItem(
                         selected = tab == Tab.Devices, onClick = { tab = Tab.Devices; closeSubScreens() },
@@ -347,6 +385,18 @@ fun Root(model: AppModel, activity: MainActivity) {
                     },
                     onTerminal = onTerminal, onFiles = onFiles, onPermissions = onPermissions,
                     onContainers = onContainers, onServices = onServices,
+                )
+                Tab.Alerts -> AlertsScreen(
+                    alerts, modifier, model.alerts,
+                    onOpen = { item ->
+                        val ref = item.ref
+                        when {
+                            ref == null -> tab = Tab.Monitor
+                            alertDestination(item.rule) == AlertDestination.Services -> onServices(ref)
+                            alertDestination(item.rule) == AlertDestination.Containers -> onContainers(ref)
+                            else -> tab = Tab.Monitor
+                        }
+                    },
                 )
                 Tab.Devices -> DevicesScreen(
                     state, modifier, model, onRefresh = { model.refresh() },

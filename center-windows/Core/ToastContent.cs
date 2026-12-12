@@ -40,6 +40,11 @@ public static class ToastContent
         $"<toast launch=\"{Escape(EncodeArgs([new("action", "open")]))}\"><visual><binding template=\"ToastGeneric\">" +
         $"<text>{Escape(title)}</text><text>{Escape(text)}</text></binding></visual></toast>";
 
+    /// <summary>An alert opened or resolved: a click opens Alarmlar (action=alerts).</summary>
+    public static string Alert(string title, string text, string id) =>
+        $"<toast launch=\"{Escape(EncodeArgs([new("action", "alerts"), new("id", id)]))}\"><visual><binding template=\"ToastGeneric\">" +
+        $"<text>{Escape(title)}</text><text>{Escape(text)}</text></binding></visual></toast>";
+
     /// <summary>
     /// One approval request: what it allows, a countdown bar bound to the
     /// progress keys, and Onayla / Reddet. Urgent (Windows 11 22H2+) shows the

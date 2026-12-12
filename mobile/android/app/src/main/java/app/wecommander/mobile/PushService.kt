@@ -30,6 +30,19 @@ class PushService : FirebaseMessagingService() {
                 Notifications.cancelApproval(this, id)
                 Events.changed()
             }
+            // An alert opened or resolved: the push holds only its id; read it over our own connection.
+            "alert" -> {
+                val api = Store(this).api() ?: return
+                val item = runCatching { api.alert(id) }.getOrNull()
+                if (item != null) Notifications.showAlert(this, item)
+                Events.changed()
+            }
+            // Many at once: only how many.
+            "alert_digest" -> {
+                val count = message.data["count"]?.toIntOrNull() ?: return
+                Notifications.showAlertDigest(this, id, count)
+                Events.changed()
+            }
         }
     }
 }

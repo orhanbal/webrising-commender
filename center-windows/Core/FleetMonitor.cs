@@ -193,80 +193,6 @@ public sealed class FleetHistory(int capacity = FleetMonitor.HistoryPoints)
     public IReadOnlyList<double> Memory(string id) => _series.TryGetValue(id, out var s) ? s.Memory : [];
 }
 
-/// <summary>A notification the İzleme alerts want to show.</summary>
-public sealed record FleetAlert(string DeviceId, string Metric, string Text);
-
-/// <summary>
-/// İzleme alerts: CPU, memory or disk at 90 % or more for three polls in a
-/// row, or an online device going offline, gives one notification. The same
-/// device and metric is not announced again until the value is back under
-/// 85 % (or the device is back online).
-/// </summary>
-public sealed class FleetAlerts
-{
-    public const int Streak = 3;
-    public const double RaiseAt = 90;
-    public const double ClearBelow = 85;
-    public const string Cpu = "cpu", Memory = "memory", Disk = "disk", Offline = "offline";
-
-    private readonly Dictionary<(string, string), int> _streak = [];
-    private readonly HashSet<(string, string)> _fired = [];
-    private readonly Dictionary<string, bool> _online = [];
-
-    public List<FleetAlert> Observe(IEnumerable<FleetItem> items)
-    {
-        var alerts = new List<FleetAlert>();
-        foreach (var item in items)
-        {
-            var id = item.Id;
-            var name = item.Name.Length > 0 ? item.Name : id;
-            var seen = _online.TryGetValue(id, out var wasOnline);
-            if (!item.Online)
-            {
-                if (seen && wasOnline && _fired.Add((id, Offline)))
-                    alerts.Add(new FleetAlert(id, Offline, L.F("{0}: çevrimdışı oldu", name)));
-            }
-            else _fired.Remove((id, Offline));
-            _online[id] = item.Online;
-            Check(alerts, id, name, Cpu, item.Online ? item.Health?.CpuPercent : null);
-            Check(alerts, id, name, Memory, item.Online ? item.Health?.MemoryPercent : null);
-            Check(alerts, id, name, Disk, item.Online ? item.Health?.DiskPercent : null);
-        }
-        return alerts;
-    }
-
-    private void Check(List<FleetAlert> alerts, string id, string name, string metric, double? value)
-    {
-        var key = (id, metric);
-        if (value is not { } v || double.IsNaN(v))
-        {
-            // No number this time: the streak starts again; an alert already shown stays shown.
-            _streak[key] = 0;
-            return;
-        }
-        if (v >= RaiseAt)
-        {
-            var n = _streak.GetValueOrDefault(key) + 1;
-            _streak[key] = n;
-            if (n >= Streak && _fired.Add(key)) alerts.Add(new FleetAlert(id, metric, Text(metric, name, v)));
-            return;
-        }
-        _streak[key] = 0;
-        if (v < ClearBelow) _fired.Remove(key);
-    }
-
-    private static string Text(string metric, string name, double value)
-    {
-        var p = Math.Round(value, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture);
-        return metric switch
-        {
-            Cpu => L.F("{0}: CPU %{1}", name, p),
-            Memory => L.F("{0}: bellek %{1} dolu", name, p),
-            _ => L.F("{0}: disk %{1} dolu", name, p),
-        };
-    }
-}
-
 /// <summary>Texts of the İzleme cards and the update buttons.</summary>
 public static class FleetText
 {
@@ -490,8 +416,8 @@ public enum FleetFilter { All, Problems, Online, Offline }
 /// </summary>
 public static class FleetView
 {
-    /// <summary>The alert level: the same as the İzleme alerts (<see cref="FleetAlerts.RaiseAt"/>).</summary>
-    public const double AlertAt = FleetAlerts.RaiseAt;
+    /// <summary>The problem level of the cards: the same as the server's default CPU, memory and disk alert rules.</summary>
+    public const double AlertAt = 90;
     /// <summary>A device with any value from here on sorts before the healthy ones.</summary>
     public const double WarnAt = 80;
 

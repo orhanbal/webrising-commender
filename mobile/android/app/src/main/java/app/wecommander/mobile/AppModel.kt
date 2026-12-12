@@ -179,6 +179,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         changed = { refresh() },
     )
 
+    /** Alarmlar: the server's alerts and their settings. */
+    val alerts = AlertsModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
+
     /** A long poll cannot be interrupted; a reply that arrives after the loop restarted is dropped. */
     @Volatile
     private var liveGeneration = 0
@@ -315,6 +318,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         _scheduled.value = ScheduledState()
         workspace.reset()
         permissions.reset()
+        alerts.reset()
         liveGeneration++
         synchronized(liveCursor) { liveCursor.reset() }
         _live.value = LiveState()

@@ -1773,7 +1773,8 @@ for (const advertised of advertisedTools) {
     assert.equal(schema.properties.target.type, "string", advertised.name);
   } else if (workspaceTools.includes(advertised.name)) {
     assert.ok(!required.includes("device_id"), advertised.name);
-  } else if (advertised.name !== "devices_list" && advertised.name !== "app_errors" && advertised.name !== "targets_list") {
+  } else if (advertised.name !== "devices_list" && advertised.name !== "app_errors" && advertised.name !== "targets_list" &&
+      advertised.name !== "alerts_list") {
     assert.ok(required.includes("device_id"), `Device routing not required: ${advertised.name}`);
     assert.equal(schema.properties.device_id.type, "string", advertised.name);
   }

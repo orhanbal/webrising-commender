@@ -35,8 +35,8 @@ public struct CenterSettings: Codable, Equatable {
     public var aiLogFolder: String?
     /// Days the daily log files are kept; 0 keeps them forever ("Süresiz").
     public var aiLogRetentionDays: Int = AiOperationLog.defaultRetentionDays
-    /// İzleme: one notification when a device's CPU, memory or disk stays at
-    /// 90 % or above, or it goes offline (FleetAlertTracker). On by default.
+    /// "Alarm bildirimleri": a notification on this Mac when a server alert
+    /// opens or resolves (AlertMonitor). On by default.
     public var monitorAlerts: Bool = true
     /// İzleme history: a CSV line a minute per device in `aiLogFolder`
     /// (FleetHistory). Off by default; local to this computer.

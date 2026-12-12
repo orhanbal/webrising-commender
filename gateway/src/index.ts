@@ -50,7 +50,7 @@ import { campaignResults, campaignSchema, listCampaigns, nextMessage, PLATFORMS,
 import { installRoute } from "./install-scripts.js";
 import { createDeviceLink, getDeviceLinkStatus, approveDeviceLink } from "./device-link.js";
 import { CENTER_PLATFORMS, createCenterLink, getCenterLinkStatus, approveCenterLink, centerLinkName, centerMayAccess } from "./center-link.js";
-import { deletePushToken, pushApprovalDecided, pushStatus, pushTest, savePushToken, validPushToken } from "./push.js";
+import { deletePushToken, pushApprovalDecided, pushStatus, pushTest, pushToTargets, savePushToken, validPushToken } from "./push.js";
 import { DeviceRouter } from "./device-router.js";
 import { reconcileRemoteSearchStops, recoverInterruptedSearches, setSearchPersistence } from "./search-sessions.js";
 import { PgSearchPersistence } from "./search-persistence.js";
@@ -84,6 +84,11 @@ import { deviceApprovalKeyForAgent, issueApproval, randomToken, redact, redactSe
 import { runMail, ScheduledTaskStore } from "./scheduled-tasks.js";
 import { ScheduledTaskRunner } from "./scheduled-task-runner.js";
 import { handleScheduledTasks, type ScheduledTasksContext } from "./scheduled-tasks-api.js";
+import { pgAlertStore, pgSamplerLock, startAlertSampler } from "./alert-sampler.js";
+import { notifyAlertChanges, notifyMax } from "./alert-notify.js";
+import { handleAlerts } from "./alerts-api.js";
+import { NotifyLimiter } from "./alerts.js";
+import { principalUserId } from "./ssh-connector.js";
 
 const host = process.env.HOST || "0.0.0.0";
 const port = Number(process.env.PORT || 8787);
@@ -240,6 +245,57 @@ function scheduledTasksContext(principal: Principal): ScheduledTasksContext {
 if (process.env.SCHEDULED_TASKS_DISABLED !== "true") {
   scheduledTaskRunner.start(Math.max(1_000, Number(process.env.SCHEDULED_TASKS_INTERVAL_MS || 30_000)));
 }
+
+// Server-side alerts (P3, alert-sampler.ts): one instance per round samples
+// every device and SSH server, evaluates the rules and notifies.
+const alertQuery = (text: string, values?: unknown[]) => db.query(text, values as unknown[]);
+const alertPushLimiter = new NotifyLimiter(notifyMax());
+const alertMailLimiter = new NotifyLimiter(notifyMax());
+const alertSampler = startAlertSampler({
+  lock: pgSamplerLock,
+  devices: async () => (await db.query(
+    `select id,organization_id,name,platform,agent_version,capabilities,root_capable,last_seen_at,${UPDATE_COLUMNS}
+       from devices where revoked_at is null order by organization_id, name, created_at`,
+  )).rows,
+  sshTargets: async () => (await db.query(
+    `select t.organization_id,c.user_id,t.target_id,t.name,c.name as center_name,
+            coalesce(c.connector_seen_at > now() - ($1::int * interval '1 second'), false) as online
+       from connector_targets t
+       join management_centers c on c.id=t.center_id and c.revoked_at is null
+       join users u on u.id=c.user_id and u.disabled_at is null
+      order by t.organization_id, c.user_id, t.name`,
+    [CONNECTOR_ONLINE_SECONDS],
+  )).rows,
+  online: (ids) => deviceRouter.onlineStatuses(ids),
+  rttMs: (id) => deviceRouter.rttMs(id),
+  agentRequest: (deviceId, action, signal) => deviceRouter.request(deviceId, action, undefined, signal),
+  // Read-only tools on the person's SSH servers, as that person (the İzleme
+  // screen reads the same overview); not an AI call, so nothing is audited.
+  sshCall: async (target, tool) => {
+    const principal: Principal = {
+      organizationId: target.organization_id, actor: "system:alerts", role: "viewer", global: false,
+      authKind: "session", userId: target.user_id,
+    };
+    const out = await sshTargetCall(principal, tool, {}, target.target_id, async () => {});
+    if (!out.isError) return { ok: true, data: out.data };
+    const data = out.data as { error?: string; message?: string };
+    return { ok: false, error: String(data?.error ?? data?.message ?? "error") };
+  },
+  store: pgAlertStore(alertQuery),
+  notify: (changes) => notifyAlertChanges(changes, {
+    query: alertQuery,
+    push: (targets, message) => pushToTargets(targets, message),
+    mail: (payload) => enqueueMail(payload),
+    mailConfigured,
+    now: () => Date.now(),
+    pushLimiter: alertPushLimiter,
+    mailLimiter: alertMailLimiter,
+  }).then(() => undefined, (error) => {
+    process.stderr.write(`alerts: notify failed: ${redact(error instanceof Error ? error.message : error)}\n`);
+  }),
+  now: () => Date.now(),
+  log: (line) => process.stderr.write(line + "\n"),
+}, process.env.ALERT_SAMPLER_DISABLED === "true" ? null : undefined);
 
 // Autonomous mode / time-limited full trust: when it expires, record it,
 // return the device to standard and tell the admins (instead of only
@@ -4507,6 +4563,17 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       return void json(res, 200, { items: [...items, ...ssh], observedAt: new Date().toISOString() });
     }
 
+    // Server-side alerts (alerts-api.ts): list, acknowledge, rules, mutes, preferences.
+    if (url.pathname.startsWith("/api/alerts") || url.pathname.startsWith("/api/alert-settings")) {
+      const reply = await handleAlerts(req.method || "GET", url, principal!, () => readJson(req), {
+        query: alertQuery,
+        userId: (p) => principalUserId(p),
+        audit: (p, deviceId, tool, risk, outcome, detail) => auditControl(p, deviceId, tool, risk, outcome, detail),
+        sampleNow: (options) => alertSampler.runNow(options),
+      });
+      if (reply) return void json(res, reply.status, reply.body);
+    }
+
     // Remote agent update from the apps (see fleet.ts for the two routes).
     const updateMatch = /^\/api\/devices\/([0-9a-f-]{36})\/update$/i.exec(url.pathname);
     if (req.method === "POST" && updateMatch) {
@@ -5720,6 +5787,7 @@ async function shutdown() {
   for (const client of wss.clients) client.close(1001, "shutdown");
   clearInterval(searchStopPollTimer);
   clearInterval(recoveryPollTimer);
+  alertSampler.stop();
   scheduledTaskRunner.stop();
   stopGrowthTimers();
   await flushCounters().catch(() => undefined);

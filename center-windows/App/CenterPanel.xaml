@@ -46,6 +46,8 @@
                     <Button x:Name="AgentBarButton" Content="Ajanı başlat" Click="StartAgent_Click" />
                 </InfoBar.ActionButton>
             </InfoBar>
+            <!-- Open server alerts (App.Alerts.cs); the button opens Alarmlar. Texts are set in code. -->
+            <InfoBar x:Name="AlarmBar" Severity="Error" IsClosable="False" />
             <InfoBar x:Name="ErrorBar" Severity="Error" IsClosable="True" />
             <!-- A new version, on every tab: the button installs it, the bar shows how far it is. -->
             <InfoBar x:Name="UpdateBar" Severity="Success" IsClosable="False" Title="Yeni sürüm var">
