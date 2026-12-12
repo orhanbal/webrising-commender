@@ -130,6 +130,23 @@ test("a Center may read the fleet and ask for updates", () => {
   assert.equal(centerMayAccess("POST", `/api/devices/${id}/processes`), false);
   assert.equal(centerMayAccess("GET", `/api/devices/${id}/processes/kill`), false);
   assert.equal(centerMayAccess("POST", "/api/device/request"), false, "no generic device actions");
+  const sid = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+  for (const [m, p] of [["POST", `/api/devices/${id}/terminal`], ["GET", `/api/devices/${id}/terminal/${sid}`],
+    ["POST", `/api/devices/${id}/terminal/${sid}/input`], ["POST", `/api/devices/${id}/terminal/${sid}/resize`],
+    ["DELETE", `/api/devices/${id}/terminal/${sid}`], ["GET", `/api/devices/${id}/files`],
+    ["GET", `/api/devices/${id}/files/content`], ["PUT", `/api/devices/${id}/files/content`],
+    ["POST", `/api/devices/${id}/files/mkdir`], ["POST", `/api/devices/${id}/files/move`],
+    ["POST", `/api/devices/${id}/files/delete`]] as const) {
+    assert.equal(centerMayAccess(m, p), true, `Terminal/Files: ${m} ${p}`);
+  }
+  assert.equal(centerMayAccess("PUT", `/api/devices/${id}/terminal`), false);
+  const ssh = "ssh-0123456789abcdef01234567";
+  for (const [m, p] of [["GET", `/api/devices/${id}/command-allowlist`], ["POST", `/api/devices/${id}/command-allowlist`],
+    ["DELETE", `/api/devices/${id}/command-allowlist/${sid}`], ["GET", `/api/ssh-targets/${ssh}/command-allowlist`],
+    ["POST", `/api/ssh-targets/${ssh}/command-allowlist`], ["DELETE", `/api/ssh-targets/${ssh}/command-allowlist/${sid}`]] as const) {
+    assert.equal(centerMayAccess(m, p), true, `allowlist: ${m} ${p}`);
+  }
+  assert.equal(centerMayAccess("DELETE", `/api/devices/${id}/command-allowlist`), false);
 });
 
 test("SSH servers: overview numbers, offline computers and a 30 s cache", async () => {

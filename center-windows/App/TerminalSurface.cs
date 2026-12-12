@@ -28,17 +28,7 @@ public static class TerminalSurface
     /// <summary>Loads the page into the tab's WebView2; <paramref name="input"/> sends what is typed (the window broadcasts to split panes).</summary>
     public static async Task InitAsync(TerminalTab tab, ServersController c, DispatcherQueue ui, Action<TerminalTab, string> input)
     {
-        await tab.View.EnsureCoreWebView2Async();
-        var core = tab.View.CoreWebView2;
-        core.Settings.AreDefaultContextMenusEnabled = false;
-        core.Settings.IsStatusBarEnabled = false;
-        core.Settings.AreDevToolsEnabled = false;
-        core.SetVirtualHostNameToFolderMapping("wecommander.terminal",
-            Path.Combine(AppContext.BaseDirectory, "Assets", "terminal"), CoreWebView2HostResourceAccessKind.Allow);
-        core.PermissionRequested += (_, e) =>
-        {
-            if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead) e.State = CoreWebView2PermissionState.Allow;
-        };
+        var core = await PrepareAsync(tab.View);
         core.WebMessageReceived += (sender, e) =>
         {
             JsonObject? m;
@@ -67,6 +57,62 @@ public static class TerminalSurface
                     ui.TryEnqueue(() => { App.Current.Settings.TerminalFontSize = size; App.Current.SaveSettings(); });
                     break;
             }
+        };
+        core.Navigate("https://wecommander.terminal/index.html");
+    }
+
+    /// <summary>The WebView2 settings and the page's folder, shared by every terminal.</summary>
+    private static async Task<CoreWebView2> PrepareAsync(WebView2 view)
+    {
+        await view.EnsureCoreWebView2Async();
+        var core = view.CoreWebView2;
+        core.Settings.AreDefaultContextMenusEnabled = false;
+        core.Settings.IsStatusBarEnabled = false;
+        core.Settings.AreDevToolsEnabled = false;
+        core.SetVirtualHostNameToFolderMapping("wecommander.terminal",
+            Path.Combine(AppContext.BaseDirectory, "Assets", "terminal"), CoreWebView2HostResourceAccessKind.Allow);
+        core.PermissionRequested += (_, e) =>
+        {
+            if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead) e.State = CoreWebView2PermissionState.Allow;
+        };
+        return core;
+    }
+
+    /// <summary>
+    /// The same page for an agent device's shell (DeviceTerminalWindow): no
+    /// command history or autocomplete. <paramref name="ready"/> gets the
+    /// page's size once it is loaded; <paramref name="input"/> what is typed;
+    /// <paramref name="resize"/> each new size. Output goes in with
+    /// <c>{"type":"output","data":base64}</c> through PostWebMessageAsString.
+    /// </summary>
+    public static async Task InitDeviceAsync(WebView2 view, DispatcherQueue ui, Action<int, int> ready, Action<string> input, Action<int, int> resize)
+    {
+        var core = await PrepareAsync(view);
+        core.WebMessageReceived += (_, e) =>
+        {
+            JsonObject? m;
+            try { m = JsonNode.Parse(e.TryGetWebMessageAsString()) as JsonObject; } catch (JsonException) { return; }
+            try
+            {
+                switch ((string?)m?["type"])
+                {
+                    case "ready":
+                        core.PostWebMessageAsString(SettingsJson());
+                        ready((int?)m!["cols"] ?? 100, (int?)m["rows"] ?? 30);
+                        break;
+                    case "input":
+                        input((string?)m!["data"] ?? "");
+                        break;
+                    case "resize":
+                        resize((int?)m!["cols"] ?? 100, (int?)m["rows"] ?? 30);
+                        break;
+                    case "fontSize":
+                        var size = (int?)m!["size"] ?? 13;
+                        ui.TryEnqueue(() => { App.Current.Settings.TerminalFontSize = size; App.Current.SaveSettings(); });
+                        break;
+                }
+            }
+            catch (Exception ex) { App.LogCrash(ex); }
         };
         core.Navigate("https://wecommander.terminal/index.html");
     }

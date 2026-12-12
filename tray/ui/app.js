@@ -149,7 +149,7 @@ function renderDevices() {
          d.agentVersion ? "sürüm " + d.agentVersion : null,
          d.trustLevel === "full" ? `otonom (${until(d.trustFullUntil)})` : d.trustLevel === "strict" ? "sıkı" : "standart"]
           .filter(Boolean).join(" · ")),
-      d.online ? el("div", { class: "row cardactions" }, procsButton(d)) : null,
+      d.online ? el("div", { class: "row cardactions" }, ...deviceButtons(d)) : null,
       updateControls(d, progressFor(d.id))))));
 }
 
@@ -409,7 +409,7 @@ function monitorCard(c) {
   if (c.ssh) return el("li", { class: "item mon" }, head, ...body);
   if (stateName === "online") {
     body.push(el("div", { class: "row cardactions" },
-      procsButton({ id: c.id, name: c.name, canEndProcesses: c.canEndProcesses === true })));
+      ...deviceButtons({ id: c.id, name: c.name, canEndProcesses: c.canEndProcesses === true })));
   }
   return el("li", { class: "item mon" }, head, ...body,
     updateControls(Object.assign({ id: c.id, name: c.name, online: c.online }, device), progressFor(c.id, c.updateView)));
@@ -836,12 +836,7 @@ function openProcs(device) {
   procs.view = null; procs.confirm = null; procs.notice = null; procs.killing = false;
   $("procSearch").value = "";
   $("procSort").value = procs.sort;
-  document.querySelector(".tabs").hidden = true;
-  for (const panel of document.querySelectorAll(".tab")) panel.hidden = true;
-  $("procScreen").hidden = false;
-  // İzleme and Canlı Akış stop reading while they are not on screen.
-  invoke("set_monitor_open", { open: false }).catch(() => {});
-  invoke("set_live_open", { open: false }).catch(() => {});
+  enterScreen("procScreen");
   renderProcs();
   loadProcs(false);
   restartProcTimer(5);
@@ -852,7 +847,28 @@ function closeProcs() {
   procs.device = null; procs.view = null; procs.confirm = null; procs.notice = null;
   clearInterval(procs.timer); procs.timer = null;
   invoke("processes_close").catch(() => {});
-  $("procScreen").hidden = true;
+  leaveScreen("procScreen");
+}
+
+// A device screen (Süreçler, Terminal, Dosyalar) takes the whole panel; only
+// one is open at a time.
+const SCREENS = ["procScreen", "termScreen", "fileScreen"];
+
+function enterScreen(id) {
+  if (id !== "procScreen") closeProcs();
+  if (id !== "termScreen") closeTerm();
+  if (id !== "fileScreen") closeFiles();
+  document.querySelector(".tabs").hidden = true;
+  for (const panel of document.querySelectorAll(".tab")) panel.hidden = true;
+  for (const screen of SCREENS) $(screen).hidden = screen !== id;
+  // İzleme and Canlı Akış stop reading while they are not on screen.
+  invoke("set_monitor_open", { open: false }).catch(() => {});
+  invoke("set_live_open", { open: false }).catch(() => {});
+}
+
+function leaveScreen(id) {
+  $(id).hidden = true;
+  if (SCREENS.some((s) => !$(s).hidden)) return;
   document.querySelector(".tabs").hidden = false;
   selectTab(tab);
 }
@@ -961,6 +977,526 @@ $("procConfirmYes").addEventListener("click", killProc);
 function procsButton(device) {
   return el("button", { class: "mini", title: "Bu cihazda çalışan süreçler", onclick: () => openProcs(device) }, "Süreçler");
 }
+
+// Süreçler, Terminal and Dosyalar for an online agent device.
+function deviceButtons(device) {
+  return [
+    procsButton(device),
+    el("button", { class: "mini", title: "Bu cihazda bir kabuk aç", onclick: () => openTerm(device) }, "Terminal"),
+    el("button", { class: "mini", title: "Bu cihazın izin verilen klasörleri", onclick: () => openFiles(device) }, "Dosyalar"),
+  ];
+}
+
+function role() { return (state && state.me && state.me.role) || ""; }
+
+// ---- Terminal: a shell on the device (workspace.rs reads it as plain text) ----
+const SESSION_CLOSED = "Oturum kapandı.";
+const term = {
+  device: null, sid: null, gen: 0, starting: false, closed: false, error: null,
+  timer: null, pollGen: null, kick: false,
+  typed: "", flushTimer: null, outbox: [], sending: false,
+  size: null, resizeTimer: null,
+};
+
+function termOpen() { return !!term.device; }
+
+function openTerm(device) {
+  term.device = { id: device.id, name: device.name };
+  enterScreen("termScreen");
+  $("termTitle").textContent = "Terminal — " + device.name;
+  startTerm();
+}
+
+function closeTerm() {
+  if (!termOpen()) return;
+  const { id } = term.device;
+  const sid = term.sid;
+  stopTerm();
+  term.device = null;
+  // Best effort: the screen closes at once.
+  if (sid) invoke("terminal_close", { id, sessionId: sid }).catch(() => {});
+  leaveScreen("termScreen");
+}
+
+function stopTerm() {
+  term.gen++;
+  clearTimeout(term.timer); term.timer = null;
+  clearTimeout(term.flushTimer); term.flushTimer = null;
+  clearTimeout(term.resizeTimer); term.resizeTimer = null;
+  term.sid = null; term.typed = ""; term.outbox = []; term.kick = false;
+}
+
+// Columns and rows that fit the output area.
+function termSize() {
+  const out = $("termOut");
+  const probe = el("span", {}, "M".repeat(10));
+  out.append(probe);
+  const rect = probe.getBoundingClientRect();
+  probe.remove();
+  const charWidth = rect.width / 10 || 7.2, lineHeight = rect.height || 16;
+  const style = getComputedStyle(out);
+  const width = out.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const height = out.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  return {
+    cols: Math.min(500, Math.max(10, Math.floor(width / charWidth) || 80)),
+    rows: Math.min(300, Math.max(5, Math.floor(height / lineHeight) || 24)),
+  };
+}
+
+async function startTerm() {
+  if (!termOpen()) return;
+  const old = term.sid;
+  stopTerm();
+  if (old) invoke("terminal_close", { id: term.device.id, sessionId: old }).catch(() => {});
+  const gen = term.gen, id = term.device.id;
+  term.starting = true; term.closed = false; term.error = null;
+  $("termOut").textContent = "";
+  renderTerm();
+  const size = termSize();
+  try {
+    const started = await invoke("terminal_open", { id, cols: size.cols, rows: size.rows });
+    if (gen !== term.gen || !termOpen()) {
+      invoke("terminal_close", { id, sessionId: started.sessionId }).catch(() => {});
+      return;
+    }
+    term.sid = started.sessionId;
+    term.size = size;
+    $("termTitle").textContent = started.title;
+    schedulePoll(0);
+  } catch (error) {
+    if (gen !== term.gen) return;
+    term.error = errorText(error);
+  } finally {
+    if (gen === term.gen) term.starting = false;
+  }
+  renderTerm();
+  if (term.sid) $("termInput").focus();
+}
+
+function schedulePoll(ms) {
+  if (term.pollGen === term.gen) { if (ms < 100) term.kick = true; return; }
+  clearTimeout(term.timer);
+  term.timer = setTimeout(pollTerm, ms);
+}
+
+// Every ~400 ms, at once while more is waiting, every 1.5 s after 10 s of
+// quiet (workspace.rs decides; it also skips reads while the panel is hidden).
+async function pollTerm() {
+  if (!termOpen() || !term.sid || term.pollGen === term.gen) return;
+  const gen = term.gen, id = term.device.id, sid = term.sid;
+  term.pollGen = gen; term.kick = false;
+  let next = 1500;
+  try {
+    const read = await invoke("terminal_poll", { id, sessionId: sid });
+    if (gen !== term.gen) return;
+    if (read.text != null) showTermText(read.text);
+    term.error = read.error || null;
+    if (read.closed) { term.sid = null; term.closed = true; term.error = null; }
+    else next = read.nextMs;
+  } catch (error) {
+    if (gen !== term.gen) return;
+    term.error = errorText(error);
+  } finally {
+    if (term.pollGen === gen) term.pollGen = null;
+  }
+  renderTerm();
+  if (term.sid && gen === term.gen) {
+    clearTimeout(term.timer);
+    term.timer = setTimeout(pollTerm, term.kick ? 0 : document.hidden ? Math.max(next, 1500) : next);
+  }
+}
+
+function showTermText(text) {
+  const out = $("termOut");
+  const atBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 24;
+  out.textContent = text;
+  if (atBottom) out.scrollTop = out.scrollHeight;
+}
+
+function renderTerm() {
+  if (!termOpen()) return;
+  $("termStatus").hidden = !term.starting;
+  $("termStatus").textContent = term.starting ? "Terminal açılıyor…" : "";
+  $("termError").hidden = !term.error;
+  $("termError").textContent = term.error || "";
+  const idle = !term.sid && !term.starting;
+  $("termClosed").hidden = !idle;
+  $("termClosedText").textContent = term.closed ? SESSION_CLOSED : "";
+  $("termInput").disabled = !term.sid;
+  $("termSend").disabled = !term.sid;
+  for (const key of $("termKeys").querySelectorAll("button")) key.disabled = !term.sid;
+}
+
+// Keystrokes within ~30 ms go as one request; one request at a time, in order.
+function sendKeys(data) {
+  if (!term.sid || !data) return;
+  term.typed += data;
+  if (!term.flushTimer) term.flushTimer = setTimeout(flushKeys, 30);
+}
+
+function flushKeys() {
+  term.flushTimer = null;
+  if (!term.typed) return;
+  term.outbox.push(term.typed);
+  term.typed = "";
+  pumpKeys();
+}
+
+async function pumpKeys() {
+  if (term.sending || !term.outbox.length || !term.sid) return;
+  const gen = term.gen, id = term.device.id, sid = term.sid;
+  const data = term.outbox.shift();
+  term.sending = true;
+  try {
+    await invoke("terminal_send", { id, sessionId: sid, data });
+    if (gen === term.gen) schedulePoll(50);
+  } catch (error) {
+    if (gen === term.gen) {
+      const text = errorText(error);
+      if (text === SESSION_CLOSED) { term.sid = null; term.closed = true; term.outbox = []; }
+      else term.error = text;
+      renderTerm();
+    }
+  } finally {
+    term.sending = false;
+  }
+  pumpKeys();
+}
+
+function sendTermLine() {
+  const input = $("termInput");
+  sendKeys(input.value + "\n");
+  input.value = "";
+}
+
+const TERM_KEYS = { esc: "\u001b", up: "\u001b[A", down: "\u001b[B" };
+
+$("termBack").addEventListener("click", closeTerm);
+$("termRestart").addEventListener("click", startTerm);
+$("termSend").addEventListener("click", () => { sendTermLine(); $("termInput").focus(); });
+$("termInput").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { event.preventDefault(); sendTermLine(); }
+  else if (event.key === "Tab") { event.preventDefault(); sendKeys($("termInput").value + "\t"); $("termInput").value = ""; }
+  else if (event.ctrlKey && (event.key === "c" || event.key === "C") && !$("termInput").value) { event.preventDefault(); sendKeys("\u0003"); }
+  else if (event.ctrlKey && (event.key === "d" || event.key === "D") && !$("termInput").value) { event.preventDefault(); sendKeys("\u0004"); }
+  else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !$("termInput").value) {
+    event.preventDefault();
+    sendKeys(event.key === "ArrowUp" ? TERM_KEYS.up : TERM_KEYS.down);
+  }
+});
+$("termKeys").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-key]");
+  if (!button) return;
+  const key = button.dataset.key;
+  sendKeys(TERM_KEYS[key] || key);
+  $("termInput").focus();
+});
+// The shell learns the new size when the view changes (debounced).
+new ResizeObserver(() => {
+  if (!term.sid) return;
+  clearTimeout(term.resizeTimer);
+  term.resizeTimer = setTimeout(() => {
+    if (!term.sid || $("termScreen").hidden) return;
+    const size = termSize();
+    if (term.size && size.cols === term.size.cols && size.rows === term.size.rows) return;
+    term.size = size;
+    invoke("terminal_resize", { id: term.device.id, sessionId: term.sid, cols: size.cols, rows: size.rows }).catch(() => {});
+  }, 300);
+}).observe($("termOut"));
+window.addEventListener("beforeunload", () => {
+  if (termOpen() && term.sid) invoke("terminal_close", { id: term.device.id, sessionId: term.sid }).catch(() => {});
+});
+
+// ---- Dosyalar: the device's allowed folders (workspace.rs) ----
+const files = {
+  device: null, gen: 0, roots: null, fileWrites: false, root: null, folder: null, listing: null,
+  loading: false, busy: false, error: null, notice: null, prompt: null, confirm: null,
+  file: null, dirty: false,
+};
+
+function filesOpen() { return !!files.device; }
+
+// Saving, a new folder and a rename are the operator's; deleting the admin's.
+function filesCanWrite() { return files.fileWrites && ["operator", "admin", "owner"].includes(role()); }
+function filesCanDelete() { return files.fileWrites && ["admin", "owner"].includes(role()); }
+
+function openFiles(device) {
+  Object.assign(files, {
+    device: { id: device.id, name: device.name }, gen: files.gen + 1, roots: null, fileWrites: false,
+    root: null, folder: null, listing: null, loading: false, busy: false, error: null, notice: null,
+    prompt: null, confirm: null, file: null, dirty: false,
+  });
+  enterScreen("fileScreen");
+  loadRoots();
+}
+
+function closeFiles() {
+  if (!filesOpen()) return;
+  files.device = null; files.gen++; files.file = null; files.listing = null;
+  leaveScreen("fileScreen");
+}
+
+async function loadRoots() {
+  const gen = files.gen, id = files.device.id;
+  files.loading = true; files.error = null;
+  renderFiles();
+  try {
+    const roots = await invoke("files_roots", { id });
+    if (gen !== files.gen) return;
+    files.roots = roots.roots; files.fileWrites = roots.fileWrites;
+  } catch (error) {
+    if (gen !== files.gen) return;
+    files.error = errorText(error);
+  }
+  files.loading = false;
+  renderFiles();
+}
+
+async function goTo(path, root) {
+  if (!filesOpen()) return;
+  const gen = ++files.gen, id = files.device.id;
+  files.loading = true; files.error = null; files.prompt = null; files.confirm = null;
+  renderFiles();
+  try {
+    const listing = await invoke("files_list", { id, path, root });
+    if (gen !== files.gen) return;
+    files.root = root; files.folder = path; files.listing = listing;
+  } catch (error) {
+    if (gen !== files.gen) return;
+    files.error = errorText(error);
+  }
+  files.loading = false;
+  renderFiles();
+}
+
+function refreshFiles() {
+  if (files.folder) goTo(files.folder, files.root);
+  else loadRoots();
+}
+
+function goUp() {
+  if (!files.listing) return;
+  if (files.listing.parent) goTo(files.listing.parent, files.root);
+  else { files.gen++; files.listing = null; files.folder = null; files.root = null; files.error = null; files.loading = false; renderFiles(); }
+}
+
+// "←" / Esc: an open prompt, then the editor, then the folder above, then out.
+function filesBack() {
+  if (files.prompt || files.confirm) { files.prompt = null; files.confirm = null; renderFiles(); return; }
+  if (files.file) { closeEditor(); return; }
+  if (files.listing) { goUp(); return; }
+  closeFiles();
+}
+
+async function openFile(item) {
+  const gen = ++files.gen, id = files.device.id;
+  files.busy = true; files.error = null; files.notice = null;
+  renderFiles();
+  try {
+    const file = await invoke("file_open", { id, path: item.path });
+    if (gen !== files.gen) return;
+    showFile(file);
+  } catch (error) {
+    if (gen !== files.gen) return;
+    files.error = errorText(error);
+  } finally {
+    if (gen === files.gen) files.busy = false;
+  }
+  renderFiles();
+}
+
+function showFile(file) {
+  files.file = file; files.dirty = false;
+  $("fileText").value = file.text == null ? "" : file.text;
+}
+
+function closeEditor(force) {
+  if (files.dirty && !force) {
+    files.confirm = { kind: "discard" };
+    renderFiles();
+    return;
+  }
+  files.file = null; files.dirty = false; files.confirm = null;
+  renderFiles();
+}
+
+async function saveFile() {
+  const f = files.file;
+  if (!f || f.text == null || files.busy || !filesCanWrite()) return;
+  const gen = files.gen, id = files.device.id;
+  files.busy = true; files.error = null; files.notice = null;
+  renderFiles();
+  try {
+    const saved = await invoke("file_save", { id, path: f.path, text: $("fileText").value, sha256: f.sha256 || null });
+    if (gen !== files.gen) return;
+    files.file = saved; files.dirty = false;
+    files.notice = { ok: true, text: `${saved.name} kaydedildi.` };
+  } catch (error) {
+    if (gen !== files.gen) return;
+    files.error = errorText(error);
+  } finally {
+    if (gen === files.gen) files.busy = false;
+  }
+  renderFiles();
+}
+
+function askName(kind, item) {
+  files.prompt = { kind, item };
+  files.confirm = null; files.notice = null; files.error = null;
+  renderFiles();
+  const input = $("filePromptInput");
+  input.value = item ? item.name : "";
+  input.focus();
+  input.select();
+}
+
+async function filesChange(command, args, after) {
+  if (files.busy || !filesOpen()) return;
+  const gen = files.gen;
+  files.busy = true; files.error = null; files.notice = null;
+  renderFiles();
+  let result;
+  try {
+    result = await invoke(command, Object.assign({ id: files.device.id }, args));
+    if (gen !== files.gen) return;
+    files.prompt = null; files.confirm = null;
+    if (after) after(result);
+    else if (result) files.notice = { ok: true, text: result };
+  } catch (error) {
+    if (gen !== files.gen) return;
+    files.error = errorText(error);
+  } finally {
+    if (gen === files.gen) files.busy = false;
+  }
+  renderFiles();
+  // Refresh after each change.
+  if (gen === files.gen && files.folder && !files.error) goTo(files.folder, files.root);
+}
+
+function promptOk() {
+  const p = files.prompt;
+  if (!p) return;
+  const name = $("filePromptInput").value;
+  if (p.kind === "folder") filesChange("files_mkdir", { folder: files.folder, name });
+  else if (p.kind === "rename") filesChange("files_rename", { folder: files.folder, path: p.item.path, name });
+  else if (p.kind === "file") filesChange("file_new", { folder: files.folder, name }, (file) => showFile(file));
+}
+
+function confirmYes() {
+  const c = files.confirm;
+  if (!c) return;
+  if (c.kind === "discard") { closeEditor(true); return; }
+  filesChange("files_delete", { path: c.item.path, directory: c.item.kind === "directory" });
+}
+
+function fileRow(item) {
+  const dir = item.kind === "directory";
+  const actions = [];
+  if (filesCanWrite()) actions.push(el("button", { class: "ghost mini", disabled: files.busy, onclick: () => askName("rename", item) }, "Yeniden adlandır"));
+  if (filesCanDelete()) {
+    actions.push(el("button", { class: "ghost mini", disabled: files.busy, onclick: () => {
+      files.confirm = { kind: "delete", item }; files.prompt = null; files.notice = null; renderFiles();
+    } }, "Sil"));
+  }
+  return el("li", { class: "item fileitem" },
+    el("button", {
+      class: "fname" + (dir ? " dir" : ""), title: item.path, disabled: files.busy || item.kind === "other",
+      onclick: () => (dir ? goTo(item.path, files.root) : openFile(item)),
+    }, dir ? item.name + "/" : item.name),
+    item.sizeText ? el("span", { class: "small muted fsize" }, item.sizeText) : null,
+    ...actions);
+}
+
+function renderFiles() {
+  if (!filesOpen()) return;
+  const editing = !!files.file;
+  $("fileTitle").textContent = "Dosyalar — " + files.device.name;
+  $("filePath").textContent = editing ? files.file.path : files.folder || "İzin verilen klasörler";
+  $("fileActions").hidden = editing;
+  $("fileUp").disabled = !files.listing || files.loading;
+  $("fileRefresh").disabled = files.loading;
+  const inFolder = !!files.listing;
+  $("fileNewFolder").hidden = !inFolder || !filesCanWrite();
+  $("fileNewFile").hidden = !inFolder || !filesCanWrite();
+  $("fileNewFolder").disabled = $("fileNewFile").disabled = files.busy;
+  $("fileWritesOff").hidden = files.roots == null || files.fileWrites;
+  const notice = noticeNode(files.notice);
+  $("fileNotice").hidden = !notice;
+  $("fileNotice").replaceChildren(...(notice ? [notice] : []));
+
+  const p = files.prompt;
+  $("filePrompt").hidden = !p;
+  if (p) {
+    $("filePromptText").textContent = p.kind === "folder" ? "Yeni klasörün adı:"
+      : p.kind === "file" ? "Yeni dosyanın adı:" : `${p.item.name} için yeni ad:`;
+  }
+  $("filePromptOk").disabled = files.busy;
+  const c = files.confirm;
+  $("fileConfirm").hidden = !c;
+  if (c) {
+    $("fileConfirmText").textContent = c.kind === "discard" ? "Kaydedilmemiş değişiklikler silinsin mi?"
+      : c.item.kind === "directory" ? `${c.item.name} klasörü ve içindekiler silinsin mi?` : `${c.item.name} silinsin mi?`;
+    $("fileConfirmYes").textContent = c.kind === "discard" ? "Değişiklikleri at" : files.busy ? "Siliniyor…" : "Sil";
+  }
+  $("fileConfirmYes").disabled = files.busy;
+
+  $("fileError").hidden = !files.error;
+  $("fileError").textContent = files.error || "";
+  $("fileStatus").hidden = !(files.loading || files.busy);
+  $("fileStatus").textContent = files.loading ? "Yükleniyor…" : files.busy ? "Bekleniyor…" : "";
+
+  $("fileEditor").hidden = !editing;
+  $("fileList").hidden = editing;
+  if (editing) {
+    const f = files.file;
+    $("fileList").replaceChildren();
+    $("fileEmpty").hidden = true;
+    $("fileName").textContent = f.name + (files.dirty ? " •" : "");
+    $("fileSize").textContent = f.sizeText;
+    const binary = f.text == null;
+    $("fileBinary").hidden = !binary;
+    $("fileText").hidden = binary;
+    $("fileText").readOnly = !filesCanWrite();
+    $("fileSave").hidden = binary || !filesCanWrite();
+    $("fileSave").disabled = files.busy || !files.dirty;
+    $("fileSave").textContent = files.busy ? "Kaydediliyor…" : "Kaydet";
+    return;
+  }
+  if (inFolder) {
+    const items = files.listing.items || [];
+    $("fileList").replaceChildren(...items.map(fileRow));
+    $("fileEmpty").hidden = files.loading || items.length > 0;
+    $("fileEmpty").textContent = "Bu klasör boş.";
+  } else {
+    const roots = files.roots || [];
+    $("fileList").replaceChildren(...roots.map((root) => el("li", { class: "item fileitem" },
+      el("button", { class: "fname dir", title: root, disabled: files.loading, onclick: () => goTo(root, root) }, root))));
+    $("fileEmpty").hidden = files.loading || files.roots == null || roots.length > 0;
+    $("fileEmpty").textContent = "Bu cihazda izin verilen klasör yok.";
+  }
+}
+
+$("fileBack").addEventListener("click", filesBack);
+$("fileUp").addEventListener("click", goUp);
+$("fileRefresh").addEventListener("click", refreshFiles);
+$("fileNewFolder").addEventListener("click", () => askName("folder"));
+$("fileNewFile").addEventListener("click", () => askName("file"));
+$("filePromptOk").addEventListener("click", promptOk);
+$("filePromptNo").addEventListener("click", () => { files.prompt = null; renderFiles(); });
+$("filePromptInput").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { event.preventDefault(); promptOk(); }
+});
+$("fileConfirmYes").addEventListener("click", confirmYes);
+$("fileConfirmNo").addEventListener("click", () => { files.confirm = null; renderFiles(); });
+$("fileSave").addEventListener("click", saveFile);
+$("fileCloseEditor").addEventListener("click", () => closeEditor(false));
+$("fileText").addEventListener("input", () => {
+  if (!files.file) return;
+  if (!files.dirty) { files.dirty = true; renderFiles(); }
+});
+$("fileText").addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && (event.key === "s" || event.key === "S")) { event.preventDefault(); saveFile(); }
+});
 
 // ---- Zamanlanmış görevler (sched.rs words everything; the window renders) ----
 const tasks = { view: null, loading: false, error: null, notice: null, deleting: null, busy: new Set(), pane: null, previewTimer: null, previewSeq: 0 };
@@ -1257,7 +1793,7 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
-    if (state.phase !== "signedIn") { closeProcs(); tasks.view = null; tasks.pane = null; tasks.notice = null; }
+    if (state.phase !== "signedIn") { closeProcs(); closeTerm(); closeFiles(); tasks.view = null; tasks.pane = null; tasks.notice = null; }
     if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
     if (state.phase === "signedIn" && tab === "tasks") loadTasks();
   }
@@ -1352,8 +1888,11 @@ $("agentOffYes").addEventListener("click", async () => { $("agentConfirm").hidde
 $("closePanel").addEventListener("click", () => invoke("hide_panel"));
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
-  // Esc leaves Süreçler or a task form first, then hides the panel.
+  // Esc leaves Süreçler, Terminal, Dosyalar (the editor first) or a task
+  // form first, then hides the panel.
   if (procsOpen()) { closeProcs(); return; }
+  if (termOpen()) { closeTerm(); return; }
+  if (filesOpen()) { filesBack(); return; }
   if (tab === "tasks" && tasks.pane) { closePane(); return; }
   invoke("hide_panel");
 });

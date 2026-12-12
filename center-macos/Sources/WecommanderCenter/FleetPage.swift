@@ -313,12 +313,24 @@ struct FleetCardView: View {
                     }
                 }
                 details(health)
-                HStack(spacing: 8) {
-                    if let address = FleetText.primaryAddress(health) {
-                        FleetAddressButton(address: address)
+                // The address and the buttons on one row when they fit, else the buttons below.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        if let address = FleetText.primaryAddress(health) {
+                            FleetAddressButton(address: address)
+                        }
+                        Spacer(minLength: 0)
+                        processesButton
                     }
-                    Spacer(minLength: 0)
-                    processesButton
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let address = FleetText.primaryAddress(health) {
+                            FleetAddressButton(address: address)
+                        }
+                        HStack(spacing: 8) {
+                            Spacer(minLength: 0)
+                            processesButton
+                        }
+                    }
                 }
             } else if item.status == .unresponsive {
                 Text(item.errorText ?? L.t("Yanıt vermiyor"))
@@ -339,6 +351,8 @@ struct FleetCardView: View {
         .contextMenu {
             if item.status == .online && !item.isSSH {
                 Button(L.t("Süreçler…")) { openProcesses() }
+                Button(L.t("Terminal…")) { openTerminal() }
+                Button(L.t("Dosyalar…")) { openFiles() }
             }
             if let address = FleetText.primaryAddress(item.health) {
                 Button(L.t("IP adresini kopyala")) { FleetAddressButton.copy(address) }
@@ -353,14 +367,31 @@ struct FleetCardView: View {
         return [platform, version.map { L.f("Sürüm {0}", $0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// "Süreçler": the device's processes in their own window (online agent devices only).
+    /// "Süreçler", "Terminal" and "Dosyalar": the device's processes, shell and
+    /// allowed folders in their own windows (online agent devices only).
     @ViewBuilder
     private var processesButton: some View {
         if !item.isSSH {
             Button(L.t("Süreçler")) { openProcesses() }
                 .controlSize(.small)
                 .help(L.t("Bu cihazdaki süreçleri gör ve gerekirse sonlandır."))
+            Button(L.t("Terminal")) { openTerminal() }
+                .controlSize(.small)
+                .help(L.t("Bu cihazda bir terminal aç."))
+            Button(L.t("Dosyalar")) { openFiles() }
+                .controlSize(.small)
+                .help(L.t("Bu cihazın izin verilen klasörlerindeki dosyaları gör ve düzenle."))
         }
+    }
+
+    private func openTerminal() {
+        guard !item.isSSH else { return }
+        DeviceTerminalWindows.show(app: app, deviceId: item.id, name: item.name)
+    }
+
+    private func openFiles() {
+        guard !item.isSSH else { return }
+        DeviceFilesWindows.show(app: app, deviceId: item.id, name: item.name)
     }
 
     private func openProcesses() {

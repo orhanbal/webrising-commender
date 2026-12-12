@@ -105,6 +105,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val _scheduled = MutableStateFlow(ScheduledState())
     val scheduled: StateFlow<ScheduledState> = _scheduled.asStateFlow()
 
+    /** Dosyalar and Terminal of an agent device. */
+    val workspace = DeviceWorkspace(
+        app, viewModelScope, api = { store.api() },
+        unauthorized = { fail(it) },
+        showMessage = { text -> _state.update { it.copy(message = text) } },
+        showError = { text -> _state.update { it.copy(error = text) } },
+    )
+
     /** A long poll cannot be interrupted; a reply that arrives after the loop restarted is dropped. */
     @Volatile
     private var liveGeneration = 0
@@ -235,6 +243,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         _monitor.value = MonitorState()
         _processes.value = ProcessesState()
         _scheduled.value = ScheduledState()
+        workspace.reset()
         liveGeneration++
         synchronized(liveCursor) { liveCursor.reset() }
         _live.value = LiveState()

@@ -3,7 +3,8 @@ namespace Wecommander.Center.Core;
 /// <summary>
 /// The account's agent devices in the Servers list ("Agent ile bağlı"): the
 /// machines connected through the WECOMMANDER agent, next to the saved SSH
-/// hosts. Their terminal, files and AI permissions open in the web panel; a
+/// hosts. Their terminal and files open in the app's own windows
+/// (DeviceTerminalWindow, DeviceFilesWindow); AI permissions in the web panel; a
 /// device can also be saved as an SSH host with its name and address filled in.
 /// </summary>
 public static class AgentDevices
@@ -53,12 +54,7 @@ public static class AgentDevices
         return dot > 0 && !char.IsDigit(name[0]) ? name[..dot] : name;
     }
 
-    public static string TerminalUrl(string server, string deviceId) => Page(server, "/terminal", deviceId);
-    public static string FilesUrl(string server, string deviceId) => Page(server, "/files", deviceId);
     public static string PermissionsUrl(string server, string deviceId) => RootSetup.PermissionsUrl(server, deviceId);
-
-    private static string Page(string server, string path, string deviceId) =>
-        server.TrimEnd('/') + path + "?device=" + Uri.EscapeDataString(deviceId);
 
     /// <summary>What the list shows, to redraw only when it changed (the panel syncs every few seconds).</summary>
     public static string Signature(IEnumerable<Device> devices) =>

@@ -62,6 +62,7 @@ import { claimCalls, CONNECTOR_ONLINE_SECONDS, finishCall, listSshTargets, parse
 import { handleOAuthHttp, oauthChallenge } from "./oauth.js";
 import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
+import { matchWorkspaceRoute, plainRoot, withContentSha256, withPlainPaths, workspaceHasBody, workspaceRisk, workspaceRole, workspaceStep } from "./device-workspace.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { connectionsRoute } from "./connections.js";
 import { attributeSignup, consolePartnersRoute, handlePartnerLink, normalizeCode, partnerRoute, publicProgram, viaFromCookie, type RouteResult } from "./affiliates.js";
@@ -420,6 +421,17 @@ const ROOT_INSTALL_COMMAND = "curl -fsSL https://wecommander.app/install.sh | sh
  *  signed-in desktop app (Management Center). Never an MCP client or API key. */
 function canChangePermissions(principal: Principal) {
   return (principal.authKind === "session" || principal.authKind === "center") && Boolean(principal.userId);
+}
+
+/** Who may change a command allowlist: a browser session, or the signed-in
+ *  desktop app — where adding a command (which widens what AI may run without
+ *  approval) needs the current password, as raising trust does. Removing
+ *  one only narrows. Never an AI client or API key. */
+async function allowlistChangeAllowed(principal: Principal, adding: boolean, password: string | undefined) {
+  if (principal.authKind === "session" && principal.userId) return "ok";
+  if (principal.authKind !== "center" || !principal.userId) return "browser_session_required";
+  if (!adding) return "ok";
+  return (await reauthenticated(principal.userId, password)) ? "ok" : "reauthentication_failed";
 }
 
 const TRUST_ORDER = { strict: 0, standard: 1, full: 2 } as const;
@@ -4601,6 +4613,45 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       }
     }
 
+    // Terminal and Files screens in the apps (device-workspace.ts). The admin
+    // working in the app is the person approving each high-risk step.
+    const workspace = matchWorkspaceRoute(req.method ?? "", url.pathname);
+    if (workspace) {
+      if (!requireRole(principal!, workspaceRole(workspace.route), res)) return;
+      const { deviceId, route } = workspace;
+      const found = await db.query("select 1 from devices where id=$1 and organization_id=$2 and revoked_at is null",
+        [deviceId, principal!.organizationId]);
+      if (!found.rowCount) return void json(res, 404, { error: "device_not_found" });
+      let step;
+      try {
+        step = workspaceStep(route, url.searchParams, workspaceHasBody(route) ? await readJson(req) : undefined);
+      } catch (error) {
+        if (error instanceof z.ZodError || error instanceof SyntaxError) return void json(res, 400, { error: "invalid_request" });
+        throw error;
+      }
+      if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline" });
+      const context = { organizationId: principal!.organizationId, actor: principal!.actor };
+      const send = (action: AgentAction, token?: string) =>
+        deviceRouter.request(deviceId, action, token, undefined, undefined, undefined, undefined, context);
+      try {
+        if (!step) {
+          // Files with no folder chosen yet: the device's allowed folders.
+          const policy = await send({ kind: "policy_info" }) as { allowedRoots?: unknown; fileWrites?: unknown };
+          return void json(res, 200, {
+            path: null, roots: Array.isArray(policy.allowedRoots) ? policy.allowedRoots.map((r) => plainRoot(String(r))) : [],
+            fileWrites: policy.fileWrites === "enabled",
+          });
+        }
+        const data = await send(step.action, step.approve ? issueApproval(deviceId, step.action, 60).token : undefined);
+        if (step.audit) await auditControl(principal!, deviceId, step.audit, workspaceRisk(step), "success", step.label);
+        return void json(res, 200, route.op === "files_read" ? withContentSha256(data) : route.op === "files_list" ? withPlainPaths(data) : data);
+      } catch (error) {
+        const detail = redact(error instanceof Error ? error.message : error);
+        if (step?.audit) await auditControl(principal!, deviceId, step.audit, workspaceRisk(step), "error", `${step.label}: ${detail}`);
+        return void json(res, 422, { ok: false, error: detail });
+      }
+    }
+
     // The desktop app on that computer says how it was installed (Microsoft Store or
     // not) and, for a Store copy, whether the Store has an update for it.
     const appInfoMatch = /^\/api\/devices\/([0-9a-f-]{36})\/app-info$/i.exec(url.pathname);
@@ -4806,11 +4857,9 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       // Changes: a browser session, or the signed-in desktop app for trust,
       // run as and the safety net (widening always needs the password there).
       // The command allowlist stays browser-only. No AI client or API key.
-      if (req.method !== "GET") {
-        const allowed = what === "command-allowlist"
-          ? principal!.authKind === "session" && Boolean(principal!.userId)
-          : canChangePermissions(principal!);
-        if (!allowed) return void json(res, 403, { error: "browser_session_required" });
+      // The password check for adding an allowed command comes below.
+      if (req.method !== "GET" && !canChangePermissions(principal!)) {
+        return void json(res, 403, { error: "browser_session_required" });
       }
       const target = (await ownSshTargets(principal!)).find((t) => t.target_id === targetId);
       if (!target) return void json(res, 404, { error: "target_not_found" });
@@ -4825,8 +4874,15 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         return void json(res, 200, { items: rows.rows });
       }
       if (what === "command-allowlist") {
+        if (req.method === "DELETE") {
+          const allowed = await allowlistChangeAllowed(principal!, false, undefined);
+          if (allowed !== "ok") return void json(res, 403, { error: allowed });
+        }
         if (req.method === "POST" && !entryId) {
-          const body = z.object({ pattern: z.string().max(512) }).parse(await readJson(req));
+          const body = z.object({ pattern: z.string().max(512), currentPassword: z.string().min(1).max(256).optional() })
+            .parse(await readJson(req));
+          const allowed = await allowlistChangeAllowed(principal!, true, body.currentPassword);
+          if (allowed !== "ok") return void json(res, 403, { error: allowed });
           const pattern = normalizePattern(body.pattern);
           if (!pattern) return void json(res, 400, { error: "pattern_not_allowed" });
           const count = await db.query<{ n: number }>(
@@ -5081,6 +5137,9 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         [deviceId, principal!.organizationId],
       );
       if (!device.rowCount) return void json(res, 404, { error: "device_not_found" });
+      if (req.method !== "GET" && !canChangePermissions(principal!)) {
+        return void json(res, 403, { error: "browser_session_required" });
+      }
       if (req.method === "GET" && !entryId) {
         const rows = await db.query(
           "select id,pattern,created_by,created_at from device_command_allowlist where organization_id=$1 and device_id=$2 order by created_at",
@@ -5088,11 +5147,15 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         );
         return void json(res, 200, { items: rows.rows });
       }
-      if (principal!.authKind !== "session") {
-        return void json(res, 403, { error: "browser_session_required" });
+      if (req.method === "DELETE") {
+        const allowed = await allowlistChangeAllowed(principal!, false, undefined);
+        if (allowed !== "ok") return void json(res, 403, { error: allowed });
       }
       if (req.method === "POST" && !entryId) {
-        const body = z.object({ pattern: z.string().max(512) }).parse(await readJson(req));
+        const body = z.object({ pattern: z.string().max(512), currentPassword: z.string().min(1).max(256).optional() })
+          .parse(await readJson(req));
+        const allowed = await allowlistChangeAllowed(principal!, true, body.currentPassword);
+        if (allowed !== "ok") return void json(res, 403, { error: allowed });
         const pattern = normalizePattern(body.pattern);
         if (!pattern) return void json(res, 400, { error: "pattern_not_allowed" });
         const count = await db.query<{ n: number }>(

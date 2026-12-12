@@ -20,6 +20,7 @@ mod procs;
 mod sched;
 mod selfupdate;
 mod store;
+mod workspace;
 
 use api::{Api, ApiError, AutonomyItem, Device, Me};
 use serde::Serialize;
@@ -2511,6 +2512,19 @@ fn main() {
             procs::processes_view,
             procs::processes_close,
             procs::process_kill,
+            workspace::files_roots,
+            workspace::files_list,
+            workspace::file_open,
+            workspace::file_save,
+            workspace::file_new,
+            workspace::files_mkdir,
+            workspace::files_rename,
+            workspace::files_delete,
+            workspace::terminal_open,
+            workspace::terminal_poll,
+            workspace::terminal_send,
+            workspace::terminal_resize,
+            workspace::terminal_close,
             sched::sched_list,
             sched::sched_set_enabled,
             sched::sched_run,

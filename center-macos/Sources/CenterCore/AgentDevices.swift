@@ -2,7 +2,7 @@ import Foundation
 
 /// The account's agent devices in the Servers list ("Agent ile bağlı"): the
 /// machines connected through the WECOMMANDER agent, next to the saved SSH
-/// hosts. Their terminal, files and AI permissions open in the web panel; a
+/// hosts. Their terminal and files open in the app (DeviceWorkspace.swift); a
 /// device can also be saved as an SSH host with its name and address filled in.
 /// Same rules as center-windows/Core/AgentDevices.cs.
 public enum AgentDevices {
@@ -60,16 +60,7 @@ public enum AgentDevices {
         return String(name[..<dot])
     }
 
-    public static func terminalURL(server: String, deviceId: String) -> String { page(server, "/terminal", deviceId) }
-    public static func filesURL(server: String, deviceId: String) -> String { page(server, "/files", deviceId) }
     public static func permissionsURL(server: String, deviceId: String) -> String {
         RootSetup.permissionsURL(server: server, deviceId: deviceId)
-    }
-
-    private static func page(_ server: String, _ path: String, _ deviceId: String) -> String {
-        var base = server
-        while base.hasSuffix("/") { base.removeLast() }
-        let escaped = deviceId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? deviceId
-        return base + path + "?device=" + escaped
     }
 }

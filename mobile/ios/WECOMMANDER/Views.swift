@@ -245,6 +245,7 @@ struct DevicesView: View {
     @EnvironmentObject var model: AppModel
     @State private var editing: Device?
     @State private var processes: ProcessesTarget?
+    @State private var workspace: WorkspaceTarget?
 
     var body: some View {
         NavigationStack {
@@ -269,6 +270,10 @@ struct DevicesView: View {
                             if d.online {
                                 Button(L.t("Süreçler")) { processes = ProcessesTarget(id: d.id, name: d.name) }
                                     .tint(Brand.surfaceHigh)
+                                Button(L.t("Terminal")) { workspace = WorkspaceTarget(deviceId: d.id, name: d.name, screen: .terminal) }
+                                    .tint(Brand.surface)
+                                Button(L.t("Dosyalar")) { workspace = WorkspaceTarget(deviceId: d.id, name: d.name, screen: .files) }
+                                    .tint(Brand.stroke)
                             }
                         }
                 }
@@ -278,6 +283,7 @@ struct DevicesView: View {
             .refreshable { await model.refresh() }
             .sheet(item: $editing) { device in PermissionsView(device: device) }
             .navigationDestination(item: $processes) { target in DeviceProcessesView(target: target) }
+            .navigationDestination(item: $workspace) { target in WorkspaceDestination(target: target) }
         }
     }
 }

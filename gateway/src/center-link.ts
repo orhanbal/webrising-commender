@@ -1,3 +1,4 @@
+import { matchWorkspaceRoute } from "./device-workspace.js";
 import crypto from "node:crypto";
 import { db } from "./db.js";
 import { newCenterToken, type Principal } from "./auth.js";
@@ -151,12 +152,18 @@ export function centerMayAccess(method: string, pathname: string) {
   if (method === "GET" && pathname === "/api/center/connector/claim") return true;
   if (method === "POST" && /^\/api\/center\/connector\/calls\/[0-9a-f-]{36}\/result$/i.test(pathname)) return true;
   // AI permissions from the app (docs/AI_PERMISSIONS.md): trust, run as and the
-  // safety net of the user's devices and own SSH targets. The handlers ask
-  // for the current password on every widening from a Center; the command
-  // allowlists stay browser-only.
+  // safety net of the user's devices and own SSH targets, and their command
+  // allowlists. The handlers ask for the current password on every widening
+  // from a Center (adding an allowed command included).
   if (method === "GET" && pathname === "/api/ssh-targets") return true;
   if (method === "PUT" && /^\/api\/devices\/[0-9a-f-]{36}\/(trust|run-as|safety-net)$/i.test(pathname)) return true;
   if (method === "PUT" && /^\/api\/ssh-targets\/ssh-[0-9a-f]{24}\/(trust|run-as|safety-net)$/.test(pathname)) return true;
+  if (/^\/api\/devices\/[0-9a-f-]{36}\/command-allowlist$/i.test(pathname) && (method === "GET" || method === "POST")) return true;
+  if (method === "DELETE" && /^\/api\/devices\/[0-9a-f-]{36}\/command-allowlist\/[0-9a-f-]{36}$/i.test(pathname)) return true;
+  if (/^\/api\/ssh-targets\/ssh-[0-9a-f]{24}\/command-allowlist$/.test(pathname) && (method === "GET" || method === "POST")) return true;
+  if (method === "DELETE" && /^\/api\/ssh-targets\/ssh-[0-9a-f]{24}\/command-allowlist\/[0-9a-f-]{36}$/i.test(pathname)) return true;
+  // Terminal and Files screens (device-workspace.ts; roles and approvals there).
+  if (matchWorkspaceRoute(method, pathname)) return true;
   // WECOMMANDER scheduled tasks: managed from the app, SSH runs claimed and reported by it.
   if (centerMayUseScheduledTasks(method, pathname)) return true;
   return false;

@@ -408,7 +408,7 @@ fn build_view(
 
 // ---- commands ----
 
-fn device_name(app: &tauri::AppHandle, id: &str) -> String {
+pub(crate) fn device_name(app: &tauri::AppHandle, id: &str) -> String {
     use tauri::Manager;
     let state = app.state::<crate::AppState>();
     let inner = state.inner.lock().unwrap();

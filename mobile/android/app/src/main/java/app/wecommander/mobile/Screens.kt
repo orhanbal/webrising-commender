@@ -356,6 +356,8 @@ fun DevicesScreen(
     onRefresh: () -> Unit,
     onProcesses: (String) -> Unit = {},
     onTasks: () -> Unit = {},
+    onTerminal: (String) -> Unit = {},
+    onFiles: (String) -> Unit = {},
 ) {
     val forever = stringResource(R.string.forever)
     var refreshing by remember { mutableStateOf(false) }
@@ -441,6 +443,8 @@ fun DevicesScreen(
                             TextButton(onClick = { editing = device }) { Text(stringResource(R.string.permissions)) }
                             if (device.online) {
                                 TextButton(onClick = { onProcesses(device.id) }) { Text(stringResource(R.string.processes_button)) }
+                                TextButton(onClick = { onTerminal(device.id) }) { Text(stringResource(R.string.terminal_button)) }
+                                TextButton(onClick = { onFiles(device.id) }) { Text(stringResource(R.string.files_button)) }
                             }
                         }
                     }

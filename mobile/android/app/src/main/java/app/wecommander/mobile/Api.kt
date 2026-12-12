@@ -187,6 +187,68 @@ class Api(base: String, private val token: String? = null) {
         request("POST", "/api/devices/${deviceId.lowercase()}/processes/kill", processKillBody(process), readTimeoutMs = 45_000)
     }
 
+    // ---- Dosyalar and Terminal of an agent device (gateway/src/device-workspace.ts) ----
+    // 404 device_not_found, 409 device_offline, 403 forbidden and 422 {error} (the agent refused) come as [Error.Http].
+
+    private fun dev(deviceId: String): String {
+        requireId(deviceId)
+        return "/api/devices/${deviceId.lowercase()}"
+    }
+
+    private fun enc(value: String): String = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    fun fileRoots(deviceId: String): FileRoots = parseFileRoots(request("GET", "${dev(deviceId)}/files"))
+
+    fun listFiles(deviceId: String, path: String): List<FileItem> =
+        parseFileListing(request("GET", "${dev(deviceId)}/files?path=${enc(path)}", readTimeoutMs = 45_000))
+
+    fun readFile(deviceId: String, path: String): FileContent =
+        parseFileContent(request("GET", "${dev(deviceId)}/files/content?path=${enc(path)}", readTimeoutMs = 60_000))
+
+    /** [expectedSha256]: the hash read when the file was opened; the agent refuses (422) if it changed since. */
+    fun writeFile(deviceId: String, path: String, bytes: ByteArray, expectedSha256: String?) {
+        val body = fileWriteBody(path, Base64.getEncoder().encodeToString(bytes), expectedSha256)
+        request("PUT", "${dev(deviceId)}/files/content", body, readTimeoutMs = 60_000)
+    }
+
+    fun makeFolder(deviceId: String, path: String) {
+        request("POST", "${dev(deviceId)}/files/mkdir", JSONObject().put("path", path), readTimeoutMs = 45_000)
+    }
+
+    fun moveFile(deviceId: String, source: String, destination: String) {
+        request("POST", "${dev(deviceId)}/files/move", JSONObject().put("source", source).put("destination", destination), readTimeoutMs = 45_000)
+    }
+
+    fun deleteFile(deviceId: String, path: String, recursive: Boolean) {
+        request("POST", "${dev(deviceId)}/files/delete", JSONObject().put("path", path).put("recursive", recursive), readTimeoutMs = 60_000)
+    }
+
+    /** Starts a shell on the device; returns its session id. */
+    fun terminalStart(deviceId: String, cols: Int, rows: Int): String {
+        val json = request("POST", "${dev(deviceId)}/terminal", JSONObject().put("cols", cols).put("rows", rows), readTimeoutMs = 45_000)
+        return json.optNullable("sessionId") ?: throw Error.Http(422, "no_session")
+    }
+
+    fun terminalRead(deviceId: String, sessionId: String): TerminalChunk {
+        requireId(sessionId)
+        return parseTerminalChunk(request("GET", "${dev(deviceId)}/terminal/${sessionId.lowercase()}"))
+    }
+
+    fun terminalInput(deviceId: String, sessionId: String, bytes: ByteArray) {
+        requireId(sessionId)
+        request("POST", "${dev(deviceId)}/terminal/${sessionId.lowercase()}/input", JSONObject().put("dataBase64", Base64.getEncoder().encodeToString(bytes)))
+    }
+
+    fun terminalResize(deviceId: String, sessionId: String, cols: Int, rows: Int) {
+        requireId(sessionId)
+        request("POST", "${dev(deviceId)}/terminal/${sessionId.lowercase()}/resize", JSONObject().put("cols", cols).put("rows", rows))
+    }
+
+    fun terminalStop(deviceId: String, sessionId: String) {
+        requireId(sessionId)
+        request("DELETE", "${dev(deviceId)}/terminal/${sessionId.lowercase()}")
+    }
+
     // ---- Zamanlanmış görevler (gateway/src/scheduled-tasks-api.ts) ----
 
     fun scheduledTasks(): List<ScheduledTask> = parseScheduledTasks(request("GET", "/api/scheduled-tasks"))
