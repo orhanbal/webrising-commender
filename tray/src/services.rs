@@ -1,12 +1,15 @@
 //! Servisler: one device's services (systemd units on Linux, Service Control
-//! Manager services on Windows), their logs, and starting, stopping,
+//! Manager services on Windows, launchd daemons on macOS), their logs, and starting, stopping,
 //! restarting, enabling or disabling one (built like Konteynerler in
 //! containers.rs).
 //!
 //! A Windows device answers in the same shapes: privilege "admin", bare
 //! service names ("Spooler"), start types in unitFileState (enabled =
-//! automatic, manual, disabled, static), and logs from the Windows Event Log
-//! (the gateway reads it for any name without ".service").
+//! automatic, manual, disabled, static), and logs from the Windows Event Log.
+//! A Mac answers with launchd labels ("org.nginx.nginx"), privilege "root" or
+//! "sudo" and Linux's words, and logs from the unified log. The gateway picks
+//! the log by the device's platform; here the platform decides too wherever it
+//! is known (the device list), and the name only when it is not.
 //!
 //! GET /api/devices/{id}/services lists them with the agent's privilege;
 //! GET …/services/logs?unit&sinceMinutes&limit&level reads one's journal
@@ -86,23 +89,79 @@ where
 }
 
 impl ServiceList {
-    /// A Windows device's answer: an administrator agent, or names without
-    /// ".service" (systemd's all have it).
+    /// A Windows device's answer: only a Windows agent says "admin". Names
+    /// alone cannot tell (a Mac's launchd labels have no ".service" either).
     pub fn is_windows(&self) -> bool {
         self.privilege == "admin"
-            || (!self.items.is_empty() && self.items.iter().all(|i| is_windows_name(&i.unit)))
+    }
+
+    /// A Mac's answer: launchd lists Apple's own daemons (com.apple.*).
+    pub fn is_macos(&self) -> bool {
+        self.items
+            .iter()
+            .any(|i| i.unit.to_ascii_lowercase().starts_with("com.apple."))
+    }
+
+    /// Windows words for one unit: a Windows list, or (a list that is not a
+    /// Mac's) a bare Windows service name.
+    fn windows_words(&self, unit: &str) -> bool {
+        self.is_windows() || (!self.is_macos() && is_windows_name(unit))
     }
 }
 
-/// A Windows service name ("Spooler"), not a systemd unit: its logs come
-/// from the Windows Event Log.
+/// A launchd label ("org.nginx.nginx"): dotted, not a systemd unit.
+pub fn is_launchd_label(unit: &str) -> bool {
+    let u = unit.trim();
+    !u.to_ascii_lowercase().ends_with(".service") && u.contains('.')
+}
+
+/// A Windows service name ("Spooler"), not a systemd unit or a launchd label:
+/// no ".service" and no dots. Only a fallback for an unknown platform.
 pub fn is_windows_name(unit: &str) -> bool {
-    !unit.trim().to_ascii_lowercase().ends_with(".service")
+    !unit.trim().to_ascii_lowercase().ends_with(".service") && !is_launchd_label(unit)
 }
 
 /// The device's platform names Windows ("windows", "win32").
 pub fn is_windows_platform(platform: Option<&str>) -> bool {
     platform.is_some_and(|p| p.trim().to_ascii_lowercase().starts_with("win"))
+}
+
+/// The device's platform names a Mac ("macos", "darwin").
+pub fn is_macos_platform(platform: Option<&str>) -> bool {
+    platform.is_some_and(|p| {
+        let p = p.trim().to_ascii_lowercase();
+        p.starts_with("mac") || p == "darwin" || p == "osx"
+    })
+}
+
+/// Where a service's logs come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogSource {
+    /// The systemd journal (Linux).
+    Journal,
+    /// The Windows Event Log.
+    EventLog,
+    /// The macOS unified log.
+    UnifiedLog,
+}
+
+/// The log the gateway reads for a service: by the device's platform when
+/// known, else by the name (".service": journal, a dotted label: unified
+/// log, a bare name: Event Log).
+pub fn log_source(unit: &str, platform: Option<&str>) -> LogSource {
+    if is_macos_platform(platform) {
+        LogSource::UnifiedLog
+    } else if is_windows_platform(platform) {
+        LogSource::EventLog
+    } else if platform.is_some_and(|p| p.trim().eq_ignore_ascii_case("linux"))
+        || unit.trim().to_ascii_lowercase().ends_with(".service")
+    {
+        LogSource::Journal
+    } else if is_launchd_label(unit) {
+        LogSource::UnifiedLog
+    } else {
+        LogSource::EventLog
+    }
 }
 
 /// The reply, tolerant of missing fields; None when it is not a list at all.
@@ -276,7 +335,8 @@ pub struct ServiceRow {
     pub action_labels: Vec<String>,
 }
 
-pub fn row_for(item: &ServiceItem, privilege: &str, now: f64) -> ServiceRow {
+/// `windows`: the start type's words (a Windows device).
+pub fn row_for(item: &ServiceItem, privilege: &str, now: f64, windows: bool) -> ServiceRow {
     let (state_text, state_class) = state_badge(&item.active_state, &item.sub_state);
     let mut detail = Vec::new();
     if let Some(pid) = item.main_pid.filter(|p| p.is_finite() && *p > 0.0) {
@@ -291,7 +351,6 @@ pub fn row_for(item: &ServiceItem, privilege: &str, now: f64) -> ServiceRow {
     if let Some(n) = item.restarts.filter(|n| n.is_finite() && *n > 0.0) {
         detail.push(format!("Yeniden başlatma: {}", n as u64));
     }
-    let windows = is_windows_name(&item.unit);
     let actions = actions_for(item, privilege);
     ServiceRow {
         unit: item.unit.clone(),
@@ -378,7 +437,7 @@ pub fn view_rows(list: &ServiceList, filter: Filter, query: &str, now: f64) -> V
     });
     items
         .into_iter()
-        .map(|i| row_for(i, &list.privilege, now))
+        .map(|i| row_for(i, &list.privilege, now, list.windows_words(&i.unit)))
         .collect()
 }
 
@@ -412,6 +471,7 @@ pub const NO_PRIVILEGE: &str = "Değişiklik için ajanın root ya da şifresiz 
 pub const NO_PRIVILEGE_WINDOWS: &str =
     "Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.";
 pub const EVENTLOG_SOURCE: &str = "Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.";
+pub const UNIFIEDLOG_SOURCE: &str = "macOS birleşik günlük kayıtları.";
 pub const NO_PRIVILEGE_SSH: &str =
     "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.";
 pub const TRUNCATED: &str = "İlk 1000 servis gösteriliyor.";
@@ -547,9 +607,8 @@ pub struct Confirm {
     pub danger: bool,
 }
 
-/// The dialog's texts; a Windows service name gets the start type's words.
-pub fn confirm_for(action: Action, unit: &str) -> Confirm {
-    let windows = is_windows_name(unit);
+/// The dialog's texts; a Windows service (`windows`) gets the start type's words.
+pub fn confirm_for(action: Action, unit: &str, windows: bool) -> Confirm {
     Confirm {
         title: format!("{}: {unit}?", action.label_for(windows)),
         text: format!(
@@ -563,14 +622,14 @@ pub fn confirm_for(action: Action, unit: &str) -> Confirm {
 }
 
 /// "nginx.service: Çalışıyor · Açılışta başlar" from the action's answer.
-pub fn action_done(unit: &str, body: &Value) -> String {
+pub fn action_done(unit: &str, body: &Value, windows: bool) -> String {
     let data = body.get("data").unwrap_or(body);
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
     let mut parts = Vec::new();
     if !text("activeState").is_empty() {
         parts.push(state_badge(text("activeState"), text("subState")).0);
     }
-    if let Some(f) = file_badge(text("unitFileState"), is_windows_name(unit)) {
+    if let Some(f) = file_badge(text("unitFileState"), windows) {
         parts.push(f.to_owned());
     }
     if parts.is_empty() {
@@ -678,10 +737,11 @@ pub struct LogLine {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogView {
-    /// "Loglar — nginx.service"; "Olay Günlüğü — Spooler" for a Windows service.
+    /// "Loglar — nginx.service"; "Olay Günlüğü — Spooler" for a Windows
+    /// service; "Birleşik Günlük — org.nginx.nginx" on a Mac.
     pub title: String,
-    /// Where a Windows service's lines come from (the Event Log); None for a
-    /// systemd unit.
+    /// Where a Windows service's or a Mac daemon's lines come from (the Event
+    /// Log, the unified log); None for a systemd unit.
     pub source_text: Option<String>,
     /// Oldest first (after the filter).
     pub lines: Vec<LogLine>,
@@ -702,17 +762,28 @@ pub struct LogView {
     pub level: String,
 }
 
-/// "Loglar — nginx.service", or "Olay Günlüğü — Spooler" for a Windows service.
-pub fn log_title(unit: &str) -> String {
-    if is_windows_name(unit) {
-        format!("Olay Günlüğü — {unit}")
-    } else {
-        format!("Loglar — {unit}")
+/// "Loglar — nginx.service", "Olay Günlüğü — Spooler" for a Windows service,
+/// or "Birleşik Günlük — org.nginx.nginx" on a Mac (`platform`: the device's).
+pub fn log_title(unit: &str, platform: Option<&str>) -> String {
+    match log_source(unit, platform) {
+        LogSource::EventLog => format!("Olay Günlüğü — {unit}"),
+        LogSource::UnifiedLog => format!("Birleşik Günlük — {unit}"),
+        LogSource::Journal => format!("Loglar — {unit}"),
+    }
+}
+
+/// Where the lines come from, under the title (None for the journal).
+fn log_source_text(unit: &str, platform: Option<&str>) -> Option<String> {
+    match log_source(unit, platform) {
+        LogSource::EventLog => Some(EVENTLOG_SOURCE.into()),
+        LogSource::UnifiedLog => Some(UNIFIEDLOG_SOURCE.into()),
+        LogSource::Journal => None,
     }
 }
 
 pub fn log_view(
     unit: &str,
+    platform: Option<&str>,
     reply: &LogReply,
     query: &str,
     minutes: u32,
@@ -739,8 +810,8 @@ pub fn log_view(
         .collect::<Vec<_>>()
         .join("\n");
     LogView {
-        title: log_title(unit),
-        source_text: is_windows_name(unit).then(|| EVENTLOG_SOURCE.into()),
+        title: log_title(unit, platform),
+        source_text: log_source_text(unit, platform),
         text,
         lines,
         repeated: reply
@@ -808,21 +879,54 @@ fn observed_text(at: Option<&str>) -> Option<String> {
     ))
 }
 
-/// An agent device the device list says runs Windows (an SSH server never).
-fn windows_device(app: &tauri::AppHandle, target: &Target) -> bool {
+/// The platform the device list says an agent device runs ("linux" for an
+/// SSH server); None when the list does not know it.
+fn device_platform(app: &tauri::AppHandle, target: &Target) -> Option<String> {
     use tauri::Manager;
     if target.is_ssh() {
-        return false;
+        return Some("linux".into());
     }
     let state = app.state::<crate::AppState>();
     let inner = state.inner.lock().unwrap();
-    is_windows_platform(
-        inner
-            .devices
-            .iter()
-            .find(|d| d.id == target.id)
-            .and_then(|d| d.platform.as_deref()),
-    )
+    inner
+        .devices
+        .iter()
+        .find(|d| d.id == target.id)
+        .and_then(|d| d.platform.clone())
+        .filter(|p| !p.trim().is_empty())
+}
+
+/// An agent device the device list says runs Windows (an SSH server never).
+fn windows_device(app: &tauri::AppHandle, target: &Target) -> bool {
+    is_windows_platform(device_platform(app, target).as_deref())
+}
+
+/// The device's platform, or (unknown) what its last list says: a Windows
+/// administrator's or a Mac's.
+fn platform_for(app: &tauri::AppHandle, target: &Target) -> Option<String> {
+    device_platform(app, target).or_else(|| {
+        let cached = CACHE.lock().unwrap();
+        let list = cached
+            .as_ref()
+            .filter(|c| c.device_id == target.id)?
+            .list
+            .as_ref()?;
+        if list.is_windows() {
+            Some("windows".into())
+        } else if list.is_macos() {
+            Some("macos".into())
+        } else {
+            None
+        }
+    })
+}
+
+/// Windows words for one unit: by the platform when known, else by the name.
+fn windows_words_for(platform: Option<&str>, unit: &str) -> bool {
+    match platform {
+        Some(p) => is_windows_platform(Some(p)),
+        None => is_windows_name(unit),
+    }
 }
 
 /// The view without knowing the device's platform (the list itself can still
@@ -1018,11 +1122,26 @@ pub fn services_close() {
     *LOG.lock().unwrap() = None;
 }
 
-/// The dialog's texts for an action.
+/// The dialog's texts for an action (`id` and `kind`: the device, whose
+/// platform picks the words).
 #[tauri::command]
-pub fn service_confirm(action: String, unit: String) -> Result<Confirm, String> {
+pub fn service_confirm(
+    app: tauri::AppHandle,
+    action: String,
+    unit: String,
+    id: Option<String>,
+    kind: Option<String>,
+) -> Result<Confirm, String> {
     let action = Action::parse(&action).ok_or_else(|| BAD_REQUEST.to_owned())?;
-    Ok(confirm_for(action, &unit))
+    let platform = id
+        .as_deref()
+        .and_then(|id| Target::parse(kind.as_deref(), id))
+        .and_then(|target| platform_for(&app, &target));
+    Ok(confirm_for(
+        action,
+        &unit,
+        windows_words_for(platform.as_deref(), &unit),
+    ))
 }
 
 /// Starts, stops, restarts, enables or disables one service. Ok with
@@ -1040,6 +1159,7 @@ pub async fn service_action(
     if !valid_unit(&unit) {
         return Err(BAD_REQUEST.into());
     }
+    let windows = windows_words_for(platform_for(&app, &target).as_deref(), &unit);
     let (api, token) = crate::session(&app)?;
     let path = action_path(&target);
     match api
@@ -1051,7 +1171,7 @@ pub async fn service_action(
         )
         .await
     {
-        Ok((200, body)) if action_ok(&body) => Ok(action_done(&unit, &body)),
+        Ok((200, body)) if action_ok(&body) => Ok(action_done(&unit, &body, windows)),
         Ok((200, body)) => Err(action_failed(&body)),
         Ok((status, body)) => Err(error_for(&target, status, &body)),
         Err(e) => Err(e.message()),
@@ -1080,6 +1200,8 @@ pub async fn service_logs(
     let minutes = clamp_minutes(Some(minutes));
     let level = parse_level(&level);
     let today = Local::now().date_naive();
+    let platform = platform_for(&app, &target);
+    let platform = platform.as_deref();
     let key = (
         id.clone(),
         unit.clone(),
@@ -1089,13 +1211,21 @@ pub async fn service_logs(
     if !fresh {
         let kept = LOG.lock().unwrap().clone();
         if let Some(kept) = kept.filter(|k| k.key == key) {
-            return Ok(log_view(&unit, &kept.reply, &query, minutes, level, today));
+            return Ok(log_view(
+                &unit,
+                platform,
+                &kept.reply,
+                &query,
+                minutes,
+                level,
+                today,
+            ));
         }
     }
     let (api, token) = crate::session(&app)?;
     let path = logs_path(&target, &unit, minutes, level);
     let failed = |error: String| LogView {
-        title: log_title(&unit),
+        title: log_title(&unit, platform),
         error: Some(error),
         minutes,
         level: level.unwrap_or("").into(),
@@ -1104,7 +1234,7 @@ pub async fn service_logs(
     match api.raw(&token, reqwest::Method::GET, &path, None).await {
         Ok((200, body)) => {
             let reply: LogReply = serde_json::from_value(body).unwrap_or_default();
-            let view = log_view(&unit, &reply, &query, minutes, level, today);
+            let view = log_view(&unit, platform, &reply, &query, minutes, level, today);
             *LOG.lock().unwrap() = Some(CachedLog { key, reply });
             Ok(view)
         }
@@ -1212,7 +1342,7 @@ mod tests {
     #[test]
     fn rows_in_words() {
         let l = sample();
-        let nginx = row_for(&l.items[0], "root", NOW);
+        let nginx = row_for(&l.items[0], "root", NOW, false);
         assert_eq!(nginx.name, "nginx");
         assert_eq!(
             (nginx.state_text.as_str(), nginx.state_class.as_str()),
@@ -1224,7 +1354,7 @@ mod tests {
             "PID 812 · 45 MB · 3 sa önce başladı · Yeniden başlatma: 2"
         );
         assert_eq!(nginx.actions, ["stop", "restart", "disable"]);
-        let backup = row_for(&l.items[1], "sudo", NOW);
+        let backup = row_for(&l.items[1], "sudo", NOW, false);
         assert_eq!(
             (backup.state_text.as_str(), backup.state_class.as_str()),
             ("Hatalı", "danger")
@@ -1232,16 +1362,16 @@ mod tests {
         assert_eq!(backup.file_text.as_deref(), Some("Açılışta başlamaz"));
         assert_eq!(backup.detail, "10 dk önce değişti");
         assert_eq!(backup.actions, ["start", "enable"]);
-        let cron = row_for(&l.items[2], "root", NOW);
+        let cron = row_for(&l.items[2], "root", NOW, false);
         assert_eq!(cron.state_text, "Durmuş");
         assert_eq!(cron.file_text, None);
         assert_eq!(cron.detail, "");
         assert_eq!(cron.actions, ["start"]);
         // Protected or no privilege: nothing to do.
-        let journald = row_for(&l.items[3], "root", NOW);
+        let journald = row_for(&l.items[3], "root", NOW, false);
         assert!(journald.protected && journald.actions.is_empty());
-        assert!(row_for(&l.items[0], "", NOW).actions.is_empty());
-        let apt = row_for(&l.items[5], "root", NOW);
+        assert!(row_for(&l.items[0], "", NOW, false).actions.is_empty());
+        let apt = row_for(&l.items[5], "root", NOW, false);
         assert_eq!(
             (apt.state_text.as_str(), apt.state_class.as_str()),
             ("Geçişte", "warn")
@@ -1379,12 +1509,12 @@ mod tests {
         assert!(valid_unit("sys-devices-x\\x2d1.device"));
         assert!(!valid_unit("") && !valid_unit("a b") && !valid_unit("a&b") && !valid_unit("-x"));
         assert!(!valid_unit("a/b"));
-        let c = confirm_for(Action::Stop, "nginx.service");
+        let c = confirm_for(Action::Stop, "nginx.service", false);
         assert_eq!(c.title, "Durdur: nginx.service?");
         assert_eq!(c.text, "Bu servis durdurulacak. Bu işlem kayda geçer.");
         assert_eq!(c.button, "Durdur");
         assert!(c.danger);
-        let c = confirm_for(Action::Enable, "x.service");
+        let c = confirm_for(Action::Enable, "x.service", false);
         assert_eq!(c.title, "Açılışta başlat: x.service?");
         assert_eq!(
             c.text,
@@ -1392,11 +1522,11 @@ mod tests {
         );
         assert!(!c.danger);
         assert_eq!(
-            confirm_for(Action::Disable, "x.service").text,
+            confirm_for(Action::Disable, "x.service", false).text,
             "Bu servis açılışta başlamayacak. Bu işlem kayda geçer."
         );
         assert_eq!(
-            confirm_for(Action::Restart, "x").text,
+            confirm_for(Action::Restart, "x", false).text,
             "Bu servis yeniden başlatılacak. Bu işlem kayda geçer."
         );
         assert_eq!(Action::parse("kill"), None);
@@ -1404,10 +1534,10 @@ mod tests {
             "activeState": "active", "subState": "running", "unitFileState": "enabled"}});
         assert!(action_ok(&done));
         assert_eq!(
-            action_done("nginx.service", &done),
+            action_done("nginx.service", &done, false),
             "nginx.service: Çalışıyor · Açılışta başlar"
         );
-        assert_eq!(action_done("x", &json!({"ok": true})), "x: tamam");
+        assert_eq!(action_done("x", &json!({"ok": true}), false), "x: tamam");
         let bad = json!({"ok": true, "data": {"ok": false, "output": "Job failed"}});
         assert!(!action_ok(&bad));
         assert_eq!(action_failed(&bad), "Job failed");
@@ -1427,7 +1557,7 @@ mod tests {
             "limitations": ["Kullanıcı logları dahil değil.", ""]
         }))
         .unwrap();
-        let v = log_view("a.service", &reply, "", 60, None, today);
+        let v = log_view("a.service", None, &reply, "", 60, None, today);
         assert_eq!(v.title, "Loglar — a.service");
         assert_eq!(v.count_text, "3 kayıt");
         let msgs: Vec<_> = v.lines.iter().map(|l| l.message.as_str()).collect();
@@ -1443,12 +1573,20 @@ mod tests {
             Some("Daha eski kayıtlar gösterilmiyor.")
         );
         assert_eq!(v.limitations, ["Kullanıcı logları dahil değil."]);
-        let v = log_view("a.service", &reply, " boom ", 60, Some("error"), today);
+        let v = log_view(
+            "a.service",
+            None,
+            &reply,
+            " boom ",
+            60,
+            Some("error"),
+            today,
+        );
         assert_eq!(v.count_text, "1 / 3 kayıt");
         assert_eq!(v.level, "error");
-        let v = log_view("a.service", &reply, "nothing", 60, None, today);
+        let v = log_view("a.service", None, &reply, "nothing", 60, None, today);
         assert!(v.no_match && v.lines.is_empty() && v.text.is_empty());
-        let v = log_view("a", &LogReply::default(), "", 60, None, today);
+        let v = log_view("a", None, &LogReply::default(), "", 60, None, today);
         assert!(v.empty && !v.no_match && v.truncated_text.is_none());
         // Times: today short, raw text when unreadable, Unix seconds too.
         let local_noon = Local
@@ -1581,9 +1719,12 @@ mod tests {
         assert!(!sample().is_windows());
         let plain = parse_list(&json!({"privilege": "", "items": [{"unit": "Spooler"}]})).unwrap();
         assert!(
-            plain.is_windows(),
-            "the names say Windows without administrator rights"
+            !plain.is_windows(),
+            "without administrator rights only the platform says Windows"
         );
+        // A bare name still gets Windows words in a list that is not a Mac's.
+        assert_eq!(view_rows(&plain, Filter::All, "", NOW)[0].unit, "Spooler");
+        assert!(plain.windows_words("Spooler") && !plain.windows_words("nginx.service"));
         assert!(is_windows_platform(Some("windows")) && !is_windows_platform(Some("darwin")));
         assert!(!is_windows_platform(None));
 
@@ -1642,8 +1783,21 @@ mod tests {
             list: Some(none),
             ..Cached::default()
         };
-        let v = build_view(Some(&cached), &dev, "PC", Filter::All, "", NOW);
+        // Without "admin" only the device's platform says Windows.
+        let v = build_view_for(Some(&cached), &dev, "PC", Filter::All, "", NOW, true);
         assert_eq!(v.privilege_note.as_deref(), Some(NO_PRIVILEGE_WINDOWS));
+        let v = build_view(Some(&cached), &dev, "PC", Filter::All, "", NOW);
+        assert_eq!(v.privilege_note.as_deref(), Some(NO_PRIVILEGE));
+        // Its rows keep the start type's words for the bare names.
+        assert_eq!(
+            v.rows
+                .iter()
+                .find(|r| r.unit == "Spooler")
+                .unwrap()
+                .file_text
+                .as_deref(),
+            Some("Otomatik başlar")
+        );
         let empty = Cached {
             device_id: id.into(),
             list: parse_list(&json!({"privilege": "", "items": []})),
@@ -1654,14 +1808,14 @@ mod tests {
         let v = build_view_for(Some(&empty), &dev, "PC", Filter::All, "", NOW, false);
         assert_eq!(v.privilege_note.as_deref(), Some(NO_PRIVILEGE));
 
-        let c = confirm_for(Action::Enable, "wuauserv");
+        let c = confirm_for(Action::Enable, "wuauserv", true);
         assert_eq!(c.title, "Otomatik başlat: wuauserv?");
         assert_eq!(
             c.text,
             "Bu servis Windows açılışında otomatik başlayacak. Bu işlem kayda geçer."
         );
         assert_eq!(c.button, "Otomatik başlat");
-        let c = confirm_for(Action::Disable, "wuauserv");
+        let c = confirm_for(Action::Disable, "wuauserv", true);
         assert_eq!(c.title, "Devre dışı bırak: wuauserv?");
         assert_eq!(
             c.text,
@@ -1671,7 +1825,7 @@ mod tests {
         let done = json!({"ok": true, "data": {"ok": true, "unit": "wuauserv", "action": "enable",
             "activeState": "inactive", "subState": "stopped", "unitFileState": "enabled"}});
         assert_eq!(
-            action_done("wuauserv", &done),
+            action_done("wuauserv", &done, true),
             "wuauserv: Durmuş · Otomatik başlar"
         );
         assert!(valid_unit("Spooler") && valid_unit("wuauserv"));
@@ -1687,12 +1841,133 @@ mod tests {
         }))
         .unwrap();
         let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
-        let v = log_view("Spooler", &reply, "", 60, None, today);
+        let v = log_view("Spooler", None, &reply, "", 60, None, today);
         assert_eq!(v.title, "Olay Günlüğü — Spooler");
         assert_eq!(v.source_text.as_deref(), Some(EVENTLOG_SOURCE));
         assert_eq!(v.lines.len(), 1);
-        let v = log_view("nginx.service", &reply, "", 60, None, today);
+        let v = log_view("nginx.service", None, &reply, "", 60, None, today);
         assert_eq!(v.title, "Loglar — nginx.service");
         assert!(v.source_text.is_none());
+    }
+    #[test]
+    fn macos_devices() {
+        let list = parse_list(&json!({
+            "privilege": "sudo",
+            "items": [
+                {"unit": "com.apple.logd", "description": "logd", "loadState": "loaded",
+                 "activeState": "active", "subState": "running", "unitFileState": "static",
+                 "mainPid": 345, "memoryBytes": null, "since": null, "restarts": null, "protected": true},
+                {"unit": "homebrew.mxcl.postgresql@16", "description": "postgres", "loadState": "loaded",
+                 "activeState": "active", "subState": "running", "unitFileState": "enabled",
+                 "mainPid": 870, "protected": false},
+                {"unit": "org.nginx.nginx", "description": "nginx", "loadState": "loaded",
+                 "activeState": "failed", "subState": "exited-78", "unitFileState": "enabled",
+                 "mainPid": null, "protected": false},
+                {"unit": "nginxlabel", "description": "a label without dots", "loadState": "not-loaded",
+                 "activeState": "inactive", "subState": "stopped", "unitFileState": "disabled",
+                 "protected": false}
+            ],
+            "summary": {"total": 4, "running": 2, "failed": 1}
+        }))
+        .unwrap();
+        assert!(
+            !list.is_windows(),
+            "dotted launchd labels never make it Windows"
+        );
+        assert!(list.is_macos());
+        assert!(!sample().is_macos());
+        assert!(is_macos_platform(Some("macos")) && is_macos_platform(Some("darwin")));
+        assert!(!is_macos_platform(Some("windows")) && !is_macos_platform(None));
+        assert!(is_launchd_label("org.nginx.nginx") && !is_launchd_label("nginx.service"));
+        assert!(!is_windows_name("org.nginx.nginx"));
+
+        let rows = view_rows(&list, Filter::All, "", NOW);
+        let row = |unit: &str| rows.iter().find(|r| r.unit == unit).unwrap().clone();
+        let nginx = row("org.nginx.nginx");
+        assert_eq!(
+            nginx.name, "org.nginx.nginx",
+            "labels are shown as they are"
+        );
+        assert_eq!(nginx.state_text, "Hatalı");
+        assert_eq!(nginx.file_text.as_deref(), Some("Açılışta başlar"));
+        assert_eq!(nginx.action_labels, ["Başlat", "Açılışta başlatma"]);
+        // Even a label without dots gets Linux words on a Mac.
+        let bare = row("nginxlabel");
+        assert_eq!(bare.file_text.as_deref(), Some("Açılışta başlamaz"));
+        assert_eq!(bare.action_labels, ["Başlat", "Açılışta başlat"]);
+        assert!(row("com.apple.logd").actions.is_empty());
+
+        let id = "99413e59-492a-4b60-b53a-9c36d5433112";
+        let dev = Target::parse(None, id).unwrap();
+        let mut none = list.clone();
+        none.privilege = String::new();
+        let cached = Cached {
+            device_id: id.into(),
+            list: Some(none),
+            ..Cached::default()
+        };
+        let v = build_view(Some(&cached), &dev, "Mac", Filter::All, "", NOW);
+        assert_eq!(v.privilege_note.as_deref(), Some(NO_PRIVILEGE));
+
+        let c = confirm_for(Action::Disable, "org.nginx.nginx", false);
+        assert_eq!(c.title, "Açılışta başlatma: org.nginx.nginx?");
+        assert!(!windows_words_for(Some("macos"), "nginxlabel"));
+        assert!(windows_words_for(Some("windows"), "org.x"));
+        assert!(!windows_words_for(None, "org.nginx.nginx"));
+        assert!(windows_words_for(None, "Spooler"));
+        let done = json!({"ok": true, "data": {"ok": true, "unit": "org.nginx.nginx", "action": "disable",
+            "activeState": "inactive", "subState": "stopped", "unitFileState": "disabled"}});
+        assert_eq!(
+            action_done("org.nginx.nginx", &done, false),
+            "org.nginx.nginx: Durmuş · Açılışta başlamaz"
+        );
+        assert!(valid_unit("org.nginx.nginx") && valid_unit("homebrew.mxcl.postgresql@16"));
+        assert_eq!(
+            logs_path(&dev, "org.nginx.nginx", 60, None),
+            format!(
+                "/api/devices/{id}/services/logs?unit=org.nginx.nginx&sinceMinutes=60&limit=200"
+            )
+        );
+
+        let reply: LogReply = serde_json::from_value(json!({
+            "source": "unifiedlog",
+            "entries": [{"time": "2026-12-12T09:15:42Z", "level": "error",
+                "unit": "nginx", "message": "bind() failed"}]
+        }))
+        .unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
+        let v = log_view(
+            "org.nginx.nginx",
+            Some("macos"),
+            &reply,
+            "",
+            60,
+            None,
+            today,
+        );
+        assert_eq!(v.title, "Birleşik Günlük — org.nginx.nginx");
+        assert_eq!(v.source_text.as_deref(), Some(UNIFIEDLOG_SOURCE));
+        assert_eq!(v.lines.len(), 1);
+        // The platform decides; the name only when it is unknown.
+        assert_eq!(
+            log_title("nginxlabel", Some("darwin")),
+            "Birleşik Günlük — nginxlabel"
+        );
+        assert_eq!(
+            log_title("org.nginx.nginx", None),
+            "Birleşik Günlük — org.nginx.nginx"
+        );
+        assert_eq!(log_title("Spooler", None), "Olay Günlüğü — Spooler");
+        assert_eq!(
+            log_title("Spooler", Some("windows")),
+            "Olay Günlüğü — Spooler"
+        );
+        assert_eq!(log_title("cron", Some("linux")), "Loglar — cron");
+        assert_eq!(log_source("nginx.service", None), LogSource::Journal);
+        assert!(
+            log_view("nginx.service", Some("linux"), &reply, "", 60, None, today)
+                .source_text
+                .is_none()
+        );
     }
 }

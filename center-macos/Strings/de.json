@@ -462,5 +462,6 @@
  "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.": "Für Änderungen braucht der SSH-Benutzer Root oder sudo ohne Passwort.",
  "Bu sunucudaki Docker konteynerlerini gör, loglarını oku, başlat ya da durdur.": "Docker-Container auf diesem Server ansehen, ihre Logs lesen, starten oder stoppen.",
  "Bu sunucudaki systemd servislerini gör, başlat ya da durdur.": "systemd-Dienste auf diesem Server ansehen, starten oder stoppen.",
- "Olay Günlüğü": "Ereignisprotokoll"
+ "Olay Günlüğü": "Ereignisprotokoll",
+ "Birleşik Günlük": "Vereinheitlichtes Protokoll"
 }

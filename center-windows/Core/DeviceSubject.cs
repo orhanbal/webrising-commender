@@ -17,6 +17,9 @@ public sealed record DeviceSubject(bool IsSsh, string Id, string Name, bool Read
     /// <summary>A Windows agent device (its services are the Service Control Manager's, its logs the Event Log).</summary>
     public bool IsWindows => !IsSsh && DeviceServices.IsWindowsPlatform(Platform);
 
+    /// <summary>A Mac agent device (its services are launchd daemons, its logs the unified log).</summary>
+    public bool IsMacos => !IsSsh && DeviceServices.IsMacosPlatform(Platform);
+
     /// <summary>An SSH server by its target id (an İzleme item's id of kind "ssh", or <see cref="AiPermissions.TargetIdFor"/>).</summary>
     public static DeviceSubject Ssh(string targetId, string name, string? preset = null) => new(true, targetId, name, IsReadOnlyPreset(preset));
 

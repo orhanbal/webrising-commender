@@ -168,10 +168,14 @@ fun Root(model: AppModel, activity: MainActivity) {
     val logsContainer = containerLogs.container?.takeIf { containersRef != null && containerLogs.ref == containersRef }
     val onServices: (PermissionRef) -> Unit = { closeSubScreens(); servicesFor = it.encode() }
     val logsService = serviceLogs.unit?.takeIf { servicesRef != null && serviceLogs.ref == servicesRef }
-    // A Windows agent device: Servisler words start types and rights the Windows way.
-    val servicesWindows = servicesRef?.takeIf { it.kind == PermissionKind.Device }?.let { ref ->
-        isWindowsPlatform(monitor.items.firstOrNull { it.id == ref.id }?.platform ?: state.devices.firstOrNull { it.id == ref.id }?.platform)
-    } ?: false
+    // The device's platform (an SSH server is Linux): Servisler words start types and rights the Windows way
+    // on Windows, and a service's logs are the Event Log on Windows and the unified log on a Mac.
+    val servicesPlatform = servicesRef?.let { ref ->
+        if (ref.kind == PermissionKind.Device) {
+            monitor.items.firstOrNull { it.id == ref.id }?.platform ?: state.devices.firstOrNull { it.id == ref.id }?.platform
+        } else "linux"
+    }
+    val servicesWindows = servicesRef?.kind == PermissionKind.Device && isWindowsPlatform(servicesPlatform)
     val onPermissions: (PermissionRef) -> Unit = { closeSubScreens(); permissionsFor = it.encode() }
     val permissionsName = permissionsRef?.let { ref ->
         permissions.subject?.takeIf { it.ref == ref }?.name
@@ -237,7 +241,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                         deviceName != null && terminalDevice != null -> stringResource(R.string.terminal_title, deviceName)
                         logsContainer != null -> stringResource(R.string.container_logs_title, logsContainer.label)
                         deviceName != null && containersRef != null -> stringResource(R.string.containers_title, deviceName)
-                        logsService != null -> stringResource(serviceLogsTitle(logsService.unit), logsService.unit)
+                        logsService != null -> stringResource(serviceLogsTitle(logsService.unit, servicesPlatform), logsService.unit)
                         deviceName != null && servicesRef != null -> stringResource(R.string.services_title, deviceName)
                         deviceName != null -> stringResource(R.string.processes_title, deviceName)
                         tasksOpen -> stringResource(R.string.tasks_title)
@@ -316,7 +320,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                 }
             } else if (servicesRef != null) {
                 if (logsService != null) {
-                    ServiceLogsScreen(serviceLogs, modifier.consumeWindowInsets(padding), model)
+                    ServiceLogsScreen(serviceLogs, modifier.consumeWindowInsets(padding), model, platform = servicesPlatform)
                 } else {
                     ServicesScreen(servicesRef, state, services, modifier, model, windowsDevice = servicesWindows)
                 }

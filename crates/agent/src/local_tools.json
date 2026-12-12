@@ -342,7 +342,7 @@
  {
   "name": "service_list",
   "title": "List services",
-  "description": "System services, read-only and without root or administrator: on Linux every systemd service, loaded or not (disabled and not-loaded ones included); on Windows devices every Windows service (Service Control Manager), in the same shape. At most 1000; truncated says when more exist. Each has unit (systemd unit like nginx.service, or the Windows service name like Spooler), description (the Windows display name), loadState, activeState (active, inactive, failed, activating, deactivating...), subState (running, exited, dead; on Windows running, stopped, paused, start-pending...), unitFileState (enabled, disabled, static, masked...; on Windows enabled for automatic start, manual, disabled, static for drivers), mainPid, memoryBytes, since (Unix seconds in the current state), restarts (memoryBytes, since and restarts are null on Windows) and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo on Linux, admin on Windows, when service_action can run; empty when only reading is possible). Read a service's logs with service_logs (on agent devices also log_query with source journal or eventlog and unit). Works on Linux and Windows agent devices and SSH targets; not on macOS yet.",
+  "description": "System services, read-only and without root or administrator: on Linux every systemd service, loaded or not (disabled and not-loaded ones included); on Windows devices every Windows service (Service Control Manager); on macOS devices every launchd daemon of the system domain (loaded ones and those installed in /Library/LaunchDaemons and /System/Library/LaunchDaemons; never per-user agents), in the same shape. At most 1000; truncated says when more exist. Each has unit (systemd unit like nginx.service, the Windows service name like Spooler, or the launchd label like org.nginx.nginx), description (the Windows display name; on macOS the program's name or the label), loadState, activeState (active, inactive, failed, activating, deactivating...), subState (running, exited, dead; on Windows running, stopped, paused, start-pending...; on macOS running, stopped, exited-<last exit status>), unitFileState (enabled, disabled, static, masked...; on Windows enabled for automatic start, manual, disabled, static for drivers; on macOS enabled, disabled, static for Apple's daemons), mainPid, memoryBytes, since (Unix seconds in the current state), restarts (memoryBytes, since and restarts are null on Windows and macOS) and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo on Linux and macOS, admin on Windows, when service_action can run; empty when only reading is possible). Read a service's logs with service_logs (on agent devices also log_query with source journal, eventlog or unifiedlog and unit). Works on Linux, Windows and macOS agent devices and SSH targets.",
   "inputSchema": {
    "type": "object",
    "properties": {},
@@ -360,13 +360,13 @@
  {
   "name": "service_action",
   "title": "Start, stop, restart, enable or disable a service",
-  "description": "Starts, stops, restarts, enables or disables one service (enable and disable change only whether it starts at boot: on Windows the startup type Automatic or Disabled) and returns the exact command run and the new activeState and unitFileState. unit must be a service from service_list: a systemd unit ending in .service on Linux, the Windows service name on Windows devices (stop and restart are refused by Windows when other running services depend on it). Refused: on Linux SSH, Docker, containerd, D-Bus, journald and logind; on Windows the services that keep it running or reachable (RPC, DCOM, WMI, Event Log, sign-in, RDP, WinRM, SSH, DNS client, DHCP, firewall, Task Scheduler, Defender...); everywhere WECOMMANDER's own. Needs root or passwordless sudo on Linux, an agent running as administrator or LocalSystem on Windows. Needs a human approval for every call unless the device's or SSH target's trust is full; never allowlisted; refused on read-only SSH targets.",
+  "description": "Starts, stops, restarts, enables or disables one service (enable and disable change only whether it starts at boot: on Windows the startup type Automatic or Disabled; on macOS launchctl enable or disable, which also loads or unloads it) and returns the exact command run and the new activeState and unitFileState. unit must be a service from service_list: a systemd unit ending in .service on Linux, the Windows service name on Windows devices (stop and restart are refused by Windows when other running services depend on it), the launchd label on macOS devices (stop sends SIGTERM; launchd starts a KeepAlive daemon again, disable stops it for good). Refused: on Linux SSH, Docker, containerd, D-Bus, journald and logind; on Windows the services that keep it running or reachable (RPC, DCOM, WMI, Event Log, sign-in, RDP, WinRM, SSH, DNS client, DHCP, firewall, Task Scheduler, Defender...); on macOS every Apple daemon (com.apple.*) and OpenSSH; everywhere WECOMMANDER's own. Needs root or passwordless sudo on Linux and macOS, an agent running as administrator or LocalSystem on Windows. Needs a human approval for every call unless the device's or SSH target's trust is full; never allowlisted; refused on read-only SSH targets.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "unit": {
      "type": "string",
-     "description": "Service from service_list: a systemd unit such as nginx.service, or a Windows service name such as Spooler."
+     "description": "Service from service_list: a systemd unit such as nginx.service, a Windows service name such as Spooler, or a launchd label such as org.nginx.nginx."
     },
     "action": {
      "type": "string",
@@ -396,7 +396,7 @@
  {
   "name": "log_query",
   "title": "Search logs",
-  "description": "Read-only, bounded log search on a device, newest first. source 'journal' (Linux systemd journal: since_minutes window, unit, level), 'eventlog' (Windows Event Log, System and Application logs: since_minutes window, level, unit = a Windows service name for its own events and the Service Control Manager's messages about it) or 'file' (tail of a log file inside the allowed roots). Filters: level (error|warning|info|debug, default info), pattern (case-insensitive regex), limit (1-1000, default 100). Repeated messages are grouped; secrets are masked.",
+  "description": "Read-only, bounded log search on a device, newest first. source 'journal' (Linux systemd journal: since_minutes window, unit, level), 'eventlog' (Windows Event Log, System and Application logs: since_minutes window, level, unit = a Windows service name for its own events and the Service Control Manager's messages about it) 'unifiedlog' (macOS unified log: since_minutes window, level, unit = a launchd label for the messages of its program, subsystem or image) or 'file' (tail of a log file inside the allowed roots). Filters: level (error|warning|info|debug, default info), pattern (case-insensitive regex), limit (1-1000, default 100). Repeated messages are grouped; secrets are masked.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -405,6 +405,7 @@
      "enum": [
       "journal",
       "eventlog",
+      "unifiedlog",
       "file"
      ]
     },
@@ -414,13 +415,13 @@
     },
     "unit": {
      "type": "string",
-     "description": "systemd unit for source 'journal', e.g. ssh.service; Windows service name for source 'eventlog', e.g. Spooler."
+     "description": "systemd unit for source 'journal', e.g. ssh.service; Windows service name for source 'eventlog', e.g. Spooler; launchd label for source 'unifiedlog', e.g. org.nginx.nginx."
     },
     "since_minutes": {
      "type": "integer",
      "minimum": 1,
      "maximum": 10080,
-     "description": "Journal or Event Log window (default 60)."
+     "description": "Journal, Event Log or unified log window (default 60)."
     },
     "level": {
      "type": "string",

@@ -104,8 +104,9 @@ pub enum AgentAction {
         container: String,
         action: String,
     },
-    /// systemd services (Linux) or Windows services (the SCM, in the same
-    /// shape): every system service with its state.
+    /// systemd services (Linux), Windows services (the SCM) or launchd
+    /// daemons (macOS, the system domain), in the same shape: every system
+    /// service with its state.
     ServiceList,
     /// start, stop, restart, enable or disable one service; the services
     /// that keep the machine reachable and WECOMMANDER's own are refused.

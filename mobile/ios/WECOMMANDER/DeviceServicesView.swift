@@ -409,7 +409,7 @@ struct DeviceServiceLogsView: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 6) {
-                if let subtitle = DeviceServices.logsSubtitle(service.unit) {
+                if let subtitle = DeviceServices.logsSubtitle(service.unit, platform: DeviceServices.logsPlatform(subject)) {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
                 }
                 if let error = loadError {
@@ -446,7 +446,7 @@ struct DeviceServiceLogsView: View {
                 }
             }
             .background(Brand.background)
-            .navigationTitle(DeviceServices.logsTitle(service.unit))
+            .navigationTitle(DeviceServices.logsTitle(service.unit, platform: DeviceServices.logsPlatform(subject)))
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: L.t("Bul"))
             .toolbar {

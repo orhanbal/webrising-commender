@@ -10,6 +10,11 @@
 //!   service name (`unit`: its own provider's events and the Service
 //!   Control Manager's messages naming it), newest first. Governed by the
 //!   `systemLogs` device capability, like `journal`.
+//! - `unifiedlog` (macOS): the unified log (`/usr/bin/log show --style
+//!   ndjson`) with a time window, level and a launchd label (`unit`: the
+//!   messages of its program, its subsystem or its image; the predicate is
+//!   built from checked names only, macos_services.rs), newest first.
+//!   Governed by the `systemLogs` device capability, like `journal`.
 //! - `file`: the tail (last 8 MiB) of a log file inside the allowed roots.
 //!   Files have no structured time, so `since_minutes` does not apply.
 //!
@@ -72,6 +77,16 @@ impl Level {
             3 => Self::Warning,
             0 | 4 => Self::Info,
             _ => Self::Debug,
+        }
+    }
+    /// Unified log message type -> level: fault and error, default and
+    /// info, debug.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn from_message_type(kind: &str) -> Self {
+        match kind.to_ascii_lowercase().as_str() {
+            "fault" | "error" => Self::Error,
+            "debug" => Self::Debug,
+            _ => Self::Info,
         }
     }
     /// syslog priority 0-7 -> level.
@@ -474,6 +489,166 @@ async fn eventlog(
     }
 }
 
+/// Time out for one unified log read; under the gateway's 30 s device
+/// request time out.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const UNIFIEDLOG_TIMEOUT_SECS: u64 = 25;
+
+/// The unified log messages read so far, oldest first as `log show` prints
+/// them: the newest [`JOURNAL_SCAN_ENTRIES`] that match are kept.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Default)]
+struct UnifiedScan {
+    kept: std::collections::VecDeque<Entry>,
+    scanned: usize,
+    dropped: bool,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl UnifiedScan {
+    fn push(&mut self, line: &str, level: Level, pattern: Option<&Regex>) {
+        let Some(parsed) = crate::macos_services::parse_log_line(line) else {
+            return;
+        };
+        self.scanned += 1;
+        let entry = Entry {
+            time: parsed.time.map(crate::system_ops::rfc3339),
+            level: Level::from_message_type(&parsed.message_type),
+            unit: parsed.process,
+            message: parsed.message,
+        };
+        if entry.level > level || pattern.is_some_and(|re| !re.is_match(&entry.message)) {
+            return;
+        }
+        if self.kept.len() >= JOURNAL_SCAN_ENTRIES {
+            self.kept.pop_front();
+            self.dropped = true;
+        }
+        self.kept.push_back(entry);
+    }
+}
+
+/// The log_query result for a unified log read; `timed_out`: `log show`
+/// was stopped before it finished.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn unifiedlog_result(
+    scan: UnifiedScan,
+    unit: Option<&str>,
+    since: u64,
+    timed_out: bool,
+    limit: usize,
+) -> Value {
+    let mut limitations = vec![format!("time window: last {since} minutes")];
+    if let Some(unit) = unit {
+        limitations.push(format!(
+            "service {unit}: messages of its program, its subsystem or its image"
+        ));
+    }
+    if timed_out {
+        limitations.push(format!(
+            "log show did not finish within {UNIFIEDLOG_TIMEOUT_SECS} s: only the older part of the window was read; name a unit or shorten since_minutes"
+        ));
+    }
+    let scanned = scan.scanned;
+    let entries: Vec<Entry> = scan.kept.into_iter().rev().collect();
+    finish(
+        "unifiedlog",
+        entries,
+        scanned,
+        scan.dropped || timed_out,
+        limit,
+        limitations,
+    )
+}
+
+async fn unifiedlog(
+    query: &Query,
+    level: Level,
+    pattern: Option<Regex>,
+    limit: usize,
+) -> Result<Value> {
+    let unit = query.unit.as_deref().filter(|u| !u.is_empty());
+    if unit.is_some_and(|u| !crate::macos_services::is_valid_launchd_label(u)) {
+        return Err(anyhow!("invalid unit name"));
+    }
+    let since = query
+        .since_minutes
+        .unwrap_or(60)
+        .clamp(1, MAX_SINCE_MINUTES);
+    #[cfg(target_os = "macos")]
+    {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+        let unit_predicate = match unit {
+            Some(label) => {
+                let name = crate::macos_services::log_process_name(label).await;
+                Some(crate::macos_services::unit_predicate(label, &name).map_err(|e| anyhow!(e))?)
+            }
+            None => None,
+        };
+        let predicate = crate::macos_services::predicate(unit_predicate.as_deref(), level.name());
+        let mut child = tokio::process::Command::new("/usr/bin/log")
+            .args(crate::macos_services::log_show_args(
+                since,
+                level.name(),
+                predicate.as_deref(),
+            ))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| anyhow!("unavailable: log show could not start: {error}"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow!("log show stdout missing"))?;
+        let mut stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| anyhow!("log show stderr missing"))?;
+        let mut scan = UnifiedScan::default();
+        let mut lines = tokio::io::BufReader::new(stdout).lines();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(UNIFIEDLOG_TIMEOUT_SECS);
+        let mut timed_out = false;
+        loop {
+            match tokio::time::timeout_at(deadline, lines.next_line()).await {
+                Ok(Ok(Some(line))) => scan.push(&line, level, pattern.as_ref()),
+                Ok(Ok(None)) => break,
+                Ok(Err(error)) => return Err(anyhow!("log show could not be read: {error}")),
+                Err(_) => {
+                    timed_out = true;
+                    let _ = child.start_kill();
+                    break;
+                }
+            }
+        }
+        let mut err = Vec::new();
+        if !timed_out {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                (&mut stderr).take(64 * 1024).read_to_end(&mut err),
+            )
+            .await;
+        }
+        let status = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+        let failed = matches!(status, Ok(Ok(s)) if !s.success());
+        if !timed_out && failed && scan.scanned == 0 {
+            return Err(anyhow!(
+                "log show failed: {}",
+                truncate_chars(String::from_utf8_lossy(&err).trim(), 300)
+            ));
+        }
+        Ok(unifiedlog_result(scan, unit, since, timed_out, limit))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (since, level, pattern, limit);
+        Err(anyhow!(
+            "unavailable: the unifiedlog source exists only on macOS"
+        ))
+    }
+}
+
 fn file(
     policy: &PathPolicy,
     query: &Query,
@@ -547,8 +722,9 @@ pub async fn query(policy: &PathPolicy, query: Query) -> Result<Value> {
     match query.source.as_str() {
         "journal" => journal(&query, level, pattern, limit).await,
         "eventlog" => eventlog(&query, level, pattern, limit).await,
+        "unifiedlog" => unifiedlog(&query, level, pattern, limit).await,
         "file" => file(policy, &query, level, pattern, limit),
-        other => Err(anyhow!("unsupported log source {other}: use journal (Linux), eventlog (Windows) or file (macOS unified log is planned)")),
+        other => Err(anyhow!("unsupported log source {other}: use journal (Linux), eventlog (Windows), unifiedlog (macOS) or file")),
     }
 }
 
@@ -685,6 +861,124 @@ mod tests {
         if !cfg!(windows) {
             let err = query(&policy, q(Some("EventLog"))).await.unwrap_err();
             assert!(err.to_string().contains("only on Windows"), "{err}");
+        }
+    }
+
+    #[test]
+    fn maps_unified_log_lines_to_entries() {
+        let line = |t: &str, kind: &str, process: &str, message: &str| {
+            json!({"timestamp": t, "messageType": kind, "processImagePath": process,
+                   "eventMessage": message, "eventType": "logEvent"})
+            .to_string()
+        };
+        let lines = [
+            line(
+                "2026-12-12 10:00:00.000000+0000",
+                "Default",
+                "/opt/homebrew/bin/nginx",
+                "started",
+            ),
+            line(
+                "2026-12-12 10:00:01.000000+0000",
+                "Error",
+                "/opt/homebrew/bin/nginx",
+                "bind() failed",
+            ),
+            line(
+                "2026-12-12 10:00:02.000000+0000",
+                "Info",
+                "/opt/homebrew/bin/nginx",
+                "worker 12 up",
+            ),
+            line(
+                "2026-12-12 10:00:03.000000+0000",
+                "Debug",
+                "/opt/homebrew/bin/nginx",
+                "tick",
+            ),
+            line(
+                "2026-12-12 10:00:04.000000+0000",
+                "Fault",
+                "/usr/sbin/sshd",
+                "worker 13 crashed",
+            ),
+            r#"{"count":5,"finished":1}"#.to_string(),
+        ];
+        let read = |level: Level, pattern: Option<Regex>| {
+            let mut scan = UnifiedScan::default();
+            for l in &lines {
+                scan.push(l, level, pattern.as_ref());
+            }
+            scan
+        };
+        let all = unifiedlog_result(
+            read(Level::Debug, None),
+            Some("org.nginx.nginx"),
+            60,
+            false,
+            100,
+        );
+        assert_eq!(all["source"], "unifiedlog");
+        assert_eq!(all["order"], "newest_first");
+        assert_eq!(all["scanned"], 5);
+        assert_eq!(all["matched"], 5);
+        assert_eq!(all["truncated"], false);
+        let first = &all["entries"][0];
+        assert_eq!(first["time"], "2026-12-12T10:00:04Z");
+        assert_eq!(first["level"], "error");
+        assert_eq!(first["unit"], "sshd");
+        assert_eq!(first["message"], "worker 13 crashed");
+        let levels: Vec<&str> = all["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["level"].as_str().unwrap())
+            .collect();
+        assert_eq!(levels, ["error", "debug", "info", "error", "info"]);
+        assert!(all["limitations"][1]
+            .as_str()
+            .unwrap()
+            .contains("org.nginx.nginx"));
+        let errors = unifiedlog_result(read(Level::Error, None), None, 60, false, 100);
+        assert_eq!(errors["matched"], 2);
+        let info = unifiedlog_result(read(Level::Info, None), None, 60, false, 100);
+        assert_eq!(info["matched"], 4);
+        let pattern = unifiedlog_result(
+            read(Level::Debug, compile(Some("WORKER")).unwrap()),
+            None,
+            60,
+            true,
+            1,
+        );
+        assert_eq!(pattern["matched"], 2);
+        assert_eq!(pattern["returned"], 1);
+        assert_eq!(pattern["truncated"], true);
+        assert!(pattern["limitations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l.as_str().unwrap().contains("did not finish")));
+    }
+
+    #[tokio::test]
+    async fn unifiedlog_is_macos_only_and_checks_the_unit() {
+        let policy = PathPolicy::new(&[std::env::temp_dir()]).unwrap();
+        let q = |unit: Option<&str>| Query {
+            source: "unifiedlog".into(),
+            path: None,
+            unit: unit.map(str::to_owned),
+            since_minutes: Some(5),
+            level: Some("error".into()),
+            pattern: None,
+            limit: Some(5),
+        };
+        for bad in ["a;b", "a\"b", "a b", "-x"] {
+            let err = query(&policy, q(Some(bad))).await.unwrap_err();
+            assert!(err.to_string().contains("invalid unit"), "{err}");
+        }
+        if !cfg!(target_os = "macos") {
+            let err = query(&policy, q(Some("com.apple.logd"))).await.unwrap_err();
+            assert!(err.to_string().contains("only on macOS"), "{err}");
         }
     }
 

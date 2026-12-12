@@ -528,11 +528,14 @@ public sealed class DeviceServiceLogsWindow : Window
     private static readonly Windows.UI.Color Warning = ColorHelper.FromArgb(255, 0xFB, 0xBF, 0x24);
     private static readonly Windows.UI.Color Orange = ColorHelper.FromArgb(255, 0xFB, 0x92, 0x3C);
 
+    /// <summary>The platform that picks the logs' title: an SSH server is Linux.</summary>
+    private static string? LogsPlatform(DeviceSubject subject) => subject.IsSsh ? "linux" : subject.Platform;
+
     private DeviceServiceLogsWindow(string key, DeviceSubject subject, string unit)
     {
         _subject = subject;
         _unit = unit;
-        Title = DeviceServices.LogsTitle(unit);
+        Title = DeviceServices.LogsTitle(unit, LogsPlatform(subject));
         SystemBackdrop = new MicaBackdrop();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1040, 700));
         try { AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico")); } catch (Exception) { }
@@ -542,8 +545,8 @@ public sealed class DeviceServiceLogsWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         var head = new StackPanel { Spacing = 2 };
-        head.Children.Add(new TextBlock { Text = DeviceServices.LogsTitle(unit), Style = (Style)Application.Current.Resources["TitleTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
-        if (DeviceServices.LogsSubtitle(unit) is { } subtitle)
+        head.Children.Add(new TextBlock { Text = DeviceServices.LogsTitle(unit, LogsPlatform(subject)), Style = (Style)Application.Current.Resources["TitleTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+        if (DeviceServices.LogsSubtitle(unit, LogsPlatform(subject)) is { } subtitle)
             head.Children.Add(new TextBlock { Text = subtitle, Foreground = Secondary, TextWrapping = TextWrapping.Wrap });
         root.Children.Add(head);
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { maskJournal, matchServiceRoute, serviceLogSource, serviceRole, serviceStep, SERVICE_LOG_DEFAULT_LIMIT, SERVICE_LOG_DEFAULT_MINUTES } from "./device-services.js";
+import { maskJournal, matchServiceRoute, serviceLogSource, servicePlatform, serviceRole, serviceStep, SERVICE_LOG_DEFAULT_LIMIT, SERVICE_LOG_DEFAULT_MINUTES } from "./device-services.js";
 import { actionRisk, parseAgentAction } from "./protocol.js";
 
 const dev = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -63,6 +63,36 @@ test("a Windows service's logs are log_query on the Event Log", () => {
   for (const unit of ["Spooler", "nginx"])
     assert.throws(() => serviceStep({ op: "services_logs" }, q(`unit=${unit}`), undefined, { systemdOnly: true }), unit);
   assert.equal((serviceStep({ op: "services_logs" }, q("unit=nginx.service"), undefined, { systemdOnly: true }).action as any).source, "journal");
+});
+
+test("the device's platform picks a service's log source; a macOS label reads the unified log", () => {
+  const logs = serviceStep({ op: "services_logs" }, q("unit=org.nginx.nginx&level=error&limit=20"), undefined, { platform: "macos" });
+  assert.deepEqual(logs.action, { kind: "log_query", source: "unifiedlog", unit: "org.nginx.nginx",
+    sinceMinutes: SERVICE_LOG_DEFAULT_MINUTES, limit: 20, level: "error" });
+  assert.ok(parseAgentAction(logs.action));
+  for (const unit of ["com.apple.sshd", "homebrew.mxcl.postgresql@16", "com.docker.vmnetd", "nginx.service"])
+    assert.equal((serviceStep({ op: "services_logs" }, q(`unit=${unit}`), undefined, { platform: "macos" }).action as any).source,
+      "unifiedlog", unit);
+  // Without the platform a dotted label falls back to the name rule (eventlog).
+  assert.equal(serviceLogSource("org.nginx.nginx"), "eventlog");
+  assert.equal(serviceLogSource("org.nginx.nginx", "macos"), "unifiedlog");
+  assert.equal(serviceLogSource("org.nginx.nginx", "Darwin"), "unifiedlog");
+  assert.equal(serviceLogSource("Spooler", "windows"), "eventlog");
+  assert.equal(serviceLogSource("nginx.service", "windows"), "eventlog");
+  assert.equal(serviceLogSource("cron", "linux"), "journal");
+  assert.equal(serviceLogSource("nginx.service", ""), "journal");
+  assert.equal(serviceLogSource("Spooler", null), "eventlog");
+  assert.deepEqual(["macos", "windows", "linux", "", null, "freebsd"].map(servicePlatform), ["macos", "windows", "linux", null, null, null]);
+  // SSH targets stay on the journal whatever is passed.
+  assert.equal((serviceStep({ op: "services_logs" }, q("unit=nginx.service"), undefined, { systemdOnly: true, platform: "macos" }).action as any).source,
+    "journal");
+  for (const bad of ["unit=a%20b", "unit=-org.x", "unit=a%22b", "unit=a;b"])
+    assert.throws(() => serviceStep({ op: "services_logs" }, q(bad), undefined, { platform: "macos" }), bad);
+  // A macOS action is the exact service_action on the label.
+  const act = serviceStep({ op: "services_action" }, q(), { unit: " org.nginx.nginx ", action: "disable" }, { platform: "macos" });
+  assert.deepEqual(act.action, { kind: "service_action", unit: "org.nginx.nginx", action: "disable" });
+  assert.equal(act.label, "disable org.nginx.nginx");
+  assert.ok(parseAgentAction(act.action));
 });
 
 test("a Windows service action is the exact service_action", () => {

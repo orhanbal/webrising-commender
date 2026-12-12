@@ -805,9 +805,9 @@ const docker = doc({
 const services = doc({
   slug: "services",
   group: "Server management",
-  title: "Services (systemd and Windows)",
-  description: "See every systemd service on a Linux server or every Windows service on a Windows computer with its state, read its journal or Event Log with secrets masked, and start, stop, restart, enable or disable one with approval.",
-  intro: "WECOMMANDER lists every system service of a Linux server (systemd) or a Windows computer (Service Control Manager), running or not, disabled ones included, so you can see what runs, what failed and what starts at boot without opening a terminal. macOS devices are not supported yet.",
+  title: "Services (systemd, Windows and launchd)",
+  description: "See every systemd service on a Linux server, every Windows service on a Windows computer or every launchd daemon on a Mac with its state, read its journal, Event Log or unified log with secrets masked, and start, stop, restart, enable or disable one with approval.",
+  intro: "WECOMMANDER lists every system service of a Linux server (systemd), a Windows computer (Service Control Manager) or a Mac (launchd daemons of the system domain), running or not, disabled ones included, so you can see what runs, what failed and what starts at boot without opening a terminal.",
   blocks: [
     { h2: "What is shown" },
     { ul: [
@@ -816,14 +816,17 @@ const services = doc({
       "Its journal: the newest lines for one service, filtered by time window and level, with secrets masked.",
       "On Windows: each service by its name (such as Spooler) with its display name, state (active for running, inactive for stopped or paused, activating, deactivating), sub-state (running, stopped, paused, start-pending\u2026), start type (enabled for automatic, delayed or not; manual; disabled; static for drivers) and process id. Memory, time in state and restarts are not shown.",
       "On Windows the logs are the Windows Event Log (System and Application): the service's own events and the Service Control Manager's messages about it, filtered by time window and level, with secrets masked.",
+      "On macOS: each launchd daemon of the system domain (loaded ones, and the ones installed in /Library/LaunchDaemons and /System/Library/LaunchDaemons that are not loaded; never per-user agents) by its label (such as org.nginx.nginx) with its program's name, whether launchd has it loaded, state (active when it has a process, failed after a non-zero exit or a crash, else inactive), sub-state (running, stopped, exited-<last exit status>), start at boot (enabled, disabled, static for Apple's own daemons) and process id. Memory, time in state and restarts are not shown.",
+      "On macOS the logs are the unified log (log show): the messages of the daemon's program, its subsystem or its image, filtered by time window and level (fault and error are errors; default and info are info), with secrets masked.",
     ] },
     { h2: "Actions" },
     { ul: [
       "start, stop and restart change whether it runs now; enable and disable change only whether it starts at boot.",
-      "Every action shows the exact command it ran (systemctl on Linux, Start-Service, Stop-Service, Restart-Service or Set-Service on Windows) and the service's new state. On Windows, enable sets the startup type to Automatic and disable to Disabled; stop and restart are refused by Windows when other running services depend on the service.",
+      "Every action shows the exact command it ran (systemctl on Linux, Start-Service, Stop-Service, Restart-Service or Set-Service on Windows) and the service's new state. On Windows, enable sets the startup type to Automatic and disable to Disabled; stop and restart are refused by Windows when other running services depend on the service. On macOS the commands are launchctl kickstart (start; a daemon in /Library/LaunchDaemons that is not loaded is bootstrapped first), kickstart -k (restart), kill SIGTERM (stop; launchd starts a KeepAlive daemon again, so disable it to keep it stopped), enable (and bootstrap when it is not loaded) and disable (and bootout).",
       "SSH, Docker, containerd, D-Bus, journald, logind and WECOMMANDER's own services are protected: they are never started, stopped, restarted, enabled or disabled from here (an alias such as sshd.service is checked by the service it points to).",
       "On Windows, the services that keep the computer running or reachable are protected the same way: RPC, DCOM, WMI, Event Log, sign-in and user profiles, Remote Desktop, WinRM, OpenSSH, DNS client, DHCP, the firewall and its filtering engine, Task Scheduler, Plug and Play, power, cryptographic services, group policy, Defender, and WECOMMANDER's own agent service.",
-      "Actions need root or passwordless sudo on a Linux server, and the agent running as administrator or LocalSystem (its default as a Windows service) on Windows; reading does not.",
+      "On macOS, every Apple daemon (com.apple.*), OpenSSH (com.openssh.sshd) and WECOMMANDER's own are protected the same way.",
+      "Actions need root or passwordless sudo on a Linux server or a Mac, and the agent running as administrator or LocalSystem (its default as a Windows service) on Windows; reading does not.",
     ] },
     { h2: "For AI" },
     { table: {
@@ -831,10 +834,10 @@ const services = doc({
       rows: [
         ["service_list", "Every system service with unit, description, loadState, activeState, subState, unitFileState, mainPid, memoryBytes, since, restarts and protected, plus summary {total, running, failed}.", "Read-only"],
         ["service_action", "start, stop, restart, enable or disable one service from service_list.", "Every call needs an approval unless the device or SSH server is on full trust; never allowlisted; refused on read-only SSH servers"],
-        ["service_logs", "A service's journal (Linux) or Event Log entries (Windows), newest first: unit, since_minutes, level and limit, repeated lines grouped, secrets masked (log_query with source journal or eventlog on agent devices).", "Read-only"],
+        ["service_logs", "A service's journal (Linux), Event Log entries (Windows) or unified log messages (macOS), newest first: unit, since_minutes, level and limit, repeated lines grouped, secrets masked (log_query with source journal, eventlog or unifiedlog on agent devices, by the device's platform).", "Read-only"],
       ],
     } },
-    { p: "Available on Linux and Windows agent devices and on SSH servers shared through Hybrid Access; not on macOS devices yet. On an SSH server the journal is read as root when the server allows it (root or sudo without a password); otherwise the SSH user reads what it may, and a system service's lines need that user in the systemd-journal or adm group." },
+    { p: "Available on Linux, Windows and macOS agent devices and on SSH servers shared through Hybrid Access. On an SSH server the journal is read as root when the server allows it (root or sudo without a password); otherwise the SSH user reads what it may, and a system service's lines need that user in the systemd-journal or adm group." },
     { see: ["/docs/processes", "/docs/docker", "/docs/mcp-tools", "/docs/ai-permissions"] },
   ],
 });
@@ -1216,7 +1219,7 @@ const HIGH = "High risk: needs a single-use human approval unless allowlisted (p
 const ANY = "Agent devices (Windows, macOS, Linux)";
 const ANY_SSH = "Agent devices and SSH servers (Hybrid Access)";
 const LINUX = "Linux agent devices and SSH servers";
-const SERVICES = "Linux and Windows agent devices and SSH servers";
+const SERVICES = "Linux, Windows and macOS agent devices and SSH servers";
 
 const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
   { title: "Discovery and workspace", intro: "Start here: what the AI can reach and with which permissions.", rows: [
@@ -1230,7 +1233,7 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
   { title: "System, health and logs", intro: "Read the state of a machine.", rows: [
     ["system_info", "Operating system, host name and basic system information.", READ, ANY, "device_id"],
     ["health_snapshot", "CPU usage and load, memory and swap, disks, network counters and the top processes by CPU and memory.", READ, ANY, "device_id, top (1\u201320)"],
-    ["log_query", "Bounded log search, newest first: the systemd journal (Linux; window, unit, level), the Windows Event Log (Windows; System and Application, window, level, unit = a service name) or the tail of a log file inside the allowed folders. Repeated messages grouped; secrets masked.", READ, "Agent devices; journal on Linux only, eventlog on Windows only", "device_id, source (journal|eventlog|file), path, unit, since_minutes, level, pattern, limit"],
+    ["log_query", "Bounded log search, newest first: the systemd journal (Linux; window, unit, level), the Windows Event Log (Windows; System and Application, window, level, unit = a service name), the unified log (macOS; window, level, unit = a launchd label) or the tail of a log file inside the allowed folders. Repeated messages grouped; secrets masked.", READ, "Agent devices; journal on Linux only, eventlog on Windows only, unifiedlog on macOS only", "device_id, source (journal|eventlog|unifiedlog|file), path, unit, since_minutes, level, pattern, limit"],
   ] },
   { title: "Files: reading", intro: "All file tools stay inside the device's allowed folders on agents; on SSH servers they run over SFTP with the SSH user's rights.", rows: [
     ["fs_list", "List a folder.", READ, ANY_SSH, "path"],
@@ -1307,9 +1310,9 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
     ["docker_container_logs", "The last lines of a container's logs (tail 1\u20132000, since, at most 256 KiB), secrets masked.", READ, LINUX, "container, daemon, tail, since"],
     ["docker_container_action", "start, stop or restart one container.", "High risk: approval every call unless full trust; never allowlisted; refused on read-only SSH servers", LINUX, "container, action, daemon"],
   ] },
-  { title: "Services", intro: "Every system service, loaded or not: systemd on Linux, the Service Control Manager on Windows devices (same shape). SSH, Docker, containerd, D-Bus, journald, logind, the Windows services that keep the computer running or reachable and WECOMMANDER's own services are never changed.", rows: [
-    ["service_list", "Every service with state, unit file state, main PID, memory, time in state, restarts and protected, plus a summary (at most 1000). On Windows memory, time in state and restarts are null.", READ, SERVICES, "target or device_id"],
-    ["service_logs", "One service's journal (Linux) or Event Log entries (Windows), newest first, in the log_query shape (window, level, limit, repeated lines grouped), secrets masked.", READ, SERVICES, "unit, since_minutes, limit, level"],
+  { title: "Services", intro: "Every system service, loaded or not: systemd on Linux, the Service Control Manager on Windows devices, launchd's system domain on macOS devices (same shape). SSH, Docker, containerd, D-Bus, journald, logind, the Windows services that keep the computer running or reachable, Apple's own daemons (com.apple.*) and WECOMMANDER's own services are never changed.", rows: [
+    ["service_list", "Every service with state, unit file state, main PID, memory, time in state, restarts and protected, plus a summary (at most 1000). On Windows and macOS memory, time in state and restarts are null.", READ, SERVICES, "target or device_id"],
+    ["service_logs", "One service's journal (Linux), Event Log entries (Windows) or unified log messages (macOS), newest first, in the log_query shape (window, level, limit, repeated lines grouped), secrets masked.", READ, SERVICES, "unit, since_minutes, limit, level"],
     ["service_action", "start, stop, restart, enable or disable one service; returns the exact command and the new state.", "High risk: approval every call unless full trust; never allowlisted; refused on read-only SSH servers", SERVICES, "unit, action"],
   ] },
   { title: "Scheduled tasks", intro: "WECOMMANDER's own scheduled tasks for the workspace. Changes need the admin role.", rows: [

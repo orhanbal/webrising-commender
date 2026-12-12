@@ -4,12 +4,14 @@
 // desktop and phone app lists a device's services, reads one's logs and
 // starts, stops, restarts, enables or disables one through these routes.
 // Linux devices answer with systemd, Windows devices with the Service
-// Control Manager in the same shapes (crates/agent/src/windows_services.rs);
-// macOS devices say they are not supported yet. They map onto the agent
-// actions the MCP tools already use: the list is service_list, the logs are
-// log_query with the unit: source journal for a systemd unit (name.service),
-// source eventlog (System and Application event logs) for a Windows service
-// name, so they have the same window, level, limit and masking as that tool.
+// Control Manager and macOS devices with launchd's system domain, in the
+// same shapes (crates/agent/src/windows_services.rs, macos_services.rs).
+// They map onto the agent actions the MCP tools already use: the list is
+// service_list, the logs are log_query with the unit: source journal on
+// Linux, eventlog (System and Application event logs) on Windows and
+// unifiedlog (the unified log) on macOS, chosen by the device's platform
+// (`serviceLogSource`), so they have the same window, level, limit and
+// masking as that tool.
 // Listing and the logs are read-only (viewer). An action is the admin's
 // click in the app, so the gateway issues the approval for that one exact
 // action, as for the Konteynerler buttons; the agent still refuses the
@@ -54,9 +56,10 @@ function isJournalService(unit: string): boolean {
 }
 
 const logsQuery = (systemdOnly: boolean) => z.object({
-  // A systemd service unit, or (agent devices) a Windows service name.
+  // A systemd service unit, or (agent devices) a Windows service name or a
+  // launchd label.
   unit: z.string().refine((unit) => isJournalService(unit) || (!systemdOnly && isWindowsServiceName(unit)),
-    systemdOnly ? "a .service unit" : "a .service unit or a Windows service name"),
+    systemdOnly ? "a .service unit" : "a .service unit, a Windows service name or a launchd label"),
   sinceMinutes: z.coerce.number().int().min(1).max(10080).default(SERVICE_LOG_DEFAULT_MINUTES),
   limit: z.coerce.number().int().min(1).max(1000).default(SERVICE_LOG_DEFAULT_LIMIT),
   level: z.enum(["error", "warning", "info", "debug"]).optional(),
@@ -67,10 +70,30 @@ const actionBody = (systemdOnly: boolean) => z.object({
   action: z.enum(SERVICE_ACTIONS),
 });
 
-/** The log_query source for a service: journal for a systemd unit, eventlog
- *  for a Windows service name. */
-export function serviceLogSource(unit: string): "journal" | "eventlog" {
-  return unit.endsWith(".service") ? "journal" : "eventlog";
+export type ServiceLogSource = "journal" | "eventlog" | "unifiedlog";
+
+/** A device's platform (devices.platform, the agent's OS name) as the
+ *  services see it; null when unknown. */
+export function servicePlatform(platform: string | null | undefined): "linux" | "windows" | "macos" | null {
+  const p = String(platform ?? "").trim().toLowerCase();
+  if (p === "macos" || p === "darwin" || p === "mac" || p === "osx") return "macos";
+  if (p === "windows" || p === "win32") return "windows";
+  if (p === "linux") return "linux";
+  return null;
+}
+
+/** The log_query source for a service: by the device's platform (journal
+ *  on Linux, eventlog on Windows, unifiedlog on macOS); when the platform is
+ *  unknown, by the name: journal for a systemd unit, else eventlog. A macOS
+ *  label (org.nginx.nginx) looks like a Windows name, so the platform
+ *  decides wherever it is known. */
+export function serviceLogSource(unit: string, platform?: string | null): ServiceLogSource {
+  switch (servicePlatform(platform)) {
+    case "macos": return "unifiedlog";
+    case "windows": return "eventlog";
+    case "linux": return "journal";
+    default: return unit.endsWith(".service") ? "journal" : "eventlog";
+  }
 }
 
 export interface ServiceStep {
@@ -82,14 +105,15 @@ export interface ServiceStep {
 }
 
 /** The agent action for a route; throws a ZodError on bad input.
- *  `systemdOnly` (SSH targets) accepts systemd units only. */
+ *  `systemdOnly` (SSH targets) accepts systemd units only; `platform` (the
+ *  device's) picks the log source. */
 export function serviceStep(route: ServiceRoute, query: URLSearchParams, body: unknown,
-  { systemdOnly = false }: { systemdOnly?: boolean } = {}): ServiceStep {
+  { systemdOnly = false, platform }: { systemdOnly?: boolean; platform?: string | null } = {}): ServiceStep {
   if (route.op === "services_list") return { action: { kind: "service_list" }, approve: false, label: "" };
   if (route.op === "services_logs") {
     const q = logsQuery(systemdOnly).parse(Object.fromEntries(query));
     return {
-      action: { kind: "log_query", source: serviceLogSource(q.unit), unit: q.unit, sinceMinutes: q.sinceMinutes, limit: q.limit,
+      action: { kind: "log_query", source: systemdOnly ? "journal" : serviceLogSource(q.unit, platform), unit: q.unit, sinceMinutes: q.sinceMinutes, limit: q.limit,
         ...(q.level ? { level: q.level } : {}) },
       approve: false, label: "",
     };
@@ -103,7 +127,7 @@ export function serviceStep(route: ServiceRoute, query: URLSearchParams, body: u
   };
 }
 
-/** A journal or Event Log read (log_query) with every message masked by `mask` (the
+/** A journal, Event Log or unified log read (log_query) with every message masked by `mask` (the
  *  gateway's secret patterns, security.ts), on top of the agent's own
  *  masking: the app shows these lines as they are. */
 export function maskJournal(data: unknown, mask: (text: string) => string): unknown {

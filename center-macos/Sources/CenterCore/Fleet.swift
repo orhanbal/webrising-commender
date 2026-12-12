@@ -335,6 +335,12 @@ public enum FleetText {
         (platform ?? "").lowercased().hasPrefix("win")
     }
 
+    /// A Mac by its platform ("macos", "darwin").
+    public static func isMacos(_ platform: String?) -> Bool {
+        let p = (platform ?? "").lowercased()
+        return p.hasPrefix("mac") || p == "darwin" || p == "osx"
+    }
+
     /// "Takas %12"; only when the computer has swap.
     public static func swap(_ health: FleetHealth) -> String? {
         guard let total = health.swapTotalBytes, total > 0, let percent = health.swapPercent else { return nil }

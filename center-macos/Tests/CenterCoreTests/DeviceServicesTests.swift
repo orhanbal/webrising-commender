@@ -424,7 +424,7 @@ final class DeviceServicesTests: XCTestCase {
         XCTAssertFalse(self.list().isWindows)
         let plain = DeviceServices.parse(["privilege": "", "items": [["unit": "Spooler", "activeState": "active"]]] as [String: Any])
         XCTAssertFalse(plain.canChange)
-        XCTAssertTrue(plain.isWindows, "the names say Windows without administrator rights")
+        XCTAssertFalse(plain.isWindows, "without administrator rights only the platform says Windows (a Mac's labels have no .service either)")
         XCTAssertTrue(ServerSubject.device(id: deviceId, name: "pc", platform: "windows").isWindows)
         XCTAssertFalse(ServerSubject.device(id: deviceId, name: "mac", platform: "darwin").isWindows)
         XCTAssertFalse(ServerSubject.device(id: deviceId, name: "web").isWindows)
@@ -491,5 +491,66 @@ final class DeviceServicesTests: XCTestCase {
                        "/api/devices/d/services/logs?unit=Spooler&sinceMinutes=60&limit=200")
         XCTAssertEqual(DeviceServices.actionBody(unit: "Spooler", action: .enable) as? [String: String],
                        ["unit": "Spooler", "action": "enable"])
+    }
+    private let macosJSON = """
+    {"privilege":"sudo",
+     "items":[
+      {"unit":"com.apple.logd","description":"logd","loadState":"loaded","activeState":"active","subState":"running",
+       "unitFileState":"static","mainPid":345,"memoryBytes":null,"since":null,"restarts":null,"protected":true},
+      {"unit":"homebrew.mxcl.postgresql@16","description":"postgres","loadState":"loaded","activeState":"active",
+       "subState":"running","unitFileState":"enabled","mainPid":870,"protected":false},
+      {"unit":"org.nginx.nginx","description":"nginx","loadState":"loaded","activeState":"failed","subState":"exited-78",
+       "unitFileState":"enabled","mainPid":null,"protected":false},
+      {"unit":"com.example.off","description":"com.example.off","loadState":"not-loaded","activeState":"inactive",
+       "subState":"stopped","unitFileState":"disabled","protected":false}
+     ],
+     "summary":{"total":4,"running":2,"failed":1},"truncated":false}
+    """
+
+    func testMacosDevice() throws {
+        let list = DeviceServices.parse(try JSONSerialization.jsonObject(with: Data(macosJSON.utf8)))
+        XCTAssertEqual(list.privilege, "sudo")
+        XCTAssertTrue(list.canChange)
+        XCTAssertFalse(list.isWindows, "dotted launchd labels never make it a Windows device")
+        XCTAssertTrue(list.isMacos)
+        XCTAssertFalse(self.list().isMacos)
+        XCTAssertTrue(ServerSubject.device(id: deviceId, name: "mac", platform: "macos").isMacos)
+        XCTAssertTrue(ServerSubject.device(id: deviceId, name: "mac", platform: "darwin").isMacos)
+        XCTAssertFalse(ServerSubject.device(id: deviceId, name: "mac", platform: "macos").isWindows)
+        XCTAssertFalse(ServerSubject.device(id: deviceId, name: "pc", platform: "windows").isMacos)
+
+        func item(_ unit: String) -> DeviceService { list.items.first { $0.unit == unit }! }
+        let nginx = item("org.nginx.nginx"), logd = item("com.apple.logd"), off = item("com.example.off")
+        XCTAssertEqual(nginx.shortName, "org.nginx.nginx", "labels are shown as they are")
+        XCTAssertEqual(DeviceServices.stateText(nginx), "Hatalı")
+        XCTAssertEqual(DeviceServices.actions(for: logd, privilege: "sudo"), [], "Apple's daemons are protected")
+        XCTAssertEqual(DeviceServices.actions(for: off, privilege: "sudo"), [.start, .enable])
+        XCTAssertEqual(DeviceServices.bootText("enabled", windows: list.isWindows), "Açılışta başlar")
+        XCTAssertNil(DeviceServices.bootText("static", windows: list.isWindows))
+        XCTAssertEqual(DeviceServiceAction.enable.title(windows: list.isWindows), "Açılışta başlat")
+        XCTAssertEqual(DeviceServiceAction.disable.title(windows: list.isWindows), "Açılışta başlatma")
+        XCTAssertEqual(DeviceServices.subjectNoPrivilegeText(.device(id: deviceId, name: "mac", platform: "macos"), windows: list.isWindows),
+                       "Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.")
+
+        let mac = ServerSubject.device(id: deviceId, name: "mac", platform: "macos")
+        XCTAssertEqual(DeviceServices.logsTitle("org.nginx.nginx", platform: DeviceServices.logsPlatform(mac)),
+                       "Birleşik Günlük — org.nginx.nginx")
+        XCTAssertEqual(DeviceServices.logsTitle("org.nginx.nginx"), "Birleşik Günlük — org.nginx.nginx", "a dotted label without a platform")
+        XCTAssertEqual(DeviceServices.logsSubtitle("org.nginx.nginx", platform: "macos"), "macOS birleşik günlük kayıtları.")
+        XCTAssertEqual(DeviceServices.logSource("nginx", platform: "darwin"), .unifiedLog)
+        XCTAssertEqual(DeviceServices.logSource("Spooler"), .eventLog)
+        XCTAssertEqual(DeviceServices.logSource("nginx.service"), .journal)
+        XCTAssertEqual(DeviceServices.logSource("cron", platform: "linux"), .journal)
+        XCTAssertEqual(DeviceServices.logsTitle("nginx.service", platform: DeviceServices.logsPlatform(.ssh(targetId: "ssh-0123456789abcdef01234567", name: "web"))),
+                       "Loglar — nginx.service")
+        XCTAssertFalse(DeviceServices.isWindowsServiceName("org.nginx.nginx"))
+        XCTAssertTrue(DeviceServices.isWindowsServiceName("Spooler"))
+        XCTAssertEqual(DeviceServices.logsPath(deviceUUID: "d", unit: "org.nginx.nginx", sinceMinutes: 60),
+                       "/api/devices/d/services/logs?unit=org.nginx.nginx&sinceMinutes=60&limit=200")
+        XCTAssertEqual(DeviceServices.actionBody(unit: "org.nginx.nginx", action: .disable) as? [String: String],
+                       ["unit": "org.nginx.nginx", "action": "disable"])
+        L.use("en")
+        XCTAssertEqual(DeviceServices.logsTitle("org.nginx.nginx", platform: "macos"), "Unified Log — org.nginx.nginx")
+        XCTAssertEqual(DeviceServices.logsSubtitle("org.nginx.nginx", platform: "macos"), "Entries from the macOS unified log.")
     }
 }

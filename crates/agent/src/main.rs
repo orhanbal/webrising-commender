@@ -4,6 +4,7 @@ mod docx_ops;
 mod fs_ops;
 mod image_ops;
 mod log_ops;
+mod macos_services;
 mod ops;
 mod parent_watch;
 mod pdf_ops;

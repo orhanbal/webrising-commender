@@ -553,4 +553,6 @@
     <string name="service_confirm_disable_windows">Bu servis devre dışı bırakılacak; elle de başlatılamayacak. Bu işlem kayda geçer.</string>
     <string name="service_eventlog_title">Olay Günlüğü — %1$s</string>
     <string name="service_eventlog_source">Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.</string>
+    <string name="service_unifiedlog_title">Birleşik Günlük — %1$s</string>
+    <string name="service_unifiedlog_source">macOS birleşik günlük kayıtları.</string>
 </resources>

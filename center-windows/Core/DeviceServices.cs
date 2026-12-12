@@ -13,7 +13,10 @@ namespace Wecommander.Center.Core;
 // Linux devices answer with systemd units (name.service) and their journal;
 // Windows devices with Service Control Manager services (Spooler) in the same
 // shapes: privilege "admin", start types enabled (automatic) / manual /
-// disabled / static, and logs from the Windows Event Log.
+// disabled / static, and logs from the Windows Event Log; macOS devices with
+// launchd daemons (org.nginx.nginx) in the same shapes, privilege "root" or
+// "sudo" like Linux, logs from the unified log.
+// The device's platform decides wherever it is known.
 
 /// <summary>One systemd unit or Windows service as the device listed it. Unknown values stay null or "".</summary>
 /// <param name="ActiveState">active, inactive, failed, activating, deactivating or reloading (lower case).</param>
@@ -40,11 +43,17 @@ public sealed record DeviceServiceList(string Privilege, IReadOnlyList<SystemdSe
     public bool CanChange => Privilege.Length > 0;
 
     /// <summary>
-    /// The reply came from a Windows device: an administrator agent, or a list
-    /// whose names are Windows service names (systemd's all end in ".service").
+    /// The reply came from a Windows device: only a Windows agent says "admin".
+    /// (Names alone cannot tell: macOS labels have no ".service" either.)
     /// </summary>
-    public bool IsWindows => Privilege == "admin" || (Items.Count > 0 && Items.All(s => DeviceServices.IsWindowsServiceName(s.Unit)));
+    public bool IsWindows => Privilege == "admin";
+
+    /// <summary>The reply came from a Mac: launchd lists Apple's own daemons (com.apple.*).</summary>
+    public bool IsMacos => Items.Any(s => s.Unit.StartsWith("com.apple.", StringComparison.OrdinalIgnoreCase));
 }
+
+/// <summary>Where a service's logs come from: the systemd journal, the Windows Event Log or the macOS unified log.</summary>
+public enum ServiceLogSource { Journal, EventLog, UnifiedLog }
 
 /// <summary>One journal line.</summary>
 public sealed record ServiceLogEntry(DateTimeOffset? Time, string Level, string Unit, string Message);
@@ -79,11 +88,34 @@ public static class DeviceServices
     /// <summary>A Windows device by its platform ("windows", "win32", …; never macOS's "darwin").</summary>
     public static bool IsWindowsPlatform(string? platform) => AgentDevices.PlatformName(platform) == "Windows";
 
+    /// <summary>A Mac by its platform ("macos", "darwin").</summary>
+    public static bool IsMacosPlatform(string? platform) => AgentDevices.PlatformName(platform) == "macOS";
+
+    /// <summary>A launchd label (org.nginx.nginx): dotted, not a systemd unit.</summary>
+    public static bool IsLaunchdLabel(string unit) =>
+        !unit.EndsWith(".service", StringComparison.OrdinalIgnoreCase) && unit.Contains('.');
+
     /// <summary>
-    /// A Windows service name (Spooler) rather than a systemd unit: its logs come
-    /// from the Windows Event Log, as the gateway decides (no ".service" suffix).
+    /// A Windows service name (Spooler) rather than a systemd unit or a launchd
+    /// label: no ".service" suffix and no dots. Only a fallback for when the
+    /// device's platform is unknown.
     /// </summary>
-    public static bool IsWindowsServiceName(string unit) => !unit.EndsWith(".service", StringComparison.OrdinalIgnoreCase);
+    public static bool IsWindowsServiceName(string unit) =>
+        !unit.EndsWith(".service", StringComparison.OrdinalIgnoreCase) && !IsLaunchdLabel(unit);
+
+    /// <summary>
+    /// Where a service's logs come from, as the gateway picks it: by the device's
+    /// platform when known, else by the name (".service" → journal, a dotted
+    /// label → unified log, a bare name → Event Log).
+    /// </summary>
+    public static ServiceLogSource LogSource(string unit, string? platform = null)
+    {
+        if (IsMacosPlatform(platform)) return ServiceLogSource.UnifiedLog;
+        if (IsWindowsPlatform(platform)) return ServiceLogSource.EventLog;
+        if (AgentDevices.PlatformName(platform) == "Linux" || unit.EndsWith(".service", StringComparison.OrdinalIgnoreCase))
+            return ServiceLogSource.Journal;
+        return IsLaunchdLabel(unit) ? ServiceLogSource.UnifiedLog : ServiceLogSource.EventLog;
+    }
 
     // ---- reading ----
 
@@ -395,13 +427,21 @@ public static class DeviceServices
     /// <summary>"Servisler — web-01".</summary>
     public static string Title(string deviceName) => L.F("Servisler — {0}", deviceName);
 
-    /// <summary>"Loglar — nginx.service"; "Olay Günlüğü — Spooler" for a Windows service.</summary>
-    public static string LogsTitle(string unit) =>
-        IsWindowsServiceName(unit) ? L.F("Olay Günlüğü — {0}", unit) : L.F("Loglar — {0}", unit);
+    /// <summary>"Loglar — nginx.service"; "Olay Günlüğü — Spooler" for a Windows service; "Birleşik Günlük — org.nginx.nginx" on a Mac.</summary>
+    public static string LogsTitle(string unit, string? platform = null) => LogSource(unit, platform) switch
+    {
+        ServiceLogSource.EventLog => L.F("Olay Günlüğü — {0}", unit),
+        ServiceLogSource.UnifiedLog => L.F("Birleşik Günlük — {0}", unit),
+        _ => L.F("Loglar — {0}", unit),
+    };
 
-    /// <summary>Where a Windows service's lines come from (shown under the title); null for a systemd unit.</summary>
-    public static string? LogsSubtitle(string unit) =>
-        IsWindowsServiceName(unit) ? L.T("Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.") : null;
+    /// <summary>Where a Windows service's or a Mac daemon's lines come from (shown under the title); null for a systemd unit.</summary>
+    public static string? LogsSubtitle(string unit, string? platform = null) => LogSource(unit, platform) switch
+    {
+        ServiceLogSource.EventLog => L.T("Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları."),
+        ServiceLogSource.UnifiedLog => L.T("macOS birleşik günlük kayıtları."),
+        _ => null,
+    };
 
     /// <summary>"12 çalışıyor · 80 servis".</summary>
     public static string SummaryText(ServiceSummary s) =>

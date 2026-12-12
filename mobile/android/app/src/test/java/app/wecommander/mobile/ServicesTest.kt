@@ -253,7 +253,7 @@ class ServicesTest {
         assertFalse(parseServiceList(JSONObject(reply)).isWindows)
         val plain = parseServiceList(JSONObject("""{"privilege":"","items":[{"unit":"Spooler","activeState":"active"}]}"""))
         assertFalse(plain.canChange)
-        assertTrue("the names say Windows without administrator rights", plain.isWindows)
+        assertFalse("without administrator rights only the platform says Windows", plain.isWindows)
         assertTrue(isWindowsPlatform("windows"))
         assertFalse(isWindowsPlatform("darwin"))
         assertFalse(isWindowsPlatform(null))
@@ -313,5 +313,52 @@ class ServicesTest {
 
         assertEquals("unit=Spooler&sinceMinutes=60&limit=200", serviceLogsQuery("Spooler", 60, ServiceLogLevel.All))
         assertEquals("""{"unit":"Spooler","action":"enable"}""", serviceActionBody(spooler, ServiceAction.Enable).toString())
+    }
+    private val macosReply = """{"privilege":"sudo","items":[
+      {"unit":"com.apple.logd","description":"logd","loadState":"loaded","activeState":"active","subState":"running","unitFileState":"static","mainPid":345,"protected":true},
+      {"unit":"homebrew.mxcl.postgresql@16","description":"postgres","loadState":"loaded","activeState":"active","subState":"running","unitFileState":"enabled","mainPid":870,"protected":false},
+      {"unit":"org.nginx.nginx","description":"nginx","loadState":"loaded","activeState":"failed","subState":"exited-78","unitFileState":"enabled","mainPid":null,"protected":false},
+      {"unit":"com.example.off","description":"com.example.off","loadState":"not-loaded","activeState":"inactive","subState":"stopped","unitFileState":"disabled","protected":false}
+    ],"summary":{"total":4,"running":2,"failed":1},"truncated":false}"""
+
+    @Test
+    fun macosDevices() {
+        val list = parseServiceList(JSONObject(macosReply))
+        assertEquals("sudo", list.privilege)
+        assertTrue(list.canChange)
+        assertFalse("dotted launchd labels never make it a Windows device", list.isWindows)
+        assertTrue(list.isMacos)
+        assertFalse(parseServiceList(JSONObject(reply)).isMacos)
+        assertTrue(isMacosPlatform("macos"))
+        assertTrue(isMacosPlatform("darwin"))
+        assertFalse(isMacosPlatform("windows"))
+        assertFalse(isMacosPlatform(null))
+        assertTrue(isLaunchdLabel("org.nginx.nginx"))
+        assertFalse(isLaunchdLabel("nginx.service"))
+        assertFalse(isWindowsServiceName("org.nginx.nginx"))
+
+        fun item(name: String) = list.items.first { it.unit == name }
+        val nginx = item("org.nginx.nginx")
+        assertEquals("labels are shown as they are", "org.nginx.nginx", nginx.label)
+        assertEquals(ServiceStatus.Failed, nginx.status)
+        assertTrue("Apple's daemons are protected", serviceActions(item("com.apple.logd"), true, "sudo").isEmpty())
+        assertEquals(listOf(ServiceAction.Start, ServiceAction.Enable), serviceActions(item("com.example.off"), true, "sudo"))
+        assertEquals(R.string.service_enable, serviceActionLabel(ServiceAction.Enable, windows = list.isWindows))
+        assertEquals(R.string.service_disable, serviceActionLabel(ServiceAction.Disable, windows = list.isWindows))
+        assertEquals(R.string.services_no_privilege, servicesNoPrivilegeLabel(list.isWindows))
+        assertNull(serviceBoot("static", windows = list.isWindows))
+
+        assertEquals(R.string.service_unifiedlog_title, serviceLogsTitle("org.nginx.nginx", "macos"))
+        assertEquals("a dotted label without a platform", R.string.service_unifiedlog_title, serviceLogsTitle("org.nginx.nginx"))
+        assertEquals(R.string.service_unifiedlog_source, serviceLogsSource("org.nginx.nginx", "darwin"))
+        assertEquals(R.string.service_eventlog_title, serviceLogsTitle("Spooler"))
+        assertEquals(R.string.container_logs_title, serviceLogsTitle("nginx.service", "linux"))
+        assertNull(serviceLogsSource("nginx.service", "linux"))
+        assertEquals(ServiceLogSource.UnifiedLog, serviceLogSource("nginx", "macos"))
+        assertEquals(ServiceLogSource.EventLog, serviceLogSource("Spooler", "windows"))
+        assertEquals(ServiceLogSource.Journal, serviceLogSource("cron", "linux"))
+
+        assertEquals("unit=org.nginx.nginx&sinceMinutes=60&limit=200", serviceLogsQuery("org.nginx.nginx", 60, ServiceLogLevel.All))
+        assertEquals("""{"unit":"org.nginx.nginx","action":"disable"}""", serviceActionBody(nginx, ServiceAction.Disable).toString())
     }
 }

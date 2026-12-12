@@ -59,6 +59,8 @@ public struct ServerSubject: Hashable, Identifiable, Sendable {
     public var isSsh: Bool { kind == .ssh }
     /// A Windows agent device: its services are the Service Control Manager's, its logs the Event Log.
     public var isWindows: Bool { !isSsh && FleetText.isWindows(platform) }
+    /// A Mac agent device: its services are launchd daemons, its logs the unified log.
+    public var isMacos: Bool { !isSsh && FleetText.isMacos(platform) }
     /// The key of the subject's window: the same id on both kinds is two windows.
     public var key: String { kind.rawValue + ":" + id }
     /// Start, stop and the rest are offered (the role is checked apart).

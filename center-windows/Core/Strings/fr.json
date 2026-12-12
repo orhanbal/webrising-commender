@@ -1756,6 +1756,8 @@
  "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.": "Pour faire des modifications, l'utilisateur SSH a besoin de root ou de sudo sans mot de passe.",
  "Olay Günlüğü — {0}": "Journal des événements — {0}",
  "Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.": "Entrées du journal des événements Windows (Système et Application).",
+ "Birleşik Günlük — {0}": "Journal unifié — {0}",
+ "macOS birleşik günlük kayıtları.": "Entrées du journal unifié de macOS.",
  "Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.": "Pour effectuer des modifications, l'agent doit s'exécuter en tant qu'administrateur Windows.",
  "Otomatik başlar": "Démarre automatiquement",
  "Elle başlatılır": "Démarrage manuel",
