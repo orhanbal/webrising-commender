@@ -211,6 +211,9 @@ pub struct HostRow {
     /// "readonly" or "approval": remote changes always need an approval.
     preset: String,
     sudo: String,
+    /// The gateway's target id while this computer shares the host (opens
+    /// its Yapay zekâ yetkileri screen); None otherwise.
+    target_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -225,6 +228,15 @@ pub struct View {
     /// The fixed commands "Yapay zekâya root izni ver" / "Root iznini kaldır" run on the server.
     root_allow_command: &'static str,
     root_disallow_command: &'static str,
+}
+
+/// The gateway's id of a shared host: "ssh-" and the first 24 hex digits of
+/// sha256("<center id>:<host id>") (gateway/src/ssh-connector.ts sshTargetId).
+pub fn ssh_target_id(center_id: &str, host_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{center_id}:{host_id}").as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("ssh-{}", &hex[..24])
 }
 
 fn code(error: &str) -> String {
@@ -266,6 +278,10 @@ fn view(app: &AppHandle) -> Result<View, String> {
                 }
                 .to_owned(),
                 sudo: ai.sudo.clone(),
+                target_id: center
+                    .as_deref()
+                    .filter(|c| ai.remote && core::targets::served_by(&ai, c))
+                    .map(|c| ssh_target_id(c, &host.id)),
             }
         })
         .collect();
@@ -449,7 +465,7 @@ pub fn hybrid_delete(app: AppHandle, id: String) -> Result<View, String> {
 // logs in and types their sudo password in that terminal. Nothing of the host
 // or the person is put into a shell line (ssh gets its arguments as a list),
 // and this app never sees either password. Root stays off until an admin
-// turns it on in the web panel with their password (the second key).
+// turns it on in Yapay zekâ yetkileri with their password (the second key).
 
 /// Allows root on the machine: the installed agent's script, else the online installer.
 pub const ROOT_ALLOW_COMMAND: &str = "if [ -f /opt/wecommander/libexec/install-linux.sh ]; then sudo bash /opt/wecommander/libexec/install-linux.sh --allow-root; else curl -fsSL https://wecommander.app/install.sh | sh -s -- --allow-root; fi";
@@ -572,19 +588,9 @@ fn match_device(label: &str, address: &str, devices: &[crate::api::Device]) -> O
     (found.len() == 1).then(|| found.into_iter().next().unwrap_or_default().to_owned())
 }
 
-fn permissions_url(server: &str, device: Option<&str>) -> String {
-    let base = server.trim_end_matches('/');
-    match device {
-        Some(id) => format!(
-            "{base}/devices?permissions={}",
-            url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()
-        ),
-        None => format!("{base}/devices"),
-    }
-}
-
 /// Opens this computer's terminal with `ssh` to the host running the fixed
-/// root command. Returns the terminal used and the web page of the second key.
+/// root command. Returns the terminal used and the matching agent device,
+/// whose Yapay zekâ yetkileri screen turns root on (the second key).
 #[tauri::command]
 pub fn hybrid_root_terminal(
     app: AppHandle,
@@ -637,36 +643,17 @@ pub fn hybrid_root_terminal(
     std::thread::spawn(move || {
         let _ = child.wait();
     });
-    let (server, devices) = {
-        let inner = state.inner.lock().unwrap();
-        (inner.settings.server.clone(), inner.devices.clone())
-    };
+    let devices = state.inner.lock().unwrap().devices.clone();
     let device = match_device(&label, &profile.host, &devices);
+    let name = device
+        .as_deref()
+        .and_then(|id| devices.iter().find(|d| d.id == id))
+        .map(|d| d.name.clone());
     Ok(json!({
         "terminal": terminal,
-        "permissionsUrl": permissions_url(&server, device.as_deref()),
+        "deviceId": device,
+        "deviceName": name,
     }))
-}
-
-/// Opens the web page of the second key (from hybrid_root_terminal).
-#[tauri::command]
-pub fn hybrid_open_permissions(app: AppHandle, url: String) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
-    let server = app
-        .state::<AppState>()
-        .inner
-        .lock()
-        .unwrap()
-        .settings
-        .server
-        .clone();
-    let base = format!("{}/devices", server.trim_end_matches('/'));
-    if url != base && !url.starts_with(&format!("{base}?permissions=")) {
-        return Err("bad_url".into());
-    }
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -677,6 +664,7 @@ mod tests {
     fn root_commands_are_fixed_and_ssh_gets_a_list() {
         assert!(ROOT_ALLOW_COMMAND.contains("install-linux.sh --allow-root"));
         assert!(ROOT_DISALLOW_COMMAND.contains("install-linux.sh --disallow-root"));
+        assert_eq!(ssh_target_id("c1", "h1"), "ssh-26efd902ceb5c86a54ec6b36");
         let profile = SshTarget {
             host: "web-1; rm -rf /".into(),
             port: 2222,
@@ -724,14 +712,6 @@ mod tests {
         );
         assert_eq!(match_device("web-2", "10.0.0.2", &list), None);
         assert_eq!(match_device("x", "10.0.0.3", &list), None);
-        assert_eq!(
-            permissions_url("https://wecommander.app/", Some("d 1")),
-            "https://wecommander.app/devices?permissions=d+1"
-        );
-        assert_eq!(
-            permissions_url("https://wecommander.app", None),
-            "https://wecommander.app/devices"
-        );
     }
 
     #[test]

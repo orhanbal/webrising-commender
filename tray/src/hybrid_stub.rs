@@ -62,8 +62,3 @@ pub fn hybrid_root_terminal(
 ) -> Result<Value, String> {
     Err(UNSUPPORTED.into())
 }
-
-#[tauri::command]
-pub fn hybrid_open_permissions(_app: AppHandle, _url: String) -> Result<(), String> {
-    Err(UNSUPPORTED.into())
-}
