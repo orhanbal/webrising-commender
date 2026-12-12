@@ -248,6 +248,15 @@ final class DeviceWorkspaceTests: XCTestCase {
 
     // MARK: phone terminal text
 
+    func testTextFilterAnswersCursorPositionQuery() {
+        var t = DeviceTerminalText()
+        t.feed("\u{1b}[6n")
+        t.feed("\u{1b}[?6n\u{1b}[5n")
+        XCTAssertEqual(t.takeReplies(), ["\u{1b}[1;1R"])
+        XCTAssertEqual(t.takeReplies(), [])
+        XCTAssertEqual(t.text, "")
+    }
+
     func testTextFilterDropsEscapesAndHandlesLines() {
         var t = DeviceTerminalText()
         t.feed("\u{1b}]0;user@host: ~\u{07}\u{1b}[01;32muser@host\u{1b}[00m:~$ ls\r\n")

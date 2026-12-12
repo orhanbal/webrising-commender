@@ -598,6 +598,8 @@ pub struct Screen {
     params: String,
     /// The start of a UTF-8 character split between two reads.
     pending: Vec<u8>,
+    /// Cursor position queries (`ESC [ 6 n`) not yet answered.
+    cursor_queries: usize,
 }
 
 /// How many bytes form whole UTF-8 characters (an unfinished one at the end
@@ -621,6 +623,15 @@ fn utf8_complete_len(bytes: &[u8]) -> usize {
 }
 
 impl Screen {
+    /// Replies owed to the shell since the last call: Windows ConPTY asks for
+    /// the cursor position and cmd waits for the answer before its first
+    /// prompt. Each is sent to the device.
+    pub fn take_replies(&mut self) -> Vec<&'static str> {
+        let replies = vec!["\x1b[1;1R"; self.cursor_queries];
+        self.cursor_queries = 0;
+        replies
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) {
         self.pending.extend_from_slice(bytes);
         let whole = utf8_complete_len(&self.pending);
@@ -673,6 +684,8 @@ impl Screen {
             // Cursor back / forward on the same line.
             'D' => self.col = self.col.saturating_sub(n(&self.params).unwrap_or(1).max(1)),
             'C' => self.col += n(&self.params).unwrap_or(1).max(1),
+            // Device status report: answer the cursor position query.
+            'n' if self.params == "6" => self.cursor_queries += 1,
             // Delete characters at the cursor (line editing).
             'P' => {
                 let count = n(&self.params).unwrap_or(1).max(1);
@@ -940,7 +953,8 @@ pub async fn terminal_poll(
         .get("remainingBytes")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    Ok(with_session(&session_id, |s| {
+    let mut replies = Vec::new();
+    let read = with_session(&session_id, |s| {
         let Some(s) = s else {
             return TerminalRead {
                 closed: true,
@@ -953,6 +967,7 @@ pub async fn terminal_poll(
         } else {
             s.last_output = Instant::now();
             s.screen.feed(&bytes);
+            replies = s.screen.take_replies();
             Some(s.screen.text())
         };
         TerminalRead {
@@ -961,7 +976,17 @@ pub async fn terminal_poll(
             error: None,
             next_ms: next_poll_ms(remaining, s.last_output.elapsed().as_millis()),
         }
-    }))
+    });
+    let input = format!("/api/devices/{id}/terminal/{session_id}/input");
+    for reply in replies {
+        let body = json!({ "dataBase64": STANDARD.encode(reply) });
+        // Best effort: a lost reply shows as a shell that waits; the next
+        // query is answered again.
+        let _ = api
+            .raw(&token, reqwest::Method::POST, &input, Some(body))
+            .await;
+    }
+    Ok(read)
 }
 
 /// Types into the shell (the window sends one batch at a time, in order).
@@ -1044,6 +1069,16 @@ mod tests {
             s.feed(c);
         }
         s.text()
+    }
+
+    #[test]
+    fn screen_answers_cursor_position_query() {
+        let mut screen = Screen::default();
+        screen.feed(b"\x1b[6n");
+        screen.feed(b"\x1b[?6n\x1b[5n");
+        assert_eq!(screen.take_replies(), vec!["\x1b[1;1R"]);
+        assert!(screen.take_replies().is_empty());
+        assert_eq!(screen.text(), "");
     }
 
     #[test]

@@ -165,6 +165,16 @@ class WorkspaceTest {
     }
 
     @Test
+    fun vtFilterAnswersCursorPositionQuery() {
+        val b = TerminalBuffer()
+        b.feed("\u001b[6n")
+        b.feed("\u001b[?6n\u001b[5n")
+        assertEquals(listOf("\u001b[1;1R"), b.takeReplies())
+        assertEquals(emptyList<String>(), b.takeReplies())
+        assertEquals(listOf(""), b.lines())
+    }
+
+    @Test
     fun vtFilterStripsEscapes() {
         val b = TerminalBuffer()
         b.feed("\u001b[1;32muser@host\u001b[0m:\u001b[34m~\u001b[0m$ ls\r\n")

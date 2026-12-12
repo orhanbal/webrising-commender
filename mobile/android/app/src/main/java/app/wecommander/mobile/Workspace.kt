@@ -272,6 +272,14 @@ class TerminalBuffer(private val maxLines: Int = 2000) {
 
     fun lines(): List<String> = lines.map { it.toString() }
 
+    private var cursorQueries = 0
+
+    /**
+     * Replies owed to the shell since the last call: Windows ConPTY asks for the cursor position
+     * (`ESC [ 6 n`) and cmd waits for the answer before its first prompt. Send each to the device.
+     */
+    fun takeReplies(): List<String> = List(cursorQueries) { "\u001b[1;1R" }.also { cursorQueries = 0 }
+
     fun text(): String = lines.joinToString("\n")
 
     fun clear() {
@@ -350,6 +358,7 @@ class TerminalBuffer(private val maxLines: Int = 2000) {
             'D' -> col = (col - (n ?: 1).coerceAtLeast(1)).coerceAtLeast(0)
             'C' -> col += (n ?: 1).coerceAtLeast(1)
             'G' -> col = ((n ?: 1) - 1).coerceAtLeast(0)
+            'n' -> if (n == 6 && !p.startsWith("?")) cursorQueries++
             else -> {}
         }
     }

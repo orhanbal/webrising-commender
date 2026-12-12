@@ -217,17 +217,27 @@ try {
       // The command text never contains the marker itself (cmd's ^ and the
       // POSIX shell's '' vanish), so seeing it proves the shell ran it.
       const marker = "app-terminal-ok";
-      const command = windows ? "echo app-terminal^-ok\r\n" : "echo app-terminal''-ok\n";
-      const typed = await send(`${dev}/terminal/${sid}/input`, "POST",
-        { dataBase64: Buffer.from(command).toString("base64") });
-      assert.equal(typed.status, 200, JSON.stringify(await typed.clone().json()));
+      const command = windows ? "echo app-terminal^-ok\r" : "echo app-terminal''-ok\n";
+      const type = (text) => send(`${dev}/terminal/${sid}/input`, "POST", { dataBase64: Buffer.from(text).toString("base64") });
       let output = "";
+      let answered = 0;
+      let typedCommand = false;
       // Strip escape sequences: ConPTY repaints the screen with them.
       const plain = (t) => t.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, "").replace(/\x1b./g, "");
       try {
         await waitFor("terminal output", async () => {
           const chunk = await jsonFetch(`${dev}/terminal/${sid}`);
           output += chunk.dataBase64 ? Buffer.from(chunk.dataBase64, "base64").toString("utf8") : (chunk.text ?? "");
+          // ConPTY asks the client for the cursor position (CSI 6 n) and
+          // waits for the reply before cmd prints its prompt; every app's
+          // terminal answers it, as this does.
+          const queries = output.split("\x1b[6n").length - 1;
+          for (; answered < queries; answered++) assert.equal((await type("\x1b[1;1R")).status, 200);
+          if (!typedCommand && (!windows || plain(output).includes(">"))) {
+            const typed = await type(command);
+            assert.equal(typed.status, 200, JSON.stringify(await typed.clone().json()));
+            typedCommand = true;
+          }
           return plain(output).includes(marker);
         });
       } catch (error) {

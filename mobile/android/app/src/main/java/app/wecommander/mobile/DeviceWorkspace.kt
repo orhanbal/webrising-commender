@@ -364,6 +364,7 @@ class DeviceWorkspace(
                 val now = System.currentTimeMillis()
                 if (_terminal.value.sessionId == sessionId && chunk.data.isNotEmpty()) {
                     buffer.feed(chunk.data)
+                    buffer.takeReplies().forEach { sendTerminal(it) }
                     lastOutputAt = now
                     _terminal.update { it.copy(lines = buffer.lines(), error = null) }
                 } else if (_terminal.value.error != null) {

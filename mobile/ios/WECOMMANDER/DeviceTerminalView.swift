@@ -69,7 +69,11 @@ final class DeviceShellModel: ObservableObject {
         }
         driver?.stop()
         let d = DeviceTerminalDriver(gateway: app.gateway, token: token, deviceId: deviceId)
-        d.onOutput = { [weak self] bytes in self?.screen.feed(bytes) }
+        d.onOutput = { [weak self, weak d] bytes in
+            guard let self else { return }
+            self.screen.feed(bytes)
+            for reply in self.screen.takeReplies() { d?.send(reply) }
+        }
         d.onState = { [weak self] s in self?.state = s }
         d.onNotice = { [weak self] text in self?.notice = text }
         d.resize(cols: cols, rows: rows)

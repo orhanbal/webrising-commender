@@ -455,6 +455,16 @@ public struct DeviceTerminalText: Equatable, Sendable {
         lines.removeAll(); current.removeAll(); cursor = 0
     }
 
+    private var cursorQueries = 0
+
+    /// Replies owed to the shell since the last call: Windows ConPTY asks for
+    /// the cursor position (`ESC [ 6 n`) and cmd waits for the answer before
+    /// its first prompt. Send each to the device.
+    public mutating func takeReplies() -> [String] {
+        defer { cursorQueries = 0 }
+        return Array(repeating: "\u{1b}[1;1R", count: cursorQueries)
+    }
+
     public mutating func feed(_ bytes: [UInt8]) {
         for b in bytes { step(b) }
         flush(final: false)
@@ -541,6 +551,8 @@ public struct DeviceTerminalText: Equatable, Sendable {
         case 0x47:                                                       // G: to column
             cursor = Swift.min(Swift.max(0, Swift.max(1, first) - 1), 500)
             while current.count < cursor { current.append(" ") }
+        case 0x6e:                                                       // n: device status
+            if first == 6 { cursorQueries += 1 }
         case 0x50:                                                       // P: delete characters
             let n = Swift.min(Swift.max(1, first), Swift.max(0, current.count - cursor))
             if n > 0 { current.removeSubrange(cursor..<(cursor + n)) }
