@@ -25,7 +25,8 @@ namespace Wecommander.Center;
 /// with an "SSH" badge and "(computer) üzerinden", and without those buttons,
 /// update, agent version, latency or network speed. Every card's "…" menu
 /// (and right click) opens its "Yapay zekâ yetkileri" (AiPermissionsWindow), and
-/// for an online agent device "Konteynerler" (DeviceContainersWindow). The second tab,
+/// for an online agent device "Konteynerler" (DeviceContainersWindow) and "Servisler"
+/// (DeviceServicesWindow). The second tab,
 /// "Canlı Akış", is in ServersWindow.Live.cs.
 /// </summary>
 public sealed partial class ServersWindow
@@ -372,6 +373,8 @@ public sealed partial class ServersWindow
         private readonly Button _files = new() { Padding = new Thickness(8, 2, 8, 3), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         // Konteynerler: in the card's menu (no room for a fourth button), with the same gating as Süreçler.
         private readonly MenuFlyoutItem _containers = new() { Visibility = Visibility.Collapsed };
+        // Servisler: next to Konteynerler in the card's menu, with the same gating.
+        private readonly MenuFlyoutItem _services = new() { Visibility = Visibility.Collapsed };
         // "…": the card's menu (Yapay zekâ yetkileri, for devices and SSH servers alike); also on right click.
         private readonly Button _more = new() { Padding = new Thickness(6, 2, 6, 3), VerticalAlignment = VerticalAlignment.Center };
         private string _id = "", _deviceName = "";
@@ -457,6 +460,13 @@ public sealed partial class ServersWindow
                 catch (Exception e) { App.LogCrash(e); }
             };
             menu.Items.Add(_containers);
+            _services.Text = L.T("Servisler");
+            _services.Click += (_, _) =>
+            {
+                try { if (_id.Length > 0 && !_isSsh) DeviceServicesWindow.OpenFor(_id, _deviceName); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            menu.Items.Add(_services);
             _more.Content = Icons.Make(IconName.More, size: 12);
             _more.Flyout = menu;
             ToolTipService.SetToolTip(_more, L.T("Diğer işlemler"));
@@ -534,6 +544,7 @@ public sealed partial class ServersWindow
             _processes.Visibility = FleetView.ShowsProcesses(item) ? Visibility.Visible : Visibility.Collapsed;
             _terminal.Visibility = _files.Visibility = _processes.Visibility;
             _containers.Visibility = _processes.Visibility;
+            _services.Visibility = _processes.Visibility;
             _dot.Fill = status switch
             {
                 FleetStatus.Online => new SolidColorBrush(FleetSuccess),

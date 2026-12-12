@@ -257,3 +257,10 @@ label.permopt.nested { margin-left: 24px; }
 .pill.danger { color: var(--danger); }
 .pill.muted { color: var(--muted); }
 pre.logtext { margin: 0 0 6px; padding: 8px; height: 340px; overflow: auto; border-radius: 4px; background: var(--code); font: 12px/16px "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; }
+.pill.okmuted { color: var(--ok); opacity: .7; }
+.dangertext { color: var(--danger); }
+#svcStatus + .dangertext::before { content: " · "; color: var(--muted); }
+div.logtext { margin: 0 0 6px; padding: 8px; height: 340px; overflow: auto; border-radius: 4px; background: var(--code); font: 12px/16px "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; }
+div.logtext .t { color: var(--muted); margin-right: 6px; }
+div.logtext .danger { color: var(--danger); }
+div.logtext .warn { color: var(--warn); }

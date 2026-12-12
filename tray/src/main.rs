@@ -21,6 +21,7 @@ mod perms;
 mod procs;
 mod sched;
 mod selfupdate;
+mod services;
 mod store;
 mod workspace;
 
@@ -2519,6 +2520,12 @@ fn main() {
             containers::container_confirm,
             containers::container_action,
             containers::container_logs,
+            services::services_load,
+            services::services_view,
+            services::services_close,
+            services::service_confirm,
+            services::service_action,
+            services::service_logs,
             perms::permissions_open,
             perms::permissions_check,
             perms::permissions_save,

@@ -247,6 +247,7 @@ struct DevicesView: View {
     @State private var permissions: AiPermissionsTarget?
     @State private var processes: ProcessesTarget?
     @State private var containers: ContainersTarget?
+    @State private var services: ServicesTarget?
     @State private var workspace: WorkspaceTarget?
 
     var body: some View {
@@ -274,6 +275,8 @@ struct DevicesView: View {
                                     .tint(Brand.surfaceHigh)
                                 Button(L.t("Konteynerler")) { containers = ContainersTarget(id: d.id, name: d.name) }
                                     .tint(Brand.accent.opacity(0.6))
+                                Button(L.t("Servisler")) { services = ServicesTarget(id: d.id, name: d.name) }
+                                    .tint(Brand.accent.opacity(0.4))
                                 Button(L.t("Terminal")) { workspace = WorkspaceTarget(deviceId: d.id, name: d.name, screen: .terminal) }
                                     .tint(Brand.surface)
                                 Button(L.t("Dosyalar")) { workspace = WorkspaceTarget(deviceId: d.id, name: d.name, screen: .files) }
@@ -288,6 +291,7 @@ struct DevicesView: View {
             .navigationDestination(item: $permissions) { target in AiPermissionsView(target: target) }
             .navigationDestination(item: $processes) { target in DeviceProcessesView(target: target) }
             .navigationDestination(item: $containers) { target in DeviceContainersView(target: target) }
+            .navigationDestination(item: $services) { target in DeviceServicesView(target: target) }
             .navigationDestination(item: $workspace) { target in WorkspaceDestination(target: target) }
         }
     }

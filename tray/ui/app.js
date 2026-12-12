@@ -855,13 +855,14 @@ function closeProcs() {
   leaveScreen("procScreen");
 }
 
-// A device screen (Süreçler, Konteynerler, Terminal, Dosyalar, Yapay zekâ yetkileri) takes the whole panel; only
+// A device screen (Süreçler, Konteynerler, Servisler, Terminal, Dosyalar, Yapay zekâ yetkileri) takes the whole panel; only
 // one is open at a time.
-const SCREENS = ["procScreen", "ctrScreen", "termScreen", "fileScreen", "permScreen"];
+const SCREENS = ["procScreen", "ctrScreen", "svcScreen", "termScreen", "fileScreen", "permScreen"];
 
 function enterScreen(id) {
   if (id !== "procScreen") closeProcs();
   if (id !== "ctrScreen") closeCtrs();
+  if (id !== "svcScreen") closeSvcs();
   if (id !== "termScreen") closeTerm();
   if (id !== "fileScreen") closeFiles();
   if (id !== "permScreen") closePerms();
@@ -1197,6 +1198,245 @@ $("ctrLogTail").addEventListener("change", () => loadCtrLog(true));
 $("ctrLogSearch").addEventListener("input", () => loadCtrLog(false));
 $("ctrLogCopy").addEventListener("click", (e) => copyText($("ctrLogText").textContent, e.currentTarget));
 
+// ---- Servisler: one Linux device's systemd services (services.rs filters, sorts and words them) ----
+const svcs = {
+  device: null, timer: null, view: null, loading: false, busy: false, confirm: null, notice: null, noticeTimer: null,
+  filter: "all", log: null, logView: null, logLoading: false,
+};
+
+function svcsOpen() { return !!svcs.device; }
+
+// Opened from an online agent device (İzleme card or Cihazlar list), like
+// Konteynerler: the screen takes the whole panel until "←" or Esc.
+function openSvcs(device) {
+  svcs.device = { id: device.id, name: device.name };
+  svcs.view = null; svcs.confirm = null; svcs.notice = null; svcs.busy = false;
+  svcs.log = null; svcs.logView = null; svcs.filter = "all";
+  $("svcSearch").value = "";
+  enterScreen("svcScreen");
+  renderSvcs();
+  loadSvcs(false);
+  restartSvcTimer(10);
+}
+
+function closeSvcs() {
+  if (!svcsOpen()) return;
+  svcs.device = null; svcs.view = null; svcs.confirm = null; svcs.notice = null; svcs.log = null; svcs.logView = null;
+  clearInterval(svcs.timer); svcs.timer = null;
+  clearTimeout(svcs.noticeTimer);
+  invoke("services_close").catch(() => {});
+  leaveScreen("svcScreen");
+}
+
+// Esc and "←": the logs first, then the screen.
+function svcsBack() {
+  if (svcs.log) { svcs.log = null; svcs.logView = null; renderSvcs(); return; }
+  closeSvcs();
+}
+
+function restartSvcTimer(seconds) {
+  clearInterval(svcs.timer);
+  // Reads only while the list is on screen (the app also skips a read while its window is hidden).
+  svcs.timer = setInterval(() => { if (svcsOpen() && !svcs.log && !document.hidden) loadSvcs(true); }, Math.max(2, seconds) * 1000);
+}
+
+function svcArgs() {
+  return { id: svcs.device.id, filter: svcs.filter, query: $("svcSearch").value };
+}
+
+async function loadSvcs(auto) {
+  if (!svcsOpen() || svcs.loading) return;
+  svcs.loading = true;
+  const id = svcs.device.id;
+  try {
+    const view = await invoke("services_load", Object.assign(svcArgs(), { auto }));
+    if (svcsOpen() && svcs.device.id === id) {
+      if (!svcs.view || svcs.view.refreshSecs !== view.refreshSecs) restartSvcTimer(view.refreshSecs || 10);
+      svcs.view = view;
+    }
+  } catch (error) {
+    if (svcsOpen() && svcs.device.id === id) svcs.view = { error: errorText(error), rows: [], title: "Servisler — " + svcs.device.name };
+  } finally {
+    svcs.loading = false;
+  }
+  renderSvcs();
+}
+
+// Another filter or search: the last answer again, no new read.
+async function reviewSvcs() {
+  if (!svcsOpen()) return;
+  try { svcs.view = await invoke("services_view", svcArgs()); } catch (_) { /* keep the last view */ }
+  renderSvcs();
+}
+
+const SVC_ACTION_LABELS = {
+  start: "Başlat", stop: "Durdur", restart: "Yeniden başlat", enable: "Açılışta başlat", disable: "Açılışta başlatma",
+};
+
+function svcRow(r, admin) {
+  const buttons = [el("button", { class: "ghost mini", title: "Servisin günlük kayıtları", onclick: () => openSvcLog(r) }, "Loglar")];
+  // Admins only (the server refuses the others with 403 anyway); services.rs
+  // already left out protected services and agents without root/sudo.
+  if (admin) {
+    for (const action of r.actions || []) {
+      buttons.push(el("button", {
+        class: "ghost mini", disabled: svcs.busy,
+        onclick: () => askSvcAction(r, action),
+      }, SVC_ACTION_LABELS[action] || action));
+    }
+  }
+  return el("div", { class: "ctrrow" },
+    el("div", { class: "grow" },
+      el("div", { class: "ellipsis", title: r.unit },
+        el("strong", {}, r.name), pill(r.stateText, r.stateClass), pill(r.fileText, "muted"),
+        r.protected ? pill("Korunan", "warn") : null),
+      r.description ? el("div", { class: "small muted ellipsis", title: r.description }, r.description) : null,
+      r.detail ? el("div", { class: "small muted ellipsis", title: r.detail }, r.detail) : null),
+    el("div", { class: "row tight" }, ...buttons));
+}
+
+function renderSvcs() {
+  if (!svcsOpen()) return;
+  const inLog = !!svcs.log;
+  $("svcList").hidden = inLog;
+  $("svcLogs").hidden = !inLog;
+  if (inLog) { renderSvcLog(); return; }
+  const v = svcs.view;
+  $("svcTitle").textContent = (v && v.title) || "Servisler — " + svcs.device.name;
+  const loading = !v || v.loading;
+  $("svcStatus").textContent = loading ? "Servisler okunuyor…" : (!v.error && v.summaryText) || "";
+  $("svcFailed").hidden = !(v && !v.error && v.failedText);
+  $("svcFailed").textContent = (v && v.failedText) || "";
+  $("svcObserved").hidden = !(v && !v.error && v.observedText);
+  $("svcObserved").textContent = (v && v.observedText) || "";
+  $("svcTrunc").hidden = !(v && !v.error && v.truncatedText);
+  $("svcTrunc").textContent = (v && v.truncatedText) || "";
+  const admin = canUpdate();
+  $("svcPrivilege").hidden = !(admin && v && !v.error && v.privilegeNote);
+  $("svcPrivilege").textContent = (v && v.privilegeNote) || "";
+  for (const b of $("svcFilter").querySelectorAll("button")) b.classList.toggle("active", b.dataset.filter === svcs.filter);
+  const notice = noticeNode(svcs.notice);
+  $("svcNotice").hidden = !notice;
+  $("svcNotice").replaceChildren(...(notice ? [notice] : []));
+  const c = svcs.confirm;
+  $("svcConfirm").hidden = !c;
+  if (c) {
+    $("svcConfirmTitle").firstElementChild.textContent = c.title;
+    $("svcConfirmText").textContent = c.text;
+    $("svcConfirmYes").className = c.danger ? "danger" : "primary";
+    $("svcConfirmYes").textContent = svcs.busy ? c.busy : c.button;
+  }
+  $("svcConfirmYes").disabled = svcs.busy;
+  $("svcError").hidden = !(v && v.error);
+  $("svcError").textContent = (v && v.error) || "";
+  const rows = (v && !v.error && v.rows) || [];
+  $("svcEmpty").hidden = loading || !!v.error || rows.length > 0;
+  $("svcEmpty").textContent = (v && v.emptyText) || "Bu cihazda servis yok.";
+  $("svcRows").replaceChildren(...rows.map((r) => svcRow(r, admin)));
+}
+
+async function askSvcAction(r, action) {
+  if (svcs.busy) return;
+  svcs.confirm = null;
+  try {
+    const texts = await invoke("service_confirm", { action, unit: r.unit });
+    svcs.confirm = Object.assign({ row: r, action }, texts);
+    showSvcNotice(null);
+  } catch (error) {
+    showSvcNotice({ ok: false, text: errorText(error) });
+  }
+  renderSvcs();
+}
+
+function showSvcNotice(notice) {
+  svcs.notice = notice;
+  clearTimeout(svcs.noticeTimer);
+  // A success fades after a while; an error stays until the next action.
+  if (notice && notice.ok) svcs.noticeTimer = setTimeout(() => { if (svcs.notice === notice) { svcs.notice = null; renderSvcs(); } }, 6000);
+}
+
+async function runSvcAction() {
+  const c = svcs.confirm;
+  if (!c || svcs.busy || !svcsOpen()) return;
+  svcs.busy = true;
+  renderSvcs();
+  try {
+    const text = await invoke("service_action", { id: svcs.device.id, unit: c.row.unit, action: c.action });
+    showSvcNotice({ ok: true, text });
+  } catch (error) {
+    showSvcNotice({ ok: false, text: errorText(error) });
+  } finally {
+    svcs.busy = false;
+    svcs.confirm = null;
+  }
+  renderSvcs();
+  await loadSvcs(false);
+}
+
+// ---- Servisler: one service's journal ----
+function openSvcLog(r) {
+  svcs.log = { unit: r.unit };
+  svcs.logView = null; svcs.confirm = null;
+  $("svcLogSearch").value = "";
+  $("svcLogMinutes").value = "60";
+  $("svcLogLevel").value = "";
+  renderSvcs();
+  loadSvcLog(true);
+}
+
+async function loadSvcLog(fresh) {
+  const log = svcs.log;
+  if (!svcsOpen() || !log || (fresh && svcs.logLoading)) return;
+  if (fresh) svcs.logLoading = true;
+  renderSvcLog();
+  try {
+    const view = await invoke("service_logs", {
+      id: svcs.device.id, unit: log.unit, minutes: Number($("svcLogMinutes").value) || 60,
+      level: $("svcLogLevel").value, query: $("svcLogSearch").value, fresh,
+    });
+    if (svcs.log === log) svcs.logView = view;
+  } catch (error) {
+    if (svcs.log === log) svcs.logView = { title: "Loglar — " + log.unit, error: errorText(error), lines: [], text: "" };
+  } finally {
+    if (fresh) svcs.logLoading = false;
+  }
+  renderSvcLog(true);
+}
+
+function renderSvcLog(scroll) {
+  if (!svcsOpen() || !svcs.log) return;
+  const v = svcs.logView;
+  const ok = v && !v.error;
+  $("svcTitle").textContent = (v && v.title) || "Loglar — " + svcs.log.unit;
+  $("svcLogStatus").textContent = svcs.logLoading ? "Loglar okunuyor…"
+    : !ok ? "" : v.empty ? "Bu aralıkta kayıt yok." : v.noMatch ? "Bu aramayla eşleşen kayıt yok." : v.countText;
+  $("svcLogRepeated").replaceChildren(...((ok && v.repeated) || []).map((t) => el("p", { class: "small warntext ellipsis", title: t }, t)));
+  $("svcLogTrunc").hidden = !(ok && v.truncatedText);
+  $("svcLogTrunc").textContent = (v && v.truncatedText) || "";
+  $("svcLogLimits").replaceChildren(...((ok && v.limitations) || []).map((t) => el("p", { class: "small muted" }, t)));
+  $("svcLogError").hidden = !(v && v.error);
+  $("svcLogError").textContent = (v && v.error) || "";
+  const box = $("svcLogText");
+  const lines = (ok && v.lines) || [];
+  box.replaceChildren(...lines.map((l) => el("div", { class: l.levelClass || null },
+    el("span", { class: "t" }, l.timeText), l.message)));
+  box.hidden = lines.length === 0;
+  if (scroll) box.scrollTop = box.scrollHeight;
+}
+
+$("svcBack").addEventListener("click", svcsBack);
+$("svcRefresh").addEventListener("click", () => (svcs.log ? loadSvcLog(true) : loadSvcs(false)));
+$("svcSearch").addEventListener("input", reviewSvcs);
+for (const b of $("svcFilter").querySelectorAll("button")) {
+  b.addEventListener("click", () => { svcs.filter = b.dataset.filter; reviewSvcs(); });
+}
+$("svcConfirmNo").addEventListener("click", () => { svcs.confirm = null; renderSvcs(); });
+$("svcConfirmYes").addEventListener("click", runSvcAction);
+$("svcLogMinutes").addEventListener("change", () => loadSvcLog(true));
+$("svcLogLevel").addEventListener("change", () => loadSvcLog(true));
+$("svcLogSearch").addEventListener("input", () => loadSvcLog(false));
+$("svcLogCopy").addEventListener("click", (e) => copyText((svcs.logView && svcs.logView.text) || "", e.currentTarget));
+
 // ---- Yapay zekâ yetkileri: a device's or shared SSH server's AI permissions ----
 // perms.rs reads the subject, decides what needs the password, builds the
 // requests and words the errors; this page only keeps the controls.
@@ -1424,11 +1664,12 @@ function procsButton(device) {
   return el("button", { class: "mini", title: "Bu cihazda çalışan süreçler", onclick: () => openProcs(device) }, "Süreçler");
 }
 
-// Süreçler, Konteynerler, Terminal and Dosyalar for an online agent device.
+// Süreçler, Konteynerler, Servisler, Terminal and Dosyalar for an online agent device.
 function deviceButtons(device) {
   return [
     procsButton(device),
     el("button", { class: "mini", title: "Bu cihazdaki Docker konteynerleri", onclick: () => openCtrs(device) }, "Konteynerler"),
+    el("button", { class: "mini", title: "Bu cihazdaki systemd servisleri", onclick: () => openSvcs(device) }, "Servisler"),
     el("button", { class: "mini", title: "Bu cihazda bir kabuk aç", onclick: () => openTerm(device) }, "Terminal"),
     el("button", { class: "mini", title: "Bu cihazın izin verilen klasörleri", onclick: () => openFiles(device) }, "Dosyalar"),
   ];
@@ -2240,7 +2481,7 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
-    if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; }
+    if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeSvcs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; }
     if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
     if (state.phase === "signedIn" && tab === "tasks") loadTasks();
   }
@@ -2272,6 +2513,7 @@ function render(next) {
     renderTasks();
     if (procsOpen() && !$("procScreen").hidden) renderProcs();
     if (ctrsOpen() && !$("ctrScreen").hidden) renderCtrs();
+    if (svcsOpen() && !$("svcScreen").hidden) renderSvcs();
     if (!$("monLive").hidden) renderLiveDevices();
     $("about").textContent = `Sürüm ${state.version}${me ? " · bu merkez: " + me.name : ""} · ${state.server}`;
   } else {
@@ -2336,11 +2578,12 @@ $("agentOffYes").addEventListener("click", async () => { $("agentConfirm").hidde
 $("closePanel").addEventListener("click", () => invoke("hide_panel"));
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
-  // Esc leaves Süreçler, Konteynerler (the logs first), Terminal, Dosyalar (the editor first), Yapay zekâ
+  // Esc leaves Süreçler, Konteynerler and Servisler (the logs first), Terminal, Dosyalar (the editor first), Yapay zekâ
   // yetkileri or a task
   // form first, then hides the panel.
   if (procsOpen()) { closeProcs(); return; }
   if (ctrsOpen()) { ctrsBack(); return; }
+  if (svcsOpen()) { svcsBack(); return; }
   if (termOpen()) { closeTerm(); return; }
   if (filesOpen()) { filesBack(); return; }
   if (permsOpen()) { closePerms(); return; }

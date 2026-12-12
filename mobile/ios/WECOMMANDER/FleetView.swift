@@ -37,6 +37,8 @@ struct FleetView: View {
     @State private var processes: ProcessesTarget?
     /// The device whose "Konteynerler" is open.
     @State private var containers: ContainersTarget?
+    /// The device whose "Servisler" is open.
+    @State private var services: ServicesTarget?
     /// The device whose Terminal or Dosyalar is open.
     @State private var workspace: WorkspaceTarget?
     /// The device or SSH server whose "Yapay zekâ yetkileri" is open.
@@ -62,6 +64,7 @@ struct FleetView: View {
             .navigationTitle(L.t("İzleme"))
             .navigationDestination(item: $processes) { target in DeviceProcessesView(target: target) }
             .navigationDestination(item: $containers) { target in DeviceContainersView(target: target) }
+            .navigationDestination(item: $services) { target in DeviceServicesView(target: target) }
             .navigationDestination(item: $workspace) { target in WorkspaceDestination(target: target) }
             .navigationDestination(item: $permissions) { target in AiPermissionsView(target: target) }
         }
@@ -113,6 +116,7 @@ struct FleetView: View {
                                  processes = ProcessesTarget(id: item.id, name: item.name, agentCanEnd: item.canEndProcesses)
                              },
                              openContainers: { containers = ContainersTarget(id: item.id, name: item.name) },
+                             openServices: { services = ServicesTarget(id: item.id, name: item.name) },
                              openTerminal: { workspace = WorkspaceTarget(deviceId: item.id, name: item.name, screen: .terminal) },
                              openFiles: { workspace = WorkspaceTarget(deviceId: item.id, name: item.name, screen: .files) },
                              // An SSH server's İzleme id is its target_id.
@@ -147,6 +151,8 @@ struct FleetCardRow: View {
     var openProcesses: (() -> Void)? = nil
     /// "Konteynerler" of an online device: its Docker containers.
     var openContainers: (() -> Void)? = nil
+    /// "Servisler" of an online device: its systemd services.
+    var openServices: (() -> Void)? = nil
     /// "Terminal" and "Dosyalar" of an online device.
     var openTerminal: (() -> Void)? = nil
     var openFiles: (() -> Void)? = nil
@@ -219,6 +225,9 @@ struct FleetCardRow: View {
                 if let openContainers {
                     Button { openContainers() } label: { Label(L.t("Konteynerler"), systemImage: "shippingbox") }
                 }
+                if let openServices {
+                    Button { openServices() } label: { Label(L.t("Servisler"), systemImage: "gearshape.2") }
+                }
                 if let openTerminal {
                     Button { openTerminal() } label: { Label(L.t("Terminal"), systemImage: "terminal") }
                 }
@@ -254,6 +263,16 @@ struct FleetCardRow: View {
                 .controlSize(.small)
                 .tint(Brand.accent)
                 .accessibilityLabel(L.t("Konteynerler"))
+            }
+            if let openServices {
+                Button { openServices() } label: {
+                    Label(L.t("Servisler"), systemImage: "gearshape.2")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(Brand.accent)
+                .accessibilityLabel(L.t("Servisler"))
             }
             if let openTerminal {
                 Button { openTerminal() } label: {

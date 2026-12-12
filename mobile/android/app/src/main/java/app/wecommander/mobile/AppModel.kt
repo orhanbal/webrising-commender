@@ -80,6 +80,28 @@ data class ContainerLogsState(
     val error: String? = null,
 )
 
+/** Servisler: the last service list of one device; [error] replaces the list (never a false empty list). */
+data class ServicesState(
+    val deviceId: String? = null,
+    val list: ServiceList? = null,
+    val loaded: Boolean = false,
+    val refreshing: Boolean = false,
+    val error: String? = null,
+    /** Units with an action being sent, so their buttons stay disabled. */
+    val busy: Set<String> = emptySet(),
+)
+
+/** Loglar of one service, shown over Servisler while [unit] is set. */
+data class ServiceLogsState(
+    val deviceId: String? = null,
+    val unit: ServiceUnit? = null,
+    val sinceMinutes: Int = DEFAULT_SERVICE_LOG_MINUTES,
+    val level: ServiceLogLevel = ServiceLogLevel.All,
+    val logs: ServiceLogs? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
 /** Zamanlanmış görevler: the task list and the actions in flight. */
 data class ScheduledState(
     val tasks: List<ScheduledTask> = emptyList(),
@@ -127,6 +149,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val containers: StateFlow<ContainersState> = _containers.asStateFlow()
     private val _containerLogs = MutableStateFlow(ContainerLogsState())
     val containerLogs: StateFlow<ContainerLogsState> = _containerLogs.asStateFlow()
+    private val _services = MutableStateFlow(ServicesState())
+    val services: StateFlow<ServicesState> = _services.asStateFlow()
+    private val _serviceLogs = MutableStateFlow(ServiceLogsState())
+    val serviceLogs: StateFlow<ServiceLogsState> = _serviceLogs.asStateFlow()
     private val _scheduled = MutableStateFlow(ScheduledState())
     val scheduled: StateFlow<ScheduledState> = _scheduled.asStateFlow()
 
@@ -276,6 +302,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         _processes.value = ProcessesState()
         _containers.value = ContainersState()
         _containerLogs.value = ContainerLogsState()
+        _services.value = ServicesState()
+        _serviceLogs.value = ServiceLogsState()
         _scheduled.value = ScheduledState()
         workspace.reset()
         permissions.reset()
@@ -769,6 +797,108 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             _containerLogs.update { now ->
                 when {
                     now.container?.id != container.id || now.deviceId != deviceId || now.tail != tail -> now
+                    errorText != null -> now.copy(loading = false, error = errorText)
+                    else -> now.copy(logs = result.getOrNull(), loading = false, error = null)
+                }
+            }
+        }
+    }
+
+    // ---- Servisler: polled every 10 s only while the screen is shown and the app is in front ----
+
+    suspend fun runServices(deviceId: String) {
+        if (_services.value.deviceId != deviceId) _services.value = ServicesState(deviceId = deviceId)
+        while (true) {
+            if (_state.value.phase == Phase.SignedIn) pollServices(deviceId)
+            delay(10_000)
+        }
+    }
+
+    fun refreshServices(deviceId: String) = viewModelScope.launch {
+        _services.update { it.copy(refreshing = true) }
+        pollServices(deviceId)
+        _services.update { it.copy(refreshing = false) }
+    }
+
+    private suspend fun pollServices(deviceId: String) {
+        val api = store.api() ?: return
+        try {
+            val list = io { api.services(deviceId) }
+            _services.update { if (it.deviceId != deviceId) it else it.copy(list = list, loaded = true, error = null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is Api.Error.Unauthorized) {
+                fail(e)
+                return
+            }
+            // Also a Windows or macOS device, or one without systemd: the agent's reason (422) as the empty state.
+            _services.update { if (it.deviceId != deviceId) it else it.copy(loaded = true, error = containerErrorText(e)) }
+        }
+    }
+
+    /** Starts, stops, restarts, enables or disables one service (after the person confirmed), then lists again. */
+    fun serviceAction(deviceId: String, unit: ServiceUnit, action: ServiceAction) {
+        val api = store.api() ?: return
+        if (unit.unit in _services.value.busy) return
+        _services.update { it.copy(busy = it.busy + unit.unit) }
+        viewModelScope.launch {
+            try {
+                val result = io { api.serviceAction(deviceId, unit, action) }
+                val label = app.getString(serviceOutcomeLabel(serviceOutcome(action, result)))
+                _state.update { it.copy(message = app.getString(R.string.container_action_done, unit.label, label)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is Api.Error.Unauthorized) fail(e)
+                else _state.update { it.copy(error = app.getString(R.string.container_action_failed, containerErrorText(e))) }
+            } finally {
+                _services.update { it.copy(busy = it.busy - unit.unit) }
+            }
+            pollServices(deviceId)
+        }
+    }
+
+    fun openServiceLogs(deviceId: String, unit: ServiceUnit) {
+        _serviceLogs.value = ServiceLogsState(deviceId = deviceId, unit = unit)
+        loadServiceLogs()
+    }
+
+    fun closeServiceLogs() {
+        _serviceLogs.value = ServiceLogsState()
+    }
+
+    fun setServiceLogWindow(minutes: Int) {
+        _serviceLogs.update { it.copy(sinceMinutes = minutes.coerceIn(1, 10080)) }
+        loadServiceLogs()
+    }
+
+    fun setServiceLogLevel(level: ServiceLogLevel) {
+        _serviceLogs.update { it.copy(level = level) }
+        loadServiceLogs()
+    }
+
+    fun loadServiceLogs() {
+        val current = _serviceLogs.value
+        val deviceId = current.deviceId ?: return
+        val unit = current.unit ?: return
+        val api = store.api() ?: return
+        _serviceLogs.update { it.copy(loading = true) }
+        viewModelScope.launch {
+            val minutes = current.sinceMinutes
+            val level = current.level
+            val result = runCatching { io { api.serviceLogs(deviceId, unit, minutes, level) } }
+            val error = result.exceptionOrNull()
+            if (error is CancellationException) throw error
+            if (error is Api.Error.Unauthorized) {
+                fail(error)
+                return@launch
+            }
+            // 422: the agent's system logs are turned off; its message is shown.
+            val errorText = error?.let { containerErrorText(it) }
+            _serviceLogs.update { now ->
+                when {
+                    now.unit?.unit != unit.unit || now.deviceId != deviceId || now.sinceMinutes != minutes || now.level != level -> now
                     errorText != null -> now.copy(loading = false, error = errorText)
                     else -> now.copy(logs = result.getOrNull(), loading = false, error = null)
                 }

@@ -352,6 +352,7 @@ struct FleetCardView: View {
             if item.status == .online && !item.isSSH {
                 Button(L.t("Süreçler…")) { openProcesses() }
                 Button(L.t("Konteynerler…")) { openContainers() }
+                Button(L.t("Servisler…")) { openServices() }
                 Button(L.t("Terminal…")) { openTerminal() }
                 Button(L.t("Dosyalar…")) { openFiles() }
             }
@@ -372,8 +373,8 @@ struct FleetCardView: View {
         return [platform, version.map { L.f("Sürüm {0}", $0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// "Süreçler", "Konteynerler", "Terminal" and "Dosyalar": the device's processes,
-    /// Docker containers, shell and allowed folders in their own windows (online agent devices only).
+    /// "Süreçler", "Konteynerler", "Servisler", "Terminal" and "Dosyalar": the device's processes,
+    /// Docker containers, systemd services, shell and allowed folders in their own windows (online agent devices only).
     @ViewBuilder
     private var processesButton: some View {
         if !item.isSSH {
@@ -383,6 +384,9 @@ struct FleetCardView: View {
             Button(L.t("Konteynerler")) { openContainers() }
                 .controlSize(.small)
                 .help(L.t("Bu cihazdaki Docker konteynerlerini gör, loglarını oku, başlat ya da durdur."))
+            Button(L.t("Servisler")) { openServices() }
+                .controlSize(.small)
+                .help(L.t("Bu cihazdaki systemd servislerini gör, loglarını oku, başlat ya da durdur."))
             Button(L.t("Terminal")) { openTerminal() }
                 .controlSize(.small)
                 .help(L.t("Bu cihazda bir terminal aç."))
@@ -405,6 +409,11 @@ struct FleetCardView: View {
     private func openContainers() {
         guard !item.isSSH else { return }
         DeviceContainersWindows.show(app: app, deviceId: item.id, name: item.name)
+    }
+
+    private func openServices() {
+        guard !item.isSSH else { return }
+        DeviceServicesWindows.show(app: app, deviceId: item.id, name: item.name)
     }
 
     private func openProcesses() {

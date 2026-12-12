@@ -449,7 +449,7 @@ pub fn notices(list: &ContainerList) -> Vec<String> {
 // ---- errors in words ----
 
 /// The first non-empty text among `keys`, at most 300 characters.
-fn text_of(body: &Value, keys: &[&str]) -> Option<String> {
+pub(crate) fn text_of(body: &Value, keys: &[&str]) -> Option<String> {
     keys.iter()
         .filter_map(|k| body.get(*k).and_then(Value::as_str))
         .map(str::trim)

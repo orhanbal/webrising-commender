@@ -242,6 +242,62 @@
     </div>
   </div>
 
+  <!-- Servisler: one online Linux device's systemd services (services.rs); read every 10 s while on screen. -->
+  <div id="svcScreen" hidden>
+    <div class="screenhead">
+      <button id="svcBack" class="icon" title="Geri (Esc)" aria-label="Geri">←</button>
+      <h2 id="svcTitle" class="screen-title ellipsis"></h2>
+      <button id="svcRefresh" class="push">Yenile</button>
+    </div>
+    <div id="svcList">
+      <p class="small muted"><span id="svcStatus"></span><span id="svcFailed" class="dangertext" hidden></span></p>
+      <p id="svcObserved" class="small muted" hidden></p>
+      <p id="svcTrunc" class="small warntext" hidden></p>
+      <p id="svcPrivilege" class="small warntext" hidden></p>
+      <div class="seg" id="svcFilter" role="group" aria-label="Servis filtresi">
+        <button data-filter="all" class="active">Tümü</button>
+        <button data-filter="running">Çalışan</button>
+        <button data-filter="failed">Hatalı</button>
+        <button data-filter="stopped">Durmuş</button>
+      </div>
+      <div class="monfilter">
+        <input type="search" id="svcSearch" placeholder="Servis ara" aria-label="Servis ara" autocomplete="off" spellcheck="false">
+      </div>
+      <div id="svcNotice" hidden></div>
+      <div id="svcConfirm" class="card warn" hidden>
+        <p id="svcConfirmTitle"><strong></strong></p>
+        <p id="svcConfirmText" class="small"></p>
+        <div class="row"><button id="svcConfirmYes" class="danger"></button><button id="svcConfirmNo" class="ghost">Vazgeç</button></div>
+      </div>
+      <p id="svcError" class="error" role="alert" hidden></p>
+      <div id="svcRows"></div>
+      <p id="svcEmpty" class="empty" hidden></p>
+    </div>
+    <div id="svcLogs" hidden>
+      <div class="monfilter">
+        <input type="search" id="svcLogSearch" placeholder="Kayıtlarda ara" aria-label="Loglarda ara" autocomplete="off" spellcheck="false">
+        <select id="svcLogMinutes" aria-label="Zaman aralığı" title="Zaman aralığı">
+          <option value="15">Son 15 dk</option>
+          <option value="60" selected>1 saat</option>
+          <option value="1440">24 saat</option>
+          <option value="10080">7 gün</option>
+        </select>
+        <select id="svcLogLevel" aria-label="Seviye" title="Seviye">
+          <option value="" selected>Tümü</option>
+          <option value="error">Hata</option>
+          <option value="warning">Uyarı ve üstü</option>
+        </select>
+        <button id="svcLogCopy">Kopyala</button>
+      </div>
+      <p id="svcLogStatus" class="small muted"></p>
+      <div id="svcLogRepeated"></div>
+      <p id="svcLogTrunc" class="small warntext" hidden></p>
+      <div id="svcLogLimits"></div>
+      <p id="svcLogError" class="error" role="alert" hidden></p>
+      <div id="svcLogText" class="logtext" tabindex="0" aria-label="Servis logları" hidden></div>
+    </div>
+  </div>
+
   <!-- Terminal: a shell on one online device (workspace.rs turns its output into plain text). -->
   <div id="termScreen" hidden>
     <div class="screenhead">

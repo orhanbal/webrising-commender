@@ -213,6 +213,30 @@ class Api(base: String, private val token: String? = null) {
         return parseActionState(json)
     }
 
+    // ---- Servisler: systemd services of an agent device (gateway/src/device-services.ts) ----
+    // The same errors as Konteynerler; a device without systemd answers 422 with its reason.
+
+    fun services(deviceId: String): ServiceList {
+        requireId(deviceId)
+        return parseServiceList(request("GET", "/api/devices/${deviceId.lowercase()}/services", readTimeoutMs = 45_000))
+    }
+
+    fun serviceLogs(deviceId: String, unit: ServiceUnit, sinceMinutes: Int, level: ServiceLogLevel): ServiceLogs {
+        requireId(deviceId)
+        val query = serviceLogsQuery(unit.unit, sinceMinutes, level)
+        return parseServiceLogs(request("GET", "/api/devices/${deviceId.lowercase()}/services/logs?$query", readTimeoutMs = 45_000))
+    }
+
+    /** The states after the action, as the agent reports them. */
+    fun serviceAction(deviceId: String, unit: ServiceUnit, action: ServiceAction): ServiceActionResult {
+        requireId(deviceId)
+        val json = request(
+            "POST", "/api/devices/${deviceId.lowercase()}/services/action",
+            serviceActionBody(unit, action), readTimeoutMs = 90_000,
+        )
+        return parseServiceActionResult(json)
+    }
+
     // ---- Dosyalar and Terminal of an agent device (gateway/src/device-workspace.ts) ----
     // 404 device_not_found, 409 device_offline, 403 forbidden and 422 {error} (the agent refused) come as [Error.Http].
 
