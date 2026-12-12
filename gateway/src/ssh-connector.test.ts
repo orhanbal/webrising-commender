@@ -396,3 +396,88 @@ test("targets_list shows trust, run_as and safety_net of SSH targets", () => {
   // A root setting the computer no longer allows is shown as user.
   assert.equal((targetView({ ...base, sudo: "never", run_as: "root" }) as any).run_as, "user");
 });
+
+// ---- app Terminal and Files on SSH targets (P1f) ---------------------------
+
+async function appCall(tool: string, args: Record<string, unknown>, perms: Perms, preset: "readonly" | "approval" = "approval",
+  options: { appApproved?: boolean; app?: boolean } = { appApproved: true, app: true }, who = principal) {
+  const fake = fakeDb(preset, { ok: true }, false, perms);
+  const audits: string[] = [];
+  try {
+    const out = await sshTargetCall(who, tool, args, TARGET, async (_t, risk, outcome) => { audits.push(`${risk}:${outcome}`); }, options);
+    const insert = fake.seen.find((q) => q.sql.includes("insert into connector_calls"));
+    return {
+      out, audits,
+      queued: insert ? { args: JSON.parse(String(insert.params[5])), approved: insert.params[6] } : null,
+      approvalAsked: fake.seen.some((q) => q.sql.includes("approval_requests")),
+    };
+  } finally {
+    fake.restore();
+  }
+}
+
+const SID = "0b8d3c1e-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+
+test("terminal tools are app-only: an MCP call gets unsupported_for_target and targets_list keeps terminal off", async () => {
+  for (const tool of ["terminal_start", "terminal_read", "terminal_input", "terminal_resize", "terminal_stop"]) {
+    assert.ok(!(SSH_TARGET_TOOLS as readonly string[]).includes(tool), tool);
+    for (const options of [{}, { appApproved: true }]) {
+      const r = await appCall(tool, { session_id: SID }, { trust: "full" }, "approval", options);
+      assert.equal((r.out.data as any).error, "unsupported_for_target", tool);
+      assert.equal(r.queued, null);
+    }
+  }
+  const v = targetView({ target_id: "ssh-x", center_id: "c", host_id: "h", name: "web", preset: "approval", sudo: "never", center_name: "PC", online: true }) as any;
+  assert.equal(v.capabilities.terminal, false);
+  assert.ok(!v.tools.some((t: string) => t.startsWith("terminal_")));
+});
+
+test("app terminal: start and keys are approved changes with a requester scope; readonly refuses them", async () => {
+  const start = await appCall("terminal_start", { cols: 9999, rows: 1, cwd: "/srv" }, {});
+  assert.equal(start.out.isError, false);
+  assert.deepEqual(start.queued!.args, { cols: 500, rows: 5, cwd: "/srv", app: true, scope: "org-1:user:u", target: "host-1" });
+  assert.equal(start.queued!.approved, true);
+  assert.equal(start.approvalAsked, false);
+  assert.deepEqual(start.audits, ["high:app_approved", "high:success"]);
+  const keys = await appCall("terminal_input", { session_id: SID.toUpperCase(), data_base64: Buffer.from("ls\n").toString("base64") }, {});
+  assert.deepEqual(keys.queued!.args, { session_id: SID, data_base64: "bHMK", app: true, scope: "org-1:user:u", target: "host-1" });
+  assert.equal(keys.queued!.approved, true);
+  // Reads wait a little on the computer; not approved (nothing to approve).
+  const read = await appCall("terminal_read", { session_id: SID, max_bytes: 10 ** 9, wait_ms: 99_999 }, {});
+  assert.deepEqual(read.queued!.args, { session_id: SID, max_bytes: 262144, wait_ms: 2000, app: true, scope: "org-1:user:u", target: "host-1" });
+  assert.equal(read.queued!.approved, false);
+  assert.equal(callTimeoutMs("terminal_read", {}), 10_000);
+  for (const tool of ["terminal_start", "terminal_input"]) {
+    const ro = await appCall(tool, { session_id: SID, data_base64: "bHMK" }, {}, "readonly");
+    assert.equal((ro.out.data as any).error, "readonly_preset", tool);
+    assert.equal(ro.queued, null, tool);
+  }
+  // Reading, resizing and closing an open shell still work on a now-readonly server.
+  for (const tool of ["terminal_read", "terminal_resize", "terminal_stop"]) {
+    assert.equal((await appCall(tool, { session_id: SID }, {}, "readonly")).out.isError, false, tool);
+  }
+  for (const [tool, args] of [
+    ["terminal_read", { session_id: "nope" }],
+    ["terminal_input", { session_id: SID, data_base64: "" }],
+    ["terminal_input", { session_id: SID, data_base64: "not base64!" }],
+    ["terminal_input", { session_id: SID, data_base64: Buffer.alloc(64 * 1024 + 1).toString("base64") }],
+    ["terminal_start", { cwd: "/a\nb" }],
+  ] as const) {
+    const r = await appCall(tool, args as any, {});
+    assert.equal((r.out.data as any).error, "invalid_arguments", `${tool} ${JSON.stringify(args).slice(0, 60)}`);
+  }
+});
+
+test("app calls never run as root, even on a target set to run_as root", async () => {
+  const perms = { run_as: "root", sudo: "sudoers" };
+  const write = await appCall("fs_write", { path: "/etc/x", content_base64: "eA==" }, perms);
+  assert.equal(write.out.isError, false);
+  assert.equal(write.queued!.args.run_as, undefined);
+  assert.deepEqual(write.audits, ["high:app_approved", "high:success"]);
+  // Without sudo on the computer an app save is not refused for run_as either.
+  const noSudo = await appCall("fs_write", { path: "/etc/x", content_base64: "eA==" }, { run_as: "root", sudo: "never" });
+  assert.equal(noSudo.out.isError, false);
+  // The AI path is unchanged: run_as root still travels with the call.
+  const ai = await appCall("fs_write", { path: "/etc/x", content_base64: "eA==" }, { ...perms, trust: "full" }, "approval", {});
+  assert.equal(ai.queued!.args.run_as, "root");
+});

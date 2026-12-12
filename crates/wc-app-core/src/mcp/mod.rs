@@ -27,6 +27,7 @@ pub mod endpoint;
 pub mod redact;
 pub mod remote;
 pub mod session;
+pub mod ssh_terminal;
 pub mod tools;
 
 use std::collections::HashMap;
@@ -96,6 +97,8 @@ pub struct Hub {
     audit_lock: Mutex<()>,
     /// Remote call ids already run (each call runs once), with when.
     pub(crate) remote_seen: Mutex<HashMap<String, i64>>,
+    /// App terminals on shared SSH servers (connector calls, [`ssh_terminal`]).
+    pub ssh_terminals: Arc<ssh_terminal::Registry>,
 }
 
 impl Hub {
@@ -113,6 +116,7 @@ impl Hub {
             bridge_command: Mutex::new(Vec::new()),
             audit_lock: Mutex::new(()),
             remote_seen: Mutex::new(HashMap::new()),
+            ssh_terminals: Arc::new(ssh_terminal::Registry::default()),
         }
     }
 

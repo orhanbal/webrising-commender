@@ -66,17 +66,19 @@ private sealed interface NamePrompt {
 }
 
 /**
- * Dosyalar: the device's allowed folders, then their contents (folders first); a text file opens
- * in an editor. Modifying actions follow the role and the device's own "file writes" switch.
+ * Dosyalar: the device's allowed folders (a shared SSH server: its home folder and "/"), then their
+ * contents (folders first); a text file opens in an editor. Modifying actions follow the role and the
+ * device's own "file writes" switch (false for an SSH server shared read-only: browse and read only).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FilesScreen(deviceId: String, state: UiState, files: FilesState, modifier: Modifier, workspace: DeviceWorkspace) {
-    LaunchedEffect(deviceId) { workspace.openFiles(deviceId) }
-    val current = files.deviceId == deviceId
+fun FilesScreen(target: PermissionRef, state: UiState, files: FilesState, modifier: Modifier, workspace: DeviceWorkspace) {
+    LaunchedEffect(target) { workspace.openFiles(target) }
+    val current = files.ref == target
     val role = state.me?.role
     val canEdit = files.fileWrites && canEditFilesRole(role)
     val canDelete = files.fileWrites && canDeleteFilesRole(role)
+    val ssh = target.kind == PermissionKind.Ssh
     var prompt by remember { mutableStateOf<NamePrompt?>(null) }
     var confirmDelete by remember { mutableStateOf<FileItem?>(null) }
 
@@ -115,12 +117,16 @@ fun FilesScreen(deviceId: String, state: UiState, files: FilesState, modifier: M
                             }
                         } else if (current && files.loaded && files.error == null) {
                             Text(
-                                stringResource(R.string.files_roots_help), style = MaterialTheme.typography.bodySmall,
+                                stringResource(if (ssh) R.string.files_roots_help_ssh else R.string.files_roots_help),
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         if (current && files.loaded && !files.fileWrites && files.error == null) {
-                            Text(stringResource(R.string.files_writes_off), style = MaterialTheme.typography.bodySmall, color = Brand.Warning)
+                            Text(
+                                stringResource(if (ssh) R.string.ssh_readonly_notice else R.string.files_writes_off),
+                                style = MaterialTheme.typography.bodySmall, color = Brand.Warning,
+                            )
                         }
                         if (files.busy || files.opening) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

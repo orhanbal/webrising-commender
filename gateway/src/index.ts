@@ -64,7 +64,7 @@ import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
 import { containerRole, containerStep, matchContainerRoute, withContainerHealth } from "./device-containers.js";
 import { maskJournal, matchServiceRoute, serviceRole, serviceStep } from "./device-services.js";
-import { matchSshAppRoute, sshAppRole, sshAppStep } from "./ssh-app-routes.js";
+import { matchSshAppRoute, matchSshWorkspaceRoute, sshAppRole, sshAppStep, sshRoots, sshWorkspaceError, sshWorkspaceStep, withSshListing } from "./ssh-app-routes.js";
 import { matchWorkspaceRoute, plainRoot, withContentSha256, withPlainPaths, workspaceHasBody, workspaceRisk, workspaceRole, workspaceStep } from "./device-workspace.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { connectionsRoute } from "./connections.js";
@@ -4884,6 +4884,50 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       if (route.op === "containers_logs") return void json(res, 200, redactDockerLogs(out.data));
       if (route.op === "services_logs") return void json(res, 200, maskJournal(out.data, redactSecrets));
       return void json(res, 200, { ok: true, data: out.data });
+    }
+
+    // Terminal and Files screens for the person's shared SSH servers (P1f,
+    // ssh-app-routes.ts): the device routes' bodies and answers, run on the
+    // computer that reaches the server as the SSH user (never as root). The
+    // admin's click is the approval; a server shared read-only refuses
+    // changes and the terminal. Reads, polls, keystrokes and resizes are not
+    // audited; shell start/stop and file changes are (app.terminal_*, app.fs_*).
+    const sshWorkspace = matchSshWorkspaceRoute(req.method ?? "", url.pathname);
+    if (sshWorkspace) {
+      if (!requireRole(principal!, workspaceRole(sshWorkspace.route), res)) return;
+      const { targetId, route } = sshWorkspace;
+      let step;
+      try {
+        step = sshWorkspaceStep(route, url.searchParams, workspaceHasBody(route) ? await readJson(req) : undefined);
+      } catch (error) {
+        if (error instanceof z.ZodError || error instanceof SyntaxError) return void json(res, 400, { error: "invalid_request" });
+        throw error;
+      }
+      const call = (tool: string, args: Record<string, unknown>, audited: string | null, label: string) =>
+        sshTargetCall(principal!, tool, args, targetId,
+          audited ? (_tool, risk, outcome, detail) =>
+            auditControl(principal!, null, audited, risk, outcome, JSON.stringify({ ...detail, label }))
+            : async () => {},
+          { appApproved: true, app: true });
+      const fail = (data: unknown) => {
+        const out = sshWorkspaceError(data as { error?: string; message?: string });
+        return void json(res, out.status, out.body);
+      };
+      if (!step) {
+        // Files with no folder chosen yet: the SSH user's home and /.
+        const target = (await listSshTargets(principal!)).find((t) => t.target_id === targetId);
+        if (!target) return void json(res, 404, { ok: false, error: "target_not_found", code: "target_not_found" });
+        const home = await call("fs_stat", { path: "~" }, null, "");
+        if (home.isError) return fail(home.data);
+        return void json(res, 200, {
+          path: null, roots: sshRoots((home.data as { path?: unknown } | null)?.path), fileWrites: target.preset !== "readonly",
+        });
+      }
+      const out = await call(step.tool, step.args, step.audit, step.label);
+      if (out.isError) return fail(out.data);
+      if (route.op === "files_read") return void json(res, 200, withContentSha256(out.data));
+      if (route.op === "files_list") return void json(res, 200, withSshListing(out.data));
+      return void json(res, 200, out.data);
     }
 
     // Restart / shut down (P4, machine-power.ts). GET: the latest operation

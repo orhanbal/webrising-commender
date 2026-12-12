@@ -7,7 +7,9 @@ import SwiftUI
 // file in the editor and save it (the agent refuses a file changed since it was
 // opened), new folder, new file, rename, delete, and save any file on this Mac.
 // Over the WECOMMANDER server (DeviceFiles in CenterCore); viewers browse and
-// open, operators change, admins delete.
+// open, operators change, admins delete. A shared SSH server's İzleme card opens
+// the same window (its home folder and "/", through the computer that reaches the
+// server); a read-only share browses and opens only.
 
 @MainActor
 enum DeviceFilesWindows {
@@ -17,12 +19,19 @@ enum DeviceFilesWindows {
 
     @discardableResult
     static func show(app: AppModel, deviceId: String, name: String) -> NSWindow {
-        if let window = windows[deviceId] {
+        show(app: app, subject: .device(id: deviceId, name: name))
+    }
+
+    @discardableResult
+    static func show(app: AppModel, subject: ServerSubject) -> NSWindow {
+        let key = subject.key
+        let name = subject.name
+        if let window = windows[key] {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return window
         }
-        let m = DeviceFilesModel(app: app, deviceId: deviceId, deviceName: name)
+        let m = DeviceFilesModel(app: app, subject: subject)
         let hosting = NSHostingController(rootView: DeviceFilesView(model: m))
         let w = NSWindow(contentViewController: hosting)
         w.title = DeviceFiles.title(device: name)
@@ -32,14 +41,14 @@ enum DeviceFilesWindows {
         w.isReleasedWhenClosed = false
         w.setFrameAutosaveName("WecommanderDeviceFiles")
         let d = ServerWindowDelegate {
-            DeviceFilesWindows.windows[deviceId] = nil
-            DeviceFilesWindows.models[deviceId] = nil
-            DeviceFilesWindows.delegates[deviceId] = nil
+            DeviceFilesWindows.windows[key] = nil
+            DeviceFilesWindows.models[key] = nil
+            DeviceFilesWindows.delegates[key] = nil
         }
         w.delegate = d
-        windows[deviceId] = w
-        models[deviceId] = m
-        delegates[deviceId] = d
+        windows[key] = w
+        models[key] = m
+        delegates[key] = d
         w.center()
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -65,8 +74,9 @@ enum DeviceFileNameAction: Equatable {
 
 @MainActor
 final class DeviceFilesModel: ObservableObject {
-    let deviceId: String
-    let deviceName: String
+    /// An agent device or a shared SSH server (its read-only flag is read once from /api/ssh-targets).
+    @Published private(set) var subject: ServerSubject
+    var deviceName: String { subject.name }
 
     @Published private(set) var roots: DeviceFileRoots?
     /// The allowed folder being browsed; nil on the list of allowed folders.
@@ -95,15 +105,17 @@ final class DeviceFilesModel: ObservableObject {
 
     private weak var app: AppModel?
     private var savedText = ""
+    /// An SSH server's preset was read (once per window).
+    private var presetChecked = false
 
-    init(app: AppModel, deviceId: String, deviceName: String) {
+    init(app: AppModel, subject: ServerSubject) {
         self.app = app
-        self.deviceId = deviceId
-        self.deviceName = deviceName
+        self.subject = subject
     }
 
     private var role: String? { app?.me?.role }
-    var writesOn: Bool { roots?.fileWrites ?? false }
+    var writesOn: Bool { DeviceFiles.writesOn(roots, subject: subject) }
+    var writesOffText: String { DeviceFiles.writesOffText(subject) }
     var canEdit: Bool { writesOn && DeviceFiles.canEdit(role: role) }
     var canDelete: Bool { writesOn && DeviceFiles.canDelete(role: role) }
     var dirty: Bool { content?.isText == true && text != savedText }
@@ -134,17 +146,21 @@ final class DeviceFilesModel: ObservableObject {
         let (gateway, token) = creds
         loading = true
         defer { loading = false }
+        if subject.isSsh && !presetChecked, let targets = try? await gateway.sshTargets(token: token) {
+            presetChecked = true
+            subject = subject.updated(from: targets)
+        }
         do {
             if roots == nil || folder == nil {
-                roots = try await gateway.deviceFileRoots(token: token, deviceId: deviceId)
+                roots = try await gateway.deviceFileRoots(token: token, subject: subject)
             }
             if let folder {
-                let listing = try await gateway.deviceFiles(token: token, deviceId: deviceId, path: folder)
+                let listing = try await gateway.deviceFiles(token: token, subject: subject, path: folder)
                 items = listing.items
             }
             loadError = nil
         } catch {
-            loadError = DeviceWorkspace.error(error)
+            loadError = DeviceWorkspace.error(error, subject: subject)
         }
     }
 
@@ -193,10 +209,10 @@ final class DeviceFilesModel: ObservableObject {
         savedText = ""
         openError = nil
         opening = true
-        let deviceId = self.deviceId
+        let subject = self.subject
         Task {
             do {
-                let c = try await gateway.deviceFileContent(token: token, deviceId: deviceId, path: entry.path)
+                let c = try await gateway.deviceFileContent(token: token, subject: subject, path: entry.path)
                 guard opened?.path == entry.path else { return }
                 content = c
                 if c.isText {
@@ -205,7 +221,7 @@ final class DeviceFilesModel: ObservableObject {
                 }
             } catch {
                 guard opened?.path == entry.path else { return }
-                openError = DeviceWorkspace.error(error)
+                openError = DeviceWorkspace.error(error, subject: subject)
             }
             opening = false
         }
@@ -224,14 +240,14 @@ final class DeviceFilesModel: ObservableObject {
         let (gateway, token) = creds
         let sent = text
         busy = true
-        let deviceId = self.deviceId
+        let subject = self.subject
         Task {
             defer { busy = false }
             do {
-                try await gateway.saveDeviceFile(token: token, deviceId: deviceId, path: entry.path,
+                try await gateway.saveDeviceFile(token: token, subject: subject, path: entry.path,
                                                  data: Data(sent.utf8), expectedSha256: c.sha256)
                 // The saved file's new hash, for the next save.
-                let fresh = try? await gateway.deviceFileContent(token: token, deviceId: deviceId, path: entry.path)
+                let fresh = try? await gateway.deviceFileContent(token: token, subject: subject, path: entry.path)
                 if opened?.path == entry.path {
                     content = fresh ?? DeviceFileContent(encoding: "utf8", content: sent, size: UInt64(sent.utf8.count), sha256: nil)
                     savedText = sent
@@ -239,7 +255,7 @@ final class DeviceFilesModel: ObservableObject {
                 message = .init(text: L.f("{0} kaydedildi.", entry.name), kind: .success)
                 await load()
             } catch {
-                message = .init(text: DeviceWorkspace.error(error), kind: .error)
+                message = .init(text: DeviceWorkspace.error(error, subject: subject), kind: .error)
             }
         }
     }
@@ -258,27 +274,27 @@ final class DeviceFilesModel: ObservableObject {
             message = .init(text: L.t("Ad geçersiz."), kind: .error)
             return
         }
-        let deviceId = self.deviceId
+        let subject = self.subject
         busy = true
         Task {
             defer { busy = false }
             do {
                 switch action {
                 case .newFolder:
-                    try await gateway.makeDeviceFolder(token: token, deviceId: deviceId, path: DeviceFiles.join(folder, clean))
+                    try await gateway.makeDeviceFolder(token: token, subject: subject, path: DeviceFiles.join(folder, clean))
                 case .newFile:
                     let path = DeviceFiles.join(folder, clean)
-                    try await gateway.saveDeviceFile(token: token, deviceId: deviceId, path: path, data: Data(), expectedSha256: nil)
+                    try await gateway.saveDeviceFile(token: token, subject: subject, path: path, data: Data(), expectedSha256: nil)
                     await load()
                     open(DeviceFileEntry(name: clean, path: path, kind: .file, size: 0))
                     return
                 case .rename(let entry):
                     let destination = DeviceFiles.join(folder, clean)
-                    try await gateway.moveDeviceFile(token: token, deviceId: deviceId, source: entry.path, destination: destination)
+                    try await gateway.moveDeviceFile(token: token, subject: subject, source: entry.path, destination: destination)
                     if opened?.path == entry.path { closeFile() }
                 }
             } catch {
-                message = .init(text: DeviceWorkspace.error(error), kind: .error)
+                message = .init(text: DeviceWorkspace.error(error, subject: subject), kind: .error)
             }
             await load()
         }
@@ -292,16 +308,16 @@ final class DeviceFilesModel: ObservableObject {
     func delete(_ entry: DeviceFileEntry) {
         guard let creds = credentials() else { return }
         let (gateway, token) = creds
-        let deviceId = self.deviceId
+        let subject = self.subject
         busy = true
         Task {
             defer { busy = false }
             do {
-                try await gateway.deleteDeviceFile(token: token, deviceId: deviceId, path: entry.path, recursive: entry.isDirectory)
+                try await gateway.deleteDeviceFile(token: token, subject: subject, path: entry.path, recursive: entry.isDirectory)
                 if let opened, DeviceFiles.isWithin(opened.path, root: entry.path) { closeFile() }
                 message = .init(text: L.f("{0} silindi.", entry.name), kind: .success)
             } catch {
-                message = .init(text: DeviceWorkspace.error(error), kind: .error)
+                message = .init(text: DeviceWorkspace.error(error, subject: subject), kind: .error)
             }
             await load()
         }
@@ -311,7 +327,7 @@ final class DeviceFilesModel: ObservableObject {
     func download(_ entry: DeviceFileEntry) {
         guard entry.kind == .file, let creds = credentials() else { return }
         let (gateway, token) = creds
-        let deviceId = self.deviceId
+        let subject = self.subject
         let known = opened?.path == entry.path ? content : nil
         Task {
             let data: Data
@@ -321,9 +337,9 @@ final class DeviceFilesModel: ObservableObject {
                 busy = true
                 defer { busy = false }
                 do {
-                    data = try await gateway.deviceFileContent(token: token, deviceId: deviceId, path: entry.path).data
+                    data = try await gateway.deviceFileContent(token: token, subject: subject, path: entry.path).data
                 } catch {
-                    message = .init(text: DeviceWorkspace.error(error), kind: .error)
+                    message = .init(text: DeviceWorkspace.error(error, subject: subject), kind: .error)
                     return
                 }
             }
@@ -357,7 +373,7 @@ struct DeviceFilesView: View {
                     ServerNotice(title: nil, text: error, kind: .error, actionTitle: L.t("Yenile"), action: { model.refresh() })
                 }
                 if model.roots != nil && !model.writesOn {
-                    ServerNotice(title: nil, text: DeviceFiles.writesOffText, kind: .info)
+                    ServerNotice(title: nil, text: model.writesOffText, kind: .info)
                 }
                 DeviceFileList(model: model)
             }
@@ -538,7 +554,7 @@ private struct DeviceFileEditor: View {
                             .disabled(!model.canEdit)
                             .border(Color.primary.opacity(0.12))
                         if !model.canEdit {
-                            Text(model.writesOn ? L.t("Dosya kaydetmek için operatör ya da üstü bir rol gerekir.") : DeviceFiles.writesOffText)
+                            Text(model.writesOn ? L.t("Dosya kaydetmek için operatör ya da üstü bir rol gerekir.") : model.writesOffText)
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     } else {

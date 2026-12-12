@@ -1,12 +1,12 @@
 namespace Wecommander.Center.Core;
 
-// What the Konteynerler and Servisler screens are about: an agent device
-// (/api/devices/{id}/…) or one of the person's shared SSH servers
-// (/api/ssh-targets/{target_id}/…). The gateway serves the same routes and
-// reply shapes under both base paths; an SSH server has no service journal
-// yet, and one shared read-only refuses every change.
+// What the Konteynerler, Servisler, Dosyalar and Terminal screens are about:
+// an agent device (/api/devices/{id}/…) or one of the person's shared SSH
+// servers (/api/ssh-targets/{target_id}/…). The gateway serves the same routes
+// and reply shapes under both base paths; an SSH server has no service journal
+// yet, and one shared read-only refuses every change and every shell.
 
-/// <summary>An agent device or a shared SSH server, as the Konteynerler and Servisler screens see it.</summary>
+/// <summary>An agent device or a shared SSH server, as the Konteynerler, Servisler, Dosyalar and Terminal screens see it.</summary>
 /// <param name="Id">The device's id (a GUID), or the SSH server's gateway target id ("ssh-" + 24 hex).</param>
 /// <param name="ReadOnly">An SSH server shared read-only (preset "readonly"): reads work, changes are refused.</param>
 /// <param name="Platform">The device's platform ("linux", "windows", …) when known; SSH servers are Linux.</param>
@@ -48,8 +48,8 @@ public sealed record DeviceSubject(bool IsSsh, string Id, string Name, bool Read
     /// <summary>
     /// The SSH-only failures: the computer that reaches the server is offline
     /// (409 connector_offline), the server is not this person's or not shared
-    /// (404), or it is shared read-only (422 readonly_preset: the gateway's own
-    /// text). Null for anything else (the screens' usual mapping applies).
+    /// (404), or it is shared read-only (403 or 422 readonly_preset: the
+    /// gateway's own text when it sends one). Null for anything else (the screens' usual mapping applies).
     /// </summary>
     public static string? SshErrorText(Exception e, bool ssh) => e switch
     {

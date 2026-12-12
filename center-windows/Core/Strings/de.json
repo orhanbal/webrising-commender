@@ -1858,5 +1858,9 @@
  "Bu sunucu salt okunur paylaşılıyor.": "Dieser Server ist schreibgeschützt freigegeben.",
  "Makineye şu an ulaşılamıyor.": "Die Maschine ist gerade nicht erreichbar.",
  "Yeniden başlatma istendi.": "Neustart angefordert.",
- "Kapatma istendi.": "Herunterfahren angefordert."
+ "Kapatma istendi.": "Herunterfahren angefordert.",
+ "Dosya çok büyük; en çok {0} açılabilir.": "Die Datei ist zu groß; höchstens {0} können geöffnet werden.",
+ "Bu sunucuda bir terminal aç": "Ein Terminal auf diesem Server öffnen",
+ "Bu sunucunun dosyalarını gör": "Dateien dieses Servers ansehen",
+ "Bu sunucunun dosyalarını gör ve düzenle": "Dateien dieses Servers ansehen und bearbeiten"
 }

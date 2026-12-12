@@ -117,6 +117,67 @@ class WorkspaceTest {
     }
 
     @Test
+    fun sshErrors() {
+        assertEquals(WorkspaceError.ConnectorOffline, workspaceError(409, "connector_offline", ssh = true))
+        assertEquals(WorkspaceError.ConnectorOffline, workspaceError(409, "", ssh = true))
+        assertEquals(WorkspaceError.Readonly, workspaceError(403, "readonly_preset", ssh = true))
+        assertEquals(WorkspaceError.Readonly, workspaceError(422, "Server is read-only", ssh = true, reason = "readonly_preset"))
+        assertEquals(WorkspaceError.SshNotFound, workspaceError(404, "target_not_found", ssh = true))
+        assertEquals(WorkspaceError.Forbidden, workspaceError(403, "forbidden", ssh = true))
+        assertEquals(WorkspaceError.TooLarge, workspaceError(413, "file_too_large", ssh = true))
+        assertEquals(WorkspaceError.TooLarge, workspaceError(413, ""))
+        assertEquals(WorkspaceError.Device, workspaceError(422, "No such file", ssh = true))
+        // A device keeps its own mapping.
+        assertEquals(WorkspaceError.Offline, workspaceError(409, "connector_offline"))
+        // A gone SSH terminal session is "Oturum kapandı.", not an unknown server.
+        assertTrue(terminalSessionClosed(422, "terminal session not found", null))
+        assertTrue(terminalSessionClosed(404, "terminal session not found", null))
+        assertFalse(terminalSessionClosed(404, "target_not_found", null))
+        assertEquals(WorkspaceError.Device, workspaceError(422, "terminal session exited", ssh = true))
+        assertFalse(workspaceError(404, "terminal session not found", ssh = true) == WorkspaceError.SshNotFound)
+    }
+
+    @Test
+    fun sshPaths() {
+        val ssh = PermissionRef(PermissionKind.Ssh, "ssh-0123456789abcdef01234567")
+        val base = "/api/ssh-targets/ssh-0123456789abcdef01234567"
+        assertEquals("$base/files", filesPath(ssh))
+        assertEquals("$base/files?path=%2Fhome%2Fa%20b", filesPath(ssh, "/home/a b"))
+        assertEquals("$base/files/content?path=%2Fetc%2Fhosts", fileContentPath(ssh, "/etc/hosts"))
+        assertEquals("$base/files/content", fileContentPath(ssh))
+        assertEquals("$base/files/mkdir", hostPath(ssh, "/files/mkdir"))
+        assertEquals("$base/terminal", terminalPath(ssh))
+        val sid = "0B5A2C7E-1D3F-4A6B-8C9D-0E1F2A3B4C5D"
+        assertEquals("$base/terminal/0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d", terminalPath(ssh, sid))
+        assertEquals("$base/terminal/0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d/input", terminalPath(ssh, sid, "/input"))
+        assertEquals("$base/terminal/0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d/resize", terminalPath(ssh, sid, "/resize"))
+        assertNull(terminalPath(ssh, "../../x"))
+        assertNull(filesPath(PermissionRef(PermissionKind.Ssh, "ssh-XYZ")))
+        assertNull(terminalPath(PermissionRef(PermissionKind.Ssh, "../devices")))
+
+        val device = PermissionRef(PermissionKind.Device, "0B5A2C7E-1D3F-4A6B-8C9D-0E1F2A3B4C5D")
+        assertEquals("/api/devices/0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d/files", filesPath(device))
+        assertEquals("/api/devices/0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d/terminal", terminalPath(device))
+    }
+
+    @Test
+    fun sshCardButtons() {
+        val online = FleetItem(
+            id = "ssh-0123456789abcdef01234567", name = "web", platform = "linux", agentVersion = null,
+            online = true, health = null, error = null, update = null, status = FleetStatus.Online,
+            kind = FleetKind.Ssh, canPower = true,
+        )
+        assertTrue(showsSshTerminal(online, "admin"))
+        assertTrue(showsSshTerminal(online, "owner"))
+        assertFalse(showsSshTerminal(online, "operator"))
+        assertFalse(showsSshTerminal(online, "viewer"))
+        // Read-only share (canPower false) or an offline computer: no Terminal.
+        assertFalse(showsSshTerminal(online.copy(canPower = false), "admin"))
+        assertFalse(showsSshTerminal(online.copy(status = FleetStatus.Offline, online = false), "admin"))
+        assertFalse(showsSshTerminal(online.copy(kind = FleetKind.Agent), "admin"))
+    }
+
+    @Test
     fun roles() {
         assertFalse(canEditFilesRole("viewer"))
         assertTrue(canEditFilesRole("operator"))

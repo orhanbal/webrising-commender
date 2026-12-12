@@ -237,66 +237,61 @@ class Api(base: String, private val token: String? = null) {
     fun power(ref: PermissionRef, action: PowerAction, confirmName: String, delaySeconds: Int): PowerOperation? =
         parsePowerReply(request("POST", host(ref, "/power"), powerBody(action, confirmName, delaySeconds), readTimeoutMs = 90_000))
 
-    // ---- Dosyalar and Terminal of an agent device (gateway/src/device-workspace.ts) ----
-    // 404 device_not_found, 409 device_offline, 403 forbidden and 422 {error} (the agent refused) come as [Error.Http].
+    // ---- Dosyalar and Terminal of an agent device (gateway/src/device-workspace.ts) or of a shared SSH
+    // server (gateway/src/ssh-app-routes.ts): the same routes and shapes under [hostPath].
+    // 404 device_not_found / target_not_found, 409 device_offline / connector_offline, 403 forbidden /
+    // readonly_preset, 413 file_too_large (1 MiB on an SSH server) and 422 {error} come as [Error.Http].
 
-    private fun dev(deviceId: String): String {
-        requireId(deviceId)
-        return "/api/devices/${deviceId.lowercase()}"
-    }
+    private fun valid(path: String?): String = path ?: throw Error.Http(400, "invalid_request")
 
-    private fun enc(value: String): String = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+    fun fileRoots(ref: PermissionRef): FileRoots = parseFileRoots(request("GET", valid(filesPath(ref)), readTimeoutMs = 45_000))
 
-    fun fileRoots(deviceId: String): FileRoots = parseFileRoots(request("GET", "${dev(deviceId)}/files"))
+    fun listFiles(ref: PermissionRef, path: String): List<FileItem> =
+        parseFileListing(request("GET", valid(filesPath(ref, path)), readTimeoutMs = 45_000))
 
-    fun listFiles(deviceId: String, path: String): List<FileItem> =
-        parseFileListing(request("GET", "${dev(deviceId)}/files?path=${enc(path)}", readTimeoutMs = 45_000))
-
-    fun readFile(deviceId: String, path: String): FileContent =
-        parseFileContent(request("GET", "${dev(deviceId)}/files/content?path=${enc(path)}", readTimeoutMs = 60_000))
+    fun readFile(ref: PermissionRef, path: String): FileContent =
+        parseFileContent(request("GET", valid(fileContentPath(ref, path)), readTimeoutMs = 60_000))
 
     /** [expectedSha256]: the hash read when the file was opened; the agent refuses (422) if it changed since. */
-    fun writeFile(deviceId: String, path: String, bytes: ByteArray, expectedSha256: String?) {
+    fun writeFile(ref: PermissionRef, path: String, bytes: ByteArray, expectedSha256: String?) {
         val body = fileWriteBody(path, Base64.getEncoder().encodeToString(bytes), expectedSha256)
-        request("PUT", "${dev(deviceId)}/files/content", body, readTimeoutMs = 60_000)
+        request("PUT", valid(fileContentPath(ref)), body, readTimeoutMs = 60_000)
     }
 
-    fun makeFolder(deviceId: String, path: String) {
-        request("POST", "${dev(deviceId)}/files/mkdir", JSONObject().put("path", path), readTimeoutMs = 45_000)
+    fun makeFolder(ref: PermissionRef, path: String) {
+        request("POST", host(ref, "/files/mkdir"), JSONObject().put("path", path), readTimeoutMs = 45_000)
     }
 
-    fun moveFile(deviceId: String, source: String, destination: String) {
-        request("POST", "${dev(deviceId)}/files/move", JSONObject().put("source", source).put("destination", destination), readTimeoutMs = 45_000)
+    fun moveFile(ref: PermissionRef, source: String, destination: String) {
+        request("POST", host(ref, "/files/move"), JSONObject().put("source", source).put("destination", destination), readTimeoutMs = 45_000)
     }
 
-    fun deleteFile(deviceId: String, path: String, recursive: Boolean) {
-        request("POST", "${dev(deviceId)}/files/delete", JSONObject().put("path", path).put("recursive", recursive), readTimeoutMs = 60_000)
+    fun deleteFile(ref: PermissionRef, path: String, recursive: Boolean) {
+        request("POST", host(ref, "/files/delete"), JSONObject().put("path", path).put("recursive", recursive), readTimeoutMs = 60_000)
     }
 
-    /** Starts a shell on the device; returns its session id. */
-    fun terminalStart(deviceId: String, cols: Int, rows: Int): String {
-        val json = request("POST", "${dev(deviceId)}/terminal", JSONObject().put("cols", cols).put("rows", rows), readTimeoutMs = 45_000)
+    /** Starts a shell on the device or SSH server; returns its session id. */
+    fun terminalStart(ref: PermissionRef, cols: Int, rows: Int): String {
+        val json = request("POST", valid(terminalPath(ref)), JSONObject().put("cols", cols).put("rows", rows), readTimeoutMs = 45_000)
         return json.optNullable("sessionId") ?: throw Error.Http(422, "no_session")
     }
 
-    fun terminalRead(deviceId: String, sessionId: String): TerminalChunk {
-        requireId(sessionId)
-        return parseTerminalChunk(request("GET", "${dev(deviceId)}/terminal/${sessionId.lowercase()}"))
+    private fun session(ref: PermissionRef, sessionId: String, suffix: String = ""): String =
+        valid(terminalPath(ref, sessionId, suffix))
+
+    fun terminalRead(ref: PermissionRef, sessionId: String): TerminalChunk =
+        parseTerminalChunk(request("GET", session(ref, sessionId)))
+
+    fun terminalInput(ref: PermissionRef, sessionId: String, bytes: ByteArray) {
+        request("POST", session(ref, sessionId, "/input"), JSONObject().put("dataBase64", Base64.getEncoder().encodeToString(bytes)))
     }
 
-    fun terminalInput(deviceId: String, sessionId: String, bytes: ByteArray) {
-        requireId(sessionId)
-        request("POST", "${dev(deviceId)}/terminal/${sessionId.lowercase()}/input", JSONObject().put("dataBase64", Base64.getEncoder().encodeToString(bytes)))
+    fun terminalResize(ref: PermissionRef, sessionId: String, cols: Int, rows: Int) {
+        request("POST", session(ref, sessionId, "/resize"), JSONObject().put("cols", cols).put("rows", rows))
     }
 
-    fun terminalResize(deviceId: String, sessionId: String, cols: Int, rows: Int) {
-        requireId(sessionId)
-        request("POST", "${dev(deviceId)}/terminal/${sessionId.lowercase()}/resize", JSONObject().put("cols", cols).put("rows", rows))
-    }
-
-    fun terminalStop(deviceId: String, sessionId: String) {
-        requireId(sessionId)
-        request("DELETE", "${dev(deviceId)}/terminal/${sessionId.lowercase()}")
+    fun terminalStop(ref: PermissionRef, sessionId: String) {
+        request("DELETE", session(ref, sessionId))
     }
 
     // ---- Zamanlanmış görevler (gateway/src/scheduled-tasks-api.ts) ----

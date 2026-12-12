@@ -1858,5 +1858,9 @@
  "Bu sunucu salt okunur paylaşılıyor.": "Ce serveur est partagé en lecture seule.",
  "Makineye şu an ulaşılamıyor.": "La machine est injoignable pour le moment.",
  "Yeniden başlatma istendi.": "Redémarrage demandé.",
- "Kapatma istendi.": "Arrêt demandé."
+ "Kapatma istendi.": "Arrêt demandé.",
+ "Dosya çok büyük; en çok {0} açılabilir.": "Le fichier est trop volumineux ; {0} au maximum peuvent être ouverts.",
+ "Bu sunucuda bir terminal aç": "Ouvrir un terminal sur ce serveur",
+ "Bu sunucunun dosyalarını gör": "Voir les fichiers de ce serveur",
+ "Bu sunucunun dosyalarını gör ve düzenle": "Voir et modifier les fichiers de ce serveur"
 }

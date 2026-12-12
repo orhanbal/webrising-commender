@@ -173,6 +173,11 @@ pub struct Card {
     /// The card may offer Yeniden başlat / Kapat (the window also checks
     /// the role): canPower, online and nothing under way.
     pub power_menu: bool,
+    /// SSH only: the card may offer Terminal (the window also checks the
+    /// role): online and not shared read-only (the gateway's canPower is
+    /// false for a read-only share). Dosyalar is always offered on an SSH
+    /// card; a read-only share browses and reads only.
+    pub ssh_terminal: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -678,6 +683,7 @@ pub fn card_for(item: &FleetItem, now: f64) -> Card {
         power_menu: item.can_power
             && status(item) == "online"
             && !crate::power::pending(item.power_operation.as_ref()),
+        ssh_terminal: item.is_ssh() && item.can_power && status(item) == "online",
         ..Card::default()
     }
 }
@@ -1670,6 +1676,26 @@ mod tests {
         assert_eq!(card["ssh"], true);
         assert_eq!(card["viaText"], "Orhan's MacBook üzerinden");
         assert_eq!(card["health"]["osVersion"], "Ubuntu 24.04 LTS");
+    }
+
+    #[test]
+    fn ssh_card_offers_terminal_only_when_online_and_not_read_only() {
+        let item = |status: &str, can_power: bool, kind: &str| -> FleetItem {
+            serde_json::from_value(json!({
+                "id": "ssh-0123456789abcdef01234567", "name": "db", "kind": kind,
+                "online": status != "offline", "status": status, "canPower": can_power,
+                "health": {"cpuPercent": 5}
+            }))
+            .unwrap()
+        };
+        assert!(card_for(&item("online", true, "ssh"), 0.0).ssh_terminal);
+        // A read-only share (canPower false), an offline computer, an agent device.
+        assert!(!card_for(&item("online", false, "ssh"), 0.0).ssh_terminal);
+        assert!(!card_for(&item("offline", true, "ssh"), 0.0).ssh_terminal);
+        assert!(!card_for(&item("unresponsive", true, "ssh"), 0.0).ssh_terminal);
+        assert!(!card_for(&item("online", true, "agent"), 0.0).ssh_terminal);
+        let card = serde_json::to_value(card_for(&item("online", true, "ssh"), 0.0)).unwrap();
+        assert_eq!(card["sshTerminal"], true);
     }
 
     #[test]

@@ -1858,5 +1858,9 @@
  "Bu sunucu salt okunur paylaşılıyor.": "This server is shared read-only.",
  "Makineye şu an ulaşılamıyor.": "The machine can't be reached right now.",
  "Yeniden başlatma istendi.": "Restart requested.",
- "Kapatma istendi.": "Shutdown requested."
+ "Kapatma istendi.": "Shutdown requested.",
+ "Dosya çok büyük; en çok {0} açılabilir.": "The file is too large; at most {0} can be opened.",
+ "Bu sunucuda bir terminal aç": "Open a terminal on this server",
+ "Bu sunucunun dosyalarını gör": "View this server's files",
+ "Bu sunucunun dosyalarını gör ve düzenle": "View and edit this server's files"
 }

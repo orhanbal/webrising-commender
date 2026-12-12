@@ -408,10 +408,11 @@ function monitorCard(c) {
       ...details.map((d) => el("span", {}, d))));
   }
   // SSH servers have no agent: no Süreçler, no Güncelle; Konteynerler,
-  // Servisler and the permissions are the SSH target's (the card id is its target_id).
+  // Servisler, Terminal, Dosyalar and the permissions are the SSH target's (the card id is its target_id).
   if (c.ssh) {
     const actions = actionRow([
       ...(stateName === "online" ? sshButtons({ id: c.id, name: c.name }) : []),
+      ...sshWorkspaceButtons({ id: c.id, name: c.name }, canUpdate() && c.sshTerminal === true),
       permsButton({ kind: "ssh", id: c.id, name: c.name }),
       ...powerButtons(c, "ssh")]);
     if (actions) body.push(actions);
@@ -1784,9 +1785,20 @@ function sshButtons(server) {
 window.openContainers = openCtrs;
 window.openServices = openSvcs;
 
+// Terminal and Dosyalar for a shared SSH server's card: Dosyalar always (a
+// read-only share browses and reads only); Terminal for admins while the
+// server is online and not shared read-only (`terminal`, from the card's sshTerminal).
+function sshWorkspaceButtons(server, terminal) {
+  const subject = { kind: "ssh", id: server.id, name: server.name };
+  return [
+    terminal ? el("button", { class: "mini", title: "Bu sunucuda bir kabuk aç (SSH kullanıcısı olarak)", onclick: () => openTerm(subject) }, "Terminal") : null,
+    el("button", { class: "mini", title: "Bu sunucunun dosyaları (SSH kullanıcısı olarak)", onclick: () => openFiles(subject) }, "Dosyalar"),
+  ].filter(Boolean);
+}
+
 function role() { return (state && state.me && state.me.role) || ""; }
 
-// ---- Terminal: a shell on the device (workspace.rs reads it as plain text) ----
+// ---- Terminal: a shell on the device or shared SSH server (workspace.rs reads it as plain text) ----
 const SESSION_CLOSED = "Oturum kapandı.";
 const term = {
   device: null, sid: null, gen: 0, starting: false, closed: false, error: null,
@@ -1797,8 +1809,9 @@ const term = {
 
 function termOpen() { return !!term.device; }
 
+// device: { kind: "device" | "ssh" (none: device), id, name }.
 function openTerm(device) {
-  term.device = { id: device.id, name: device.name };
+  term.device = { kind: device.kind === "ssh" ? "ssh" : "device", id: device.id, name: device.name };
   enterScreen("termScreen");
   $("termTitle").textContent = "Terminal — " + device.name;
   startTerm();
@@ -1806,12 +1819,12 @@ function openTerm(device) {
 
 function closeTerm() {
   if (!termOpen()) return;
-  const { id } = term.device;
+  const { id, kind } = term.device;
   const sid = term.sid;
   stopTerm();
   term.device = null;
   // Best effort: the screen closes at once.
-  if (sid) invoke("terminal_close", { id, sessionId: sid }).catch(() => {});
+  if (sid) invoke("terminal_close", { id, kind, sessionId: sid }).catch(() => {});
   leaveScreen("termScreen");
 }
 
@@ -1844,16 +1857,16 @@ async function startTerm() {
   if (!termOpen()) return;
   const old = term.sid;
   stopTerm();
-  if (old) invoke("terminal_close", { id: term.device.id, sessionId: old }).catch(() => {});
-  const gen = term.gen, id = term.device.id;
+  if (old) invoke("terminal_close", { id: term.device.id, kind: term.device.kind, sessionId: old }).catch(() => {});
+  const gen = term.gen, id = term.device.id, kind = term.device.kind;
   term.starting = true; term.closed = false; term.error = null;
   $("termOut").textContent = "";
   renderTerm();
   const size = termSize();
   try {
-    const started = await invoke("terminal_open", { id, cols: size.cols, rows: size.rows });
+    const started = await invoke("terminal_open", { id, kind, name: term.device.name, cols: size.cols, rows: size.rows });
     if (gen !== term.gen || !termOpen()) {
-      invoke("terminal_close", { id, sessionId: started.sessionId }).catch(() => {});
+      invoke("terminal_close", { id, kind, sessionId: started.sessionId }).catch(() => {});
       return;
     }
     term.sid = started.sessionId;
@@ -1880,11 +1893,11 @@ function schedulePoll(ms) {
 // quiet (workspace.rs decides; it also skips reads while the panel is hidden).
 async function pollTerm() {
   if (!termOpen() || !term.sid || term.pollGen === term.gen) return;
-  const gen = term.gen, id = term.device.id, sid = term.sid;
+  const gen = term.gen, id = term.device.id, kind = term.device.kind, sid = term.sid;
   term.pollGen = gen; term.kick = false;
   let next = 1500;
   try {
-    const read = await invoke("terminal_poll", { id, sessionId: sid });
+    const read = await invoke("terminal_poll", { id, kind, sessionId: sid });
     if (gen !== term.gen) return;
     if (read.text != null) showTermText(read.text);
     term.error = read.error || null;
@@ -1941,11 +1954,11 @@ function flushKeys() {
 
 async function pumpKeys() {
   if (term.sending || !term.outbox.length || !term.sid) return;
-  const gen = term.gen, id = term.device.id, sid = term.sid;
+  const gen = term.gen, id = term.device.id, kind = term.device.kind, sid = term.sid;
   const data = term.outbox.shift();
   term.sending = true;
   try {
-    await invoke("terminal_send", { id, sessionId: sid, data });
+    await invoke("terminal_send", { id, kind, sessionId: sid, data });
     if (gen === term.gen) schedulePoll(50);
   } catch (error) {
     if (gen === term.gen) {
@@ -1997,14 +2010,14 @@ new ResizeObserver(() => {
     const size = termSize();
     if (term.size && size.cols === term.size.cols && size.rows === term.size.rows) return;
     term.size = size;
-    invoke("terminal_resize", { id: term.device.id, sessionId: term.sid, cols: size.cols, rows: size.rows }).catch(() => {});
+    invoke("terminal_resize", { id: term.device.id, kind: term.device.kind, sessionId: term.sid, cols: size.cols, rows: size.rows }).catch(() => {});
   }, 300);
 }).observe($("termOut"));
 window.addEventListener("beforeunload", () => {
-  if (termOpen() && term.sid) invoke("terminal_close", { id: term.device.id, sessionId: term.sid }).catch(() => {});
+  if (termOpen() && term.sid) invoke("terminal_close", { id: term.device.id, kind: term.device.kind, sessionId: term.sid }).catch(() => {});
 });
 
-// ---- Dosyalar: the device's allowed folders (workspace.rs) ----
+// ---- Dosyalar: the device's allowed folders, or a shared SSH server's home and "/" (workspace.rs) ----
 const files = {
   device: null, gen: 0, roots: null, fileWrites: false, root: null, folder: null, listing: null,
   loading: false, busy: false, error: null, notice: null, prompt: null, confirm: null,
@@ -2017,9 +2030,10 @@ function filesOpen() { return !!files.device; }
 function filesCanWrite() { return files.fileWrites && ["operator", "admin", "owner"].includes(role()); }
 function filesCanDelete() { return files.fileWrites && ["admin", "owner"].includes(role()); }
 
+// device: { kind: "device" | "ssh" (none: device), id, name }.
 function openFiles(device) {
   Object.assign(files, {
-    device: { id: device.id, name: device.name }, gen: files.gen + 1, roots: null, fileWrites: false,
+    device: { kind: device.kind === "ssh" ? "ssh" : "device", id: device.id, name: device.name }, gen: files.gen + 1, roots: null, fileWrites: false,
     root: null, folder: null, listing: null, loading: false, busy: false, error: null, notice: null,
     prompt: null, confirm: null, file: null, dirty: false,
   });
@@ -2034,11 +2048,11 @@ function closeFiles() {
 }
 
 async function loadRoots() {
-  const gen = files.gen, id = files.device.id;
+  const gen = files.gen, id = files.device.id, kind = files.device.kind;
   files.loading = true; files.error = null;
   renderFiles();
   try {
-    const roots = await invoke("files_roots", { id });
+    const roots = await invoke("files_roots", { id, kind });
     if (gen !== files.gen) return;
     files.roots = roots.roots; files.fileWrites = roots.fileWrites;
   } catch (error) {
@@ -2051,11 +2065,11 @@ async function loadRoots() {
 
 async function goTo(path, root) {
   if (!filesOpen()) return;
-  const gen = ++files.gen, id = files.device.id;
+  const gen = ++files.gen, id = files.device.id, kind = files.device.kind;
   files.loading = true; files.error = null; files.prompt = null; files.confirm = null;
   renderFiles();
   try {
-    const listing = await invoke("files_list", { id, path, root });
+    const listing = await invoke("files_list", { id, kind, path, root });
     if (gen !== files.gen) return;
     files.root = root; files.folder = path; files.listing = listing;
   } catch (error) {
@@ -2086,11 +2100,11 @@ function filesBack() {
 }
 
 async function openFile(item) {
-  const gen = ++files.gen, id = files.device.id;
+  const gen = ++files.gen, id = files.device.id, kind = files.device.kind;
   files.busy = true; files.error = null; files.notice = null;
   renderFiles();
   try {
-    const file = await invoke("file_open", { id, path: item.path });
+    const file = await invoke("file_open", { id, kind, path: item.path });
     if (gen !== files.gen) return;
     showFile(file);
   } catch (error) {
@@ -2120,11 +2134,11 @@ function closeEditor(force) {
 async function saveFile() {
   const f = files.file;
   if (!f || f.text == null || files.busy || !filesCanWrite()) return;
-  const gen = files.gen, id = files.device.id;
+  const gen = files.gen, id = files.device.id, kind = files.device.kind;
   files.busy = true; files.error = null; files.notice = null;
   renderFiles();
   try {
-    const saved = await invoke("file_save", { id, path: f.path, text: $("fileText").value, sha256: f.sha256 || null });
+    const saved = await invoke("file_save", { id, kind, path: f.path, text: $("fileText").value, sha256: f.sha256 || null });
     if (gen !== files.gen) return;
     files.file = saved; files.dirty = false;
     files.notice = { ok: true, text: `${saved.name} kaydedildi.` };
@@ -2154,7 +2168,7 @@ async function filesChange(command, args, after) {
   renderFiles();
   let result;
   try {
-    result = await invoke(command, Object.assign({ id: files.device.id }, args));
+    result = await invoke(command, Object.assign({ id: files.device.id, kind: files.device.kind }, args));
     if (gen !== files.gen) return;
     files.prompt = null; files.confirm = null;
     if (after) after(result);
@@ -2208,7 +2222,8 @@ function renderFiles() {
   if (!filesOpen()) return;
   const editing = !!files.file;
   $("fileTitle").textContent = "Dosyalar — " + files.device.name;
-  $("filePath").textContent = editing ? files.file.path : files.folder || "İzin verilen klasörler";
+  const ssh = files.device.kind === "ssh";
+  $("filePath").textContent = editing ? files.file.path : files.folder || (ssh ? "Ana klasör ve kök klasör" : "İzin verilen klasörler");
   $("fileActions").hidden = editing;
   $("fileUp").disabled = !files.listing || files.loading;
   $("fileRefresh").disabled = files.loading;
@@ -2217,6 +2232,8 @@ function renderFiles() {
   $("fileNewFile").hidden = !inFolder || !filesCanWrite();
   $("fileNewFolder").disabled = $("fileNewFile").disabled = files.busy;
   $("fileWritesOff").hidden = files.roots == null || files.fileWrites;
+  $("fileWritesOff").textContent = ssh ? "Bu sunucu salt okunur paylaşılıyor; dosyalar yalnız okunabilir."
+    : "Bu cihazda dosya yazma kapalı.";
   const notice = noticeNode(files.notice);
   $("fileNotice").hidden = !notice;
   $("fileNotice").replaceChildren(...(notice ? [notice] : []));

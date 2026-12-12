@@ -59,22 +59,23 @@ private val TerminalText = TextStyle(fontFamily = FontFamily.Monospace, fontSize
 private val TerminalBackground = Color(0xFF0C0C0C)
 
 /**
- * Terminal (admin): a shell on the device, read by polling while shown. The output is plain text
- * (colors and cursor moves are dropped); a line is typed in the field and sent with Enter, and a
- * row of keys sends Tab, Ctrl+C, Esc, arrows and Ctrl+D. Leaving the screen ends the session.
+ * Terminal (admin): a shell on the device or shared SSH server ([target]; there as the SSH user),
+ * read by polling while shown. The output is plain text (colors and cursor moves are dropped); a
+ * line is typed in the field and sent with Enter, and a row of keys sends Tab, Ctrl+C, Esc, arrows
+ * and Ctrl+D. Leaving the screen ends the session.
  */
 @Composable
-fun TerminalScreen(deviceId: String, windows: Boolean, terminal: TerminalState, modifier: Modifier, workspace: DeviceWorkspace) {
+fun TerminalScreen(target: PermissionRef, windows: Boolean, terminal: TerminalState, modifier: Modifier, workspace: DeviceWorkspace) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, deviceId) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { workspace.runTerminal(deviceId) }
+    LaunchedEffect(lifecycle, target) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { workspace.runTerminal(target) }
     }
     val activity = LocalActivity.current
-    DisposableEffect(deviceId) {
+    DisposableEffect(target) {
         // A rotation keeps the session; leaving the screen ends it.
         onDispose { if (activity?.isChangingConfigurations != true) workspace.closeTerminal() }
     }
-    val current = terminal.deviceId == deviceId
+    val current = terminal.ref == target
     var line by rememberSaveable { mutableStateOf("") }
     val send = {
         workspace.sendTerminal(terminalLine(line, windows))
@@ -91,7 +92,7 @@ fun TerminalScreen(deviceId: String, windows: Boolean, terminal: TerminalState, 
                 with(density) { maxWidth.toPx() } - 2 * pad, with(density) { maxHeight.toPx() } - 2 * pad,
                 cell.size.width.toFloat(), with(density) { TerminalText.lineHeight.toPx() },
             )
-            LaunchedEffect(deviceId, cols, rows) { workspace.startTerminal(deviceId, cols, rows) }
+            LaunchedEffect(target, cols, rows) { workspace.startTerminal(target, cols, rows) }
 
             val lines = if (current) terminal.lines else emptyList()
             val list = rememberLazyListState()

@@ -489,6 +489,19 @@ public static class FleetView
     /// </summary>
     public static bool ShowsContainers(FleetItem item) => StatusOf(item) == FleetStatus.Online;
 
+    /// <summary>
+    /// Dosyalar: an online agent device, or any SSH server the person sees
+    /// (one shared read-only only browses and reads; an offline computer says so).
+    /// </summary>
+    public static bool ShowsFiles(FleetItem item) => item.IsSsh || StatusOf(item) == FleetStatus.Online;
+
+    /// <summary>
+    /// Terminal: admins and owners, on an online agent device or an online SSH
+    /// server not shared read-only (the gateway's canPower is false exactly for those).
+    /// </summary>
+    public static bool ShowsTerminal(FleetItem item, bool isAdmin) =>
+        isAdmin && StatusOf(item) == FleetStatus.Online && (!item.IsSsh || item.CanPower == true);
+
     /// <summary>The network speed is measured for agent devices only.</summary>
     public static bool HasNetworkRate(FleetItem item) => !item.IsSsh;
 

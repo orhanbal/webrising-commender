@@ -19,11 +19,13 @@ namespace Wecommander.Center;
 /// are on each card. Cards are sorted by importance (FleetView: problems,
 /// warnings, healthy, offline), with chips (Tümü / Sorunlu / Çevrimiçi /
 /// Çevrimdışı, remembered in the settings) and a search box over them. An
-/// online device's card has "Süreçler", "Terminal" and "Dosyalar" buttons
-/// (DeviceProcessesWindow, DeviceTerminalWindow, DeviceFilesWindow). Saved
-/// SSH servers shared through one of the person's computers get the same card
-/// with an "SSH" badge and "(computer) üzerinden", and without those buttons,
-/// update, agent version, latency or network speed. Every card's "…" menu
+/// online device's card has "Süreçler", "Terminal" (admins and owners) and
+/// "Dosyalar" buttons (DeviceProcessesWindow, DeviceTerminalWindow,
+/// DeviceFilesWindow). Saved SSH servers shared through one of the person's
+/// computers get the same card with an "SSH" badge and "(computer) üzerinden",
+/// "Dosyalar" (always; read-only shares only browse and read) and "Terminal"
+/// (admins and owners, online and not shared read-only), and without
+/// Süreçler, update, agent version, latency or network speed. Every card's "…" menu
 /// (and right click) opens its "Yapay zekâ yetkileri" (AiPermissionsWindow), and
 /// for an online agent device or SSH server "Konteynerler" (DeviceContainersWindow)
 /// and "Servisler" (DeviceServicesWindow; an SSH server's fleet id is its gateway
@@ -432,7 +434,7 @@ public sealed partial class ServersWindow
         private readonly UpdateProgressView _progress = new();
         // Süreçler: the device's processes in their own window (online devices only).
         private readonly Button _processes = new() { Padding = new Thickness(8, 2, 8, 3), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-        // Terminal and Dosyalar: the same gating as Süreçler, in the app's own windows.
+        // Terminal and Dosyalar, in the app's own windows: FleetView.ShowsTerminal / ShowsFiles (agent devices and SSH servers).
         private readonly Button _terminal = new() { Padding = new Thickness(8, 2, 8, 3), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         private readonly Button _files = new() { Padding = new Thickness(8, 2, 8, 3), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         // Konteynerler: in the card's menu (no room for a fourth button), with the same gating as Süreçler.
@@ -449,7 +451,8 @@ public sealed partial class ServersWindow
         private readonly Button _more = new() { Padding = new Thickness(6, 2, 6, 3), VerticalAlignment = VerticalAlignment.Center };
         private string _id = "", _deviceName = "";
         private string? _platform;
-        private bool _clickable, _canEnd, _isSsh;
+        private bool _clickable, _canEnd, _isSsh, _sshReadOnly;
+        private string? _filesTip;
 
         public Border Root { get; }
 
@@ -497,17 +500,15 @@ public sealed partial class ServersWindow
                 catch (Exception e) { App.LogCrash(e); }
             };
             _terminal.Content = CardButtonLabel(IconName.Terminal, L.T("Terminal"));
-            ToolTipService.SetToolTip(_terminal, L.T("Bu cihazda bir terminal aç"));
             _terminal.Click += (_, _) =>
             {
-                try { if (_id.Length > 0) DeviceTerminalWindow.OpenFor(_id, _deviceName); }
+                try { if (_id.Length > 0) DeviceTerminalWindow.OpenFor(Subject); }
                 catch (Exception e) { App.LogCrash(e); }
             };
             _files.Content = CardButtonLabel(IconName.Folder, L.T("Dosyalar"));
-            ToolTipService.SetToolTip(_files, L.T("Bu cihazın dosyalarını gör ve düzenle"));
             _files.Click += (_, _) =>
             {
-                try { if (_id.Length > 0) DeviceFilesWindow.OpenFor(_id, _deviceName); }
+                try { if (_id.Length > 0) DeviceFilesWindow.OpenFor(Subject); }
                 catch (Exception e) { App.LogCrash(e); }
             };
             var menu = new MenuFlyout();
@@ -610,7 +611,11 @@ public sealed partial class ServersWindow
             };
         }
 
-        /// <summary>The card's device, or its SSH server (whose fleet id is its gateway target id).</summary>
+        /// <summary>
+        /// The card's device, or its SSH server (whose fleet id is its gateway
+        /// target id). Each window learns a read-only share itself (/api/ssh-targets,
+        /// fileWrites, or the gateway's refusal).
+        /// </summary>
         private DeviceSubject Subject => _isSsh ? DeviceSubject.Ssh(_id, _deviceName) : DeviceSubject.Device(_id, _deviceName, _platform);
 
         private static StackPanel CardButtonLabel(IconName icon, string text)
@@ -633,7 +638,20 @@ public sealed partial class ServersWindow
             _ssh.Visibility = ssh ? Visibility.Visible : Visibility.Collapsed;
             _canEnd = FleetView.CanEndProcesses(item);
             _processes.Visibility = FleetView.ShowsProcesses(item) ? Visibility.Visible : Visibility.Collapsed;
-            _terminal.Visibility = _files.Visibility = _processes.Visibility;
+            // An SSH server's canPower is false exactly when it is shared read-only (or its preset is not known): the tooltip says "gör".
+            _sshReadOnly = ssh && item.CanPower != true;
+            _terminal.Visibility = FleetView.ShowsTerminal(item, canUpdate) ? Visibility.Visible : Visibility.Collapsed;
+            _files.Visibility = FleetView.ShowsFiles(item) ? Visibility.Visible : Visibility.Collapsed;
+            var filesTip = ssh
+                ? (_sshReadOnly ? L.T("Bu sunucunun dosyalarını gör") : L.T("Bu sunucunun dosyalarını gör ve düzenle"))
+                : L.T("Bu cihazın dosyalarını gör ve düzenle");
+            // Set only when it changes: the card is redrawn every few seconds.
+            if (filesTip != _filesTip)
+            {
+                _filesTip = filesTip;
+                ToolTipService.SetToolTip(_files, filesTip);
+                ToolTipService.SetToolTip(_terminal, ssh ? L.T("Bu sunucuda bir terminal aç") : L.T("Bu cihazda bir terminal aç"));
+            }
             _containers.Visibility = FleetView.ShowsContainers(item) ? Visibility.Visible : Visibility.Collapsed;
             _services.Visibility = _containers.Visibility;
             _restart.Visibility = MachinePower.Shows(item, canUpdate) ? Visibility.Visible : Visibility.Collapsed;

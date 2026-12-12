@@ -242,9 +242,13 @@ public actor RemoteConnector {
 
     private func runOne(_ transport: ConnectorTransport, centerId: String, _ call: ConnectorCall) async {
         let result = await handle(centerId: centerId, call)
-        let record = ConnectorCallRecord(hostId: call.hostId, tool: call.tool, ok: (result["ok"] as? Bool) == true,
-                                         error: result["error"] as? String, at: clock())
-        update { $0.lastCall = record; $0.handled += 1 }
+        // Terminal polls, keystrokes and resizes are not shown as the last call:
+        // an open terminal would otherwise replace it several times a second.
+        if !["terminal_read", "terminal_input", "terminal_resize"].contains(call.tool) {
+            let record = ConnectorCallRecord(hostId: call.hostId, tool: call.tool, ok: (result["ok"] as? Bool) == true,
+                                             error: result["error"] as? String, at: clock())
+            update { $0.lastCall = record; $0.handled += 1 }
+        }
         for attempt in 0..<3 {
             do {
                 try await transport.postResult(callId: call.id, result: result)

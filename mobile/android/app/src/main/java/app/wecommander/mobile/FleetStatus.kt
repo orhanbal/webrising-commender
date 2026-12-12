@@ -124,6 +124,14 @@ fun showsProcessesButton(item: FleetItem): Boolean = !item.isSsh && item.status 
  */
 fun showsHostButtons(item: FleetItem): Boolean = showsProcessesButton(item) || (item.isSsh && item.status != FleetStatus.Offline)
 
+/**
+ * Terminal on a shared SSH server's card: admins and owners, while the server is online and not
+ * shared read-only (the gateway's canPower is false for a read-only share, and on older gateways).
+ * Dosyalar is always offered on an "ssh" card (a read-only share browses and reads only).
+ */
+fun showsSshTerminal(item: FleetItem, role: String?): Boolean =
+    item.isSsh && canUpdateRole(role) && item.canPower && item.status == FleetStatus.Online
+
 /** Network speed comes from an agent's counters; an SSH server has none (nothing is shown, never 0). */
 fun tracksNetworkRate(item: FleetItem): Boolean = !item.isSsh && item.online && item.health != null
 

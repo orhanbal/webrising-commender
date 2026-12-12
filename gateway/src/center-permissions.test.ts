@@ -31,3 +31,14 @@ test("the desktop app never reaches other device routes", () => {
   assert.equal(centerMayAccess("POST", `/api/devices/${DEVICE}/trust`), false);
   assert.equal(centerMayAccess("PUT", `/api/devices/${DEVICE}/trust/extra`), false);
 });
+
+test("the app reaches the Terminal and Files of shared SSH servers (P1f)", () => {
+  const sid = DEVICE;
+  for (const [method, tail] of [["GET", "/files"], ["GET", "/files/content"], ["PUT", "/files/content"], ["POST", "/files/mkdir"],
+    ["POST", "/files/move"], ["POST", "/files/delete"], ["POST", "/terminal"], ["GET", `/terminal/${sid}`],
+    ["POST", `/terminal/${sid}/input`], ["POST", `/terminal/${sid}/resize`], ["DELETE", `/terminal/${sid}`]] as const) {
+    assert.equal(centerMayAccess(method, `/api/ssh-targets/${TARGET}${tail}`), true, `${method} ${tail}`);
+  }
+  assert.equal(centerMayAccess("GET", `/api/ssh-targets/${TARGET}/terminal`), false);
+  assert.equal(centerMayAccess("DELETE", `/api/ssh-targets/${TARGET}/files`), false);
+});

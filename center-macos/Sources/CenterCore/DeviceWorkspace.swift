@@ -15,6 +15,12 @@ import Foundation
 //   DELETE /api/devices/{id}/terminal/{sid}
 // Browsing and opening is every role's; saving, a new folder and a rename the
 // operator's; deleting and the terminal the admin's (and the owner's).
+// The person's shared SSH servers have the same routes and answers under
+// /api/ssh-targets/{target_id} (gateway/src/ssh-app-routes.ts): the screens take a
+// ServerSubject and build their paths from its base path. An SSH server's roots
+// are its home folder and "/"; files over 1 MiB are refused (413 file_too_large);
+// a read-only share browses and opens only (changes and the terminal: 403
+// readonly_preset); its computer off: 409 connector_offline.
 
 // MARK: - files
 
@@ -257,6 +263,26 @@ public enum DeviceFiles {
     public static func title(device: String) -> String { device + " · " + L.t("Dosyalar") }
 
     public static var writesOffText: String { L.t("Bu cihazda dosya yazma kapalı.") }
+
+    /// Why changes are off: a read-only SSH share says so, a device's agent has file writes off.
+    public static func writesOffText(_ subject: ServerSubject) -> String {
+        subject.isSsh ? ServerSubject.readonlyText : writesOffText
+    }
+
+    /// Whether changes are offered: the server takes them and the subject is not shared read-only.
+    public static func writesOn(_ roots: DeviceFileRoots?, subject: ServerSubject) -> Bool {
+        subject.canChange && (roots?.fileWrites ?? false)
+    }
+
+    /// The largest file an SSH server opens or saves (the agent's limit is the gateway's, 2 MiB).
+    public static let sshMaxFileBytes: UInt64 = 1024 * 1024
+    public static let deviceMaxFileBytes: UInt64 = 2 * 1024 * 1024
+
+    /// "Dosya çok büyük (en fazla 1 MB)."
+    public static func tooLargeText(ssh: Bool) -> String {
+        L.f("Dosya çok büyük (en fazla {0}).", Sizes.bytes(ssh ? sshMaxFileBytes : deviceMaxFileBytes))
+    }
+
     public static var binaryText: String { L.t("Bu dosya metin değil.") }
     public static var changedText: String { L.t("Dosya siz açtıktan sonra değişti. Yeniden açıp tekrar deneyin.") }
 
@@ -301,10 +327,44 @@ public enum DeviceWorkspace {
         }
     }
 
+    /// A Terminal / Files failure in words for `subject`. A shared SSH server adds its own
+    /// answers: 404 not this person's or not shared, 409 its computer is off, a
+    /// read-only share's refusal; a file over the limit is said for both kinds.
+    public static func error(_ e: Error, subject: ServerSubject) -> String { error(e, ssh: subject.isSsh) }
+
+    public static func error(_ e: Error, ssh: Bool) -> String {
+        if isTooLarge(e) { return DeviceFiles.tooLargeText(ssh: ssh) }
+        guard ssh, let g = e as? GatewayError, g.kind == .http else { return error(e) }
+        if isReadonlyRefusal(g) { return ServerSubject.readonlyText }
+        if g.status == 409 || said(g, "connector_offline") { return L.t("Bu sunucuya bağlanan bilgisayar çevrimdışı.") }
+        if g.status == 404 && !isSessionGone(g) { return L.t("Bu sunucu bulunamadı ya da paylaşılmıyor.") }
+        return error(e)
+    }
+
+    /// Whether the server's `error` or `code` is `code`.
+    static func said(_ g: GatewayError, _ code: String) -> Bool {
+        g.code == code || g.serverCode == code
+    }
+
+    /// A change or the terminal refused because the SSH server is shared read-only.
+    public static func isReadonlyRefusal(_ e: Error) -> Bool {
+        guard let g = e as? GatewayError, g.kind == .http else { return false }
+        return said(g, "readonly_preset")
+    }
+
+    /// The file is over the limit (413 file_too_large, or the words in a refusal).
+    public static func isTooLarge(_ e: Error) -> Bool {
+        if let w = e as? DeviceWorkspaceError { return w.message.contains("file_too_large") }
+        guard let g = e as? GatewayError, g.kind == .http else { return false }
+        return g.status == 413 || said(g, "file_too_large") || (g.serverMessage ?? "").contains("file_too_large")
+    }
+
     /// The agent no longer has the shell (it exited, or the session ended): stop polling.
+    /// A shared SSH server's computer says the same words, as a 422 (or a 404 naming the session).
     public static func isSessionGone(_ e: Error) -> Bool {
-        guard let g = e as? GatewayError, g.kind == .http, g.status == 422 else { return false }
+        guard let g = e as? GatewayError, g.kind == .http, g.status == 422 || g.status == 404 else { return false }
         let text = (g.code + " " + (g.serverMessage ?? "")).lowercased()
+        if g.status == 404 { return text.contains("session") && (text.contains("not found") || text.contains("exited")) }
         return text.contains("not found") || text.contains("exited") || text.contains("has exited")
             || text.contains("closed")
     }
@@ -352,6 +412,21 @@ public enum DeviceTerminal {
 
     /// Starting a shell, typing into it and stopping it: admin and owner.
     public static func canUse(role: String?) -> Bool { DeviceFiles.allows(role, least: 2) }
+
+    /// The card's Terminal button: admin or owner, the machine online, not a read-only SSH share.
+    public static func canOpen(role: String?, subject: ServerSubject, online: Bool) -> Bool {
+        online && subject.canChange && canUse(role: role)
+    }
+
+    /// An İzleme card's Terminal button. An agent device's card always has it (the
+    /// window says when the role is not enough); a shared SSH server's only for admins
+    /// and owners, while it is online and not shared read-only (the gateway's canPower
+    /// on an SSH item says the server is shared and not read-only).
+    public static func shows(_ item: FleetItem, role: String?) -> Bool {
+        guard item.isSSH else { return true }
+        return canOpen(role: role, subject: ServerSubject(fleetItem: item).withReadonly(!item.canPower),
+                       online: item.status == .online)
+    }
 
     /// Most raw bytes in one input request (its base64 stays within the server's 64 KiB).
     public static let maxInputBytes = 48 * 1024
@@ -626,19 +701,19 @@ extension GatewayClient {
         }
     }
 
-    private func devicePath(_ deviceId: String) throws -> String { "/api/devices/" + (try Self.uuid(deviceId)) }
+    // MARK: by subject (an agent device or a shared SSH server)
 
-    /// The device's allowed folders and whether it takes changes.
-    public func deviceFileRoots(token: String, deviceId: String) async throws -> DeviceFileRoots {
-        let json = try await sendJSON("GET", try devicePath(deviceId) + "/files", token: token, body: nil)
+    /// The allowed folders (an SSH server: its home and "/") and whether it takes changes.
+    public func deviceFileRoots(token: String, subject: ServerSubject) async throws -> DeviceFileRoots {
+        let json = try await sendJSON("GET", try Self.subjectBase(subject) + "/files", token: token, body: nil)
         guard json is [String: Any] else {
             throw GatewayError(.network, 0, "bad_response", L.t("Sunucudan beklenmeyen yanıt."))
         }
         return DeviceFiles.parseRoots(json)
     }
 
-    public func deviceFiles(token: String, deviceId: String, path: String) async throws -> DeviceFileListing {
-        let json = try await sendJSON("GET", try devicePath(deviceId) + "/files?path=" + Self.query(path), token: token, body: nil)
+    public func deviceFiles(token: String, subject: ServerSubject, path: String) async throws -> DeviceFileListing {
+        let json = try await sendJSON("GET", try Self.subjectBase(subject) + "/files?path=" + Self.query(path), token: token, body: nil)
         try Self.checkOk(json, fallback: L.t("Klasör okunamadı."))
         guard json is [String: Any] else {
             throw GatewayError(.network, 0, "bad_response", L.t("Sunucudan beklenmeyen yanıt."))
@@ -646,8 +721,8 @@ extension GatewayClient {
         return DeviceFiles.parseListing(json, path: path)
     }
 
-    public func deviceFileContent(token: String, deviceId: String, path: String) async throws -> DeviceFileContent {
-        let json = try await sendJSON("GET", try devicePath(deviceId) + "/files/content?path=" + Self.query(path), token: token, body: nil)
+    public func deviceFileContent(token: String, subject: ServerSubject, path: String) async throws -> DeviceFileContent {
+        let json = try await sendJSON("GET", try Self.subjectBase(subject) + "/files/content?path=" + Self.query(path), token: token, body: nil)
         try Self.checkOk(json, fallback: L.t("Dosya açılamadı."))
         guard let content = DeviceFiles.parseContent(json) else {
             throw GatewayError(.network, 0, "bad_response", L.t("Sunucudan beklenmeyen yanıt."))
@@ -656,34 +731,34 @@ extension GatewayClient {
     }
 
     /// Saves `data`. With `expectedSha256` (an opened file) the agent refuses a file changed since it was read.
-    public func saveDeviceFile(token: String, deviceId: String, path: String, data: Data, expectedSha256: String?) async throws {
+    public func saveDeviceFile(token: String, subject: ServerSubject, path: String, data: Data, expectedSha256: String?) async throws {
         var body: [String: Any] = ["path": path, "contentBase64": data.base64EncodedString()]
         if let expectedSha256, !expectedSha256.isEmpty { body["expectedSha256"] = expectedSha256 }
-        let json = try await sendJSON("PUT", try devicePath(deviceId) + "/files/content", token: token, body: body)
+        let json = try await sendJSON("PUT", try Self.subjectBase(subject) + "/files/content", token: token, body: body)
         try Self.checkOk(json, fallback: L.t("Dosya kaydedilemedi."))
     }
 
-    public func makeDeviceFolder(token: String, deviceId: String, path: String) async throws {
-        let json = try await sendJSON("POST", try devicePath(deviceId) + "/files/mkdir", token: token, body: ["path": path])
+    public func makeDeviceFolder(token: String, subject: ServerSubject, path: String) async throws {
+        let json = try await sendJSON("POST", try Self.subjectBase(subject) + "/files/mkdir", token: token, body: ["path": path])
         try Self.checkOk(json, fallback: L.t("Klasör oluşturulamadı."))
     }
 
-    public func moveDeviceFile(token: String, deviceId: String, source: String, destination: String) async throws {
-        let json = try await sendJSON("POST", try devicePath(deviceId) + "/files/move", token: token,
+    public func moveDeviceFile(token: String, subject: ServerSubject, source: String, destination: String) async throws {
+        let json = try await sendJSON("POST", try Self.subjectBase(subject) + "/files/move", token: token,
                                       body: ["source": source, "destination": destination])
         try Self.checkOk(json, fallback: L.t("Yeniden adlandırılamadı."))
     }
 
-    public func deleteDeviceFile(token: String, deviceId: String, path: String, recursive: Bool) async throws {
-        let json = try await sendJSON("POST", try devicePath(deviceId) + "/files/delete", token: token,
+    public func deleteDeviceFile(token: String, subject: ServerSubject, path: String, recursive: Bool) async throws {
+        let json = try await sendJSON("POST", try Self.subjectBase(subject) + "/files/delete", token: token,
                                       body: ["path": path, "recursive": recursive])
         try Self.checkOk(json, fallback: L.t("Silinemedi."))
     }
 
     /// Starts a shell; its session id.
-    public func startDeviceTerminal(token: String, deviceId: String, cols: Int, rows: Int) async throws -> String {
+    public func startDeviceTerminal(token: String, subject: ServerSubject, cols: Int, rows: Int) async throws -> String {
         let size = DeviceTerminal.clamp(cols: cols, rows: rows)
-        let json = try await sendJSON("POST", try devicePath(deviceId) + "/terminal", token: token,
+        let json = try await sendJSON("POST", try Self.subjectBase(subject) + "/terminal", token: token,
                                       body: ["cols": size.cols, "rows": size.rows]) as? [String: Any]
         let raw = json?["sessionId"] ?? json?["id"]
         let id = (raw as? String) ?? (raw as? NSNumber)?.stringValue
@@ -693,36 +768,88 @@ extension GatewayClient {
         return id
     }
 
-    private func terminalPath(_ deviceId: String, _ sessionId: String) throws -> String {
-        try devicePath(deviceId) + "/terminal/" + (try Self.uuid(sessionId))
+    private func terminalPath(_ subject: ServerSubject, _ sessionId: String) throws -> String {
+        try Self.subjectBase(subject) + "/terminal/" + (try Self.uuid(sessionId))
     }
 
-    public func readDeviceTerminal(token: String, deviceId: String, sessionId: String) async throws -> DeviceTerminalChunk {
-        let json = try await sendJSON("GET", try terminalPath(deviceId, sessionId), token: token, body: nil)
+    public func readDeviceTerminal(token: String, subject: ServerSubject, sessionId: String) async throws -> DeviceTerminalChunk {
+        let json = try await sendJSON("GET", try terminalPath(subject, sessionId), token: token, body: nil)
         try Self.checkOk(json, fallback: DeviceTerminal.closedText)
         return DeviceTerminalChunk.parse(json)
     }
 
-    public func sendDeviceTerminalInput(token: String, deviceId: String, sessionId: String, bytes: [UInt8]) async throws {
-        let json = try await sendJSON("POST", try terminalPath(deviceId, sessionId) + "/input", token: token,
+    public func sendDeviceTerminalInput(token: String, subject: ServerSubject, sessionId: String, bytes: [UInt8]) async throws {
+        let json = try await sendJSON("POST", try terminalPath(subject, sessionId) + "/input", token: token,
                                       body: ["dataBase64": Data(bytes).base64EncodedString()])
         try Self.checkOk(json, fallback: DeviceTerminal.closedText)
     }
 
-    public func resizeDeviceTerminal(token: String, deviceId: String, sessionId: String, cols: Int, rows: Int) async throws {
+    public func resizeDeviceTerminal(token: String, subject: ServerSubject, sessionId: String, cols: Int, rows: Int) async throws {
         let size = DeviceTerminal.clamp(cols: cols, rows: rows)
-        _ = try await sendJSON("POST", try terminalPath(deviceId, sessionId) + "/resize", token: token,
+        _ = try await sendJSON("POST", try terminalPath(subject, sessionId) + "/resize", token: token,
                                body: ["cols": size.cols, "rows": size.rows])
     }
 
+    public func stopDeviceTerminal(token: String, subject: ServerSubject, sessionId: String) async throws {
+        _ = try await sendJSON("DELETE", try terminalPath(subject, sessionId), token: token, body: nil)
+    }
+
+    // MARK: by agent device id
+
+    public func deviceFileRoots(token: String, deviceId: String) async throws -> DeviceFileRoots {
+        try await deviceFileRoots(token: token, subject: .device(id: deviceId, name: ""))
+    }
+
+    public func deviceFiles(token: String, deviceId: String, path: String) async throws -> DeviceFileListing {
+        try await deviceFiles(token: token, subject: .device(id: deviceId, name: ""), path: path)
+    }
+
+    public func deviceFileContent(token: String, deviceId: String, path: String) async throws -> DeviceFileContent {
+        try await deviceFileContent(token: token, subject: .device(id: deviceId, name: ""), path: path)
+    }
+
+    public func saveDeviceFile(token: String, deviceId: String, path: String, data: Data, expectedSha256: String?) async throws {
+        try await saveDeviceFile(token: token, subject: .device(id: deviceId, name: ""), path: path, data: data,
+                                 expectedSha256: expectedSha256)
+    }
+
+    public func makeDeviceFolder(token: String, deviceId: String, path: String) async throws {
+        try await makeDeviceFolder(token: token, subject: .device(id: deviceId, name: ""), path: path)
+    }
+
+    public func moveDeviceFile(token: String, deviceId: String, source: String, destination: String) async throws {
+        try await moveDeviceFile(token: token, subject: .device(id: deviceId, name: ""), source: source, destination: destination)
+    }
+
+    public func deleteDeviceFile(token: String, deviceId: String, path: String, recursive: Bool) async throws {
+        try await deleteDeviceFile(token: token, subject: .device(id: deviceId, name: ""), path: path, recursive: recursive)
+    }
+
+    public func startDeviceTerminal(token: String, deviceId: String, cols: Int, rows: Int) async throws -> String {
+        try await startDeviceTerminal(token: token, subject: .device(id: deviceId, name: ""), cols: cols, rows: rows)
+    }
+
+    public func readDeviceTerminal(token: String, deviceId: String, sessionId: String) async throws -> DeviceTerminalChunk {
+        try await readDeviceTerminal(token: token, subject: .device(id: deviceId, name: ""), sessionId: sessionId)
+    }
+
+    public func sendDeviceTerminalInput(token: String, deviceId: String, sessionId: String, bytes: [UInt8]) async throws {
+        try await sendDeviceTerminalInput(token: token, subject: .device(id: deviceId, name: ""), sessionId: sessionId, bytes: bytes)
+    }
+
+    public func resizeDeviceTerminal(token: String, deviceId: String, sessionId: String, cols: Int, rows: Int) async throws {
+        try await resizeDeviceTerminal(token: token, subject: .device(id: deviceId, name: ""), sessionId: sessionId,
+                                       cols: cols, rows: rows)
+    }
+
     public func stopDeviceTerminal(token: String, deviceId: String, sessionId: String) async throws {
-        _ = try await sendJSON("DELETE", try terminalPath(deviceId, sessionId), token: token, body: nil)
+        try await stopDeviceTerminal(token: token, subject: .device(id: deviceId, name: ""), sessionId: sessionId)
     }
 }
 
 // MARK: - the terminal session (shared by the Mac window and the iPhone screen)
 
-/// One shell on an agent device: starts it, reads its output by polling,
+/// One shell on an agent device or a shared SSH server: starts it, reads its output by polling,
 /// sends typed bytes in order (coalesced, one request at a time), passes size
 /// changes on (debounced) and stops it. The screen gives the output to its
 /// renderer (SwiftTerm on the Mac, DeviceTerminalText on the iPhone).
@@ -745,7 +872,7 @@ public final class DeviceTerminalDriver {
 
     private let gateway: GatewayClient
     private let token: String
-    private let deviceId: String
+    private let subject: ServerSubject
     private var sessionId: String?
     private var generation = 0
     private var pollTask: Task<Void, Never>?
@@ -758,10 +885,14 @@ public final class DeviceTerminalDriver {
     private var wanted = (cols: 100, rows: 30)
     private var sentSize = (cols: 0, rows: 0)
 
-    public init(gateway: GatewayClient, token: String, deviceId: String) {
+    public init(gateway: GatewayClient, token: String, subject: ServerSubject) {
         self.gateway = gateway
         self.token = token
-        self.deviceId = deviceId
+        self.subject = subject
+    }
+
+    public convenience init(gateway: GatewayClient, token: String, deviceId: String) {
+        self.init(gateway: gateway, token: token, subject: .device(id: deviceId, name: ""))
     }
 
     /// Starts a shell (a running one is stopped first).
@@ -774,12 +905,12 @@ public final class DeviceTerminalDriver {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let id = try await self.gateway.startDeviceTerminal(token: self.token, deviceId: self.deviceId,
+                let id = try await self.gateway.startDeviceTerminal(token: self.token, subject: self.subject,
                                                                      cols: size.cols, rows: size.rows)
                 guard gen == self.generation else {
                     // Closed or restarted meanwhile: that shell is not wanted.
-                    let gateway = self.gateway, token = self.token, deviceId = self.deviceId
-                    Task.detached { try? await gateway.stopDeviceTerminal(token: token, deviceId: deviceId, sessionId: id) }
+                    let gateway = self.gateway, token = self.token, subject = self.subject
+                    Task.detached { try? await gateway.stopDeviceTerminal(token: token, subject: subject, sessionId: id) }
                     return
                 }
                 self.sessionId = id
@@ -793,7 +924,7 @@ public final class DeviceTerminalDriver {
                 self.drain()
             } catch {
                 guard gen == self.generation else { return }
-                self.state = .ended(DeviceWorkspace.error(error))
+                self.state = .ended(DeviceWorkspace.error(error, subject: self.subject))
             }
         }
     }
@@ -823,12 +954,12 @@ public final class DeviceTerminalDriver {
         let size = DeviceTerminal.clamp(cols: cols, rows: rows)
         resizeTask?.cancel()
         guard state == .running, let sid = sessionId, size.cols != sentSize.cols || size.rows != sentSize.rows else { return }
-        let gateway = self.gateway, token = self.token, deviceId = self.deviceId
+        let gateway = self.gateway, token = self.token, subject = self.subject
         resizeTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(DeviceTerminal.resizeDebounce * 1_000_000_000))
             if Task.isCancelled { return }
             do {
-                try await gateway.resizeDeviceTerminal(token: token, deviceId: deviceId, sessionId: sid,
+                try await gateway.resizeDeviceTerminal(token: token, subject: subject, sessionId: sid,
                                                        cols: size.cols, rows: size.rows)
                 self?.sentSize = size
             } catch {}
@@ -850,8 +981,8 @@ public final class DeviceTerminalDriver {
         sending = false
         if let sid = sessionId {
             sessionId = nil
-            let gateway = self.gateway, token = self.token, deviceId = self.deviceId
-            Task.detached { try? await gateway.stopDeviceTerminal(token: token, deviceId: deviceId, sessionId: sid) }
+            let gateway = self.gateway, token = self.token, subject = self.subject
+            Task.detached { try? await gateway.stopDeviceTerminal(token: token, subject: subject, sessionId: sid) }
         }
     }
 
@@ -874,7 +1005,7 @@ public final class DeviceTerminalDriver {
                     continue
                 }
                 do {
-                    let chunk = try await self.gateway.readDeviceTerminal(token: self.token, deviceId: self.deviceId, sessionId: sid)
+                    let chunk = try await self.gateway.readDeviceTerminal(token: self.token, subject: self.subject, sessionId: sid)
                     guard gen == self.generation, !Task.isCancelled else { return }
                     if !chunk.bytes.isEmpty { self.onOutput?(chunk.bytes) }
                     self.onNotice?(nil)
@@ -887,10 +1018,10 @@ public final class DeviceTerminalDriver {
                         return
                     }
                     if DeviceWorkspace.isFinal(error) {
-                        self.end(DeviceWorkspace.error(error))
+                        self.end(DeviceWorkspace.error(error, subject: self.subject))
                         return
                     }
-                    self.onNotice?(DeviceWorkspace.error(error))
+                    self.onNotice?(DeviceWorkspace.error(error, subject: self.subject))
                     self.nextPoll = Date().addingTimeInterval(DeviceTerminalPollClock.slow)
                 }
             }
@@ -905,7 +1036,7 @@ public final class DeviceTerminalDriver {
         Task { [weak self] in
             while let self, gen == self.generation, let sid = self.sessionId, let chunk = self.input.take() {
                 do {
-                    try await self.gateway.sendDeviceTerminalInput(token: self.token, deviceId: self.deviceId,
+                    try await self.gateway.sendDeviceTerminalInput(token: self.token, subject: self.subject,
                                                                     sessionId: sid, bytes: chunk)
                 } catch {
                     guard gen == self.generation else { return }
@@ -916,10 +1047,10 @@ public final class DeviceTerminalDriver {
                     }
                     if DeviceWorkspace.isFinal(error) {
                         self.sending = false
-                        self.end(DeviceWorkspace.error(error))
+                        self.end(DeviceWorkspace.error(error, subject: self.subject))
                         return
                     }
-                    self.onNotice?(DeviceWorkspace.error(error))
+                    self.onNotice?(DeviceWorkspace.error(error, subject: self.subject))
                 }
             }
             if let self, gen == self.generation { self.sending = false }

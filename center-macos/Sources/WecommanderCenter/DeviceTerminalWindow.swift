@@ -7,7 +7,9 @@ import SwiftUI
 // card (and the agent device's menu in Servers). The shell runs on the device
 // through the WECOMMANDER server (DeviceTerminalDriver in CenterCore polls its
 // output and sends the keys); SwiftTerm draws it, as in the Servers window.
-// Admins and owners only; closing the window stops the shell.
+// Admins and owners only; closing the window stops the shell. A shared SSH
+// server's İzleme card opens the same window (its shell runs as the SSH user,
+// through the computer that reaches the server); not on a read-only share.
 
 @MainActor
 enum DeviceTerminalWindows {
@@ -17,12 +19,19 @@ enum DeviceTerminalWindows {
 
     @discardableResult
     static func show(app: AppModel, deviceId: String, name: String) -> NSWindow {
-        if let window = windows[deviceId] {
+        show(app: app, subject: .device(id: deviceId, name: name))
+    }
+
+    @discardableResult
+    static func show(app: AppModel, subject: ServerSubject) -> NSWindow {
+        let key = subject.key
+        let name = subject.name
+        if let window = windows[key] {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return window
         }
-        let m = DeviceTerminalModel(app: app, deviceId: deviceId, deviceName: name)
+        let m = DeviceTerminalModel(app: app, subject: subject)
         let hosting = NSHostingController(rootView: DeviceTerminalScreen(model: m))
         let w = NSWindow(contentViewController: hosting)
         w.title = DeviceTerminal.title(device: name)
@@ -32,15 +41,15 @@ enum DeviceTerminalWindows {
         w.isReleasedWhenClosed = false
         w.setFrameAutosaveName("WecommanderDeviceTerminal")
         let d = ServerWindowDelegate {
-            DeviceTerminalWindows.models[deviceId]?.close()
-            DeviceTerminalWindows.windows[deviceId] = nil
-            DeviceTerminalWindows.models[deviceId] = nil
-            DeviceTerminalWindows.delegates[deviceId] = nil
+            DeviceTerminalWindows.models[key]?.close()
+            DeviceTerminalWindows.windows[key] = nil
+            DeviceTerminalWindows.models[key] = nil
+            DeviceTerminalWindows.delegates[key] = nil
         }
         w.delegate = d
-        windows[deviceId] = w
-        models[deviceId] = m
-        delegates[deviceId] = d
+        windows[key] = w
+        models[key] = m
+        delegates[key] = d
         w.center()
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -51,8 +60,8 @@ enum DeviceTerminalWindows {
 
 @MainActor
 final class DeviceTerminalModel: ObservableObject {
-    let deviceId: String
-    let deviceName: String
+    let subject: ServerSubject
+    var deviceName: String { subject.name }
 
     @Published private(set) var state = DeviceTerminalDriver.State.idle
     /// A passing problem (network); the shell keeps running.
@@ -69,10 +78,9 @@ final class DeviceTerminalModel: ObservableObject {
     private var cols = 100
     private var rows = 30
 
-    init(app: AppModel, deviceId: String, deviceName: String) {
+    init(app: AppModel, subject: ServerSubject) {
         self.app = app
-        self.deviceId = deviceId
-        self.deviceName = deviceName
+        self.subject = subject
     }
 
     /// The text of an ended or refused shell (nil while it runs).
@@ -92,8 +100,12 @@ final class DeviceTerminalModel: ObservableObject {
             state = .ended(DeviceWorkspace.forbiddenText)
             return
         }
+        guard subject.canChange else {
+            state = .ended(ServerSubject.readonlyText)
+            return
+        }
         driver?.stop()
-        let d = DeviceTerminalDriver(gateway: app.gateway, token: token, deviceId: deviceId)
+        let d = DeviceTerminalDriver(gateway: app.gateway, token: token, subject: subject)
         d.onOutput = { [weak self] bytes in self?.receive(bytes) }
         d.onState = { [weak self] s in self?.state = s }
         d.onNotice = { [weak self] text in self?.notice = text }

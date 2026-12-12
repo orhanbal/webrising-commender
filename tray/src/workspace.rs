@@ -1,6 +1,14 @@
 //! Terminal and Dosyalar: one agent device's shell and allowed folders, in
 //! the app (the product never sends people to the web panel for these).
 //!
+//! A shared SSH server has the same routes and shapes under
+//! /api/ssh-targets/{target_id} (see `containers::Target`): its roots are
+//! the SSH user's home folder and "/", a read-only share lists and reads
+//! only (`fileWrites` false, 403 `readonly_preset` for changes and the
+//! terminal), 409 `connector_offline` means the computer that reaches it is
+//! offline, and files over 1 MiB answer 413 `file_too_large`. Files and the
+//! shell run as the SSH user, never as root.
+//!
 //! Files: GET /api/devices/{id}/files lists the allowed folders; with
 //! `?path=` one folder; …/files/content reads (with its SHA-256) and saves
 //! a file (the hash guards against overwriting a file changed since it was
@@ -11,7 +19,8 @@
 //! The window shows the output as plain text: [`Screen`] drops the escape
 //! sequences and applies carriage return and backspace.
 use crate::api::{Api, ApiError};
-use crate::procs::{bytes_text, device_name, valid_id};
+use crate::containers::{not_found, ssh_error, Target};
+use crate::procs::{bytes_text, valid_id};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -28,6 +37,28 @@ pub const FILE_CHANGED: &str = "Dosya siz açtıktan sonra değişti. Yeniden a�
 pub const SESSION_CLOSED: &str = "Oturum kapandı.";
 /// Largest file the agent opens or saves from this screen.
 pub const FILE_MAX_BYTES: usize = 2 * 1024 * 1024;
+/// Largest file a shared SSH server opens or saves (the connector's limit).
+pub const SSH_FILE_MAX_BYTES: usize = 1024 * 1024;
+pub const TOO_LARGE: &str = "Dosya 2 MB'tan büyük; buradan açılamaz ya da kaydedilemez.";
+pub const SSH_TOO_LARGE: &str =
+    "Dosya 1 MB'tan büyük; SSH sunucusunda buradan açılamaz ya da kaydedilemez.";
+
+/// The largest file `target` takes from this screen.
+pub fn file_max(target: &Target) -> usize {
+    if target.is_ssh() {
+        SSH_FILE_MAX_BYTES
+    } else {
+        FILE_MAX_BYTES
+    }
+}
+
+fn too_large(target: &Target) -> String {
+    if target.is_ssh() {
+        SSH_TOO_LARGE.into()
+    } else {
+        TOO_LARGE.into()
+    }
+}
 
 /// The first non-empty text among `keys`, at most 300 characters.
 fn text_of(body: &Value, keys: &[&str]) -> Option<String> {
@@ -68,9 +99,25 @@ pub fn error_text(status: u16, body: &Value) -> String {
     }
 }
 
-/// The shell is gone at the agent (it exited, or the session was stopped).
+/// `error_text` for `target`: a file over the limit, then an SSH server's
+/// own answers (connector offline, read-only share, not shared), then the
+/// device wording.
+pub fn error_for(target: &Target, status: u16, body: &Value) -> String {
+    let code = body.get("error").and_then(Value::as_str).unwrap_or("");
+    if status == 413 || code == "file_too_large" {
+        return too_large(target);
+    }
+    target
+        .is_ssh()
+        .then(|| ssh_error(status, body))
+        .flatten()
+        .unwrap_or_else(|| error_text(status, body))
+}
+
+/// The shell is gone at the agent or the SSH connector (it exited, or the
+/// session was stopped).
 pub fn session_gone(status: u16, body: &Value) -> bool {
-    if status != 422 {
+    if status != 422 && status != 404 {
         return false;
     }
     let text = [
@@ -82,6 +129,11 @@ pub fn session_gone(status: u16, body: &Value) -> bool {
     .collect::<Vec<_>>()
     .join(" ")
     .to_lowercase();
+    // A 404 is a gone session only when it says so (else: the device or
+    // server is unknown).
+    if status == 404 && !text.contains("session") {
+        return false;
+    }
     ["not found", "exited", "no such session", "unknown session"]
         .iter()
         .any(|w| text.contains(w))
@@ -328,9 +380,14 @@ pub fn parse_file(body: &Value, path: &str) -> Option<OpenedFile> {
 }
 
 /// The save request's body (`expected`: the hash of the file as opened).
-pub fn save_body(path: &str, text: &str, expected: Option<&str>) -> Result<Value, String> {
-    if text.len() > FILE_MAX_BYTES {
-        return Err("Dosya 2 MB'tan büyük; buradan kaydedilemez.".into());
+pub fn save_body(
+    target: &Target,
+    path: &str,
+    text: &str,
+    expected: Option<&str>,
+) -> Result<Value, String> {
+    if text.len() > file_max(target) {
+        return Err(too_large(target));
     }
     let mut body = json!({ "path": path, "contentBase64": STANDARD.encode(text.as_bytes()) });
     if let Some(hash) = expected.filter(|h| !h.is_empty()) {
@@ -354,38 +411,48 @@ fn check_path(path: &str) -> Result<(), String> {
 async fn call(
     api: &Api,
     token: &str,
+    target: &Target,
     method: reqwest::Method,
-    path: &str,
+    rest: &str,
     body: Option<Value>,
 ) -> Result<Value, String> {
-    match api.raw(token, method, path, body).await {
+    match api.raw(token, method, &target.path(rest), body).await {
         Ok((200, body)) if body.get("ok").and_then(Value::as_bool) != Some(false) => Ok(body),
-        Ok((status, body)) => Err(error_text(if status == 200 { 422 } else { status }, &body)),
+        Ok((status, body)) => Err(error_for(
+            target,
+            if status == 200 { 422 } else { status },
+            &body,
+        )),
         Err(e) => Err(e.message()),
     }
 }
 
-fn device(id: &str) -> Result<(), String> {
-    if valid_id(id) {
-        Ok(())
-    } else {
-        Err("Cihaz bulunamadı.".into())
-    }
+/// An agent device (`kind` "device" or none) or a shared SSH server ("ssh").
+fn target(kind: Option<&str>, id: &str) -> Result<Target, String> {
+    Target::parse(kind, id).ok_or_else(|| not_found(kind))
 }
 
-/// The device's allowed folders and whether files may be changed there.
+/// "/files?path=…", "/files/content?path=…".
+fn with_path(rest: &str, path: &str) -> String {
+    format!("{rest}?path={}", query_path(path))
+}
+
+/// "/terminal/{sid}" and "/terminal/{sid}{rest}" ("/input", "/resize").
+fn terminal_rest(session_id: &str, rest: &str) -> String {
+    format!("/terminal/{session_id}{rest}")
+}
+
+/// The device's allowed folders (an SSH server: home and "/") and whether
+/// files may be changed there (never on a read-only share).
 #[tauri::command]
-pub async fn files_roots(app: tauri::AppHandle, id: String) -> Result<Roots, String> {
-    device(&id)?;
+pub async fn files_roots(
+    app: tauri::AppHandle,
+    id: String,
+    kind: Option<String>,
+) -> Result<Roots, String> {
+    let target = target(kind.as_deref(), &id)?;
     let (api, token) = crate::session(&app)?;
-    let body = call(
-        &api,
-        &token,
-        reqwest::Method::GET,
-        &format!("/api/devices/{id}/files"),
-        None,
-    )
-    .await?;
+    let body = call(&api, &token, &target, reqwest::Method::GET, "/files", None).await?;
     Ok(parse_roots(&body))
 }
 
@@ -396,15 +463,17 @@ pub async fn files_list(
     id: String,
     path: String,
     root: String,
+    kind: Option<String>,
 ) -> Result<Listing, String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     check_path(&path)?;
     let (api, token) = crate::session(&app)?;
     let body = call(
         &api,
         &token,
+        &target,
         reqwest::Method::GET,
-        &format!("/api/devices/{id}/files?path={}", query_path(&path)),
+        &with_path("/files", &path),
         None,
     )
     .await?;
@@ -412,12 +481,13 @@ pub async fn files_list(
         .ok_or_else(|| "Klasör okunamadı: sunucunun yanıtı anlaşılamadı.".into())
 }
 
-async fn open(api: &Api, token: &str, id: &str, path: &str) -> Result<OpenedFile, String> {
+async fn open(api: &Api, token: &str, target: &Target, path: &str) -> Result<OpenedFile, String> {
     let body = call(
         api,
         token,
+        target,
         reqwest::Method::GET,
-        &format!("/api/devices/{id}/files/content?path={}", query_path(path)),
+        &with_path("/files/content", path),
         None,
     )
     .await?;
@@ -430,11 +500,12 @@ pub async fn file_open(
     app: tauri::AppHandle,
     id: String,
     path: String,
+    kind: Option<String>,
 ) -> Result<OpenedFile, String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     check_path(&path)?;
     let (api, token) = crate::session(&app)?;
-    open(&api, &token, &id, &path).await
+    open(&api, &token, &target, &path).await
 }
 
 /// Saves the text (`sha256`: the hash of the file as opened; None for a new
@@ -446,20 +517,22 @@ pub async fn file_save(
     path: String,
     text: String,
     sha256: Option<String>,
+    kind: Option<String>,
 ) -> Result<OpenedFile, String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     check_path(&path)?;
-    let body = save_body(&path, &text, sha256.as_deref())?;
+    let body = save_body(&target, &path, &text, sha256.as_deref())?;
     let (api, token) = crate::session(&app)?;
     call(
         &api,
         &token,
+        &target,
         reqwest::Method::PUT,
-        &format!("/api/devices/{id}/files/content"),
+        "/files/content",
         Some(body),
     )
     .await?;
-    open(&api, &token, &id, &path).await
+    open(&api, &token, &target, &path).await
 }
 
 /// "Yeni dosya": an empty file in the folder (fails if one has that name).
@@ -469,24 +542,26 @@ pub async fn file_new(
     id: String,
     folder: String,
     name: String,
+    kind: Option<String>,
 ) -> Result<OpenedFile, String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     check_path(&folder)?;
     let path = join(&folder, &valid_name(&name)?);
     let (api, token) = crate::session(&app)?;
     // Not over an existing file: a new file has no hash to guard it.
-    if open(&api, &token, &id, &path).await.is_ok() {
+    if open(&api, &token, &target, &path).await.is_ok() {
         return Err(format!("{} zaten var.", base_name(&path)));
     }
     call(
         &api,
         &token,
+        &target,
         reqwest::Method::PUT,
-        &format!("/api/devices/{id}/files/content"),
-        Some(save_body(&path, "", None)?),
+        "/files/content",
+        Some(save_body(&target, &path, "", None)?),
     )
     .await?;
-    open(&api, &token, &id, &path).await
+    open(&api, &token, &target, &path).await
 }
 
 /// "Yeni klasör".
@@ -496,16 +571,18 @@ pub async fn files_mkdir(
     id: String,
     folder: String,
     name: String,
+    kind: Option<String>,
 ) -> Result<String, String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     check_path(&folder)?;
     let path = join(&folder, &valid_name(&name)?);
     let (api, token) = crate::session(&app)?;
     call(
         &api,
         &token,
+        &target,
         reqwest::Method::POST,
-        &format!("/api/devices/{id}/files/mkdir"),
+        "/files/mkdir",
         Some(json!({ "path": path })),
     )
     .await?;
@@ -520,8 +597,9 @@ pub async fn files_rename(
     folder: String,
     path: String,
     name: String,
+    kind: Option<String>,
 ) -> Result<String, String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     check_path(&folder)?;
     check_path(&path)?;
     let destination = join(&folder, &valid_name(&name)?);
@@ -532,8 +610,9 @@ pub async fn files_rename(
     call(
         &api,
         &token,
+        &target,
         reqwest::Method::POST,
-        &format!("/api/devices/{id}/files/move"),
+        "/files/move",
         Some(json!({ "source": path, "destination": destination })),
     )
     .await?;
@@ -551,15 +630,17 @@ pub async fn files_delete(
     id: String,
     path: String,
     directory: bool,
+    kind: Option<String>,
 ) -> Result<String, String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     check_path(&path)?;
     let (api, token) = crate::session(&app)?;
     call(
         &api,
         &token,
+        &target,
         reqwest::Method::POST,
-        &format!("/api/devices/{id}/files/delete"),
+        "/files/delete",
         Some(json!({ "path": path, "recursive": directory })),
     )
     .await?;
@@ -801,7 +882,8 @@ pub fn clamp_size(cols: u32, rows: u32) -> (u32, u32) {
 }
 
 struct Session {
-    device_id: String,
+    /// The base path of the device or SSH server the shell runs on.
+    base: String,
     screen: Screen,
     last_output: Instant,
 }
@@ -843,23 +925,27 @@ fn session_id_ok(sid: &str) -> Result<(), String> {
     }
 }
 
-/// Starts a shell on the device.
+/// Starts a shell on the device or shared SSH server (`name`: the SSH
+/// server's name for the title).
 #[tauri::command]
 pub async fn terminal_open(
     app: tauri::AppHandle,
     id: String,
     cols: u32,
     rows: u32,
+    kind: Option<String>,
+    name: Option<String>,
 ) -> Result<TerminalStart, String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     let (cols, rows) = clamp_size(cols, rows);
-    let name = device_name(&app, &id);
+    let name = target.name(&app, name.as_deref());
     let (api, token) = crate::session(&app)?;
     let body = call(
         &api,
         &token,
+        &target,
         reqwest::Method::POST,
-        &format!("/api/devices/{id}/terminal"),
+        "/terminal",
         Some(json!({ "cols": cols, "rows": rows })),
     )
     .await?;
@@ -873,7 +959,7 @@ pub async fn terminal_open(
     guard.get_or_insert_with(HashMap::new).insert(
         sid.clone(),
         Session {
-            device_id: id,
+            base: target.base(),
             screen: Screen::default(),
             last_output: Instant::now(),
         },
@@ -890,10 +976,12 @@ pub async fn terminal_poll(
     app: tauri::AppHandle,
     id: String,
     session_id: String,
+    kind: Option<String>,
 ) -> Result<TerminalRead, String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     session_id_ok(&session_id)?;
-    let known = with_session(&session_id, |s| s.is_some_and(|s| s.device_id == id));
+    let base = target.base();
+    let known = with_session(&session_id, |s| s.is_some_and(|s| s.base == base));
     if !known {
         return Ok(TerminalRead {
             closed: true,
@@ -908,7 +996,7 @@ pub async fn terminal_poll(
         });
     }
     let (api, token) = crate::session(&app)?;
-    let path = format!("/api/devices/{id}/terminal/{session_id}");
+    let path = target.path(&terminal_rest(&session_id, ""));
     let answer = api.raw(&token, reqwest::Method::GET, &path, None).await;
     let (status, body) = match answer {
         Ok(pair) => pair,
@@ -934,7 +1022,7 @@ pub async fn terminal_poll(
     }
     if status != 200 {
         return Ok(TerminalRead {
-            error: Some(error_text(status, &body)),
+            error: Some(error_for(&target, status, &body)),
             next_ms: 1500,
             ..TerminalRead::default()
         });
@@ -977,7 +1065,7 @@ pub async fn terminal_poll(
             next_ms: next_poll_ms(remaining, s.last_output.elapsed().as_millis()),
         }
     });
-    let input = format!("/api/devices/{id}/terminal/{session_id}/input");
+    let input = target.path(&terminal_rest(&session_id, "/input"));
     for reply in replies {
         let body = json!({ "dataBase64": STANDARD.encode(reply) });
         // Best effort: a lost reply shows as a shell that waits; the next
@@ -996,11 +1084,12 @@ pub async fn terminal_send(
     id: String,
     session_id: String,
     data: String,
+    kind: Option<String>,
 ) -> Result<(), String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     session_id_ok(&session_id)?;
     let (api, token) = crate::session(&app)?;
-    let path = format!("/api/devices/{id}/terminal/{session_id}/input");
+    let path = target.path(&terminal_rest(&session_id, "/input"));
     for chunk in input_chunks(&data) {
         match api
             .raw(&token, reqwest::Method::POST, &path, Some(chunk))
@@ -1008,7 +1097,7 @@ pub async fn terminal_send(
         {
             Ok((200, body)) if body.get("ok").and_then(Value::as_bool) != Some(false) => {}
             Ok((status, body)) if session_gone(status, &body) => return Err(SESSION_CLOSED.into()),
-            Ok((status, body)) => return Err(error_text(status, &body)),
+            Ok((status, body)) => return Err(error_for(&target, status, &body)),
             Err(e) => return Err(e.message()),
         }
     }
@@ -1023,16 +1112,18 @@ pub async fn terminal_resize(
     session_id: String,
     cols: u32,
     rows: u32,
+    kind: Option<String>,
 ) -> Result<(), String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     session_id_ok(&session_id)?;
     let (cols, rows) = clamp_size(cols, rows);
     let (api, token) = crate::session(&app)?;
     call(
         &api,
         &token,
+        &target,
         reqwest::Method::POST,
-        &format!("/api/devices/{id}/terminal/{session_id}/resize"),
+        &terminal_rest(&session_id, "/resize"),
         Some(json!({ "cols": cols, "rows": rows })),
     )
     .await
@@ -1045,8 +1136,9 @@ pub async fn terminal_close(
     app: tauri::AppHandle,
     id: String,
     session_id: String,
+    kind: Option<String>,
 ) -> Result<(), String> {
-    device(&id)?;
+    let target = target(kind.as_deref(), &id)?;
     session_id_ok(&session_id)?;
     SESSIONS
         .lock()
@@ -1054,7 +1146,7 @@ pub async fn terminal_close(
         .get_or_insert_with(HashMap::new)
         .remove(&session_id);
     let (api, token) = crate::session(&app)?;
-    let path = format!("/api/devices/{id}/terminal/{session_id}");
+    let path = target.path(&terminal_rest(&session_id, ""));
     let _ = api.raw(&token, reqwest::Method::DELETE, &path, None).await;
     Ok(())
 }
@@ -1256,16 +1348,125 @@ mod tests {
         .unwrap();
         assert!(bin.text.is_none() && bin.sha256.is_none());
 
+        let dev = device();
         assert_eq!(
-            save_body("/x/n.txt", "hi", Some(&sha)).unwrap(),
+            save_body(&dev, "/x/n.txt", "hi", Some(&sha)).unwrap(),
             json!({"path": "/x/n.txt", "contentBase64": "aGk=", "expectedSha256": sha})
         );
         assert_eq!(
-            save_body("/x/n.txt", "", None).unwrap(),
+            save_body(&dev, "/x/n.txt", "", None).unwrap(),
             json!({"path": "/x/n.txt", "contentBase64": ""})
         );
-        assert!(save_body("/x", &"a".repeat(FILE_MAX_BYTES + 1), None).is_err());
+        assert!(save_body(&dev, "/x", &"a".repeat(FILE_MAX_BYTES + 1), None).is_err());
         assert_eq!(query_path("/a b/ç&x"), "%2Fa+b%2F%C3%A7%26x");
+    }
+
+    const DEVICE_ID: &str = "0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d";
+    const SSH_ID: &str = "ssh-0123456789abcdef01234567";
+    const SID: &str = "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5";
+
+    fn device() -> Target {
+        Target::parse(None, DEVICE_ID).unwrap()
+    }
+
+    fn ssh() -> Target {
+        Target::parse(Some("ssh"), SSH_ID).unwrap()
+    }
+
+    #[test]
+    fn ssh_paths() {
+        let base = format!("/api/ssh-targets/{SSH_ID}");
+        let s = ssh();
+        assert_eq!(s.path("/files"), format!("{base}/files"));
+        assert_eq!(
+            s.path(&with_path("/files", "/home/a b")),
+            format!("{base}/files?path=%2Fhome%2Fa+b")
+        );
+        assert_eq!(
+            s.path(&with_path("/files/content", "/etc/hosts")),
+            format!("{base}/files/content?path=%2Fetc%2Fhosts")
+        );
+        assert_eq!(s.path("/files/mkdir"), format!("{base}/files/mkdir"));
+        assert_eq!(s.path("/terminal"), format!("{base}/terminal"));
+        assert_eq!(
+            s.path(&terminal_rest(SID, "")),
+            format!("{base}/terminal/{SID}")
+        );
+        assert_eq!(
+            s.path(&terminal_rest(SID, "/input")),
+            format!("{base}/terminal/{SID}/input")
+        );
+        assert_eq!(
+            s.path(&terminal_rest(SID, "/resize")),
+            format!("{base}/terminal/{SID}/resize")
+        );
+        assert_eq!(
+            device().path("/files"),
+            format!("/api/devices/{DEVICE_ID}/files")
+        );
+        // Nothing else reaches a URL.
+        assert!(target(Some("ssh"), "ssh-XYZ").is_err());
+        assert!(target(Some("ssh"), "../devices").is_err());
+        assert!(target(Some("other"), SSH_ID).is_err());
+        assert!(target(None, "not-an-id").is_err());
+        assert_eq!(target(None, DEVICE_ID).unwrap(), device());
+        assert_eq!(target(Some("device"), DEVICE_ID).unwrap(), device());
+    }
+
+    #[test]
+    fn ssh_errors_and_limits() {
+        let s = ssh();
+        assert_eq!(
+            error_for(&s, 409, &json!({"error": "connector_offline"})),
+            crate::containers::CONNECTOR_OFFLINE
+        );
+        assert_eq!(
+            error_for(&s, 403, &json!({"error": "readonly_preset"})),
+            crate::containers::READONLY
+        );
+        assert_eq!(
+            error_for(&s, 404, &json!({"error": "target_not_found"})),
+            crate::containers::SSH_NOT_FOUND
+        );
+        assert_eq!(
+            error_for(&s, 413, &json!({"error": "file_too_large"})),
+            SSH_TOO_LARGE
+        );
+        assert_eq!(
+            error_for(&device(), 413, &json!({"error": "file_too_large"})),
+            TOO_LARGE
+        );
+        assert_eq!(
+            error_for(&s, 403, &json!({"error": "forbidden"})),
+            FORBIDDEN
+        );
+        assert_eq!(
+            error_for(&s, 422, &json!({"ok": false, "error": "No such file"})),
+            "No such file"
+        );
+        // A device keeps its own wording.
+        assert_eq!(
+            error_for(&device(), 409, &json!({"error": "device_offline"})),
+            OFFLINE
+        );
+
+        // 1 MiB on an SSH server, 2 MB on a device.
+        assert_eq!(file_max(&s), SSH_FILE_MAX_BYTES);
+        let big = "a".repeat(SSH_FILE_MAX_BYTES + 1);
+        assert_eq!(save_body(&s, "/x", &big, None).unwrap_err(), SSH_TOO_LARGE);
+        assert!(save_body(&device(), "/x", &big, None).is_ok());
+
+        // A gone SSH session reads as "Oturum kapandı."; an unknown server does not.
+        assert!(session_gone(
+            404,
+            &json!({"error": "terminal session not found"})
+        ));
+        assert!(session_gone(
+            422,
+            &json!({"ok": false, "error": "terminal session exited"})
+        ));
+        assert!(!session_gone(404, &json!({"error": "target_not_found"})));
+        assert!(!session_gone(409, &json!({"error": "connector_offline"})));
     }
 
     #[test]

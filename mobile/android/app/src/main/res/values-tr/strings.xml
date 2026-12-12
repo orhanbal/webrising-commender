@@ -355,6 +355,7 @@
     <string name="files_button">Dosyalar</string>
     <string name="files_title">Dosyalar — %1$s</string>
     <string name="files_roots_help">Bu cihazın izin verdiği klasörler.</string>
+    <string name="files_roots_help_ssh">Bu sunucunun ana klasörü ve kök klasörü.</string>
     <string name="files_no_roots">Bu cihaz hiçbir klasöre izin vermiyor.</string>
     <string name="files_writes_off">Bu cihazda dosya yazma kapalı.</string>
     <string name="files_working">İşleniyor…</string>
@@ -376,6 +377,8 @@
     <string name="files_save_failed">Kaydedilemedi: %1$s</string>
     <string name="files_action_failed">Yapılamadı: %1$s</string>
     <string name="files_changed_since_read">Dosya siz açtıktan sonra değişti. Yeniden açıp tekrar deneyin.</string>
+    <string name="files_too_large">Dosya burada açılamayacak kadar büyük.</string>
+    <string name="files_too_large_ssh">Dosya, SSH sunucusundaki 1 MiB sınırından büyük.</string>
     <string name="files_not_text">Bu dosya metin değil.</string>
     <string name="files_download">Farklı kaydet…</string>
     <string name="files_downloaded">%1$s bu telefona kaydedildi.</string>

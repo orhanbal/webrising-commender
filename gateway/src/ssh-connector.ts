@@ -53,6 +53,10 @@ export const SSH_TARGET_TOOLS = [
   "machine_power",
 ] as const;
 const SSH_TOOLS = new Set<string>(SSH_TARGET_TOOLS);
+/** The Terminal of the WECOMMANDER apps on an SSH server (ssh-app-routes.ts):
+ *  accepted only with `options.app`, never from an MCP client, so remote AI
+ *  never gets a shell there (targets_list keeps capabilities.terminal false). */
+export const SSH_APP_ONLY_TOOLS = new Set(["terminal_start", "terminal_read", "terminal_input", "terminal_resize", "terminal_stop"]);
 /** Commands, file and server changes: refused on readonly; approval unless the target's trust says otherwise. */
 export const SSH_CHANGE_TOOLS = new Set([
   "process_exec", "fs_write", "fs_mkdir", "fs_move", "fs_delete",
@@ -75,6 +79,12 @@ const TOOL_TIMEOUT_MS: Record<string, number> = {
   service_logs: 120_000,
   service_action: 240_000,
   machine_power: 90_000,
+  // App terminal: a read waits at most 2 s on the computer for new output.
+  terminal_start: 60_000,
+  terminal_read: 10_000,
+  terminal_input: 15_000,
+  terminal_resize: 15_000,
+  terminal_stop: 15_000,
 };
 
 /** How long a queued call may run on the computer, in milliseconds. */
@@ -394,6 +404,12 @@ function cleanPath(v: unknown) {
   const p = str(v).trim();
   return p && p.length <= 4096 && !/[\u0000-\u001f]/.test(p) ? p : null;
 }
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Largest keystroke batch of the app terminal (decoded bytes). */
+export const MAX_TERMINAL_INPUT = 64 * 1024;
+function intIn(v: unknown, min: number, max: number, fallback: number) {
+  return typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.floor(v))) : fallback;
+}
 function sha(v: unknown) {
   const s = str(v).trim().toLowerCase();
   return s ? (/^[0-9a-f]{64}$/.test(s) ? s : undefined) : null;
@@ -560,6 +576,39 @@ export function normalize(tool: string, a: Record<string, any>, targetId: string
         action: { kind: "machine_power", target: targetId, action: p.action, confirmName, delaySeconds: p.delay_seconds },
       };
     }
+    // App terminal (SSH_APP_ONLY_TOOLS). Starting a shell and typing are
+    // changes (readonly refuses them); reading, resizing and closing are not.
+    case "terminal_start": {
+      const cols = intIn(a.cols, 10, 500, 100);
+      const rows = intIn(a.rows, 5, 300, 30);
+      const cwd = a.cwd === undefined || a.cwd === null || str(a.cwd).trim() === "" ? null : cleanPath(a.cwd);
+      if (cwd === null && a.cwd !== undefined && a.cwd !== null && str(a.cwd).trim() !== "") return bad("cwd is not a valid folder");
+      return { args: { cols, rows, ...(cwd ? { cwd } : {}) }, action: { kind: "terminal_start", target: targetId, cwd } };
+    }
+    case "terminal_input": {
+      const sessionId = str(a.session_id).toLowerCase();
+      if (!SESSION_ID.test(sessionId)) return bad("session_id must be a terminal session id");
+      const encoded = str(a.data_base64).trim();
+      const data = Buffer.from(encoded, "base64");
+      if (!encoded || data.length === 0 || data.length > MAX_TERMINAL_INPUT ||
+          data.toString("base64").replace(/=+$/, "") !== encoded.replace(/=+$/, "")) {
+        return bad("data_base64 must be 1 byte to 64 KiB of base64");
+      }
+      return { args: { session_id: sessionId, data_base64: encoded }, action: { kind: "terminal_input", target: targetId, sessionId } };
+    }
+    case "terminal_read":
+    case "terminal_resize":
+    case "terminal_stop": {
+      const sessionId = str(a.session_id).toLowerCase();
+      if (!SESSION_ID.test(sessionId)) return bad("session_id must be a terminal session id");
+      if (tool === "terminal_read") {
+        return { args: { session_id: sessionId, max_bytes: intIn(a.max_bytes, 1, 256 * 1024, 64 * 1024), wait_ms: intIn(a.wait_ms, 0, 2000, 0) }, action: null };
+      }
+      if (tool === "terminal_resize") {
+        return { args: { session_id: sessionId, cols: intIn(a.cols, 10, 500, 100), rows: intIn(a.rows, 5, 300, 30) }, action: null };
+      }
+      return { args: { session_id: sessionId }, action: null };
+    }
     default:
       return { args: {}, action: null };
   }
@@ -574,11 +623,16 @@ function maskOutput(data: unknown): unknown {
 
 /** A tools/call whose target is an SSH target. */
 /** appApproved: the call is a person's click in a WECOMMANDER app (the
- *  route checked their role), which is the approval of that one action. */
+ *  route checked their role), which is the approval of that one action.
+ *  app: the call comes from an app route (ssh-app-routes.ts): the app-only
+ *  terminal tools are allowed, and nothing runs as root even when the
+ *  target's AI setting is run_as root (files and the shell run as the SSH
+ *  user, like an agent device's app Files and Terminal). */
 export async function sshTargetCall(principal: Principal, tool: string, rawArgs: Record<string, any>, targetId: string, audit: Audit,
-  options: { appApproved?: boolean } = {}): Promise<ToolOutcome> {
-  const risk = SSH_CHANGE_TOOLS.has(tool) ? "high" : "low";
-  if (!SSH_TOOLS.has(tool)) {
+  options: { appApproved?: boolean; app?: boolean } = {}): Promise<ToolOutcome> {
+  const appOnly = SSH_APP_ONLY_TOOLS.has(tool);
+  const risk = SSH_CHANGE_TOOLS.has(tool) || tool === "terminal_start" || tool === "terminal_input" ? "high" : "low";
+  if (appOnly ? !options.app : !SSH_TOOLS.has(tool)) {
     await audit(tool, risk, "denied", { target: targetId, reason: "unsupported_for_target" });
     return err("unsupported_for_target",
       `${tool} is not available on SSH targets (SSH targets support: ${SSH_TARGET_TOOLS.join(", ")}). Install the WECOMMANDER agent on the server for more.`);
@@ -631,7 +685,9 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
   // sudo setting for this host allows it.
   let args = normalized.args;
   let action = normalized.action;
-  const runAs = row.run_as === "root" && SSH_ROOT_TOOLS.has(tool) ? "root" : "user";
+  // The computer scopes app shells to the requester (organization and actor).
+  if (appOnly) args = { ...args, app: true, scope: `${principal.organizationId}:${principal.actor}` };
+  const runAs = !options.app && row.run_as === "root" && SSH_ROOT_TOOLS.has(tool) ? "root" : "user";
   if (runAs === "root") {
     if (!sshRootCapable(row)) {
       await audit(tool, risk, "denied", { ...where, reason: "run_as_root_unavailable" });

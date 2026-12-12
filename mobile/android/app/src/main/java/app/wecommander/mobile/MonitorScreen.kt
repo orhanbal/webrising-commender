@@ -100,8 +100,9 @@ fun MonitorScreen(
     modifier: Modifier,
     model: AppModel,
     onProcesses: (String) -> Unit = {},
-    onTerminal: (String) -> Unit = {},
-    onFiles: (String) -> Unit = {},
+    /** Terminal and Dosyalar of an agent device or (an "ssh" card) its shared SSH server. */
+    onTerminal: (PermissionRef) -> Unit = {},
+    onFiles: (PermissionRef) -> Unit = {},
     onPermissions: (PermissionRef) -> Unit = {},
     /** Konteynerler and Servisler of an agent device or (an "ssh" card) its shared SSH server. */
     onContainers: (PermissionRef) -> Unit = {},
@@ -160,8 +161,8 @@ private fun MonitorDevices(
     modifier: Modifier,
     model: AppModel,
     onProcesses: (String) -> Unit,
-    onTerminal: (String) -> Unit,
-    onFiles: (String) -> Unit,
+    onTerminal: (PermissionRef) -> Unit,
+    onFiles: (PermissionRef) -> Unit,
     onPermissions: (PermissionRef) -> Unit,
     onContainers: (PermissionRef) -> Unit,
     onServices: (PermissionRef) -> Unit,
@@ -226,8 +227,12 @@ private fun MonitorDevices(
                         progress = progress[item.id],
                         onUpdate = { confirm = it },
                         onProcesses = { onProcesses(item.id) },
-                        onTerminal = { onTerminal(item.id) },
-                        onFiles = { onFiles(item.id) },
+                        // An "ssh" card: Dosyalar always (read-only share: browse and read only);
+                        // Terminal for admins while the server is online and not shared read-only.
+                        onTerminal = if (!item.isSsh || showsSshTerminal(item, state.me?.role)) {
+                            { onTerminal(PermissionRef.of(item)) }
+                        } else null,
+                        onFiles = { onFiles(PermissionRef.of(item)) },
                         onPermissions = { onPermissions(PermissionRef.of(item)) },
                         onContainers = { onContainers(HostSubject.of(item).ref) },
                         onServices = { onServices(HostSubject.of(item).ref) },
@@ -460,16 +465,20 @@ fun MonitorCard(
             }
             // Süreçler: only for a connected agent (the server answers 409 for an offline one; never for SSH).
             // Terminal and Dosyalar: the same gating, inside the app (never the web panel).
-            // A shared SSH server: Konteynerler and Servisler only (no Süreçler, Terminal or Dosyalar here).
-            if (item.isSsh && showsHostButtons(item) && (onContainers != null || onServices != null)) {
+            // A shared SSH server: Konteynerler and Servisler while its computer is online, Terminal when
+            // given (see showsSshTerminal) and Dosyalar (no Süreçler).
+            val sshButtons = if (!item.isSsh) emptyList() else listOfNotNull(
+                onContainers?.takeIf { showsHostButtons(item) }?.let { R.string.containers_button to it },
+                onServices?.takeIf { showsHostButtons(item) }?.let { R.string.services_button to it },
+                onTerminal?.let { R.string.terminal_button to it },
+                onFiles?.let { R.string.files_button to it },
+            )
+            if (sshButtons.isNotEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOfNotNull(
-                        onContainers?.let { R.string.containers_button to it },
-                        onServices?.let { R.string.services_button to it },
-                    ).forEach { (label, action) ->
+                    sshButtons.forEach { (label, action) ->
                         OutlinedButton(
                             onClick = action,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
