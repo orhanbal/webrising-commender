@@ -121,7 +121,18 @@ public sealed class DockWindow : Window
         // Not while the Dock is being dragged: the drop applies the new place itself.
         _reapply.Tick += (_, _) => { if (_on && !_moving) { _lastApplied = null; Apply(); } };
 
-        _monitor.Changed += () => { try { if (_on) Refresh(); } catch (Exception e) { App.LogCrash(e); } };
+        // A monitor change can arrive inside another UI operation (a drag, a
+        // rebuild of the parts): the Dock refreshes on its own turn of the UI
+        // queue. XAML refuses a text change while it tears an element down
+        // (E_UNEXPECTED); the monitor's next change (every few seconds) shows it, so that
+        // one is not a crash.
+        _monitor.Changed += () => queue.TryEnqueue(() =>
+        {
+            try { if (_on) Refresh(); }
+            catch (System.Runtime.InteropServices.COMException e) when (e.HResult == unchecked((int)0x8000FFFF))
+            { App.DebugLayout("dock: refresh deferred, XAML was busy"); }
+            catch (Exception e) { App.LogCrash(e); }
+        });
     }
 
     // ---- Win32 ----
