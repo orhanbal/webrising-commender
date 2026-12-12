@@ -828,10 +828,10 @@ const services = doc({
       rows: [
         ["service_list", "Every system service with unit, description, loadState, activeState, subState, unitFileState, mainPid, memoryBytes, since, restarts and protected, plus summary {total, running, failed}.", "Read-only"],
         ["service_action", "start, stop, restart, enable or disable one service from service_list.", "Every call needs an approval unless the device or SSH server is on full trust; never allowlisted; refused on read-only SSH servers"],
-        ["log_query", "A service's journal: source journal with unit, since_minutes, level and limit; secrets are masked.", "Read-only (agent devices)"],
+        ["service_logs", "A service's journal, newest first: unit, since_minutes, level and limit, repeated lines grouped, secrets masked (log_query with source journal on agent devices).", "Read-only"],
       ],
     } },
-    { p: "Available on Linux agent devices and, except the journal, on SSH servers shared through Hybrid Access." },
+    { p: "Available on Linux agent devices and on SSH servers shared through Hybrid Access. On an SSH server the journal is read as root when the server allows it (root or sudo without a password); otherwise the SSH user reads what it may, and a system service's lines need that user in the systemd-journal or adm group." },
     { see: ["/docs/processes", "/docs/docker", "/docs/mcp-tools", "/docs/ai-permissions"] },
   ],
 });
@@ -1184,7 +1184,7 @@ const hybrid = doc({
       "If your computer or the app is off, the call fails at once with connector_offline (after 20 seconds without pickup, or 45 seconds without contact); nothing waits to run later.",
     ] },
     { h2: "Tools on SSH servers" },
-    { p: "process_exec, fs_list, fs_read, fs_stat, fs_write, fs_mkdir, fs_move, fs_delete, server_overview, server_disk_usage, server_processes, server_cleanup_scan, server_cleanup_run, server_process_signal, server_timers_list, docker_containers_list, docker_container_logs, docker_container_action, service_list and service_action. Other tools answer unsupported_for_target. Remote reads and writes are limited to 1 MiB each (4 MiB for local AI clients)." },
+    { p: "process_exec, fs_list, fs_read, fs_stat, fs_write, fs_mkdir, fs_move, fs_delete, server_overview, server_disk_usage, server_processes, server_cleanup_scan, server_cleanup_run, server_process_signal, server_timers_list, docker_containers_list, docker_container_logs, docker_container_action, service_list, service_logs and service_action. Other tools answer unsupported_for_target. Remote reads and writes are limited to 1 MiB each (4 MiB for local AI clients)." },
     { h2: "AI permissions of SSH servers" },
     { p: "Each shared server has the same AI permissions as an agent device, on the web Devices page under SSH servers: trust level (strict, standard, full), run as user or root, the safety net and an allowlist of routine commands. Only the owner of the computer the server goes through can see and change them. Root needs both the computer's sudo setting (sudoers) and the owner's choice in the dashboard; then process_exec and fs_write run through sudo -n." },
     { h2: "What it does not protect" },
@@ -1303,8 +1303,9 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
     ["docker_container_logs", "The last lines of a container's logs (tail 1\u20132000, since, at most 256 KiB), secrets masked.", READ, LINUX, "container, daemon, tail, since"],
     ["docker_container_action", "start, stop or restart one container.", "High risk: approval every call unless full trust; never allowlisted; refused on read-only SSH servers", LINUX, "container, action, daemon"],
   ] },
-  { title: "systemd services", intro: "Every system service, loaded or not. SSH, Docker, containerd, D-Bus, journald, logind and WECOMMANDER's own services are never changed. A service's journal is log_query with source journal and unit.", rows: [
+  { title: "systemd services", intro: "Every system service, loaded or not. SSH, Docker, containerd, D-Bus, journald, logind and WECOMMANDER's own services are never changed.", rows: [
     ["service_list", "Every service with state, unit file state, main PID, memory, time in state, restarts and protected, plus a summary (at most 1000).", READ, LINUX, "target or device_id"],
+    ["service_logs", "One service's journal, newest first, in the log_query shape (window, level, limit, repeated lines grouped), secrets masked.", READ, LINUX, "unit, since_minutes, limit, level"],
     ["service_action", "start, stop, restart, enable or disable one service; returns the exact command and the new state.", "High risk: approval every call unless full trust; never allowlisted; refused on read-only SSH servers", LINUX, "unit, action"],
   ] },
   { title: "Scheduled tasks", intro: "WECOMMANDER's own scheduled tasks for the workspace. Changes need the admin role.", rows: [

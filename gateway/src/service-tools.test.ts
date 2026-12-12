@@ -27,6 +27,21 @@ test("service tools map to strictly validated agent actions", () => {
   assert.throws(() => parseAgentAction({ kind: "service_list", all: true }));
 });
 
+test("service_logs is log_query on agent devices (source journal, unit)", () => {
+  assert.deepEqual(actionFromTool("service_logs", { device_id: DEVICE, unit: "nginx.service" }),
+    { kind: "log_query", source: "journal", unit: "nginx.service" });
+  assert.deepEqual(parseAgentAction(actionFromTool("service_logs",
+    { device_id: DEVICE, unit: " nginx.service ", since_minutes: 30, limit: 50, level: "error" })),
+    { kind: "log_query", source: "journal", unit: "nginx.service", sinceMinutes: 30, limit: 50, level: "error" });
+  assert.equal(actionRisk("log_query"), "low");
+  assert.ok(!ALWAYS_APPROVE.has("service_logs"));
+  assert.deepEqual([toolAnnotations("service_logs").readOnlyHint, toolAnnotations("service_logs").destructiveHint], [true, false]);
+  const schema = (listedTools() as any[]).find((t) => t.name === "service_logs").inputSchema;
+  assert.deepEqual(schema.required, ["unit"]);
+  assert.deepEqual(schema.properties.level.enum, ["error", "warning", "info", "debug"]);
+  assert.ok(schema.properties.target && schema.properties.device_id);
+});
+
 test("the list is read-only; actions are high risk, always approved, never allowlisted", () => {
   assert.equal(actionRisk("service_list"), "low");
   assert.equal(actionRisk("service_action"), "high");
@@ -39,7 +54,7 @@ test("the list is read-only; actions are high risk, always approved, never allow
   assert.deepEqual(action.required, ["unit", "action"]);
   assert.deepEqual(action.properties.action.enum, ["start", "stop", "restart", "enable", "disable"]);
   // Agent devices and SSH targets alike.
-  for (const name of ["service_list", "service_action"]) {
+  for (const name of ["service_list", "service_logs", "service_action"]) {
     const schema = byName.get(name).inputSchema;
     assert.ok(schema.properties.target && schema.properties.device_id, name);
     assert.ok(!schema.required.includes("device_id"), name);
@@ -108,6 +123,29 @@ test("service tools refuse bad units and actions before anything reaches the dev
       assert.equal(body.error, "invalid_arguments", JSON.stringify(args));
     }
     assert.deepEqual(sent, []);
+  } finally {
+    database.restore();
+  }
+});
+
+test("service_logs reads the journal through log_query, masked, and refuses bad units first", async () => {
+  const database = fakeDb("strict");
+  const { sent, router } = fakeRouter({
+    source: "journal", order: "newest_first", scanned: 1, matched: 1, returned: 1, truncated: false,
+    entries: [{ time: null, level: "info", unit: "nginx.service", message: "reload DB_PASSWORD=hunter2xyz" }],
+    repeated: [{ count: 2, sample: "token=abcdef123456" }], limitations: [],
+  });
+  try {
+    const response: any = await handleMcp(call("service_logs", { unit: "nginx.service", level: "error" }), router, principal);
+    assert.ok(!response.result.isError, JSON.stringify(response.result));
+    assert.deepEqual(sent, [{ kind: "log_query", source: "journal", unit: "nginx.service", level: "error" }]);
+    const text = response.result.content[0].text;
+    assert.ok(!text.includes("hunter2xyz") && !text.includes("abcdef123456"), text);
+    for (const args of [{ unit: "nginx" }, { unit: "-x.service" }, { unit: "a b.service" }, { unit: "nginx.service", limit: 5000 }, {}]) {
+      const body = payload(await handleMcp(call("service_logs", args), router, principal));
+      assert.equal(body.error, "invalid_arguments", JSON.stringify(args));
+    }
+    assert.equal(sent.length, 1);
   } finally {
     database.restore();
   }

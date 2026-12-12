@@ -68,7 +68,13 @@ function startApp(centerToken) {
             ? { daemon: "system", container: "a".repeat(64), name: "web", text: "2026-12-12T10:00:00Z password=hunter2\n", lines: 1, truncated: false }
             : call.tool === "service_list"
               ? { privilege: "sudo", items: [], summary: { total: 0, running: 0, failed: 0 }, truncated: false }
-              : { exitCode: 0, output: "ok", runAs: call.args.run_as === "root" ? "root" : "user" };
+              : call.tool === "service_logs"
+                ? { observedAt: "2026-12-12T10:00:00Z", source: "journal", order: "newest_first", scanned: 2, matched: 2, returned: 2,
+                  truncated: false, entries: [
+                    { time: "2026-12-12T10:00:00Z", level: "error", unit: "nginx.service", message: "reload failed DB_PASSWORD=hunter2xyz" },
+                    { time: "2026-12-12T09:59:00Z", level: "info", unit: "nginx.service", message: "started" }],
+                  repeated: [{ count: 2, sample: "api_key=hunter2xyz" }], limitations: ["time window: last 60 minutes"] }
+                : { exitCode: 0, output: "ok", runAs: call.args.run_as === "root" ? "root" : "user" };
         await http(centerToken, "POST", `/api/center/connector/calls/${call.id}/result`, { ok: true, result });
       }
     }
@@ -281,8 +287,25 @@ try {
     assert.equal(svcAct.status, 200, JSON.stringify(svcAct.body));
     assert.equal((await http(pc.token, "POST", r(web, "services/action"), { unit: "sshd.service", action: "stop" })).status, 422,
       "protected services are refused");
-    const svcLogs = await http(pc.token, "GET", r(web, "services/logs") + "?unit=nginx.service");
-    assert.equal(svcLogs.status, 422);
+    const beforeLogs = app.seen.length;
+    const svcLogs = await http(pc.token, "GET", r(web, "services/logs") + "?unit=nginx.service&sinceMinutes=30&level=info");
+    assert.equal(svcLogs.status, 200, JSON.stringify(svcLogs.body));
+    assert.equal(svcLogs.body.order, "newest_first");
+    assert.equal(svcLogs.body.entries.length, 2);
+    assert.doesNotMatch(JSON.stringify(svcLogs.body), /hunter2xyz/, "service logs are masked");
+    const logCall = app.seen.slice(beforeLogs).find((c) => c.tool === "service_logs");
+    assert.ok(logCall, "sent to the computer as service_logs");
+    assert.deepEqual({ unit: logCall.args.unit, since_minutes: logCall.args.since_minutes, limit: logCall.args.limit, level: logCall.args.level },
+      { unit: "nginx.service", since_minutes: 30, limit: 200, level: "info" });
+    // A read: works on a server shared read-only too, and bad units never leave the gateway.
+    assert.equal((await http(pc.token, "GET", r(ro, "services/logs") + "?unit=nginx.service")).status, 200);
+    assert.equal((await http(pc.token, "GET", r(web, "services/logs") + "?unit=-x.service")).status, 400);
+    // The same tool for AI clients: read-only, no approval, masked.
+    const mcpLogs = await tool(ownerMcp, "service_logs", { target: web, unit: "nginx.service", level: "error" });
+    assert.equal(mcpLogs.isError, false, JSON.stringify(mcpLogs.data));
+    assert.equal(mcpLogs.data.source, "journal");
+    assert.doesNotMatch(JSON.stringify(mcpLogs.data), /hunter2xyz/);
+    assert.equal((await tool(ownerMcp, "service_logs", { target: web, unit: "nginx" })).data.error, "invalid_arguments");
     assert.equal((await http(otherSession, "GET", r(web, "containers"))).status, 404, "another member does not see this person's server");
     const rows = (await db.query("select tool,outcome from audit_logs where organization_id=$1", [org])).rows;
     assert.ok(rows.some((a) => a.tool === "app.docker_action" && a.outcome === "app_approved"));

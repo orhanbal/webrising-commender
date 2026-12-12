@@ -66,13 +66,13 @@ test("target view shows no host id or address", () => {
 });
 
 const SERVER_TOOLS = ["server_cleanup_scan", "server_cleanup_run", "server_process_signal", "server_timers_list",
-  "docker_containers_list", "docker_container_logs", "docker_container_action", "service_list", "service_action"];
+  "docker_containers_list", "docker_container_logs", "docker_container_action", "service_list", "service_logs", "service_action"];
 const SERVER_CHANGES = ["server_cleanup_run", "server_process_signal", "docker_container_action", "service_action"];
 
 test("SSH targets have the agent's server tools; their changes need approval", () => {
   for (const name of SERVER_TOOLS) assert.ok((SSH_TARGET_TOOLS as readonly string[]).includes(name), name);
   for (const name of SERVER_CHANGES) assert.ok(SSH_CHANGE_TOOLS.has(name), name);
-  for (const name of ["server_cleanup_scan", "server_timers_list", "docker_containers_list", "docker_container_logs", "server_overview", "service_list"]) {
+  for (const name of ["server_cleanup_scan", "server_timers_list", "docker_containers_list", "docker_container_logs", "server_overview", "service_list", "service_logs"]) {
     assert.ok(!SSH_CHANGE_TOOLS.has(name), name);
   }
   for (const name of SSH_CHANGE_TOOLS) assert.ok((SSH_TARGET_TOOLS as readonly string[]).includes(name), name);
@@ -96,6 +96,16 @@ test("server changes are bound to the exact operation and checked like the agent
   assert.deepEqual(service.action, { kind: "service_action", target: "ssh-t", unit: "nginx.service", action: "disable" });
   assert.deepEqual(service.args, { unit: "nginx.service", action: "disable" });
   assert.deepEqual(normalize("service_list", {}, "ssh-t"), { args: {}, action: null });
+  // A service's journal is a read: no action to approve, the device route's limits.
+  assert.deepEqual(normalize("service_logs", { unit: " nginx.service " }, "ssh-t"), { args: { unit: "nginx.service" }, action: null });
+  assert.deepEqual(normalize("service_logs", { unit: "dev-x\\x2dy.service", since_minutes: 30, limit: 50, level: "error" }, "ssh-t"),
+    { args: { unit: "dev-x\\x2dy.service", since_minutes: 30, limit: 50, level: "error" }, action: null });
+  for (const args of [{}, { unit: "nginx" }, { unit: "-x.service" }, { unit: "getty@.service" }, { unit: "a;id.service" },
+    { unit: "nginx.service", since_minutes: 0 }, { unit: "nginx.service", since_minutes: 10081 }, { unit: "nginx.service", limit: 1001 },
+    { unit: "nginx.service", limit: "5" }, { unit: "nginx.service", level: "loud" }]) {
+    assert.equal((normalize("service_logs", args as any, "ssh-t") as any).error, "invalid_arguments", JSON.stringify(args));
+  }
+  assert.equal(callTimeoutMs("service_logs", {}), 120_000);
   for (const [tool, args] of [
     ["service_action", { unit: "nginx.service", action: "mask" }],
     ["service_action", { unit: "nginx", action: "stop" }],
