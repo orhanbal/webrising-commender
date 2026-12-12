@@ -6,6 +6,7 @@
 import { DC_TOOLS } from "./dc-compat.js";
 import { actionFromTool, FS_WRITE_ROOT_HELP, RUN_AS_HELP, SSH_RUN_AS_HELP, tools } from "./mcp.js";
 import { toolAnnotations, type ToolAnnotations } from "./tool-annotations.js";
+import { NEVER_AUTO_APPROVED } from "./machine-power.js";
 
 type Schema = { type?: string; properties?: Record<string, any>; required?: string[]; items?: any; enum?: unknown[] };
 type Tool = { name: string; title?: string; description: string; inputSchema: Schema; annotations?: ToolAnnotations };
@@ -57,6 +58,10 @@ const withoutGatewayFields = (tool: Tool): Tool => {
  *  followed by the Desktop Commander-compatible aliases. */
 export function localTools(): Tool[] {
   const native = (tools as Tool[]).flatMap((tool) => {
+    // Local mode signs its own approvals (the flag the person passed is the
+    // consent); a restart or shutdown needs a human approval on every call,
+    // so it is not offered there at all.
+    if (NEVER_AUTO_APPROVED.has(tool.name)) return [];
     let action: { kind?: string };
     try { action = actionFromTool(tool.name, sampleArgs(tool)) as { kind?: string }; } catch { return []; }
     if (action?.kind !== tool.name) return [];

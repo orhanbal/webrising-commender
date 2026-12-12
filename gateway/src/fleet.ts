@@ -21,6 +21,7 @@
 
 import type { AgentAction } from "./protocol.js";
 import { updateProgress, type UpdateProgress, type UpdateRow } from "./device-update.js";
+import type { PowerView } from "./machine-power.js";
 
 export type FleetDeviceRow = {
   id: string;
@@ -56,6 +57,10 @@ export type FleetHealth = {
   /** Operating system name and version as the agent reads it, e.g. "Linux 24.04 Ubuntu". */
   osVersion: string | null;
   uptimeSeconds: number | null;
+  /** This boot's id (Linux agents and SSH servers): another one means it restarted. */
+  bootId: string | null;
+  /** When this boot started (ISO). */
+  bootTime: string | null;
   processCount: number | null;
   observedAt: string | null;
 };
@@ -82,6 +87,14 @@ export type FleetItem = {
    * for an agent update, and the gateway refuses the request.
    */
   canEndProcesses: boolean;
+  /**
+   * The machine can be restarted or shut down from the apps (Yeniden
+   * başlat / Kapat): an agent that supports machine_power, or an SSH server
+   * not shared read-only. The apps also need the admin role.
+   */
+  canPower: boolean;
+  /** The latest restart or shutdown from WECOMMANDER while it matters (machine-power.ts cardPower). */
+  powerOperation: PowerView | null;
   health: FleetHealth | null;
   error: string | null;
   update: UpdateProgress | null;
@@ -159,6 +172,8 @@ export function summarizeHealth(raw: unknown): FleetHealth {
     hostname: typeof s.hostname === "string" ? s.hostname.slice(0, 255) : null,
     osVersion: typeof s.os === "string" && s.os.trim() ? s.os.trim().slice(0, 120) : null,
     uptimeSeconds: num(s.uptimeSeconds),
+    bootId: bootIdOf(s.bootId),
+    bootTime: bootIso(s.bootTime),
     processCount: num(s.processCount),
     observedAt: typeof s.observedAt === "string" ? s.observedAt.slice(0, 40) : null,
   };
@@ -177,6 +192,19 @@ export type FleetDeps = {
 const CACHE_MS = 4_000;
 const SNAPSHOT_TIMEOUT_MS = 8_000;
 const cache = new Map<string, { at: number; value: Promise<FleetItem[]> }>();
+
+function bootIso(value: unknown): string | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return new Date(value * 1000).toISOString();
+  if (typeof value === "string" && value.trim()) {
+    const t = Date.parse(value);
+    return Number.isNaN(t) ? null : new Date(t).toISOString();
+  }
+  return null;
+}
+
+function bootIdOf(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, 64) : null;
+}
 
 function isoOrNull(value: Date | string | null | undefined): string | null {
   if (!value) return null;
@@ -203,6 +231,8 @@ export async function collectFleet(organizationId: string, deps: FleetDeps): Pro
       rttMs: online.has(row.id) ? deps.rttMs?.(row.id) ?? null : null,
       lastSeenAt: isoOrNull(row.last_seen_at),
       canEndProcesses: hasCapability(row.capabilities, "process-kill-start-time"),
+      canPower: hasCapability(row.capabilities, "machine-power"),
+      powerOperation: null,
       update: updateProgress({
         update_stage: row.update_stage ?? null, update_percent: row.update_percent ?? null,
         update_message: row.update_message ?? null, update_started_at: row.update_started_at ?? null,
@@ -278,12 +308,16 @@ export function summarizeOverview(raw: unknown, observedAt: string): FleetHealth
     hostname: text(o.hostname, 255),
     osVersion: text(o.os, 120),
     uptimeSeconds: num(o.uptimeSecs),
+    bootId: bootIdOf(o.bootId),
+    bootTime: bootIso(o.bootTime),
     processCount: num(o.processes),
     observedAt,
   };
 }
 
-export type SshFleetTarget = { target_id: string; name: string; center_name: string; online: boolean };
+export type SshFleetTarget = { target_id: string; name: string; center_name: string; online: boolean;
+  /** readonly or approval: a read-only server cannot be restarted from the apps. */
+  preset?: string };
 
 export type SshFleetDeps = {
   /** The SSH servers this person shared through their own computers (personal). */
@@ -305,7 +339,8 @@ export async function collectSshFleet(deps: SshFleetDeps): Promise<FleetItem[]> 
   return Promise.all(targets.map(async (t): Promise<FleetItem> => {
     const base = {
       kind: "ssh" as const, id: t.target_id, name: t.name, platform: "linux", agentVersion: null,
-      online: t.online, rttMs: null, lastSeenAt: null, canEndProcesses: false, update: null, via: t.center_name,
+      online: t.online, rttMs: null, lastSeenAt: null, canEndProcesses: false,
+      canPower: t.preset !== undefined && t.preset !== "readonly", powerOperation: null, update: null, via: t.center_name,
     };
     if (!t.online) return { ...base, status: "offline", health: null, error: "connector_offline" };
     const read = () => deps.overview(t.target_id).catch((e) => ({ ok: false as const, error: shortError(e) }));

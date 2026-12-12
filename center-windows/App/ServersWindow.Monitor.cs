@@ -346,6 +346,56 @@ public sealed partial class ServersWindow
     }
 
     /// <summary>One device's card on the İzleme page.</summary>
+    /// <summary>
+    /// Yeniden başlat / Kapat: the person types the exact name (the button
+    /// stays off until it matches) and may set a delay; the click is the approval.
+    /// </summary>
+    private async Task ConfirmPower(DeviceSubject subject, PowerAction action)
+    {
+        if (_powerDialogOpen || Content?.XamlRoot is null) return;
+        var name = subject.Name;
+        var typed = new TextBox { PlaceholderText = name, MinWidth = 320 };
+        var delay = new TextBox { Text = MachinePower.DefaultDelay.ToString(System.Globalization.CultureInfo.InvariantCulture), Header = L.T("Bekleme (saniye, 0-300)"), MaxLength = 3, Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
+        var panel = new StackPanel { Spacing = 10, MaxWidth = 520 };
+        panel.Children.Add(new TextBlock { Text = MachinePower.Warning(action), TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = MachinePower.Prompt(name), TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(typed);
+        panel.Children.Add(delay);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = MachinePower.Title(action, name),
+            Content = panel,
+            PrimaryButtonText = MachinePower.ButtonText(action),
+            CloseButtonText = L.T("Vazgeç"),
+            DefaultButton = ContentDialogButton.Close,
+            IsPrimaryButtonEnabled = false,
+        };
+        void Check() => dialog.IsPrimaryButtonEnabled = MachinePower.ConfirmMatches(typed.Text, name) && MachinePower.ParseDelay(delay.Text) is not null;
+        typed.TextChanged += (_, _) => Check();
+        delay.TextChanged += (_, _) => Check();
+        ContentDialogResult answer;
+        _powerDialogOpen = true;
+        try { answer = await dialog.ShowAsync(); }
+        catch (Exception) { return; }
+        finally { _powerDialogOpen = false; }
+        if (answer != ContentDialogResult.Primary || MachinePower.ParseDelay(delay.Text) is not { } seconds) return;
+        if (App.Current.Credentials() is not { } cred) { Show(L.T("Önce oturum aç."), InfoBarSeverity.Error); return; }
+        try
+        {
+            await cred.Gateway.PowerAsync(cred.Token, subject, action, typed.Text, seconds);
+            Show(action == PowerAction.Shutdown ? L.T("Kapatma istendi.") : L.T("Yeniden başlatma istendi."), InfoBarSeverity.Success);
+        }
+        catch (Exception e)
+        {
+            if (e is not GatewayException) App.LogCrash(e);
+            Show(MachinePower.ErrorText(e), InfoBarSeverity.Error);
+        }
+        await MonitorRefresh(_monitorVisit);
+    }
+
+    private bool _powerDialogOpen;
+
     private sealed class MonitorCard
     {
         private readonly ServersWindow _owner;
@@ -389,6 +439,12 @@ public sealed partial class ServersWindow
         private readonly MenuFlyoutItem _containers = new() { Visibility = Visibility.Collapsed };
         // Servisler: next to Konteynerler in the card's menu, with the same gating.
         private readonly MenuFlyoutItem _services = new() { Visibility = Visibility.Collapsed };
+        // Yeniden başlat… / Kapat…: admins, an agent that can or an SSH server not shared read-only (MachinePower.Shows).
+        private readonly MenuFlyoutItem _restart = new() { Visibility = Visibility.Collapsed };
+        private readonly MenuFlyoutItem _shutdown = new() { Visibility = Visibility.Collapsed };
+        private readonly MenuFlyoutSeparator _powerSeparator = new() { Visibility = Visibility.Collapsed };
+        // "Yeniden başlatılıyor…", "Geri geldi (açılış 12:03)", "15 dk içinde dönmedi" (red), "Kapatıldı".
+        private readonly TextBlock _power = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         // "…": the card's menu (Yapay zekâ yetkileri, for devices and SSH servers alike); also on right click.
         private readonly Button _more = new() { Padding = new Thickness(6, 2, 6, 3), VerticalAlignment = VerticalAlignment.Center };
         private string _id = "", _deviceName = "";
@@ -482,6 +538,21 @@ public sealed partial class ServersWindow
                 catch (Exception e) { App.LogCrash(e); }
             };
             menu.Items.Add(_services);
+            menu.Items.Add(_powerSeparator);
+            _restart.Text = MachinePower.MenuText(PowerAction.Restart);
+            _restart.Click += (_, _) =>
+            {
+                try { if (_id.Length > 0) _ = _owner.ConfirmPower(Subject, PowerAction.Restart); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            menu.Items.Add(_restart);
+            _shutdown.Text = MachinePower.MenuText(PowerAction.Shutdown);
+            _shutdown.Click += (_, _) =>
+            {
+                try { if (_id.Length > 0) _ = _owner.ConfirmPower(Subject, PowerAction.Shutdown); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            menu.Items.Add(_shutdown);
             _more.Content = Icons.Make(IconName.More, size: 12);
             _more.Flyout = menu;
             ToolTipService.SetToolTip(_more, L.T("Diğer işlemler"));
@@ -521,6 +592,7 @@ public sealed partial class ServersWindow
             content.Children.Add(_info);
             content.Children.Add(_os);
             content.Children.Add(_error);
+            content.Children.Add(_power);
             content.Children.Add(_meters);
             content.Children.Add(_detailsRow);
             content.Children.Add(foot);
@@ -564,6 +636,13 @@ public sealed partial class ServersWindow
             _terminal.Visibility = _files.Visibility = _processes.Visibility;
             _containers.Visibility = FleetView.ShowsContainers(item) ? Visibility.Visible : Visibility.Collapsed;
             _services.Visibility = _containers.Visibility;
+            _restart.Visibility = MachinePower.Shows(item, canUpdate) ? Visibility.Visible : Visibility.Collapsed;
+            _shutdown.Visibility = _powerSeparator.Visibility = _restart.Visibility;
+            _power.Text = MachinePower.StateText(item.PowerOperation);
+            _power.Foreground = MachinePower.IsCritical(item.PowerOperation) ? new SolidColorBrush(FleetDanger)
+                : item.PowerOperation?.State == "back" ? new SolidColorBrush(FleetSuccess) : new SolidColorBrush(FleetWarning);
+            _power.FontWeight = MachinePower.IsCritical(item.PowerOperation) ? FontWeights.SemiBold : FontWeights.Normal;
+            _power.Visibility = _power.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             _dot.Fill = status switch
             {
                 FleetStatus.Online => new SolidColorBrush(FleetSuccess),

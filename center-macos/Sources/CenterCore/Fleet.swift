@@ -147,22 +147,29 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
     /// The agent refuses a reused PID when ending a process. False when not said
     /// (older gateway or agent) and for SSH servers: "Sonlandır" stays off.
     public let canEndProcesses: Bool
+    /// Yeniden başlat / Kapat may be offered: an agent that can do it, or an SSH
+    /// server not shared read-only. False when not said (older gateway).
+    public let canPower: Bool
+    /// The restart or shutdown the gateway follows for this card (MachinePower.swift); nil: none to show.
+    public let powerOperation: PowerOperation?
 
     enum CodingKeys: String, CodingKey {
         case id, name, platform, agentVersion, online, health, error, update, status, rttMs, lastSeenAt
-        case kind, via, canEndProcesses
+        case kind, via, canEndProcesses, canPower, powerOperation
     }
 
     public init(id: String, name: String, platform: String? = nil, agentVersion: String? = nil, online: Bool,
                 health: FleetHealth? = nil, error: String? = nil, update: DeviceUpdateProgress? = nil,
                 status: FleetStatus? = nil, rttMs: Double? = nil, lastSeenAt: String? = nil,
-                kind: FleetItemKind = .agent, via: String? = nil, canEndProcesses: Bool = false) {
+                kind: FleetItemKind = .agent, via: String? = nil, canEndProcesses: Bool = false,
+                canPower: Bool = false, powerOperation: PowerOperation? = nil) {
         self.id = id; self.name = name; self.platform = platform; self.agentVersion = agentVersion
         self.online = online; self.health = health; self.error = error; self.update = update
         self.status = status ?? Self.derivedStatus(online: online, health: health)
         self.rttMs = rttMs; self.lastSeenAt = lastSeenAt
         self.kind = kind; self.via = via
         self.canEndProcesses = kind == .ssh ? false : canEndProcesses
+        self.canPower = canPower; self.powerOperation = powerOperation
     }
 
     public init(from decoder: Decoder) throws {
@@ -194,6 +201,8 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
         via = trimmedVia.isEmpty ? nil : trimmedVia
         let canEnd = try? c.decodeIfPresent(Bool.self, forKey: .canEndProcesses)
         canEndProcesses = itemKind == .ssh ? false : (canEnd ?? false)
+        canPower = (try? c.decodeIfPresent(Bool.self, forKey: .canPower)) ?? false
+        powerOperation = try? c.decodeIfPresent(PowerOperation.self, forKey: .powerOperation)
     }
 
     /// A saved SSH server (no agent: no Süreçler, no Güncelle, no version, ping or network speed).

@@ -384,6 +384,8 @@ function monitorCard(c) {
     c.statusText ? el("span", { class: stateName === "unresponsive" ? "time warntext" : "time", title: c.error || null }, c.statusText) : null);
   const body = [];
   if (c.viaText) body.push(el("div", { class: "small muted" }, c.viaText));
+  // "Yeniden başlatılıyor…", "Geri geldi (açılış 12:03)", "15 dk içinde dönmedi" (red), "Kapatıldı".
+  if (c.powerText) body.push(el("div", { class: "small power " + (c.powerTone || "warn") }, c.powerText));
   if (stateName === "online" && h) {
     const disk = [h.diskMount, h.diskAvailableBytes != null ? bytes(h.diskAvailableBytes) + " boş" : null].filter(Boolean).join(" · ");
     body.push(el("div", { class: "meters" },
@@ -410,16 +412,90 @@ function monitorCard(c) {
   if (c.ssh) {
     const actions = actionRow([
       ...(stateName === "online" ? sshButtons({ id: c.id, name: c.name }) : []),
-      permsButton({ kind: "ssh", id: c.id, name: c.name })]);
+      permsButton({ kind: "ssh", id: c.id, name: c.name }),
+      ...powerButtons(c, "ssh")]);
     if (actions) body.push(actions);
     return el("li", { class: "item mon" }, head, ...body);
   }
   const actions = actionRow([
     ...(stateName === "online" ? deviceButtons({ id: c.id, name: c.name, canEndProcesses: c.canEndProcesses === true }) : []),
-    permsButton({ kind: "device", id: c.id, name: c.name })]);
+    permsButton({ kind: "device", id: c.id, name: c.name }),
+    ...powerButtons(c, "device")]);
   if (actions) body.push(actions);
   return el("li", { class: "item mon" }, head, ...body,
     updateControls(Object.assign({ id: c.id, name: c.name, online: c.online }, device), progressFor(c.id, c.updateView)));
+}
+
+// ---- Yeniden başlat / Kapat (power.rs) ----
+// Admins only, for a card the app says can (canPower, online, nothing under
+// way; never an SSH server shared read-only). The person types the exact
+// name in a dialog (the button stays off until it matches); the click is the approval.
+function powerMatches(typed, name) {
+  const expected = String(name || "").trim();
+  return expected.length > 0 && String(typed || "").trim() === expected;
+}
+
+function powerDelay(text) {
+  const t = String(text == null ? "" : text).trim();
+  if (t === "") return 5;
+  if (!/^[0-9]{1,3}$/.test(t)) return null;
+  const n = Number(t);
+  return n <= 300 ? n : null;
+}
+
+function powerButtons(c, kind) {
+  if (!canUpdate() || !c.powerMenu) return [];
+  return [
+    el("button", { class: "mini", title: "Makineyi yeniden başlat", onclick: () => openPowerDialog(c, kind, "restart") }, "Yeniden başlat…"),
+    el("button", { class: "mini", title: "Makineyi kapat", onclick: () => openPowerDialog(c, kind, "shutdown") }, "Kapat…"),
+  ];
+}
+
+function openPowerDialog(c, kind, action) {
+  const shutdown = action === "shutdown";
+  const name = c.name;
+  const typed = el("input", { type: "text", placeholder: name, autocomplete: "off", spellcheck: "false" });
+  const delay = el("input", { type: "text", value: "5", inputmode: "numeric", maxlength: "3", class: "short" });
+  const error = el("p", { class: "small power bad", hidden: true });
+  const go = el("button", { class: "danger", disabled: true }, shutdown ? "Makineyi kapat" : "Yeniden başlat");
+  const cancel = el("button", { class: "ghost" }, "Vazgeç");
+  const dialog = el("dialog", { class: "power-dialog" },
+    el("h3", {}, shutdown ? `${name} kapatılsın mı?` : `${name} yeniden başlatılsın mı?`),
+    el("p", { class: "small" }, "Bağlantı kesilecek; açık oturumlar ve kaydedilmemiş işler kaybolabilir."
+      + (shutdown ? " Kapatılan makineyi buradan yeniden açamazsın." : "")),
+    el("label", { class: "small" }, el("strong", {}, `Onaylamak için adını aynen yaz: ${name}`), typed),
+    el("label", { class: "small" }, "Bekleme (saniye, 0-300)", delay),
+    error,
+    el("div", { class: "row" }, go, cancel));
+  const check = () => { go.disabled = !powerMatches(typed.value, name) || powerDelay(delay.value) == null; };
+  typed.addEventListener("input", check);
+  delay.addEventListener("input", check);
+  cancel.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => dialog.remove());
+  go.addEventListener("click", async () => {
+    const seconds = powerDelay(delay.value);
+    if (seconds == null || !powerMatches(typed.value, name)) return;
+    go.disabled = true;
+    error.hidden = true;
+    try {
+      const done = await invoke("machine_power", { id: c.id, kind, action, name, confirmName: typed.value, delaySeconds: seconds });
+      dialog.close();
+      showNotice(done);
+      setMonitorOpen(true);
+    } catch (e) {
+      error.textContent = typeof e === "string" ? e : String(e);
+      error.hidden = false;
+      check();
+    }
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  typed.focus();
+}
+
+function showNotice(text) {
+  $("monStatus").classList.remove("warntext");
+  $("monStatus").textContent = text;
 }
 
 // "2 cihaz güncelleniyor" above İzleme.

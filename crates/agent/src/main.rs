@@ -9,6 +9,7 @@ mod ops;
 mod parent_watch;
 mod pdf_ops;
 mod policy;
+mod power_ops;
 mod privilege;
 mod process_ops;
 mod protocol;
@@ -634,6 +635,9 @@ async fn connected_loop(
         // process_kill honours expectedStartTime (refuses a reused PID); the
         // gateway ends processes from the apps only on agents that say so.
         "process-kill-start-time".into(),
+        // machine_power, and bootId/bootTime in health_snapshot for the
+        // gateway's "came back" check.
+        "machine-power".into(),
     ];
     if root_capable {
         hello_capabilities.push("root-capable".into());

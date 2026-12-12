@@ -74,7 +74,12 @@ function startApp(centerToken) {
                     { time: "2026-12-12T10:00:00Z", level: "error", unit: "nginx.service", message: "reload failed DB_PASSWORD=hunter2xyz" },
                     { time: "2026-12-12T09:59:00Z", level: "info", unit: "nginx.service", message: "started" }],
                   repeated: [{ count: 2, sample: "api_key=hunter2xyz" }], limitations: ["time window: last 60 minutes"] }
-                : { exitCode: 0, output: "ok", runAs: call.args.run_as === "root" ? "root" : "user" };
+                : call.tool === "machine_power"
+                  // Like wc-server's machine_power, without running anything.
+                  ? { ok: true, action: call.args.action, dryRun: true, delaySeconds: call.args.delay_seconds ?? 5,
+                    scheduledAt: Math.floor(Date.now() / 1000) + (call.args.delay_seconds ?? 5),
+                    bootId: "0e2e0000-0000-4000-8000-0000000000aa", bootTime: 1_765_000_000, hostname: "web-1", command: "systemctl reboot" }
+                  : { exitCode: 0, output: "ok", runAs: call.args.run_as === "root" ? "root" : "user" };
         await http(centerToken, "POST", `/api/center/connector/calls/${call.id}/result`, { ok: true, result });
       }
     }
@@ -311,6 +316,55 @@ try {
     assert.ok(rows.some((a) => a.tool === "app.docker_action" && a.outcome === "app_approved"));
     assert.ok(rows.some((a) => a.tool === "app.docker_action" && a.outcome === "success"));
     assert.ok(rows.some((a) => a.tool === "app.service_action" && a.outcome === "success"));
+  }
+
+  // Yeniden başlat / Kapat on an SSH server (machine_power): the app's click
+  // is the approval; AI clients always need one, even under full trust;
+  // read-only servers and a wrong name are refused before the computer.
+  {
+    const r = (t) => `/api/ssh-targets/${t}/power`;
+    const viewer = await token("viewer", owner.id);
+    assert.equal((await http(viewer, "POST", r(web), { action: "restart", confirmName: "web-1" })).status, 403, "viewers cannot");
+    assert.deepEqual((await http(viewer, "GET", r(web))).body, { operation: null }, "viewers see the state");
+    const before = app.seen.length;
+    const readOnly = await http(pc.token, "POST", r(ro), { action: "restart", confirmName: "ro-1" });
+    assert.deepEqual([readOnly.status, readOnly.body.error], [403, "readonly_preset"]);
+    const wrong = await http(pc.token, "POST", r(web), { action: "restart", confirmName: "Web-1" });
+    assert.deepEqual([wrong.status, wrong.body.error], [422, "confirm_name_mismatch"]);
+    assert.equal((await http(pc.token, "POST", r(web), { action: "restart", confirmName: "web-1", delaySeconds: 400 })).status, 400);
+    assert.equal((await http(otherSession, "POST", r(web), { action: "restart", confirmName: "web-1" })).status, 404);
+    assert.equal(app.seen.length, before, "nothing reached the computer");
+    // AI: full trust does not skip the approval for machine_power.
+    assert.equal((await http(ownerSession, "PUT", route(web, "trust"), { level: "full", currentPassword: password })).status, 200);
+    assert.equal((await tool(ownerMcp, "machine_power", { target: web, action: "restart", confirm_name: "web-2" })).data.error,
+      "confirm_name_mismatch");
+    const ai = await tool(ownerMcp, "machine_power", { target: web, action: "restart", confirm_name: "web-1" });
+    assert.equal(ai.data.error, "approval_required", JSON.stringify(ai.data));
+    assert.equal((await tool(ownerMcp, "machine_power", { target: ro, action: "restart", confirm_name: "ro-1" })).data.error, "readonly_preset");
+    assert.equal(app.seen.length, before);
+    assert.equal((await http(ownerSession, "PUT", route(web, "trust"), { level: "standard" })).status, 200);
+    // The app's click.
+    const done = await http(pc.token, "POST", r(web), { action: "restart", confirmName: " web-1 ", delaySeconds: 30 });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal(done.body.operation.state, "scheduled");
+    assert.equal(done.body.operation.delaySeconds, 30);
+    const call = app.seen.slice(before).find((c) => c.tool === "machine_power");
+    assert.ok(call && call.approved === true, "sent to the computer as approved");
+    assert.deepEqual([call.args.action, call.args.confirm_name, call.args.delay_seconds], ["restart", "web-1", 30]);
+    const again = await http(pc.token, "POST", r(web), { action: "shutdown", confirmName: "web-1" });
+    assert.deepEqual([again.status, again.body.error], [409, "power_pending"]);
+    assert.equal((await http(ownerSession, "GET", r(web))).body.operation.state, "scheduled");
+    const fleet = await http(ownerSession, "GET", "/api/fleet/health");
+    const card = fleet.body.items.find((i) => i.id === web);
+    assert.ok(card, JSON.stringify(fleet.body).slice(0, 300));
+    assert.equal(card.powerOperation?.state, "scheduled");
+    assert.equal(card.canPower, true);
+    assert.equal(fleet.body.items.find((i) => i.id === ro)?.canPower, false, "read-only: no power menu");
+    const rows = (await db.query("select tool,outcome from audit_logs where organization_id=$1", [org])).rows;
+    assert.ok(rows.some((a) => a.tool === "app.machine_power" && a.outcome === "success"));
+    assert.ok(rows.some((a) => a.tool === "app.machine_power" && a.outcome === "denied"));
+    assert.equal((await db.query("select count(*)::int as n from power_operations where organization_id=$1 and ssh_target_id=$2",
+      [org, web])).rows[0].n, 1);
   }
 
   // Audit: every change by the owner, the decisions of the calls.

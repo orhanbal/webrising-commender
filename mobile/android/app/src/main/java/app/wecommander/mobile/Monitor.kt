@@ -88,6 +88,10 @@ data class FleetItem(
     val via: String? = null,
     /** The agent refuses a reused PID when ending a process; false on older agents, every ssh item and older gateways. */
     val canEndProcesses: Boolean = false,
+    /** Yeniden başlat / Kapat may be offered (an agent that can, an SSH server not shared read-only); false on older gateways. */
+    val canPower: Boolean = false,
+    /** The restart or shutdown the gateway follows for this card; null: none to show. */
+    val powerOperation: PowerOperation? = null,
 ) {
     val isSsh: Boolean get() = kind == FleetKind.Ssh
 
@@ -110,6 +114,8 @@ data class FleetItem(
                 kind = FleetKind.parse(json.optNullable("kind")),
                 via = json.optNullable("via")?.trim()?.takeIf(String::isNotEmpty),
                 canEndProcesses = json.optBooleanOrNull("canEndProcesses") ?: false,
+                canPower = json.optBooleanOrNull("canPower") ?: false,
+                powerOperation = json.optJSONObject("powerOperation")?.let { runCatching { PowerOperation.from(it) }.getOrNull() },
             )
         }
     }

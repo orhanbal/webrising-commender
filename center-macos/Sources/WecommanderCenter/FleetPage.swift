@@ -277,6 +277,8 @@ struct FleetCardView: View {
     let device: Device?
 
     private var item: FleetItem { card.item }
+    /// Yeniden başlat / Kapat waiting for the typed name.
+    @State private var powerAsk: PowerAction?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -299,6 +301,15 @@ struct FleetCardView: View {
             }
             if let os = item.health?.osVersion {
                 Text(os).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            }
+            // "Yeniden başlatılıyor…", "Geri geldi (açılış 12:03)", "15 dk içinde dönmedi" (red), "Kapatıldı".
+            let power = MachinePower.stateText(item.powerOperation)
+            if !power.isEmpty {
+                Text(power)
+                    .font(.caption.weight(MachinePower.isCritical(item.powerOperation) ? .semibold : .regular))
+                    .foregroundStyle(MachinePower.isCritical(item.powerOperation) ? Color.red
+                        : item.powerOperation?.state == "back" ? Color.green : Color.orange)
+                    .lineLimit(2)
             }
             // SSH servers have no agent: no update button or progress.
             if !item.isSSH {
@@ -377,6 +388,15 @@ struct FleetCardView: View {
             if let address = FleetText.primaryAddress(item.health) {
                 Button(L.t("IP adresini kopyala")) { FleetAddressButton.copy(address) }
             }
+            // Admins only; never for an SSH server shared read-only (canPower is false there).
+            if MachinePower.shows(item, role: app.me?.role) {
+                Divider()
+                Button(MachinePower.menuText(.restart)) { powerAsk = .restart }
+                Button(MachinePower.menuText(.shutdown)) { powerAsk = .shutdown }
+            }
+        }
+        .sheet(item: $powerAsk) { action in
+            MachinePowerSheet(app: app, subject: ServerSubject(fleetItem: item), action: action) { powerAsk = nil }
         }
     }
 

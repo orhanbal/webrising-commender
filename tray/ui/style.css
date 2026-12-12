@@ -265,3 +265,14 @@ div.logtext { margin: 0 0 6px; padding: 8px; height: 340px; overflow: auto; bord
 div.logtext .t { color: var(--muted); margin-right: 6px; }
 div.logtext .danger { color: var(--danger); }
 div.logtext .warn { color: var(--warn); }
+
+/* Yeniden başlat / Kapat: the card's line and the dialog. */
+.power { margin-top: 4px; }
+.power.warn { color: var(--warn); }
+.power.ok { color: var(--ok); }
+.power.bad { color: var(--danger); font-weight: 600; }
+.power-dialog { max-width: 420px; border: 1px solid var(--stroke); border-radius: 8px; background: var(--surface); color: var(--text); padding: 16px; }
+.power-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+.power-dialog label { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.power-dialog input.short { width: 80px; }
+.power-dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }

@@ -1060,6 +1060,36 @@ export async function migrate() {
       primary key (user_id,organization_id)
     );
 
+    -- P4: machine restarts and shutdowns from WECOMMANDER and whether they came back (machine-power.ts).
+    create table if not exists power_operations (
+      id uuid primary key default gen_random_uuid(),
+      organization_id uuid not null references organizations(id) on delete cascade,
+      device_id uuid references devices(id) on delete cascade,
+      ssh_target_id text,
+      ssh_user_id uuid references users(id) on delete set null,
+      action text not null check (action in ('restart','shutdown')),
+      requested_by text not null,
+      requested_at timestamptz not null default now(),
+      delay_seconds integer not null default 5,
+      scheduled_at timestamptz not null,
+      previous_boot_id text,
+      previous_boot_time timestamptz,
+      state text not null default 'scheduled' check (state in ('scheduled','went_down','back','failed','timed_out')),
+      went_down_at timestamptz,
+      back_at timestamptz,
+      boot_id text,
+      boot_time timestamptz,
+      error text,
+      updated_at timestamptz not null default now(),
+      check ((device_id is null) <> (ssh_target_id is null))
+    );
+    create index if not exists power_operations_device_idx
+      on power_operations(organization_id,device_id,requested_at desc) where device_id is not null;
+    create index if not exists power_operations_ssh_idx
+      on power_operations(organization_id,ssh_target_id,requested_at desc) where ssh_target_id is not null;
+    create index if not exists power_operations_active_idx
+      on power_operations(requested_at) where state in ('scheduled','went_down','timed_out');
+
     insert into organizations(name)
       select 'Self Hosted'
       where not exists(select 1 from organizations);
@@ -1188,6 +1218,7 @@ export async function housekeeping() {
   await db.query("delete from device_metric_samples where at < now() - interval '7 days'");
   await db.query("delete from alert_events where state='resolved' and resolved_at < now() - interval '90 days'");
   await db.query("delete from alert_mutes where until < now() - interval '1 day'");
+  await db.query("delete from power_operations where requested_at < now() - interval '90 days'");
   // Events of a revoked device or an SSH server no longer shared cannot clear by themselves.
   await db.query(
     `update alert_events e set state='resolved', resolved_at=now(), updated_at=now()

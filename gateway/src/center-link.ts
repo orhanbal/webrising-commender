@@ -172,6 +172,9 @@ export function centerMayAccess(method: string, pathname: string) {
   if (matchSshAppRoute(method, pathname)) return true;
   // Servisler screen (device-services.ts; viewer reads, admin actions).
   if (matchServiceRoute(method, pathname)) return true;
+  // Yeniden başlat / Kapat (machine-power.ts; viewer reads the state, admin acts).
+  if ((method === "GET" || method === "POST") &&
+      (/^\/api\/devices\/[0-9a-f-]{36}\/power$/i.test(pathname) || /^\/api\/ssh-targets\/ssh-[0-9a-f]{24}\/power$/.test(pathname))) return true;
   // WECOMMANDER scheduled tasks: managed from the app, SSH runs claimed and reported by it.
   if (centerMayUseScheduledTasks(method, pathname)) return true;
   // Server-side alerts: the list (polled with ?since=), acknowledge, rules, mutes and preferences.

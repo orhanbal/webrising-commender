@@ -43,6 +43,7 @@ pub fn enforce_capabilities(capabilities: DeviceCapabilities, action: &AgentActi
             | AgentAction::ServerRestartOwner { .. }
             | AgentAction::DockerContainerAction { .. }
             | AgentAction::ServiceAction { .. }
+            | AgentAction::MachinePower { .. }
     );
     let needs_writes = matches!(
         action,
@@ -187,7 +188,8 @@ async fn execute_unredacted(context: ExecutionContext<'_>, action: AgentAction) 
         | AgentAction::DockerContainerLogs { .. }
         | AgentAction::DockerContainerAction { .. }
         | AgentAction::ServiceList
-        | AgentAction::ServiceAction { .. } => crate::server_ops::execute(action).await,
+        | AgentAction::ServiceAction { .. }
+        | AgentAction::MachinePower { .. } => crate::server_ops::execute(action).await,
         AgentAction::PolicyInfo => Ok(serde_json::json!({
             "allowedRoots": policy.roots().iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
             "agentMode": if !capabilities.commands && !capabilities.file_writes { "read_only" } else { "restricted" },
@@ -649,6 +651,7 @@ mod capability_tests {
             action(json!({"kind": "task_start", "command": "sleep 1"})),
             action(json!({"kind": "terminal_start"})),
             action(json!({"kind": "terminal_input", "sessionId": "s", "dataBase64": "aWQK"})),
+            action(json!({"kind": "machine_power", "action": "restart", "confirmName": "h"})),
         ]
     }
 

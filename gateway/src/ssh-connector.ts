@@ -37,6 +37,7 @@ import { redactSecrets } from "./security.js";
 import { maskJournal } from "./device-services.js";
 import { safetyNetCheck } from "./safety-net.js";
 import { sshAllowlistMatch } from "./command-allowlist.js";
+import { confirmNameMatches, NAME_MISMATCH_MESSAGE, NEVER_AUTO_APPROVED, pendingPowerOperation, powerToolSchema, recordPowerOperation } from "./machine-power.js";
 import { DOCKER_LOG_LINES_MAX, dockerContainerSchema, dockerDaemonSchema, dockerSinceSchema, isProtectedService, journalUnitSchema, SERVICE_ACTIONS, systemdServiceUnitSchema } from "./protocol.js";
 
 /** Tools an SSH target supports (the rest answer unsupported_for_target). */
@@ -48,12 +49,14 @@ export const SSH_TARGET_TOOLS = [
   "server_cleanup_scan", "server_cleanup_run", "server_process_signal",
   "server_timers_list", "docker_containers_list", "docker_container_logs", "docker_container_action",
   "service_list", "service_logs", "service_action",
+  // Restart or shut down the server (machine-power.ts): a human approval on every call.
+  "machine_power",
 ] as const;
 const SSH_TOOLS = new Set<string>(SSH_TARGET_TOOLS);
 /** Commands, file and server changes: refused on readonly; approval unless the target's trust says otherwise. */
 export const SSH_CHANGE_TOOLS = new Set([
   "process_exec", "fs_write", "fs_mkdir", "fs_move", "fs_delete",
-  "server_cleanup_run", "server_process_signal", "docker_container_action", "service_action",
+  "server_cleanup_run", "server_process_signal", "docker_container_action", "service_action", "machine_power",
 ]);
 
 /** Tools that run as root on a target set to run_as root (the rest stay the SSH user). */
@@ -71,6 +74,7 @@ const TOOL_TIMEOUT_MS: Record<string, number> = {
   service_list: 180_000,
   service_logs: 120_000,
   service_action: 240_000,
+  machine_power: 90_000,
 };
 
 /** How long a queued call may run on the computer, in milliseconds. */
@@ -544,6 +548,18 @@ export function normalize(tool: string, a: Record<string, any>, targetId: string
       }
       return { args: { unit, action }, action: { kind: "service_action", target: targetId, unit, action } };
     }
+    case "machine_power": {
+      const parsed = powerToolSchema.safeParse(a);
+      if (!parsed.success || !parsed.data.confirm_name.trim()) {
+        return bad("action must be restart or shutdown, confirm_name the server's name, delay_seconds 0-300");
+      }
+      const p = parsed.data;
+      const confirmName = p.confirm_name.trim();
+      return {
+        args: { action: p.action, confirm_name: confirmName, delay_seconds: p.delay_seconds },
+        action: { kind: "machine_power", target: targetId, action: p.action, confirmName, delaySeconds: p.delay_seconds },
+      };
+    }
     default:
       return { args: {}, action: null };
   }
@@ -587,6 +603,18 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
     await audit(tool, risk, "denied", { ...where, reason: "readonly_preset" });
     return err("readonly_preset", "This server is read-only for AI: commands, file changes and server changes are off. The person can change it in WECOMMANDER (server → AI access).");
   }
+  // machine_power: the typed name must be this server's name, exactly (the
+  // computer checks it again against the saved host and the hostname).
+  if (tool === "machine_power") {
+    if (!confirmNameMatches(row.name, String(normalized.args.confirm_name))) {
+      await audit(tool, risk, "denied", { ...where, reason: "confirm_name_mismatch" });
+      return err("confirm_name_mismatch", NAME_MISMATCH_MESSAGE);
+    }
+    if (await pendingPowerOperation((t, v) => db.query(t, v as unknown[]), { organizationId: principal.organizationId, sshTargetId: row.target_id })) {
+      await audit(tool, risk, "denied", { ...where, reason: "power_pending" });
+      return err("power_pending", "A restart or shutdown of this server is already under way.");
+    }
+  }
   // Safety net (safety-net.ts): the same short hard-deny list as on agent
   // devices, whatever the trust, run_as or an approval says.
   if (tool === "process_exec" && row.safety_net !== false) {
@@ -625,7 +653,7 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
   if (action && options.appApproved) {
     preApproved = true;
     await audit(tool, risk, "app_approved", { ...where, kind: tool, runAs });
-  } else if (action && trust === "full") {
+  } else if (action && trust === "full" && !NEVER_AUTO_APPROVED.has(tool)) {
     // Full trust for this target: no per-call approval (readonly, the
     // safety net and the computer's own checks still apply).
     preApproved = true;
@@ -675,6 +703,13 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
       const r = s.result;
       if (r.ok) {
         await audit(tool, risk, "success", { ...where, ...(approvalId ? { approvalRequestId: approvalId } : {}) });
+        if (tool === "machine_power") {
+          // The watcher follows it (went_down, back, timed_out) through this person's computer.
+          await recordPowerOperation((t, v) => db.query(t, v as unknown[]),
+            { organizationId: principal.organizationId, sshTargetId: row.target_id, sshUserId: await principalUserId(principal) },
+            { action: String(normalized.args.action) as "restart" | "shutdown", requestedBy: principal.actor,
+              delaySeconds: Number(normalized.args.delay_seconds), result: r.result }).catch(() => undefined);
+        }
         return { data: tool === "service_logs" ? maskJournal(r.result, redactSecrets) : maskOutput(r.result), isError: false };
       }
       await audit(tool, risk, "error", { ...where, reason: r.error });

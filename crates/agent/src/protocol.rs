@@ -114,6 +114,17 @@ pub enum AgentAction {
         unit: String,
         action: String,
     },
+    /// Restart or shut down the machine after `delay_seconds` (0-300,
+    /// default 5). `confirm_name` must equal the machine's hostname or
+    /// `device_name`, the device name the gateway signed into the action.
+    MachinePower {
+        action: String,
+        confirm_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delay_seconds: Option<u64>,
+    },
     LogQuery {
         source: String,
         path: Option<String>,
@@ -388,6 +399,7 @@ impl AgentAction {
             Self::DockerContainerAction { .. } => "docker_container_action",
             Self::ServiceList => "service_list",
             Self::ServiceAction { .. } => "service_action",
+            Self::MachinePower { .. } => "machine_power",
             Self::LogQuery { .. } => "log_query",
             Self::PolicyInfo => "policy_info",
             Self::FsList { .. } => "fs_list",
@@ -511,6 +523,7 @@ impl AgentAction {
             | Self::ServerRestartOwner { .. }
             | Self::DockerContainerAction { .. }
             | Self::ServiceAction { .. }
+            | Self::MachinePower { .. }
             | Self::FsDelete { .. }
             | Self::ProcessExec { .. }
             | Self::ProcessKill { .. }
@@ -519,5 +532,33 @@ impl AgentAction {
             | Self::TerminalStart { .. }
             | Self::TerminalStop { .. } => Risk::High,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn machine_power_reads_the_gateway_shape_and_needs_approval() {
+        let a: AgentAction = serde_json::from_value(serde_json::json!({
+            "kind": "machine_power", "action": "restart", "confirmName": "web-1",
+            "deviceName": "web-1", "delaySeconds": 5
+        }))
+        .unwrap();
+        assert_eq!(
+            a,
+            AgentAction::MachinePower {
+                action: "restart".into(),
+                confirm_name: "web-1".into(),
+                device_name: Some("web-1".into()),
+                delay_seconds: Some(5),
+            }
+        );
+        assert_eq!(a.kind_name(), "machine_power");
+        assert_eq!(a.risk(), Risk::High);
+        // Round trip: what the approval token carries compares equal.
+        let back: AgentAction = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
+        assert_eq!(back, a);
     }
 }

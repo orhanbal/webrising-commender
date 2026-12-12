@@ -209,6 +209,7 @@ fun alertRuleName(rule: String): String = when (rule) {
     "service_failed" -> stringResource(R.string.alert_rule_name_service_failed)
     "container_down" -> stringResource(R.string.alert_rule_name_container_down)
     "zombies" -> stringResource(R.string.alert_rule_name_zombies)
+    "restart_failed" -> stringResource(R.string.alert_rule_name_restart_failed)
     else -> rule.replace('_', ' ')
 }
 

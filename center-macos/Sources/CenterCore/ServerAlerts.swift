@@ -249,6 +249,7 @@ public enum ServerAlerts {
         case "service_failed": return L.f("Servis durdu: {0}", item.subject)
         case "container_down": return L.f("Konteyner durdu: {0}", item.subject)
         case "zombies": return L.f("Zombi süreç: {0}", count(item.value))
+        case "restart_failed": return L.t("Yeniden başlatma sonrası dönmedi")
         default: return item.message.isEmpty ? item.rule : item.message
         }
     }
@@ -263,6 +264,7 @@ public enum ServerAlerts {
         case "service_failed": return L.t("Duran servis")
         case "container_down": return L.t("Duran konteyner")
         case "zombies": return L.t("Zombi süreçler")
+        case "restart_failed": return L.t("Dönmeyen yeniden başlatma")
         default: return rule
         }
     }

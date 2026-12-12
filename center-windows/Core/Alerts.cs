@@ -135,6 +135,7 @@ public static class Alerts
         "service_failed" => L.F("Servis durdu: {0}", item.Subject),
         "container_down" => L.F("Konteyner durdu: {0}", item.Subject),
         "zombies" => L.F("Zombi süreç: {0}", Percent(item.Value)),
+        "restart_failed" => L.T("Yeniden başlatma sonrası dönmedi"),
         _ => item.Message.Length > 0 ? item.Message : item.Rule,
     };
 
@@ -148,6 +149,7 @@ public static class Alerts
         "service_failed" => L.T("Duran servis"),
         "container_down" => L.T("Duran konteyner"),
         "zombies" => L.T("Zombi süreçler"),
+        "restart_failed" => L.T("Dönmeyen yeniden başlatma"),
         _ => rule,
     };
 

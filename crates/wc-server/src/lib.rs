@@ -35,6 +35,12 @@ pub use services::{
     is_valid_service_unit, service_action, service_list, Service, ServiceActionResult, ServiceList,
     ServiceSummary, MAX_SERVICES, SERVICE_ACTIONS,
 };
+mod power;
+pub use power::{
+    check_power_request, clean_boot_id, confirm_name_matches, linux_power_command, machine_power,
+    name_mismatch, parse_btime, PowerResult, POWER_ACTIONS, POWER_DEFAULT_DELAY, POWER_MAX_DELAY,
+    POWER_MAX_NAME,
+};
 mod timers;
 pub use timers::{
     action_command, cron_unreadable, delete_command, timer_action, timer_create, timer_delete,
@@ -114,6 +120,10 @@ pub struct Overview {
     pub os: String,
     pub kernel: String,
     pub uptime_secs: u64,
+    /// /proc/sys/kernel/random/boot_id ("" when unreadable): changes on every boot.
+    pub boot_id: String,
+    /// When this boot started (btime of /proc/stat), Unix seconds; 0 when unknown.
+    pub boot_time: u64,
     pub load: [f64; 3],
     pub cpus: u32,
     /// Percent busy over half a second.
@@ -137,6 +147,8 @@ const OVERVIEW: &str = r#"echo @@host; hostname
 echo @@os; ( . /etc/os-release 2>/dev/null && echo "$PRETTY_NAME" )
 echo @@kernel; uname -srm
 echo @@uptime; cat /proc/uptime
+echo @@bootid; cat /proc/sys/kernel/random/boot_id 2>/dev/null
+echo @@btime; grep '^btime' /proc/stat 2>/dev/null
 echo @@load; cat /proc/loadavg
 echo @@cpus; nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo
 echo @@stat1; head -1 /proc/stat; sleep 0.5; echo @@stat2; head -1 /proc/stat
@@ -201,6 +213,8 @@ fn parse_overview(text: &str) -> Overview {
         os: first(&s, "os").to_owned(),
         kernel: first(&s, "kernel").to_owned(),
         privilege: first(&s, "priv").to_owned(),
+        boot_id: clean_boot_id(first(&s, "bootid")),
+        boot_time: parse_btime(first(&s, "btime")),
         docker: first(&s, "docker") == "yes",
         reboot_required: first(&s, "reboot") == "yes",
         ..Default::default()
@@ -1280,9 +1294,12 @@ mod tests {
 
     #[test]
     fn overview_is_read_from_the_script_output() {
-        let text = "@@host\nweb1\n@@os\nUbuntu 24.04.3 LTS\n@@kernel\nLinux 6.8.0 x86_64\n@@uptime\n3672000.12 100.0\n@@load\n0.81 0.68 0.75 2/900 1234\n@@cpus\n8\n@@stat1\ncpu  100 0 100 800 0 0 0 0 0 0\n@@stat2\ncpu  150 0 150 900 0 0 0 0 0 0\n@@mem\nMemTotal:       16000000 kB\nMemAvailable:    9700000 kB\nSwapTotal:       3200000 kB\nSwapFree:        1000000 kB\n@@df\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\n/dev/sda2 ext4 144000000 124000000 14000000 91% /\n/dev/sda2 ext4 144000000 124000000 14000000 91% /var/lib/docker/x\n/dev/sda1 vfat 1000 10 990 1% /boot/efi\n@@reboot\nyes\n@@updates\n\n31 updates can be applied immediately.\n@@procs\n819 173\n@@priv\nroot\n@@docker\nyes\n";
+        let text = "@@host\nweb1\n@@os\nUbuntu 24.04.3 LTS\n@@kernel\nLinux 6.8.0 x86_64\n@@uptime\n3672000.12 100.0\n@@bootid\n6F1D7C2A-4B0E-4C1E-9A55-0D3F5E8B9C11\n@@btime\nbtime 1765530000\n@@load\n0.81 0.68 0.75 2/900 1234\n@@cpus\n8\n@@stat1\ncpu  100 0 100 800 0 0 0 0 0 0\n@@stat2\ncpu  150 0 150 900 0 0 0 0 0 0\n@@mem\nMemTotal:       16000000 kB\nMemAvailable:    9700000 kB\nSwapTotal:       3200000 kB\nSwapFree:        1000000 kB\n@@df\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\n/dev/sda2 ext4 144000000 124000000 14000000 91% /\n/dev/sda2 ext4 144000000 124000000 14000000 91% /var/lib/docker/x\n/dev/sda1 vfat 1000 10 990 1% /boot/efi\n@@reboot\nyes\n@@updates\n\n31 updates can be applied immediately.\n@@procs\n819 173\n@@priv\nroot\n@@docker\nyes\n";
         let o = parse_overview(text);
         assert_eq!(o.hostname, "web1");
+        assert_eq!(o.boot_id, "6f1d7c2a-4b0e-4c1e-9a55-0d3f5e8b9c11");
+        assert_eq!(o.boot_time, 1_765_530_000);
+        assert_eq!(parse_overview("@@host\nx\n").boot_id, "");
         assert_eq!(o.cpus, 8);
         assert_eq!(o.cpu_percent, 50.0);
         assert_eq!(o.mem_available_kb, 9_700_000);
@@ -1388,6 +1405,8 @@ mod tests {
         );
         assert!(!o.disks.is_empty(), "{o:?}");
         assert!(o.processes > 0);
+        assert_eq!(o.boot_id.len(), 36, "{o:?}");
+        assert!(o.boot_time > 1_000_000_000, "{o:?}");
         let s = sections(&local(PS));
         let p = parse_processes(&s["ps"], &s["names"]);
         assert!(p.iter().any(|p| p.pid == std::process::id()));

@@ -548,7 +548,11 @@ fn powershell_program() -> std::path::PathBuf {
 
 /// Runs one script; stdout (capped) or why PowerShell printed nothing.
 #[cfg(windows)]
-async fn powershell(body: &str, vars: &[(&str, String)], secs: u64) -> Result<String, String> {
+pub(crate) async fn powershell(
+    body: &str,
+    vars: &[(&str, String)],
+    secs: u64,
+) -> Result<String, String> {
     const MAX_STDOUT: usize = 48 * 1024 * 1024;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut command = tokio::process::Command::new(powershell_program());

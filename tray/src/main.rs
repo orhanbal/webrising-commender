@@ -19,6 +19,7 @@ mod hybrid;
 mod live;
 mod oplog;
 mod perms;
+mod power;
 mod procs;
 mod sched;
 mod selfupdate;
@@ -2532,6 +2533,7 @@ fn main() {
             services::services_close,
             services::service_confirm,
             services::service_action,
+            power::machine_power,
             services::service_logs,
             perms::permissions_open,
             perms::permissions_check,

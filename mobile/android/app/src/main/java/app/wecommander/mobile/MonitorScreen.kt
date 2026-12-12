@@ -73,6 +73,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.HorizontalDivider
 
 private val MonitorGap = 16.dp
 
@@ -168,6 +174,7 @@ private fun MonitorDevices(
     val canUpdate = canUpdateRole(state.me?.role)
     val updatable = updatableDevices(state.devices)
     var confirm by remember { mutableStateOf<Device?>(null) }
+    var powerAsk by remember { mutableStateOf<Pair<FleetItem, PowerAction>?>(null) }
     var confirmAll by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf(model.fleetFilter) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -224,9 +231,16 @@ private fun MonitorDevices(
                         onPermissions = { onPermissions(PermissionRef.of(item)) },
                         onContainers = { onContainers(HostSubject.of(item).ref) },
                         onServices = { onServices(HostSubject.of(item).ref) },
+                        onPower = if (showsPower(item, state.me?.role)) { action -> powerAsk = item to action } else null,
                     )
                 }
             }
+        }
+    }
+
+    powerAsk?.let { (item, action) ->
+        PowerDialog(item, action, onDismiss = { powerAsk = null }) { typed, delay ->
+            model.power(PermissionRef.of(item), action, typed, delay)
         }
     }
 
@@ -315,6 +329,8 @@ fun MonitorCard(
     onContainers: (() -> Unit)? = null,
     /** Servisler (next to Konteynerler, and in the card's menu): an agent device, or an "ssh" card's shared server. */
     onServices: (() -> Unit)? = null,
+    /** Yeniden başlat / Kapat (in the card's menu): admins only, never for an SSH server shared read-only. */
+    onPower: ((PowerAction) -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Card(
@@ -370,6 +386,17 @@ fun MonitorCard(
                                     onClick = { menu = false; onServices() },
                                 )
                             }
+                            if (onPower != null) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.power_restart_menu)) },
+                                    onClick = { menu = false; onPower(PowerAction.Restart) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.power_shutdown_menu)) },
+                                    onClick = { menu = false; onPower(PowerAction.Shutdown) },
+                                )
+                            }
                         }
                     }
                 }
@@ -384,6 +411,19 @@ fun MonitorCard(
             } else {
                 // No agent on an SSH server: no version, no update.
                 UpdateControls(device, device?.agentVersion ?: item.agentVersion, canUpdate, updating, progress, onUpdate)
+            }
+            // "Yeniden başlatılıyor…", "Geri geldi (açılış 12:03)", "15 dk içinde dönmedi" (red), "Kapatıldı".
+            powerLine(item.powerOperation)?.let { line ->
+                Text(
+                    if (line.arg != null) stringResource(line.text, line.arg) else stringResource(line.text),
+                    color = when {
+                        line.critical -> Brand.Danger
+                        line.back -> Brand.Success
+                        else -> Brand.Warning
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (line.critical) FontWeight.SemiBold else FontWeight.Normal,
+                )
             }
             val health = item.health
             when {
@@ -717,5 +757,72 @@ fun NeedsRootDialog(names: List<String>, onDismiss: () -> Unit) {
             }) { Text(stringResource(R.string.copy)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
+}
+
+/**
+ * Yeniden başlat / Kapat: the person types the exact name (the button stays
+ * off until it matches) and may set a delay; the tap is the approval.
+ */
+@Composable
+private fun PowerDialog(
+    item: FleetItem,
+    action: PowerAction,
+    onDismiss: () -> Unit,
+    send: suspend (String, Int) -> String?,
+) {
+    var typed by remember { mutableStateOf("") }
+    var delay by remember { mutableStateOf(POWER_DEFAULT_DELAY.toString()) }
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val seconds = parsePowerDelay(delay)
+    val shutdown = action == PowerAction.Shutdown
+    AlertDialog(
+        onDismissRequest = { if (!sending) onDismiss() },
+        title = {
+            Text(stringResource(if (shutdown) R.string.power_shutdown_title else R.string.power_restart_title, item.name))
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.power_warning))
+                if (shutdown) Text(stringResource(R.string.power_shutdown_warning))
+                Text(stringResource(R.string.power_prompt, item.name), fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = typed, onValueChange = { typed = it }, singleLine = true,
+                    placeholder = { Text(item.name) },
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None),
+                )
+                OutlinedTextField(
+                    value = delay, onValueChange = { delay = it.take(3) }, singleLine = true,
+                    label = { Text(stringResource(R.string.power_delay)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = seconds == null,
+                )
+                error?.let { Text(it, color = Brand.Danger, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !sending && seconds != null && powerConfirmMatches(typed, item.name),
+                onClick = {
+                    val chosen = seconds ?: return@TextButton
+                    sending = true
+                    scope.launch {
+                        val failed = send(typed, chosen)
+                        sending = false
+                        if (failed == null) onDismiss() else error = failed
+                    }
+                },
+            ) {
+                Text(
+                    stringResource(if (shutdown) R.string.power_shutdown_button else R.string.power_restart_button),
+                    color = Brand.Danger,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !sending) { Text(stringResource(R.string.cancel)) }
+        },
     )
 }

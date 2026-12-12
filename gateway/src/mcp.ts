@@ -24,6 +24,8 @@ import type { ScheduledTasksContext } from "./scheduled-tasks-api.js";
 import { isJournalServiceUnit, isSshTargetId, listSshTargets, principalUserId, SSH_TARGET_TOOLS, sshTargetCall, targetView } from "./ssh-connector.js";
 import { listAlerts, listQuerySchema } from "./alerts-api.js";
 import { maskJournal, serviceLogSource } from "./device-services.js";
+import { confirmNameMatches, NAME_MISMATCH_MESSAGE, NEVER_AUTO_APPROVED, pendingPowerOperation, POWER_CAPABILITY, powerToolSchema, recordPowerOperation } from "./machine-power.js";
+import { hasCapability } from "./fleet.js";
 
 const SSH_CAPABLE = new Set<string>(SSH_TARGET_TOOLS);
 const TARGET_HELP = "Where to run: a target_id from targets_list, either an agent device (same as device_id) or a saved SSH server shared through the person's own computer (runs over SSH/SFTP from there; commands and file changes need the person's approval unless that server's trust is full or the command is on its allowlist; targets_list shows its trust, run_as and safety_net).";
@@ -63,7 +65,7 @@ export const tools = [
   },
   {
     name: "alerts_list",
-    description: "List this workspace's server-side alerts (the gateway checks every device and shared SSH server once a minute): disk_full, cpu_high, memory_high, offline, service_failed, container_down and zombies, newest first, each with id, deviceId or sshTargetId, targetName, rule, subject (a service or container name), severity (warning or critical), state (open, acknowledged or resolved), openedAt, acknowledgedAt, acknowledgedBy, resolvedAt, value and message. state open (default) lists open and acknowledged alerts; all includes resolved ones (kept 90 days). since (ISO time) returns only alerts changed since then. Read-only: an alert never runs anything by itself, and any fix you propose still needs the person's approval like every other change.",
+    description: "List this workspace's server-side alerts (the gateway checks every device and shared SSH server once a minute): disk_full, cpu_high, memory_high, offline, service_failed, container_down, zombies and restart_failed (a restart from WECOMMANDER not back within 15 minutes), newest first, each with id, deviceId or sshTargetId, targetName, rule, subject (a service or container name), severity (warning or critical), state (open, acknowledged or resolved), openedAt, acknowledgedAt, acknowledgedBy, resolvedAt, value and message. state open (default) lists open and acknowledged alerts; all includes resolved ones (kept 90 days). since (ISO time) returns only alerts changed since then. Read-only: an alert never runs anything by itself, and any fix you propose still needs the person's approval like every other change.",
     inputSchema: {
       type: "object",
       properties: {
@@ -115,6 +117,11 @@ export const tools = [
     unit: { type: "string", description: "Service from service_list: a systemd unit such as nginx.service, a Windows service name such as Spooler, or a launchd label such as org.nginx.nginx." },
     action: { type: "string", enum: ["start", "stop", "restart", "enable", "disable"] },
   }, ["unit", "action"]),
+  tool("machine_power", "Restarts or shuts down the whole machine (an agent device on Linux, Windows or macOS, or an SSH target) after delay_seconds (0-300, default 5), and answers before it goes down with its current bootId (Linux) and bootTime. confirm_name must be exactly the device's or SSH server's name as targets_list shows it (case-sensitive), checked by the gateway and again on the machine, so a call cannot hit the wrong machine. Linux: systemd-run then systemctl reboot or poweroff (root or passwordless sudo); Windows: shutdown.exe /r or /s (agent as administrator or LocalSystem); macOS: shutdown -r or -h (root or passwordless sudo). WECOMMANDER then follows it: went_down when it disconnects, back when it answers with a new boot; a restart not back within 15 minutes opens a critical restart_failed alert. Needs a human approval on EVERY call: never automatic, not even under full trust or a managed connection's allowlist; refused on read-only SSH targets. With the safety net on, process_exec still refuses reboot/shutdown commands: use this tool.", {
+    action: { type: "string", enum: ["restart", "shutdown"] },
+    confirm_name: { type: "string", maxLength: 255, description: "The device's or SSH server's name exactly as targets_list shows it." },
+    delay_seconds: { type: "integer", minimum: 0, maximum: 300, description: "Seconds before the power command runs (default 5)." },
+  }, ["action", "confirm_name"]),
   tool("log_query", "Read-only, bounded log search on a device, newest first. source 'journal' (Linux systemd journal: since_minutes window, unit, level), 'eventlog' (Windows Event Log, System and Application logs: since_minutes window, level, unit = a Windows service name for its own events and the Service Control Manager's messages about it) 'unifiedlog' (macOS unified log: since_minutes window, level, unit = a launchd label for the messages of its program, subsystem or image) or 'file' (tail of a log file inside the allowed roots). Filters: level (error|warning|info|debug, default info), pattern (case-insensitive regex), limit (1-1000, default 100). Repeated messages are grouped; secrets are masked.", {
     source: { type: "string", enum: ["journal", "eventlog", "unifiedlog", "file"] },
     path: { type: "string", description: "Log file for source 'file'." },
@@ -368,15 +375,19 @@ function tool(name: string, description: string, properties: Record<string, unkn
  *  on every call below full trust. Full trust is the owner's explicit "no
  *  per-call approval" choice, so it covers these too (docs/AI_PERMISSIONS.md);
  *  the agent still refuses WECOMMANDER's own containers. */
-export const ALWAYS_APPROVE: ReadonlySet<string> = new Set(["docker_container_action", "service_action"]);
+export const ALWAYS_APPROVE: ReadonlySet<string> = new Set(["docker_container_action", "service_action", "machine_power"]);
+
 
 /** Whether a device's full trust replaces the per-call human approval. */
-export function fullTrustSkipsApproval(_kind: string, trust: string): boolean {
-  return trust === "full";
+export function fullTrustSkipsApproval(kind: string, trust: string): boolean {
+  return trust === "full" && !NEVER_AUTO_APPROVED.has(kind);
 }
 
 /** The device's AI permissions as the gateway applies them. */
 export type DevicePermissions = {
+  /** The device's name and last hello's capabilities (machine_power). */
+  name?: string;
+  capabilities?: unknown;
   trust: "strict" | "standard" | "full";
   run_as: "user" | "root";
   root_capable: boolean;
@@ -513,6 +524,12 @@ export function actionFromTool(name: string, a: any): AgentAction {
     case "service_action": return {
       kind: "service_action", unit: String(a.unit), action: String(a.action) as ServiceAction,
     };
+    case "machine_power": {
+      // Invalid arguments give an action the schema refuses after the role check.
+      const p = powerToolSchema.safeParse(a);
+      if (!p.success) return { kind: "machine_power", action: "restart", confirmName: "", delaySeconds: -1 };
+      return { kind: "machine_power", action: p.data.action, confirmName: p.data.confirm_name.trim(), delaySeconds: p.data.delay_seconds };
+    }
     case "fs_list": return { kind: "fs_list", path: String(a.path) };
     case "fs_stat": return { kind: "fs_stat", path: String(a.path) };
     case "fs_read": return { kind: "fs_read", path: String(a.path), ...(a.max_bytes ? { maxBytes: Number(a.max_bytes) } : {}) };
@@ -789,7 +806,7 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
   const device = await db.query<DevicePermissions>(
     `select case when trust_level='full' and trust_full_until is not null and trust_full_until<=now()
                  then 'standard' else trust_level end as trust,
-            run_as,root_capable,safety_net,safety_net_allow_power,platform
+            run_as,root_capable,safety_net,safety_net_allow_power,platform,name,capabilities
        from devices where id=$1 and organization_id=$2 and revoked_at is null`,
     [deviceId, orgId],
   );
@@ -911,11 +928,14 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
   }
 
   // Docker and service tools: strict ids and names before anything reaches a device (after the role check).
-  if (((action.kind.startsWith("docker_") || action.kind.startsWith("service_") || name === "service_logs") &&
+  if (((action.kind.startsWith("docker_") || action.kind.startsWith("service_") || name === "service_logs" ||
+        action.kind === "machine_power") &&
        !agentActionSchema.safeParse(action).success) ||
       (name === "service_logs" && !isJournalServiceUnit((action as { unit?: string }).unit ?? "") &&
        !isWindowsServiceName((action as { unit?: string }).unit ?? ""))) {
-    return ok(request.id, toolResult({ error: "invalid_arguments", tool: name }, true));
+    return ok(request.id, toolResult({ error: "invalid_arguments", tool: name,
+      ...(action.kind === "machine_power"
+        ? { message: "action must be restart or shutdown, confirm_name the device's name, delay_seconds 0-300" } : {}) }, true));
   }
 
   if (name === "terminal_input" &&
@@ -923,6 +943,24 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
        args.data_base64.length > MAX_TERMINAL_INPUT_BASE64_BYTES)) {
     await audit(orgId, principal.actor, deviceId, name, risk, "denied", "terminal_input_too_large");
     return ok(request.id, toolResult({ error: "terminal_input_too_large" }, true));
+  }
+
+  // machine_power: the typed name must be this device's name, exactly; the
+  // gateway signs that name into the action and the agent checks it again.
+  if (action.kind === "machine_power") {
+    const row = device.rows[0]!;
+    const deny = async (error: string, message: string) => {
+      await audit(orgId, principal.actor, deviceId, name, risk, "denied", JSON.stringify({ reason: error }));
+      return ok(request.id, toolResult({ error, message }, true));
+    };
+    if (!confirmNameMatches(row.name, action.confirmName)) return deny("confirm_name_mismatch", NAME_MISMATCH_MESSAGE);
+    if (!hasCapability(row.capabilities, POWER_CAPABILITY)) {
+      return deny("agent_update_required", "This device's agent is too old to restart or shut down the machine safely; update the agent first.");
+    }
+    if (await pendingPowerOperation((t, v) => db.query(t, v as unknown[]), { organizationId: orgId, deviceId })) {
+      return deny("power_pending", "A restart or shutdown of this device is already under way.");
+    }
+    action = { ...action, deviceName: String(row.name).trim() };
   }
 
   // Safety net: a short hard-deny list, whatever the trust level, run_as or
@@ -1058,6 +1096,12 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
       undefined, undefined, undefined, undefined,
       { organizationId: orgId, actor: principal.actor });
     await audit(orgId, principal.actor, deviceId, name, risk, "success", redact({ kind: action.kind, runAs }), live);
+    if (action.kind === "machine_power") {
+      // The watcher follows it from here (went_down, back, timed_out).
+      await recordPowerOperation((t, v) => db.query(t, v as unknown[]), { organizationId: orgId, deviceId }, {
+        action: action.action, requestedBy: principal.actor, delaySeconds: action.delaySeconds ?? 5, result: data,
+      }).catch(() => undefined);
+    }
     return ok(request.id, toolResult(action.kind === "docker_container_logs" ? redactDockerLogs(data)
       : name === "service_logs" ? maskJournal(data, redactSecrets) : data));
   } catch (error) {

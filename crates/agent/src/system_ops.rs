@@ -153,6 +153,10 @@ pub fn health_snapshot(top: Option<usize>) -> Result<Value> {
         "os": System::long_os_version(),
         "kernel": System::kernel_version(),
         "uptimeSeconds": System::uptime(),
+        // The gateway's "came back" check after a restart (machine_power):
+        // Linux's boot id, and the boot time everywhere.
+        "bootId": crate::power_ops::boot_id(),
+        "bootTime": (System::boot_time() > 0).then(|| rfc3339(System::boot_time())),
         "cpu": {
             "count": system.cpus().len(),
             "usagePercent": (system.global_cpu_usage() * 10.0).round() / 10.0,

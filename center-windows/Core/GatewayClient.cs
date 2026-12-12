@@ -295,6 +295,13 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
     public Task<ServiceLogs> DeviceServiceLogsAsync(string token, string deviceId, string unit, int sinceMinutes, string? level, int limit = DeviceServices.DefaultLogLimit, CancellationToken ct = default) =>
         ServiceLogsAsync(token, DeviceSubject.Device(deviceId, ""), unit, sinceMinutes, level, limit, ct);
 
+    /// <summary>
+    /// Yeniden başlat / Kapat (admin): the click and the typed name are the
+    /// approval. Returns the operation the gateway now follows.
+    /// </summary>
+    public async Task<PowerOperation?> PowerAsync(string token, DeviceSubject subject, PowerAction action, string confirmName, int delaySeconds, CancellationToken ct = default) =>
+        MachinePower.Parse(await SendAsync(HttpMethod.Post, SubjectPath(subject) + "/power", token, MachinePower.Body(action, confirmName, delaySeconds), ct).ConfigureAwait(false));
+
     public Task<ServiceActionResult> DeviceServiceActionAsync(string token, string deviceId, SystemdService service, ServiceAction action, CancellationToken ct = default) =>
         ServiceActionAsync(token, DeviceSubject.Device(deviceId, ""), service, action, ct);
 
