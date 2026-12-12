@@ -10,13 +10,17 @@ using Wecommander.Center.Core;
 namespace Wecommander.Center;
 
 /// <summary>
-/// Konteynerler: an agent device's Docker containers, read over the gateway
-/// (GET /api/devices/{id}/containers), grouped by compose project (then
+/// Konteynerler: an agent device's or a shared SSH server's Docker containers,
+/// read over the gateway (GET /api/devices/{id}/containers, or
+/// /api/ssh-targets/{target_id}/containers: Core/DeviceSubject.cs), grouped by compose project (then
 /// "Diğer konteynerler"), troubled ones first. Each row has "Loglar" (its own
 /// window) and, for admins and owners, Başlat / Durdur / Yeniden başlat
 /// (POST …/containers/action, after a confirmation). Opened next to Süreçler:
 /// the device's İzleme card menu, its card under Sunucular and its line in
-/// the panel; one window per device. Reads every 5 s while the window is shown
+/// the panel; an SSH server's İzleme card and its card under Sunucular when it
+/// is shared. One window per device or server. A server shared read-only
+/// (preset "readonly" in /api/ssh-targets) shows a line saying so and no
+/// change buttons. Reads every 5 s while the window is shown
 /// and not minimized, and stops when it closes. The device's own refusal (no
 /// Docker, not Linux) is the empty state; other errors replace the list.
 /// Reading, groups, order and the texts are Core/DeviceContainers.cs.
@@ -26,19 +30,23 @@ public sealed class DeviceContainersWindow : Window
     private static readonly Dictionary<string, DeviceContainersWindow> OpenWindows = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Opens the device's Konteynerler window (a second call brings it forward).</summary>
-    public static void OpenFor(string deviceId, string deviceName)
+    public static void OpenFor(string deviceId, string deviceName) => OpenFor(DeviceSubject.Device(deviceId, deviceName));
+
+    /// <summary>Opens the device's or SSH server's Konteynerler window (a second call brings it forward).</summary>
+    public static void OpenFor(DeviceSubject subject)
     {
-        if (!OpenWindows.TryGetValue(deviceId, out var window))
+        if (!OpenWindows.TryGetValue(subject.Key, out var window))
         {
-            window = new DeviceContainersWindow(deviceId, deviceName);
-            OpenWindows[deviceId] = window;
+            window = new DeviceContainersWindow(subject);
+            OpenWindows[subject.Key] = window;
         }
         window.AppWindow.Show();
         window.Activate();
         window.Resume();
     }
 
-    private readonly string _deviceId;
+    private DeviceSubject _subject;
+    private readonly TextBlock _readOnly = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Text = DeviceSubject.ReadOnlyNote };
     private readonly TextBlock _summary = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _notes = new() { Spacing = 2 };
     private readonly TextBlock _error = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, IsTextSelectionEnabled = true };
@@ -59,9 +67,10 @@ public sealed class DeviceContainersWindow : Window
     private static readonly Windows.UI.Color Warning = ColorHelper.FromArgb(255, 0xFB, 0xBF, 0x24);
     private static readonly Windows.UI.Color Success = ColorHelper.FromArgb(255, 0x34, 0xD3, 0x99);
 
-    private DeviceContainersWindow(string deviceId, string deviceName)
+    private DeviceContainersWindow(DeviceSubject subject)
     {
-        _deviceId = deviceId;
+        _subject = subject;
+        var deviceName = subject.Name;
         Title = DeviceContainers.Title(deviceName);
         SystemBackdrop = new MicaBackdrop();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1000, 720));
@@ -79,6 +88,8 @@ public sealed class DeviceContainersWindow : Window
         _summary.Foreground = Secondary;
         _summary.Text = L.T("Yükleniyor…");
         head.Children.Add(_summary);
+        _readOnly.Foreground = new SolidColorBrush(Warning);
+        head.Children.Add(_readOnly);
         head.Children.Add(_notes);
         root.Children.Add(head);
 
@@ -134,9 +145,38 @@ public sealed class DeviceContainersWindow : Window
             _closed = true;
             _timer.Stop();
             _infoTimer.Stop();
-            OpenWindows.Remove(_deviceId);
+            OpenWindows.Remove(_subject.Key);
         };
+        ShowReadOnly();
+        if (subject.IsSsh) _ = LoadPreset();
     }
+
+    /// <summary>An SSH server: whether it is shared read-only (/api/ssh-targets), so the change buttons are hidden up front.</summary>
+    private async Task LoadPreset()
+    {
+        if (App.Current.Credentials() is not { } c) return;
+        try
+        {
+            var target = (await c.Gateway.SshTargetsAsync(c.Token)).FirstOrDefault(t => t.TargetId == _subject.Id);
+            if (_closed || target is null) return;
+            SetSubject(_subject.WithPreset(target.Preset));
+        }
+        catch (Exception e)
+        {
+            // Not known: the buttons stay and the server refuses a change (readonly_preset).
+            if (e is not GatewayException) App.LogCrash(e);
+        }
+    }
+
+    private void SetSubject(DeviceSubject subject)
+    {
+        if (_closed || subject == _subject) return;
+        _subject = subject;
+        ShowReadOnly();
+        Render();
+    }
+
+    private void ShowReadOnly() => _readOnly.Visibility = _subject.ReadOnly ? Visibility.Visible : Visibility.Collapsed;
 
     private bool OnScreen =>
         !_closed && AppWindow.IsVisible
@@ -178,7 +218,7 @@ public sealed class DeviceContainersWindow : Window
         var seq = ++_readSeq;
         try
         {
-            var list = await c.Gateway.DeviceContainersAsync(c.Token, _deviceId);
+            var list = await c.Gateway.ContainersAsync(c.Token, _subject);
             if (_closed || seq != _readSeq) return;
             _list = list;
             _error.Visibility = Visibility.Collapsed;
@@ -189,8 +229,8 @@ public sealed class DeviceContainersWindow : Window
         {
             if (e is not GatewayException) App.LogCrash(e);
             if (_closed || seq != _readSeq) return;
-            if (DeviceContainers.IsDeviceRefusal(e)) ShowEmpty(DeviceContainers.ListError(e));
-            else ShowError(DeviceContainers.ListError(e));
+            if (DeviceContainers.IsDeviceRefusal(e)) ShowEmpty(DeviceContainers.ListError(e, _subject.IsSsh));
+            else ShowError(DeviceContainers.ListError(e, _subject.IsSsh));
         }
         finally { _reading = false; }
     }
@@ -236,7 +276,8 @@ public sealed class DeviceContainersWindow : Window
         }
 
         var groups = DeviceContainers.Group(list);
-        var isAdmin = DeviceContainers.IsAdmin(App.Current.Me?.Role);
+        // Admins and owners change containers; never on a server shared read-only.
+        var isAdmin = _subject.CanChange(DeviceContainers.IsAdmin(App.Current.Me?.Role));
         // Rebuilt only when what is shown changed (an open dialog or a press is never pulled from under the pointer).
         var key = string.Join("\n", groups.SelectMany(g => g.Items.Select(i =>
             $"{g.Title}|{g.Daemon}|{i.Id}|{i.Name}|{i.Image}|{i.State}|{i.Health}|{i.Status}|{i.Ports}|{i.RestartCount}")))
@@ -256,7 +297,7 @@ public sealed class DeviceContainersWindow : Window
             });
             foreach (var item in group.Items) _rows.Children.Add(Row(group.Daemon, item, isAdmin));
         }
-        _empty.Text = !list.DockerInstalled ? DeviceContainers.NotInstalled : DeviceContainers.NoContainers;
+        _empty.Text = !list.DockerInstalled ? DeviceContainers.NotInstalledFor(_subject.IsSsh) : DeviceContainers.NoContainersFor(_subject.IsSsh);
         _empty.Visibility = groups.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -341,7 +382,7 @@ public sealed class DeviceContainersWindow : Window
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var logs = SmallButton(L.T("Loglar"));
-        logs.Click += (_, _) => Guard(() => DeviceContainerLogsWindow.OpenFor(_deviceId, daemon, c.Id, c.Name));
+        logs.Click += (_, _) => Guard(() => DeviceContainerLogsWindow.OpenFor(_subject, daemon, c.Id, c.Name));
         actions.Children.Add(logs);
         foreach (var action in DeviceContainers.ActionsFor(c, isAdmin))
         {
@@ -384,13 +425,15 @@ public sealed class DeviceContainersWindow : Window
         Render();
         try
         {
-            var result = await cred.Gateway.DeviceContainerActionAsync(cred.Token, _deviceId, daemon, c, action);
+            var result = await cred.Gateway.ContainerActionAsync(cred.Token, _subject, daemon, c, action);
             Show(DeviceContainers.Done(result), InfoBarSeverity.Success, brief: true);
         }
         catch (Exception e)
         {
             if (e is not GatewayException) App.LogCrash(e);
-            Show(DeviceContainers.ActionError(e), InfoBarSeverity.Error);
+            Show(DeviceContainers.ActionError(e, _subject.IsSsh), InfoBarSeverity.Error);
+            // Shared read-only after all: no more change buttons.
+            if (_subject.IsSsh && DeviceSubject.IsReadOnlyRefusal(e)) SetSubject(_subject with { ReadOnly = true });
         }
         finally
         {
@@ -423,12 +466,12 @@ public sealed class DeviceContainerLogsWindow : Window
 {
     private static readonly Dictionary<string, DeviceContainerLogsWindow> OpenWindows = new(StringComparer.Ordinal);
 
-    public static void OpenFor(string deviceId, string daemon, string containerId, string name)
+    public static void OpenFor(DeviceSubject subject, string daemon, string containerId, string name)
     {
-        var key = $"{deviceId}|{daemon}|{containerId}";
+        var key = $"{subject.Key}|{daemon}|{containerId}";
         if (!OpenWindows.TryGetValue(key, out var window))
         {
-            window = new DeviceContainerLogsWindow(key, deviceId, daemon, containerId, name);
+            window = new DeviceContainerLogsWindow(key, subject, daemon, containerId, name);
             OpenWindows[key] = window;
         }
         window.AppWindow.Show();
@@ -436,7 +479,8 @@ public sealed class DeviceContainerLogsWindow : Window
         _ = window.Load();
     }
 
-    private readonly string _deviceId, _daemon, _containerId;
+    private readonly DeviceSubject _subject;
+    private readonly string _daemon, _containerId;
     private readonly ComboBox _tail = new() { Width = 120 };
     private readonly TextBox _filter = new() { Width = 260 };
     private readonly Button _refresh = new();
@@ -459,9 +503,9 @@ public sealed class DeviceContainerLogsWindow : Window
     private static readonly Windows.UI.Color Danger = ColorHelper.FromArgb(255, 0xFF, 0x6B, 0x7A);
     private static readonly Windows.UI.Color Warning = ColorHelper.FromArgb(255, 0xFB, 0xBF, 0x24);
 
-    private DeviceContainerLogsWindow(string key, string deviceId, string daemon, string containerId, string name)
+    private DeviceContainerLogsWindow(string key, DeviceSubject subject, string daemon, string containerId, string name)
     {
-        _deviceId = deviceId;
+        _subject = subject;
         _daemon = daemon;
         _containerId = containerId;
         Title = DeviceContainers.LogsTitle(name);
@@ -562,7 +606,7 @@ public sealed class DeviceContainerLogsWindow : Window
         _refresh.IsEnabled = false;
         try
         {
-            var logs = await c.Gateway.DeviceContainerLogsAsync(c.Token, _deviceId, _daemon, _containerId, Tail);
+            var logs = await c.Gateway.ContainerLogsAsync(c.Token, _subject, _daemon, _containerId, Tail);
             if (_closed || seq != _seq) return;
             _raw = logs.Text;
             _error.Visibility = Visibility.Collapsed;
@@ -572,7 +616,7 @@ public sealed class DeviceContainerLogsWindow : Window
         catch (Exception e)
         {
             if (e is not GatewayException) App.LogCrash(e);
-            if (!_closed && seq == _seq) ShowError(DeviceContainers.LogsError(e));
+            if (!_closed && seq == _seq) ShowError(DeviceContainers.LogsError(e, _subject.IsSsh));
         }
         finally
         {

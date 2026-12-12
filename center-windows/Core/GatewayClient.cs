@@ -59,6 +59,12 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
             {
                 var code = json?["error"]?.GetValueKind() == JsonValueKind.String ? json["error"]!.GetValue<string>() : "";
                 var serverMessage = json?["message"]?.GetValueKind() == JsonValueKind.String ? json["message"]!.GetValue<string>() : null;
+                // The SSH server routes answer {ok:false, error: <text>, code: <code>}: the code is the code, the text the server's own.
+                if (json?["code"]?.GetValueKind() == JsonValueKind.String && json["code"]!.GetValue<string>() is { Length: > 0 } explicitCode)
+                {
+                    serverMessage ??= code.Length > 0 ? code : null;
+                    code = explicitCode;
+                }
                 throw new GatewayException(GatewayErrorKind.Http, status, code, Texts.ForErrorCode(code, status), serverMessage);
             }
             return json;
@@ -221,49 +227,76 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
         }
     }
 
-    // ---- Konteynerler screen (agent devices) ----
+    // ---- Konteynerler and Servisler screens (agent devices and shared SSH servers) ----
 
-    /// <summary>Konteynerler: a device's Docker containers (viewer and up). 409 device_offline, 422 the device's own sentence (no Docker, not Linux).</summary>
-    public async Task<DeviceContainerList> DeviceContainersAsync(string token, string deviceId, CancellationToken ct = default) =>
-        DeviceContainers.Parse(await SendAsync(HttpMethod.Get, $"/api/devices/{DeviceGuid(deviceId):D}/containers", token, null, ct).ConfigureAwait(false))
-        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+    private static string SubjectPath(DeviceSubject subject) => subject.BasePath ?? throw InvalidRequest();
+
+    private static GatewayException BadReply() =>
+        new(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    /// <summary>
+    /// Konteynerler: the subject's Docker containers (viewer and up). 409
+    /// device_offline / connector_offline, 404 an SSH server not found or not
+    /// shared, 422 the device's own sentence (no Docker, not Linux).
+    /// </summary>
+    public async Task<DeviceContainerList> ContainersAsync(string token, DeviceSubject subject, CancellationToken ct = default) =>
+        DeviceContainers.Parse(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/containers", token, null, ct).ConfigureAwait(false))
+        ?? throw BadReply();
 
     /// <summary>A container's last <paramref name="tail"/> log lines (viewer and up; secrets already masked).</summary>
-    public async Task<ContainerLogs> DeviceContainerLogsAsync(string token, string deviceId, string daemon, string containerId, int tail, CancellationToken ct = default) =>
-        DeviceContainers.ParseLogs(await SendAsync(HttpMethod.Get, $"/api/devices/{DeviceGuid(deviceId):D}/containers/logs" + DeviceContainers.LogsQuery(daemon, containerId, tail), token, null, ct).ConfigureAwait(false))
-        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+    public async Task<ContainerLogs> ContainerLogsAsync(string token, DeviceSubject subject, string daemon, string containerId, int tail, CancellationToken ct = default) =>
+        DeviceContainers.ParseLogs(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/containers/logs" + DeviceContainers.LogsQuery(daemon, containerId, tail), token, null, ct).ConfigureAwait(false))
+        ?? throw BadReply();
 
     /// <summary>
     /// Starts, stops or restarts a listed container (admin or owner; 403
-    /// otherwise). A refusal (e.g. WECOMMANDER's own containers) is a 422 whose
-    /// <see cref="GatewayException.Code"/> is the device's own sentence.
+    /// otherwise). A refusal (e.g. WECOMMANDER's own containers, an SSH server
+    /// shared read-only) is a 422 with the server's own sentence.
     /// </summary>
-    public async Task<ContainerActionResult> DeviceContainerActionAsync(string token, string deviceId, string daemon, DockerContainer container, ContainerAction action, CancellationToken ct = default) =>
+    public async Task<ContainerActionResult> ContainerActionAsync(string token, DeviceSubject subject, string daemon, DockerContainer container, ContainerAction action, CancellationToken ct = default) =>
         DeviceContainers.ParseAction(
-            await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/containers/action", token, DeviceContainers.ActionBody(daemon, container, action), ct).ConfigureAwait(false),
+            await SendAsync(HttpMethod.Post, SubjectPath(subject) + "/containers/action", token, DeviceContainers.ActionBody(daemon, container, action), ct).ConfigureAwait(false),
             container.Name);
 
-    // ---- Servisler screen (agent devices) ----
+    /// <summary>Servisler: the subject's systemd services (viewer and up); errors as <see cref="ContainersAsync"/>.</summary>
+    public async Task<DeviceServiceList> ServicesAsync(string token, DeviceSubject subject, CancellationToken ct = default) =>
+        DeviceServices.Parse(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/services", token, null, ct).ConfigureAwait(false))
+        ?? throw BadReply();
 
-    /// <summary>Servisler: a device's systemd services (viewer and up). 409 device_offline, 422 the device's own sentence (no systemd, not Linux).</summary>
-    public async Task<DeviceServiceList> DeviceServicesAsync(string token, string deviceId, CancellationToken ct = default) =>
-        DeviceServices.Parse(await SendAsync(HttpMethod.Get, $"/api/devices/{DeviceGuid(deviceId):D}/services", token, null, ct).ConfigureAwait(false))
-        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
-
-    /// <summary>A unit's journal lines, oldest first (viewer and up; secrets already masked). 422 when the agent's system logs are off.</summary>
-    public async Task<ServiceLogs> DeviceServiceLogsAsync(string token, string deviceId, string unit, int sinceMinutes, string? level, int limit = DeviceServices.DefaultLogLimit, CancellationToken ct = default) =>
-        DeviceServices.ParseLogs(await SendAsync(HttpMethod.Get, $"/api/devices/{DeviceGuid(deviceId):D}/services/logs" + DeviceServices.LogsQuery(unit, sinceMinutes, limit, level), token, null, ct).ConfigureAwait(false))
-        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+    /// <summary>A unit's journal lines, oldest first (viewer and up; secrets already masked). 422 when the agent's system logs are off, and always for an SSH server.</summary>
+    public async Task<ServiceLogs> ServiceLogsAsync(string token, DeviceSubject subject, string unit, int sinceMinutes, string? level, int limit = DeviceServices.DefaultLogLimit, CancellationToken ct = default) =>
+        DeviceServices.ParseLogs(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/services/logs" + DeviceServices.LogsQuery(unit, sinceMinutes, limit, level), token, null, ct).ConfigureAwait(false))
+        ?? throw BadReply();
 
     /// <summary>
     /// Starts, stops, restarts, enables or disables a listed unit (admin or
-    /// owner; 403 otherwise). A refusal (a protected unit, no root) is a 422
-    /// whose <see cref="GatewayException.Code"/> is the device's own sentence.
+    /// owner; 403 otherwise). A refusal (a protected unit, no root, an SSH
+    /// server shared read-only) is a 422 with the server's own sentence.
     /// </summary>
-    public async Task<ServiceActionResult> DeviceServiceActionAsync(string token, string deviceId, SystemdService service, ServiceAction action, CancellationToken ct = default) =>
+    public async Task<ServiceActionResult> ServiceActionAsync(string token, DeviceSubject subject, SystemdService service, ServiceAction action, CancellationToken ct = default) =>
         DeviceServices.ParseAction(
-            await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/services/action", token, DeviceServices.ActionBody(service, action), ct).ConfigureAwait(false),
+            await SendAsync(HttpMethod.Post, SubjectPath(subject) + "/services/action", token, DeviceServices.ActionBody(service, action), ct).ConfigureAwait(false),
             service.Unit, action);
+
+    // The agent-device forms (a device id).
+
+    public Task<DeviceContainerList> DeviceContainersAsync(string token, string deviceId, CancellationToken ct = default) =>
+        ContainersAsync(token, DeviceSubject.Device(deviceId, ""), ct);
+
+    public Task<ContainerLogs> DeviceContainerLogsAsync(string token, string deviceId, string daemon, string containerId, int tail, CancellationToken ct = default) =>
+        ContainerLogsAsync(token, DeviceSubject.Device(deviceId, ""), daemon, containerId, tail, ct);
+
+    public Task<ContainerActionResult> DeviceContainerActionAsync(string token, string deviceId, string daemon, DockerContainer container, ContainerAction action, CancellationToken ct = default) =>
+        ContainerActionAsync(token, DeviceSubject.Device(deviceId, ""), daemon, container, action, ct);
+
+    public Task<DeviceServiceList> DeviceServicesAsync(string token, string deviceId, CancellationToken ct = default) =>
+        ServicesAsync(token, DeviceSubject.Device(deviceId, ""), ct);
+
+    public Task<ServiceLogs> DeviceServiceLogsAsync(string token, string deviceId, string unit, int sinceMinutes, string? level, int limit = DeviceServices.DefaultLogLimit, CancellationToken ct = default) =>
+        ServiceLogsAsync(token, DeviceSubject.Device(deviceId, ""), unit, sinceMinutes, level, limit, ct);
+
+    public Task<ServiceActionResult> DeviceServiceActionAsync(string token, string deviceId, SystemdService service, ServiceAction action, CancellationToken ct = default) =>
+        ServiceActionAsync(token, DeviceSubject.Device(deviceId, ""), service, action, ct);
 
     // ---- Dosyalar and Terminal screens (agent devices) ----
 

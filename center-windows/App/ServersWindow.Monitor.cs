@@ -25,8 +25,9 @@ namespace Wecommander.Center;
 /// with an "SSH" badge and "(computer) üzerinden", and without those buttons,
 /// update, agent version, latency or network speed. Every card's "…" menu
 /// (and right click) opens its "Yapay zekâ yetkileri" (AiPermissionsWindow), and
-/// for an online agent device "Konteynerler" (DeviceContainersWindow) and "Servisler"
-/// (DeviceServicesWindow). The second tab,
+/// for an online agent device or SSH server "Konteynerler" (DeviceContainersWindow)
+/// and "Servisler" (DeviceServicesWindow; an SSH server's fleet id is its gateway
+/// target id). The second tab,
 /// "Canlı Akış", is in ServersWindow.Live.cs.
 /// </summary>
 public sealed partial class ServersWindow
@@ -456,14 +457,14 @@ public sealed partial class ServersWindow
             _containers.Text = L.T("Konteynerler");
             _containers.Click += (_, _) =>
             {
-                try { if (_id.Length > 0 && !_isSsh) DeviceContainersWindow.OpenFor(_id, _deviceName); }
+                try { if (_id.Length > 0) DeviceContainersWindow.OpenFor(Subject); }
                 catch (Exception e) { App.LogCrash(e); }
             };
             menu.Items.Add(_containers);
             _services.Text = L.T("Servisler");
             _services.Click += (_, _) =>
             {
-                try { if (_id.Length > 0 && !_isSsh) DeviceServicesWindow.OpenFor(_id, _deviceName); }
+                try { if (_id.Length > 0) DeviceServicesWindow.OpenFor(Subject); }
                 catch (Exception e) { App.LogCrash(e); }
             };
             menu.Items.Add(_services);
@@ -523,6 +524,9 @@ public sealed partial class ServersWindow
             };
         }
 
+        /// <summary>The card's device, or its SSH server (whose fleet id is its gateway target id).</summary>
+        private DeviceSubject Subject => _isSsh ? DeviceSubject.Ssh(_id, _deviceName) : DeviceSubject.Device(_id, _deviceName);
+
         private static StackPanel CardButtonLabel(IconName icon, string text)
         {
             var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
@@ -543,8 +547,8 @@ public sealed partial class ServersWindow
             _canEnd = FleetView.CanEndProcesses(item);
             _processes.Visibility = FleetView.ShowsProcesses(item) ? Visibility.Visible : Visibility.Collapsed;
             _terminal.Visibility = _files.Visibility = _processes.Visibility;
-            _containers.Visibility = _processes.Visibility;
-            _services.Visibility = _processes.Visibility;
+            _containers.Visibility = FleetView.ShowsContainers(item) ? Visibility.Visible : Visibility.Collapsed;
+            _services.Visibility = _containers.Visibility;
             _dot.Fill = status switch
             {
                 FleetStatus.Online => new SolidColorBrush(FleetSuccess),

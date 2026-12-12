@@ -960,8 +960,13 @@ public sealed partial class ServersWindow : Window
             }));
         }
         // Shared with remote AI: its permissions on wecommander.app (trust, run as, safety net, allowed commands), edited here.
+        // Konteynerler and Servisler run over SSH on the computer that shares it (not shown for a host that is not shared).
         if (AiPermissions.TargetIdFor(host, App.Current.Me?.CenterId) is { } targetId && App.Current.Token is not null)
+        {
             flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => OpenDeviceWindow(() => AiPermissionsWindow.OpenForSshTarget(targetId, host.Label))));
+            flyout.Items.Add(Item(L.T("Konteynerler"), () => OpenDeviceWindow(() => DeviceContainersWindow.OpenFor(DeviceSubject.Ssh(targetId, host.Label)))));
+            flyout.Items.Add(Item(L.T("Servisler"), () => OpenDeviceWindow(() => DeviceServicesWindow.OpenFor(DeviceSubject.Ssh(targetId, host.Label)))));
+        }
         AddRootSetupItems(flyout, host);
         flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(Item(L.T("Sil"), () => _ = ConfirmDelete(host)));

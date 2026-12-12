@@ -385,6 +385,9 @@ public static class DeviceServices
     public static string TruncatedNote => L.T("İlk 1000 servis gösteriliyor.");
     public static string NoPrivilegeNote => L.T("Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.");
     public static string NoServices => L.T("Bu cihazda servis yok.");
+    public static string NoServicesFor(bool ssh) => ssh ? L.T("Bu sunucuda servis yok.") : NoServices;
+    /// <summary>Why nothing can be changed: the agent's rights, or the SSH user's.</summary>
+    public static string NoPrivilegeNoteFor(bool ssh) => ssh ? L.T("Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.") : NoPrivilegeNote;
     public static string NoMatches => L.T("Bu süzgece uyan servis yok.");
     public static string LogsTruncatedNote => L.T("Daha eski kayıtlar gösterilmiyor.");
     public static string NoLogLines => L.T("Bu aralıkta kayıt yok.");
@@ -495,16 +498,17 @@ public static class DeviceServices
     public static bool IsDeviceRefusal(Exception e) => e is GatewayException { Status: 422 };
 
     /// <summary>Why the list could not be read, never empty.</summary>
-    public static string ListError(Exception e) => Error(e, L.T("Servisler okunamadı: "), L.T("Servisler okunamadı."));
+    public static string ListError(Exception e, bool ssh = false) => Error(e, ssh, L.T("Servisler okunamadı: "), L.T("Servisler okunamadı."));
 
     /// <summary>Why the logs could not be read, never empty.</summary>
-    public static string LogsError(Exception e) => Error(e, L.T("Loglar okunamadı: "), L.T("Loglar okunamadı."));
+    public static string LogsError(Exception e, bool ssh = false) => Error(e, ssh, L.T("Loglar okunamadı: "), L.T("Loglar okunamadı."));
 
     /// <summary>Why an action failed, never empty.</summary>
-    public static string ActionError(Exception e) => Error(e, L.T("Servis işlemi yapılamadı: "), L.T("Servis işlemi yapılamadı."));
+    public static string ActionError(Exception e, bool ssh = false) => Error(e, ssh, L.T("Servis işlemi yapılamadı: "), L.T("Servis işlemi yapılamadı."));
 
-    private static string Error(Exception e, string prefix, string bare) => e switch
+    private static string Error(Exception e, bool ssh, string prefix, string bare) => e switch
     {
+        _ when DeviceSubject.SshErrorText(e, ssh) is { } sshText => sshText,
         GatewayException { Code: "device_offline" } => L.T("Cihaz çevrimdışı."),
         GatewayException { Code: "device_not_found" } => L.T("Cihaz bulunamadı."),
         GatewayException { Status: 403 } => L.T("Bu işlem için yönetici yetkisi gerekir."),
