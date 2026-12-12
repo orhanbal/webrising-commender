@@ -423,6 +423,17 @@ function canChangePermissions(principal: Principal) {
   return (principal.authKind === "session" || principal.authKind === "center") && Boolean(principal.userId);
 }
 
+/** Who may change a command allowlist: a browser session, or the signed-in
+ *  desktop app — where adding a command (which widens what AI may run without
+ *  approval) needs the current password, as raising trust does. Removing
+ *  one only narrows. Never an AI client or API key. */
+async function allowlistChangeAllowed(principal: Principal, adding: boolean, password: string | undefined) {
+  if (principal.authKind === "session" && principal.userId) return "ok";
+  if (principal.authKind !== "center" || !principal.userId) return "browser_session_required";
+  if (!adding) return "ok";
+  return (await reauthenticated(principal.userId, password)) ? "ok" : "reauthentication_failed";
+}
+
 const TRUST_ORDER = { strict: 0, standard: 1, full: 2 } as const;
 
 /** Widening trust needs the current password. "full" always does; from the
@@ -4846,11 +4857,9 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       // Changes: a browser session, or the signed-in desktop app for trust,
       // run as and the safety net (widening always needs the password there).
       // The command allowlist stays browser-only. No AI client or API key.
-      if (req.method !== "GET") {
-        const allowed = what === "command-allowlist"
-          ? principal!.authKind === "session" && Boolean(principal!.userId)
-          : canChangePermissions(principal!);
-        if (!allowed) return void json(res, 403, { error: "browser_session_required" });
+      // The password check for adding an allowed command comes below.
+      if (req.method !== "GET" && !canChangePermissions(principal!)) {
+        return void json(res, 403, { error: "browser_session_required" });
       }
       const target = (await ownSshTargets(principal!)).find((t) => t.target_id === targetId);
       if (!target) return void json(res, 404, { error: "target_not_found" });
@@ -4865,8 +4874,15 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         return void json(res, 200, { items: rows.rows });
       }
       if (what === "command-allowlist") {
+        if (req.method === "DELETE") {
+          const allowed = await allowlistChangeAllowed(principal!, false, undefined);
+          if (allowed !== "ok") return void json(res, 403, { error: allowed });
+        }
         if (req.method === "POST" && !entryId) {
-          const body = z.object({ pattern: z.string().max(512) }).parse(await readJson(req));
+          const body = z.object({ pattern: z.string().max(512), currentPassword: z.string().min(1).max(256).optional() })
+            .parse(await readJson(req));
+          const allowed = await allowlistChangeAllowed(principal!, true, body.currentPassword);
+          if (allowed !== "ok") return void json(res, 403, { error: allowed });
           const pattern = normalizePattern(body.pattern);
           if (!pattern) return void json(res, 400, { error: "pattern_not_allowed" });
           const count = await db.query<{ n: number }>(
@@ -5121,6 +5137,9 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         [deviceId, principal!.organizationId],
       );
       if (!device.rowCount) return void json(res, 404, { error: "device_not_found" });
+      if (req.method !== "GET" && !canChangePermissions(principal!)) {
+        return void json(res, 403, { error: "browser_session_required" });
+      }
       if (req.method === "GET" && !entryId) {
         const rows = await db.query(
           "select id,pattern,created_by,created_at from device_command_allowlist where organization_id=$1 and device_id=$2 order by created_at",
@@ -5128,11 +5147,15 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         );
         return void json(res, 200, { items: rows.rows });
       }
-      if (principal!.authKind !== "session") {
-        return void json(res, 403, { error: "browser_session_required" });
+      if (req.method === "DELETE") {
+        const allowed = await allowlistChangeAllowed(principal!, false, undefined);
+        if (allowed !== "ok") return void json(res, 403, { error: allowed });
       }
       if (req.method === "POST" && !entryId) {
-        const body = z.object({ pattern: z.string().max(512) }).parse(await readJson(req));
+        const body = z.object({ pattern: z.string().max(512), currentPassword: z.string().min(1).max(256).optional() })
+          .parse(await readJson(req));
+        const allowed = await allowlistChangeAllowed(principal!, true, body.currentPassword);
+        if (allowed !== "ok") return void json(res, 403, { error: allowed });
         const pattern = normalizePattern(body.pattern);
         if (!pattern) return void json(res, 400, { error: "pattern_not_allowed" });
         const count = await db.query<{ n: number }>(
