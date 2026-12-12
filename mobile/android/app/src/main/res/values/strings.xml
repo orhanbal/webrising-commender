@@ -864,4 +864,30 @@
     <string name="network_agent_update">The agent on the device doesn\'t support this; update the agent.</string>
     <string name="network_needs_root">This needs root.</string>
     <string name="network_forbidden">You don\'t have permission to see this.</string>
+    <!-- Geçmiş (INF-15): metric history charts -->
+    <string name="history_button">History</string>
+    <string name="history_title">History · %1$s</string>
+    <string name="history_range_1h">1 h</string>
+    <string name="history_range_6h">6 h</string>
+    <string name="history_range_24h">24 h</string>
+    <string name="history_range_7d">7 days</string>
+    <string name="history_range_30d">30 days</string>
+    <string name="history_range_90d">90 days</string>
+    <string name="history_range_1y">1 year</string>
+    <string name="history_series_cpu">CPU %</string>
+    <string name="history_series_mem">Memory %</string>
+    <string name="history_series_disk">Disk %</string>
+    <string name="history_series_load">Load (1 min)</string>
+    <string name="history_series_swap">Swap %</string>
+    <string name="history_series_gpu_temp">GPU temperature °C</string>
+    <string name="history_series_gpu_util">GPU usage %</string>
+    <string name="history_series_gpu_mem">GPU memory %</string>
+    <string name="history_series_cpu_temp">CPU temperature °C</string>
+    <string name="history_empty">No measurements in this period.</string>
+    <string name="history_unsupported">This server doesn\'t support metric history yet.</string>
+    <string name="history_legend_offline">Shaded: offline</string>
+    <string name="history_legend_max">Faint line: highest</string>
+    <string name="history_latest">latest: %1$s</string>
+    <string name="history_point_max">(highest %1$s)</string>
+    <string name="history_point_offline">offline</string>
 </resources>

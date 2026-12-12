@@ -506,6 +506,16 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
             ? IncidentContexts.From(o)
             : throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
 
+    /// <summary>
+    /// "Geçmiş" (INF-15): the metric history of an agent device or a shared SSH
+    /// server over one of <see cref="MetricHistories.Ranges"/> (viewer and up).
+    /// 400 invalid_range; 404 an unknown or foreign id (or an older server).
+    /// </summary>
+    public async Task<MetricHistory> MetricHistoryAsync(string token, DeviceSubject subject, string range, CancellationToken ct = default) =>
+        (await SendAsync(HttpMethod.Get, MetricHistories.Path(subject, range) ?? throw InvalidRequest(), token, null, ct).ConfigureAwait(false)) is JsonObject o
+            ? MetricHistories.From(o)
+            : throw BadReply();
+
     /// <summary>"Onayla": someone is on it (changes nothing on the machine). 409 already_resolved.</summary>
     public async Task<AlertItem> AcknowledgeAlertAsync(string token, string id, CancellationToken ct = default) =>
         Read<AlertItem>(await SendAsync(HttpMethod.Post, $"/api/alerts/{Uuid(id)}/acknowledge", token, new { }, ct).ConfigureAwait(false));

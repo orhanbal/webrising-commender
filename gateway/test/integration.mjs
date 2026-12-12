@@ -1763,7 +1763,9 @@ for (const advertised of advertisedTools) {
     "server_process_signal", "server_timers_list", "docker_containers_list", "docker_container_logs", "docker_container_action",
     "service_list", "service_logs", "service_action", "machine_power", "listening_ports", "firewall_status", "security_summary",
     // Also takes alert_id instead (the target comes from the alert).
-    "incident_context"];
+    "incident_context",
+    // Stored history only (metric-history.ts): device_id or target, range.
+    "metric_history"];
   // Workspace-level scheduled task tools: no device (create names the device it runs on).
   const workspaceTools = ["scheduled_tasks_list", "scheduled_task_update", "scheduled_task_delete", "scheduled_task_run_now"];
   if (dcCompatible.includes(advertised.name)) {

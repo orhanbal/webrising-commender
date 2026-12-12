@@ -1002,6 +1002,38 @@ export async function migrate() {
     alter table device_metric_samples add column if not exists gpu_util_max double precision;
     alter table device_metric_samples add column if not exists gpu_mem_pct double precision;
     alter table device_metric_samples add column if not exists cpu_temp double precision;
+    -- P5e (INF-15, metric-history.ts): hourly and daily rollups of the samples
+    -- ('1h' kept 90 days, '1d' 400 days); averages and maxima over online samples.
+    create table if not exists device_metric_rollups (
+      id bigserial primary key,
+      organization_id uuid not null references organizations(id) on delete cascade,
+      device_id uuid references devices(id) on delete cascade,
+      ssh_target_id text,
+      resolution text not null check (resolution in ('1h','1d')),
+      bucket timestamptz not null,
+      samples int not null default 0,
+      online_samples int not null default 0,
+      cpu_avg double precision,
+      cpu_max double precision,
+      mem_avg double precision,
+      mem_max double precision,
+      disk_max double precision,
+      load1_avg double precision,
+      load1_max double precision,
+      swap_max double precision,
+      gpu_temp_max double precision,
+      gpu_util_avg double precision,
+      gpu_util_max double precision,
+      gpu_mem_max double precision,
+      cpu_temp_avg double precision,
+      cpu_temp_max double precision,
+      check ((device_id is null) <> (ssh_target_id is null))
+    );
+    create unique index if not exists device_metric_rollups_device_uidx
+      on device_metric_rollups(device_id,resolution,bucket) where device_id is not null;
+    create unique index if not exists device_metric_rollups_ssh_uidx
+      on device_metric_rollups(organization_id,ssh_target_id,resolution,bucket) where ssh_target_id is not null;
+    create index if not exists device_metric_rollups_bucket_idx on device_metric_rollups(resolution,bucket);
     create table if not exists alert_events (
       id uuid primary key default gen_random_uuid(),
       organization_id uuid not null references organizations(id) on delete cascade,
@@ -1266,6 +1298,9 @@ export async function housekeeping() {
   );
   // Alerts (P3): raw samples 7 days, resolved events 90 days, ended mutes a day.
   await db.query("delete from device_metric_samples where at < now() - interval '7 days'");
+  // Metric history (P5e): hourly rollups 90 days, daily rollups 400 days.
+  await db.query("delete from device_metric_rollups where resolution='1h' and bucket < now() - interval '90 days'");
+  await db.query("delete from device_metric_rollups where resolution='1d' and bucket < now() - interval '400 days'");
   await db.query("delete from alert_events where state='resolved' and resolved_at < now() - interval '90 days'");
   await db.query("delete from alert_mutes where until < now() - interval '1 day'");
   await db.query("delete from power_operations where requested_at < now() - interval '90 days'");

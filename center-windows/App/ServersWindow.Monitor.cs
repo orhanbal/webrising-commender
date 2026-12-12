@@ -557,6 +557,15 @@ public sealed partial class ServersWindow
                 catch (Exception e) { App.LogCrash(e); }
             };
             menu.Items.Add(_network);
+            // Geçmiş (INF-15): the server's metric history; every device and SSH server, online or not.
+            var history = new MenuFlyoutItem { Text = MetricHistories.MenuText };
+            ToolTipService.SetToolTip(history, MetricHistories.ButtonTip);
+            history.Click += (_, _) =>
+            {
+                try { if (_id.Length > 0) MetricHistoryWindow.OpenFor(Subject); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            menu.Items.Add(history);
             menu.Items.Add(_powerSeparator);
             _restart.Text = MachinePower.MenuText(PowerAction.Restart);
             _restart.Click += (_, _) =>

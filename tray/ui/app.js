@@ -426,6 +426,7 @@ function monitorCard(c) {
     const actions = actionRow([
       ...(stateName === "online" ? sshButtons({ id: c.id, name: c.name }) : []),
       ...sshWorkspaceButtons({ id: c.id, name: c.name }, canUpdate() && c.sshTerminal === true),
+      historyButton({ kind: "ssh", id: c.id, name: c.name }),
       permsButton({ kind: "ssh", id: c.id, name: c.name }),
       ...powerButtons(c, "ssh")]);
     if (actions) body.push(actions);
@@ -433,6 +434,7 @@ function monitorCard(c) {
   }
   const actions = actionRow([
     ...(stateName === "online" ? deviceButtons({ id: c.id, name: c.name, canEndProcesses: c.canEndProcesses === true }) : []),
+    historyButton({ kind: "device", id: c.id, name: c.name }),
     permsButton({ kind: "device", id: c.id, name: c.name }),
     ...powerButtons(c, "device")]);
   if (actions) body.push(actions);
@@ -947,15 +949,16 @@ function closeProcs() {
   leaveScreen("procScreen");
 }
 
-// A device screen (Süreçler, Konteynerler, Servisler, Ağ ve güvenlik, Terminal, Dosyalar, Yapay zekâ yetkileri) takes the whole panel; only
+// A device screen (Süreçler, Konteynerler, Servisler, Ağ ve güvenlik, Geçmiş, Terminal, Dosyalar, Yapay zekâ yetkileri) takes the whole panel; only
 // one is open at a time.
-const SCREENS = ["procScreen", "ctrScreen", "svcScreen", "netScreen", "termScreen", "fileScreen", "permScreen"];
+const SCREENS = ["procScreen", "ctrScreen", "svcScreen", "netScreen", "histScreen", "termScreen", "fileScreen", "permScreen"];
 
 function enterScreen(id) {
   if (id !== "procScreen") closeProcs();
   if (id !== "ctrScreen") closeCtrs();
   if (id !== "svcScreen") closeSvcs();
   if (id !== "netScreen") closeNet();
+  if (id !== "histScreen") closeHistory();
   if (id !== "termScreen") closeTerm();
   if (id !== "fileScreen") closeFiles();
   if (id !== "permScreen") closePerms();
@@ -1571,6 +1574,156 @@ function renderNet() {
 $("netBack").addEventListener("click", closeNet);
 $("netRefresh").addEventListener("click", () => loadNet());
 $("netExposedOnly").addEventListener("change", renderNet);
+
+// ---- Geçmiş: the server's metric history (history.rs shapes the charts; plain SVG here) ----
+// Opened from an İzleme card (in any state: the server keeps the history while the
+// machine is off) or from an alert's Ayrıntılar, as { kind: "device"|"ssh", id, name }.
+// Read on open, on a range chip and on "Yenile"; nothing here changes the machine.
+const hist = { device: null, range: "24h", view: null, error: null, loading: false, gen: 0 };
+const HIST_W = 1000, HIST_H = 100, HIST_PX = 90;
+
+function histOpen() { return !!hist.device; }
+
+function openHistory(device) {
+  hist.device = { kind: device.kind === "ssh" ? "ssh" : "device", id: device.id, name: device.name || "" };
+  hist.view = null; hist.error = null; hist.range = "24h";
+  enterScreen("histScreen");
+  renderHistory();
+  loadHistory();
+}
+
+function closeHistory() {
+  if (!histOpen()) return;
+  hist.device = null; hist.view = null; hist.error = null; hist.loading = false; hist.gen += 1;
+  leaveScreen("histScreen");
+}
+
+async function loadHistory() {
+  if (!histOpen()) return;
+  hist.gen += 1;
+  const gen = hist.gen;
+  const d = hist.device;
+  hist.loading = true;
+  renderHistory();
+  try {
+    const view = await invoke("metric_history", { id: d.id, kind: d.kind, name: d.name, range: hist.range });
+    if (hist.gen === gen) { hist.view = view; hist.error = null; }
+  } catch (error) {
+    if (hist.gen === gen) { hist.view = null; hist.error = errorText(error); }
+  }
+  if (hist.gen !== gen) return;
+  hist.loading = false;
+  renderHistory();
+}
+
+function renderHistory() {
+  if (!histOpen()) return;
+  const v = hist.view;
+  $("histTitle").textContent = (v && v.title) || "Geçmiş — " + hist.device.name;
+  $("histRefresh").disabled = hist.loading;
+  for (const b of document.querySelectorAll("#histRanges .chip")) {
+    const on = b.dataset.range === hist.range;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  }
+  $("histError").hidden = !hist.error;
+  $("histError").textContent = hist.error || "";
+  $("histStatus").textContent = hist.loading ? "Okunuyor…" : (v && v.empty ? "Bu aralıkta ölçüm yok." : "");
+  const nodes = v && !v.empty ? v.charts.map((c) => historyChart(v, c)) : [];
+  if (v && !v.empty && v.offline.length) {
+    nodes.push(el("div", { class: "small muted hlegend" }, el("i"), "Gölgeli: cihaz çevrimdışıydı"));
+  }
+  $("histCharts").replaceChildren(...nodes);
+}
+
+// One series: the average line (CPU and memory with their maximum as a faint line),
+// offline bands, the value axis on the right, local times below; the pointer (or a
+// finger) shows the value under it. Lines arrive already split at gaps.
+function historyChart(v, c) {
+  const span = Math.max(1, v.to - v.from);
+  const x = (t) => Math.max(0, Math.min(1, (t - v.from) / span)) * HIST_W;
+  const height = (c.hi - c.lo) || 1;
+  const y = (value) => HIST_H * (1 - (Math.max(c.lo, Math.min(c.hi, value)) - c.lo) / height);
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", `0 0 ${HIST_W} ${HIST_H}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", c.title);
+  const add = (name, attrs) => {
+    const node = document.createElementNS(SVG, name);
+    for (const [k, value] of Object.entries(attrs)) node.setAttribute(k, String(value));
+    svg.append(node);
+    return node;
+  };
+  for (const [a, b] of v.offline) {
+    const x0 = x(a), x1 = x(b);
+    if (x1 > x0) add("rect", { class: "off", x: x0.toFixed(1), y: 0, width: Math.max(x1 - x0, 1).toFixed(1), height: HIST_H });
+  }
+  add("path", { class: "grid", d: c.axis.map((a) => `M0 ${y(a.value).toFixed(1)} L${HIST_W} ${y(a.value).toFixed(1)}`).join(" ") });
+  const lineOf = (pieces) => pieces.filter((p) => p.length > 1)
+    .map((p) => p.map(([t, value], i) => `${i ? "L" : "M"}${x(t).toFixed(1)} ${y(value).toFixed(1)}`).join(" ")).join(" ");
+  // A lone point between gaps: a short round mark.
+  const dotsOf = (pieces) => pieces.filter((p) => p.length === 1)
+    .map(([[t, value]]) => `M${(x(t) - 2).toFixed(1)} ${y(value).toFixed(1)} L${(x(t) + 2).toFixed(1)} ${y(value).toFixed(1)}`).join(" ");
+  if (c.maxLines.length) add("path", { class: "max", d: lineOf(c.maxLines) || "M0 0" });
+  add("path", { class: "avg", d: lineOf(c.lines) || "M0 0" });
+  const dots = dotsOf(c.lines);
+  if (dots) add("path", { class: "dot", d: dots });
+  const cursor = add("path", { class: "cursor", d: "M0 0" });
+  const mark = add("path", { class: "dot", d: "M0 0" });
+  cursor.style.display = "none";
+  mark.style.display = "none";
+  const value = el("span", { class: "hval" });
+  const show = (clientX) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const t = v.from + Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * span;
+    const tolerance = Math.max(v.toleranceMs, (span / rect.width) * 6);
+    let best = null;
+    for (const p of c.hover) if (!best || Math.abs(p.at - t) < Math.abs(best.at - t)) best = p;
+    if (!best || Math.abs(best.at - t) > tolerance) { hide(); return; }
+    const px = x(best.at).toFixed(1);
+    cursor.setAttribute("d", `M${px} 0 L${px} ${HIST_H}`);
+    cursor.style.display = "";
+    if (best.value != null) {
+      const py = y(best.value).toFixed(1);
+      mark.setAttribute("d", `M${(x(best.at) - 2).toFixed(1)} ${py} L${(x(best.at) + 2).toFixed(1)} ${py}`);
+      mark.style.display = "";
+    } else {
+      mark.style.display = "none";
+    }
+    value.textContent = best.text;
+  };
+  const hide = () => { cursor.style.display = "none"; mark.style.display = "none"; value.textContent = ""; };
+  svg.addEventListener("pointermove", (e) => show(e.clientX));
+  svg.addEventListener("pointerdown", (e) => show(e.clientX));
+  svg.addEventListener("pointerleave", hide);
+  const yaxis = el("div", { class: "hyaxis", "aria-hidden": "true" },
+    ...c.axis.map((a) => el("span", { style: `top:${Math.max(0, Math.min(HIST_PX - 12, (y(a.value) / HIST_H) * HIST_PX - 6)).toFixed(0)}px` }, a.text)));
+  const n = v.ticks.length;
+  const xaxis = el("div", { class: "hxaxis", "aria-hidden": "true" },
+    ...v.ticks.map((tick, i) => el("span", {
+      style: `left:${((x(tick.at) / HIST_W) * 100).toFixed(2)}%;transform:translateX(${i === 0 ? "0" : i === n - 1 ? "-100%" : "-50%"})`,
+    }, tick.text)));
+  return el("div", { class: "hchart" },
+    el("div", { class: "hhead" }, el("strong", { class: "small" }, c.title), value),
+    el("div", { class: "hplot" }, svg, yaxis),
+    xaxis);
+}
+
+$("histBack").addEventListener("click", closeHistory);
+$("histRefresh").addEventListener("click", () => loadHistory());
+document.querySelectorAll("#histRanges .chip").forEach((b) => b.addEventListener("click", () => {
+  if (!histOpen() || hist.range === b.dataset.range) return;
+  hist.range = b.dataset.range;
+  hist.view = null;
+  loadHistory();
+}));
+
+function historyButton(subject) {
+  return el("button", { class: "mini", title: "Sunucunun kaydettiği işlemci, bellek, disk ve sıcaklık geçmişi: 1 saatten 1 yıla.",
+    onclick: () => openHistory(subject) }, "Geçmiş");
+}
 
 // ---- Servisler: one service's journal (a Windows service's Event Log lines, a Mac daemon's unified log) ----
 function openSvcLog(r) {
@@ -2719,7 +2872,7 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
-    if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeSvcs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; alerts.view = null; alerts.settings = null; alerts.notice = null; alerts.detail = null; eps.view = null; eps.pane = null; eps.notice = null; eps.deleting = null; eps.focus = null; }
+    if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeSvcs(); closeHistory(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; alerts.view = null; alerts.settings = null; alerts.notice = null; alerts.detail = null; eps.view = null; eps.pane = null; eps.notice = null; eps.deleting = null; eps.focus = null; }
     if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
     if (state.phase === "signedIn" && tab === "tasks") loadTasks();
     if (state.phase === "signedIn" && tab === "alerts") loadAlerts();
@@ -2880,6 +3033,10 @@ function renderAlertDetail() {
     el("button", { class: "mini ghost", onclick: closeAlertDetail, title: "Geri (Esc)" }, "← Alarmlar"),
     el("strong", { class: "grow" }, "Alarm ayrıntıları"),
     el("button", { class: "mini", disabled: d.loading, onclick: () => openAlertDetail(row) }, "Yenile"),
+    // The alert's device or SSH server (an endpoint check has none).
+    row.targetId && (row.kind === "device" || row.kind === "ssh")
+      ? historyButton({ kind: row.kind, id: row.targetId, name: (v && v.target) || row.target })
+      : null,
     copy);
   const parts = [head];
   const open = v ? v.stateText !== "Düzeldi" : row.open;
@@ -3451,6 +3608,7 @@ document.addEventListener("keydown", (event) => {
   if (ctrsOpen()) { ctrsBack(); return; }
   if (svcsOpen()) { svcsBack(); return; }
   if (netOpen()) { closeNet(); return; }
+  if (histOpen()) { closeHistory(); return; }
   if (termOpen()) { closeTerm(); return; }
   if (filesOpen()) { filesBack(); return; }
   if (permsOpen()) { closePerms(); return; }

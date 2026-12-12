@@ -16,7 +16,16 @@ struct PhoneAlertContextView: View {
 
     var body: some View {
         List {
-            Section { header }
+            Section {
+                header
+                if let target = historyTarget {
+                    NavigationLink {
+                        PhoneMetricHistoryView(target: target)
+                    } label: {
+                        Label(L.t("Geçmiş"), systemImage: "chart.xyaxis.line")
+                    }
+                }
+            }
             if let loadError {
                 Label(loadError, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Brand.danger)
             }
@@ -54,6 +63,17 @@ struct PhoneAlertContextView: View {
         }
         .refreshable { await load() }
         .task { if context == nil { await load() } }
+    }
+
+    /// "Geçmiş": the alert's device or SSH server, when it has one (not an endpoint check).
+    private var historyTarget: HistoryTarget? {
+        let name = context?.target.map(\.name).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (item.targetName.isEmpty ? L.t("Cihaz") : item.targetName)
+        if let id = item.deviceId {
+            return HistoryTarget(subject: .device(id: id, name: name))
+        }
+        if let id = item.sshTargetId { return HistoryTarget(subject: .ssh(targetId: id, name: name)) }
+        return nil
     }
 
     private var header: some View {

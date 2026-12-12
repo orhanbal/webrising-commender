@@ -65,7 +65,7 @@ private fun incidentKindText(kind: String): String = when (kind) {
  * machine wrote), with Kopyala (the whole JSON, for an AI chat). Yenile is the top bar's refresh.
  */
 @Composable
-fun AlertDetailsScreen(item: AlertItem, state: AlertsState, modifier: Modifier) {
+fun AlertDetailsScreen(item: AlertItem, state: AlertsState, modifier: Modifier, onHistory: (PermissionRef) -> Unit = {}) {
     val context = LocalContext.current
     val texts = remember(context) { alertTexts(context) }
     val copied = stringResource(R.string.alert_details_copied)
@@ -122,13 +122,19 @@ fun AlertDetailsScreen(item: AlertItem, state: AlertsState, modifier: Modifier) 
                 )
             }
         }
-        OutlinedButton(
-            onClick = {
-                context.getSystemService(ClipboardManager::class.java)
-                    ?.setPrimaryClip(ClipData.newPlainText("WECOMMANDER", details.json))
-                Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
-            },
-        ) { Text(stringResource(R.string.alert_details_copy)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    context.getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText("WECOMMANDER", details.json))
+                    Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+                },
+            ) { Text(stringResource(R.string.alert_details_copy)) }
+            // Geçmiş (INF-15): the metric history of the alert's device or SSH server, when it has one.
+            (alertHistoryRef(alert) ?: alertHistoryRef(item))?.let { ref ->
+                OutlinedButton(onClick = { onHistory(ref) }) { Text(stringResource(R.string.history_button)) }
+            }
+        }
         Text(stringResource(R.string.alert_details_copy_help), style = MaterialTheme.typography.bodySmall, color = muted)
 
         // Samples.

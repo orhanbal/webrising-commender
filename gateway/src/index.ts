@@ -100,6 +100,7 @@ import {
 import { probeFromGateway } from "./endpoint-probe.js";
 import { handleAlerts } from "./alerts-api.js";
 import { incidentContextFor, incidentRouteArgs, matchIncidentRoute } from "./incident-context.js";
+import { matchMetricsRoute, metricHistoryFor, metricsRouteArgs, rollupMetrics } from "./metric-history.js";
 import { NotifyLimiter } from "./alerts.js";
 import { principalUserId } from "./ssh-connector.js";
 
@@ -308,6 +309,8 @@ const alertSampler = startAlertSampler({
   store: pgAlertStore(alertQuery),
   poweredDown: () => poweredDownDevices(alertQuery),
   notify: (changes) => notifyAlerts(changes),
+  // Metric history (P5e): hourly and daily rollups, in this instance's round.
+  rollup: () => rollupMetrics(alertQuery),
   now: () => Date.now(),
   log: (line) => process.stderr.write(line + "\n"),
 }, process.env.ALERT_SAMPLER_DISABLED === "true" ? null : undefined);
@@ -4665,6 +4668,17 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       return void json(res, reply.status, reply.body);
     }
 
+    // Geçmiş (metric-history.ts): a device's or SSH server's metric history
+    // over a range; the same JSON as metric_history.
+    const metrics = matchMetricsRoute(req.method ?? "", url.pathname);
+    if (metrics) {
+      const reply = await metricHistoryFor(principal!, metricsRouteArgs(metrics, url.searchParams), {
+        query: alertQuery,
+        sshTargets: (p) => listSshTargets(p),
+      });
+      return void json(res, reply.status, reply.body);
+    }
+
     // Uç noktalar (endpoint-checks.ts): HTTP, TCP and TLS checks; viewer reads, admin changes.
     if (url.pathname === "/api/endpoint-checks" || url.pathname.startsWith("/api/endpoint-checks/")) {
       const reply = await handleEndpointChecks(req.method || "GET", url, principal!, () => readJson(req), {
@@ -4685,6 +4699,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         userId: (p) => principalUserId(p),
         audit: (p, deviceId, tool, risk, outcome, detail) => auditControl(p, deviceId, tool, risk, outcome, detail),
         sampleNow: (options) => alertSampler.runNow(options),
+        rollupNow: (options) => rollupMetrics(alertQuery, options),
       });
       if (reply) return void json(res, reply.status, reply.body);
     }

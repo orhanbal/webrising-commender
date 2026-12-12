@@ -187,6 +187,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Ağ ve güvenlik: a device's or shared SSH server's ports, firewall and security checks (read-only). */
     val network = NetworkModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
+    val history = HistoryModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
 
     /** A long poll cannot be interrupted; a reply that arrives after the loop restarted is dropped. */
     @Volatile
@@ -327,6 +328,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         alerts.reset()
         endpoints.reset()
         network.reset()
+        history.reset()
         liveGeneration++
         synchronized(liveCursor) { liveCursor.reset() }
         _live.value = LiveState()

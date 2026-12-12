@@ -45,6 +45,8 @@ struct FleetView: View {
     @State private var workspace: WorkspaceTarget?
     /// The device or SSH server whose "Yapay zekâ yetkileri" is open.
     @State private var permissions: AiPermissionsTarget?
+    /// The device or SSH server whose "Geçmiş" (the server's metric history) is open.
+    @State private var history: HistoryTarget?
 
     var body: some View {
         NavigationStack {
@@ -70,6 +72,7 @@ struct FleetView: View {
             .navigationDestination(item: $network) { target in DeviceNetworkView(target: target) }
             .navigationDestination(item: $workspace) { target in WorkspaceDestination(target: target) }
             .navigationDestination(item: $permissions) { target in AiPermissionsView(target: target) }
+            .navigationDestination(item: $history) { target in PhoneMetricHistoryView(target: target) }
         }
         .onAppear { model.fleetVisible = true }
         .onDisappear { model.fleetVisible = false }
@@ -127,7 +130,8 @@ struct FleetView: View {
                              // An SSH server's İzleme id is its target_id.
                              openPermissions: {
                                  permissions = AiPermissionsTarget(kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name)
-                             })
+                             },
+                             openHistory: { history = HistoryTarget(subject: ServerSubject(fleetItem: item)) })
                     .listRowBackground(
                         RoundedRectangle(cornerRadius: 18).fill(Brand.surfaceHigh)
                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Brand.stroke, lineWidth: 1))
@@ -166,6 +170,8 @@ struct FleetCardRow: View {
     var openFiles: (() -> Void)? = nil
     /// "Yapay zekâ yetkileri" of the device or SSH server (in the card's menu).
     var openPermissions: (() -> Void)? = nil
+    /// "Geçmiş": the server's metric history of the device or SSH server (any state).
+    var openHistory: (() -> Void)? = nil
     /// Yeniden başlat / Kapat waiting for the typed name.
     @State private var powerAsk: PowerAction?
 
@@ -234,6 +240,10 @@ struct FleetCardRow: View {
                 if !item.isSSH, let latency = FleetText.latency(item.rttMs) {
                     Text(latency).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
+                HStack { Spacer(minLength: 0); historyButton }
+            } else {
+                // The server keeps the history: it is there while the machine is off too.
+                HStack { Spacer(minLength: 0); historyButton }
             }
         }
         .padding(.vertical, 4)
@@ -276,6 +286,9 @@ struct FleetCardRow: View {
                     Button { openFiles() } label: { Label(L.t("Dosyalar"), systemImage: "folder") }
                 }
             }
+            if let openHistory {
+                Button { openHistory() } label: { Label(L.t("Geçmiş"), systemImage: "chart.xyaxis.line") }
+            }
             if let openPermissions {
                 Button { openPermissions() } label: { Label(L.t("Yapay zekâ yetkileri"), systemImage: "lock.shield") }
             }
@@ -300,8 +313,24 @@ struct FleetCardRow: View {
     /// "Terminal" and "Dosyalar" next to it, the same rule: online agent devices.
     /// An online shared SSH server has "Konteynerler", "Servisler", "Dosyalar" and, for admins
     /// and owners when it is not shared read-only, "Terminal".
+    /// "Geçmiş": the server's metric history (read-only).
+    @ViewBuilder
+    private var historyButton: some View {
+        if let openHistory {
+            Button { openHistory() } label: {
+                Label(L.t("Geçmiş"), systemImage: "chart.xyaxis.line")
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .tint(Brand.accent)
+            .accessibilityLabel(L.t("Geçmiş"))
+        }
+    }
+
     @ViewBuilder
     private var processesButton: some View {
+        historyButton
         if item.isSSH {
             if let openContainers {
                 Button { openContainers() } label: {

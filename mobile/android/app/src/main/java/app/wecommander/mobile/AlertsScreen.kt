@@ -80,12 +80,14 @@ fun AlertsScreen(
     endpoints: EndpointsState,
     endpointsModel: EndpointsModel,
     onOpen: (AlertItem) -> Unit,
+    /** Geçmiş (INF-15) of the alert's device or SSH server, from its details. */
+    onHistory: (PermissionRef) -> Unit = {},
 ) {
     var segment by rememberSaveable { mutableStateOf(AlertSegment.List) }
     LaunchedEffect(Unit) { if (state.settings == null) model.loadSettings() }
     // "Ayrıntılar" opens over the list (back and the top bar's refresh are MainActivity's).
     state.detailsFor?.let { item ->
-        AlertDetailsScreen(item, state, modifier)
+        AlertDetailsScreen(item, state, modifier, onHistory)
         return
     }
     // An endpoint's details or the endpoint editor, also from an endpoint alert.
