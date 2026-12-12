@@ -185,6 +185,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Uç noktalar: the endpoint checks (opened from Alarmlar). */
     val endpoints = EndpointsModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
 
+    /** Ağ ve güvenlik: a device's or shared SSH server's ports, firewall and security checks (read-only). */
+    val network = NetworkModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
+
     /** A long poll cannot be interrupted; a reply that arrives after the loop restarted is dropped. */
     @Volatile
     private var liveGeneration = 0
@@ -323,6 +326,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         permissions.reset()
         alerts.reset()
         endpoints.reset()
+        network.reset()
         liveGeneration++
         synchronized(liveCursor) { liveCursor.reset() }
         _live.value = LiveState()

@@ -145,6 +145,21 @@ pub async fn execute(action: AgentAction) -> Result<Value> {
         AgentAction::ServiceList => {
             json(wc_server::service_list(&sh).await.map_err(|e| anyhow!(e))?)
         }
+        AgentAction::ListeningPorts => json(
+            wc_server::listening_ports(&sh)
+                .await
+                .map_err(|e| anyhow!(e))?,
+        ),
+        AgentAction::FirewallStatus => json(
+            wc_server::firewall_status(&sh)
+                .await
+                .map_err(|e| anyhow!(e))?,
+        ),
+        AgentAction::SecuritySummary => json(
+            wc_server::security_summary(&sh)
+                .await
+                .map_err(|e| anyhow!(e))?,
+        ),
         AgentAction::ServiceAction { unit, action } => json(
             wc_server::service_action(&sh, &unit, &action)
                 .await
@@ -200,6 +215,23 @@ pub async fn execute(action: AgentAction) -> Result<Value> {
     let _ = (MAX_OUTPUT, json::<()>);
     #[cfg(windows)]
     match &action {
+        AgentAction::ListeningPorts => {
+            return json(
+                crate::windows_security::listening_ports()
+                    .await
+                    .map_err(|e| anyhow!(e))?,
+            )
+        }
+        AgentAction::FirewallStatus => {
+            return json(
+                crate::windows_security::firewall_status()
+                    .await
+                    .map_err(|e| anyhow!(e))?,
+            )
+        }
+        AgentAction::SecuritySummary => {
+            return json(crate::windows_security::security_summary().await)
+        }
         AgentAction::ServiceList => {
             return json(
                 crate::windows_services::service_list()
@@ -233,6 +265,17 @@ pub async fn execute(action: AgentAction) -> Result<Value> {
     }
     #[cfg(target_os = "macos")]
     match &action {
+        AgentAction::ListeningPorts => {
+            return json(
+                crate::macos_security::listening_ports()
+                    .await
+                    .map_err(|e| anyhow!(e))?,
+            )
+        }
+        AgentAction::FirewallStatus => return json(crate::macos_security::firewall_status().await),
+        AgentAction::SecuritySummary => {
+            return json(crate::macos_security::security_summary().await)
+        }
         AgentAction::ServiceList => {
             return json(
                 crate::macos_services::service_list()
@@ -448,6 +491,38 @@ mod tests {
                 "{err}"
             ),
         }
+    }
+
+    #[tokio::test]
+    async fn network_and_security_reads_run_here() {
+        for kind in ["listening_ports", "firewall_status", "security_summary"] {
+            let a = action(serde_json::json!({ "kind": kind }));
+            assert_eq!(a.kind_name(), kind);
+            assert_eq!(a.risk(), crate::protocol::Risk::Low);
+        }
+        let ports = execute(action(serde_json::json!({ "kind": "listening_ports" })))
+            .await
+            .unwrap();
+        assert!(ports["ports"].is_array(), "{ports}");
+        assert!(ports["partial"].is_boolean(), "{ports}");
+        let firewall = execute(action(serde_json::json!({ "kind": "firewall_status" })))
+            .await
+            .unwrap();
+        assert!(firewall["summary"].is_string(), "{firewall}");
+        let summary = execute(action(serde_json::json!({ "kind": "security_summary" })))
+            .await
+            .unwrap();
+        let ids: Vec<&str> = summary["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c["id"].as_str())
+            .collect();
+        assert!(
+            ids.contains(&"firewall") && ids.contains(&"exposed_ports"),
+            "{summary}"
+        );
+        assert!(summary["generatedAt"].is_string());
     }
 
     #[tokio::test]

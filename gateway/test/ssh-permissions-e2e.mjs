@@ -133,6 +133,14 @@ function startApp(centerToken) {
                     { time: "2026-12-12T10:00:00Z", level: "error", unit: "nginx.service", message: "reload failed DB_PASSWORD=hunter2xyz" },
                     { time: "2026-12-12T09:59:00Z", level: "info", unit: "nginx.service", message: "started" }],
                   repeated: [{ count: 2, sample: "api_key=hunter2xyz" }], limitations: ["time window: last 60 minutes"] }
+                : call.tool === "listening_ports"
+                  ? { ports: [{ proto: "tcp", address: "0.0.0.0", port: 22, exposed: true, pid: 812, process: "sshd", user: "root" }],
+                    partial: true, note: "run as root to see all processes" }
+                : call.tool === "firewall_status"
+                  ? { active: true, product: "ufw", summary: "ufw active api_key=hunter2xyz", rules: 3 }
+                : call.tool === "security_summary"
+                  ? { checks: [{ id: "reboot_required", status: "warn", title: "Restart required", detail: "token=hunter2xyz needed by linux-image" },
+                    { id: "firewall", status: "ok", title: "Firewall", detail: "ufw active" }], generatedAt: "2026-12-12T10:00:00Z" }
                 : call.tool === "machine_power"
                   // Like wc-server's machine_power, without running anything.
                   ? { ok: true, action: call.args.action, dryRun: true, delaySeconds: call.args.delay_seconds ?? 5,
@@ -424,6 +432,52 @@ try {
     assert.ok(rows.some((a) => a.tool === "app.machine_power" && a.outcome === "denied"));
     assert.equal((await db.query("select count(*)::int as n from power_operations where organization_id=$1 and ssh_target_id=$2",
       [org, web])).rows[0].n, 1);
+  }
+
+  // Ağ ve güvenlik on an SSH server (P5c): read-only, so a viewer and a
+  // read-only share read it; ports and firewall in parallel; the summary is
+  // masked and gets tls_certificates from an endpoint check on the server's
+  // name; another member gets 404; an offline computer 409.
+  {
+    const r = (t, p) => `/api/ssh-targets/${t}/${p}`;
+    const viewer = await token("viewer", owner.id);
+    const check = (await db.query(
+      "insert into endpoint_checks(organization_id,name,kind,target,enabled) values($1,'web-1 cert','tls','web-1:443',false) returning id", [org])).rows[0].id;
+    await db.query("insert into endpoint_results(check_id,organization_id,ok,tls_expires_at) values($1,$2,true,now() + interval '60 days')", [check, org]);
+    const before = app.seen.length;
+    const network = await http(viewer, "GET", r(web, "network"));
+    assert.equal(network.status, 200, JSON.stringify(network.body));
+    assert.deepEqual(network.body.ports.ports.map((p) => [p.proto, p.port, p.exposed, p.process]), [["tcp", 22, true, "sshd"]]);
+    assert.equal(network.body.ports.partial, true);
+    assert.equal(network.body.firewall.product, "ufw");
+    assert.ok(!JSON.stringify(network.body).includes("hunter2xyz"), "firewall text masked");
+    const tools = app.seen.slice(before).map((c) => c.tool).sort();
+    assert.deepEqual(tools, ["firewall_status", "listening_ports"]);
+    const security = await http(viewer, "GET", r(ro, "security"));
+    assert.equal(security.status, 200, JSON.stringify(security.body));
+    assert.deepEqual(security.body.checks.map((c) => c.id), ["reboot_required", "firewall"], "no endpoint check on ro-1's name");
+    const sec = await http(pc.token, "GET", r(web, "security"));
+    assert.deepEqual(sec.body.checks.map((c) => [c.id, c.status]), [["reboot_required", "warn"], ["firewall", "ok"], ["tls_certificates", "ok"]]);
+    assert.ok(!JSON.stringify(sec.body).includes("hunter2xyz"), "details masked");
+    assert.equal(sec.body.generatedAt, "2026-12-12T10:00:00Z");
+    assert.equal((await http(otherSession, "GET", r(web, "network"))).status, 404, "another member: no such server");
+    assert.equal((await http(otherSession, "GET", r(web, "security"))).status, 404);
+    // MCP: read tools on SSH targets, read-only shares included.
+    for (const name of ["listening_ports", "firewall_status", "security_summary"]) {
+      const out = await tool(ownerMcp, name, { target: ro });
+      assert.equal(out.isError, false, `${name}: ${JSON.stringify(out.data)}`);
+    }
+    assert.ok(!JSON.stringify((await tool(ownerMcp, "security_summary", { target: web })).data).includes("hunter2xyz"));
+    // The computer is off: 409 connector_offline.
+    app.running = false;
+    await app.loop;
+    await db.query("update management_centers set connector_seen_at=now()-interval '10 minutes' where id=$1", [pc.id]);
+    const off = await http(pc.token, "GET", r(web, "network"));
+    assert.deepEqual([off.status, off.body.code], [409, "connector_offline"]);
+    assert.equal((await http(pc.token, "GET", r(web, "security"))).status, 409);
+    startApp(pc.token);
+    await db.query("delete from endpoint_checks where id=$1", [check]);
+    console.log("ssh-permissions: network and security over REST and MCP ok");
   }
 
   // Files and Terminal of the apps on an SSH server (P1f): the device

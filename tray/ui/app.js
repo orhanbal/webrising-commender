@@ -934,14 +934,15 @@ function closeProcs() {
   leaveScreen("procScreen");
 }
 
-// A device screen (Süreçler, Konteynerler, Servisler, Terminal, Dosyalar, Yapay zekâ yetkileri) takes the whole panel; only
+// A device screen (Süreçler, Konteynerler, Servisler, Ağ ve güvenlik, Terminal, Dosyalar, Yapay zekâ yetkileri) takes the whole panel; only
 // one is open at a time.
-const SCREENS = ["procScreen", "ctrScreen", "svcScreen", "termScreen", "fileScreen", "permScreen"];
+const SCREENS = ["procScreen", "ctrScreen", "svcScreen", "netScreen", "termScreen", "fileScreen", "permScreen"];
 
 function enterScreen(id) {
   if (id !== "procScreen") closeProcs();
   if (id !== "ctrScreen") closeCtrs();
   if (id !== "svcScreen") closeSvcs();
+  if (id !== "netScreen") closeNet();
   if (id !== "termScreen") closeTerm();
   if (id !== "fileScreen") closeFiles();
   if (id !== "permScreen") closePerms();
@@ -1462,6 +1463,102 @@ async function runSvcAction() {
   await loadSvcs(false);
 }
 
+// ---- Ağ ve güvenlik: read-only ports, firewall and security summary (netsec.rs words them) ----
+// Opened from an online agent device or a shared SSH server ({ kind: "ssh", id: target_id, name }):
+// the screen takes the whole panel until "←" or Esc. Read on open and on "Yenile" only.
+const net = { device: null, view: null, loading: false, gen: 0 };
+
+function netOpen() { return !!net.device; }
+
+function openNet(device) {
+  net.device = { kind: device.kind === "ssh" ? "ssh" : "device", id: device.id, name: device.name || "" };
+  net.view = null;
+  $("netExposedOnly").checked = false;
+  enterScreen("netScreen");
+  renderNet();
+  loadNet();
+}
+
+function closeNet() {
+  if (!netOpen()) return;
+  net.device = null; net.view = null; net.gen += 1;
+  leaveScreen("netScreen");
+}
+
+async function loadNet() {
+  if (!netOpen() || net.loading) return;
+  net.loading = true;
+  const gen = net.gen;
+  const d = net.device;
+  renderNet();
+  try {
+    const view = await invoke("netsec_load", { id: d.id, kind: d.kind, name: d.name });
+    if (netOpen() && net.gen === gen && net.device.id === d.id) net.view = view;
+  } catch (error) {
+    if (netOpen() && net.gen === gen && net.device.id === d.id) {
+      const text = errorText(error);
+      net.view = { title: "Ağ ve güvenlik — " + d.name, securityError: text, firewallError: text, checks: [], ports: [] };
+    }
+  } finally {
+    net.loading = false;
+  }
+  renderNet();
+}
+
+function renderNet() {
+  if (!netOpen()) return;
+  const v = net.view;
+  $("netTitle").textContent = (v && v.title) || "Ağ ve güvenlik — " + net.device.name;
+  $("netRefresh").disabled = net.loading;
+  $("netStatus").textContent = !v ? "Ağ ve güvenlik okunuyor…"
+    : [v.observedText, v.readonlyNote].filter(Boolean).join(" · ");
+  // Güvenlik özeti
+  const warn = v && v.checksWarn;
+  $("netChecksWarn").hidden = !warn;
+  $("netChecksWarn").textContent = warn ? "· " + warn : "";
+  $("netSecError").hidden = !(v && v.securityError);
+  $("netSecError").textContent = (v && v.securityError) || "";
+  const checks = (v && !v.securityError && v.checks) || [];
+  $("netChecks").replaceChildren(...(v && !v.securityError && checks.length === 0
+    ? [el("p", { class: "small muted" }, "Güvenlik özeti boş.")]
+    : checks.map((c) => el("div", { class: "ctrrow" },
+      el("div", { class: "grow" },
+        el("div", {}, el("strong", {}, c.title), pill(c.statusText, c.statusClass)),
+        c.detail ? el("div", { class: "small muted", title: c.detail }, c.detail) : null)))));
+  // Güvenlik duvarı
+  $("netFwError").hidden = !(v && v.firewallError);
+  $("netFwError").textContent = (v && v.firewallError) || "";
+  const fw = v && v.firewall;
+  $("netFirewall").replaceChildren(...(fw ? [el("div", { class: "ctrrow" },
+    el("div", { class: "grow" },
+      el("div", {}, pill(fw.stateText, fw.stateClass), fw.detail ? el("span", { class: "small muted" }, " " + fw.detail) : null),
+      fw.summary ? el("div", { class: "small" }, fw.summary) : null,
+      ...(fw.profiles || []).map((p) => el("div", { class: "small" }, el("strong", {}, p.name), " · " + p.text)),
+      fw.note ? el("div", { class: "small muted" }, fw.note) : null))] : []));
+  // Dinleyen portlar
+  const portsShown = !!(v && !v.portsError && v.portsText);
+  $("netPortsCount").textContent = portsShown ? "· " + v.portsText : "";
+  $("netPortsError").hidden = !(v && v.portsError);
+  $("netPortsError").textContent = (v && v.portsError) || "";
+  $("netPortsBody").hidden = !portsShown;
+  $("netPortsNote").hidden = !(portsShown && v.portsNote);
+  $("netPortsNote").textContent = (v && v.portsNote) || "";
+  const exposedOnly = $("netExposedOnly").checked;
+  const rows = portsShown ? (v.ports || []).filter((p) => !exposedOnly || p.exposed) : [];
+  $("netPortsEmpty").hidden = !portsShown || rows.length > 0;
+  $("netPortsEmpty").textContent = exposedOnly ? "Dışa açık port yok." : "Dinleyen port yok.";
+  $("netPorts").replaceChildren(...rows.map((p) => el("div", { class: "ctrrow" },
+    el("div", { class: "grow" },
+      el("div", { class: "ellipsis", title: p.endpoint },
+        el("span", { class: "small muted" }, p.proto.toUpperCase() + " "), el("strong", {}, p.endpoint),
+        p.exposed ? pill("dışa açık", "warn") : null),
+      el("div", { class: "small muted ellipsis", title: p.process }, p.process)))));
+}
+
+$("netBack").addEventListener("click", closeNet);
+$("netRefresh").addEventListener("click", () => loadNet());
+$("netExposedOnly").addEventListener("change", renderNet);
+
 // ---- Servisler: one service's journal (a Windows service's Event Log lines, a Mac daemon's unified log) ----
 function openSvcLog(r) {
   svcs.log = { unit: r.unit };
@@ -1762,24 +1859,26 @@ function procsButton(device) {
   return el("button", { class: "mini", title: "Bu cihazda çalışan süreçler", onclick: () => openProcs(device) }, "Süreçler");
 }
 
-// Süreçler, Konteynerler, Servisler, Terminal and Dosyalar for an online agent device.
+// Süreçler, Konteynerler, Servisler, Ağ ve güvenlik, Terminal and Dosyalar for an online agent device.
 function deviceButtons(device) {
   return [
     procsButton(device),
     el("button", { class: "mini", title: "Bu cihazdaki Docker konteynerleri", onclick: () => openCtrs(device) }, "Konteynerler"),
     el("button", { class: "mini", title: "Bu cihazdaki servisler", onclick: () => openSvcs(device) }, "Servisler"),
+    el("button", { class: "mini", title: "Dinleyen portlar, güvenlik duvarı ve güvenlik özeti", onclick: () => openNet(device) }, "Ağ ve güvenlik"),
     el("button", { class: "mini", title: "Bu cihazda bir kabuk aç", onclick: () => openTerm(device) }, "Terminal"),
     el("button", { class: "mini", title: "Bu cihazın izin verilen klasörleri", onclick: () => openFiles(device) }, "Dosyalar"),
   ];
 }
 
-// Konteynerler and Servisler for a shared SSH server ({ id: target_id, name });
+// Konteynerler, Servisler and Ağ ve güvenlik for a shared SSH server ({ id: target_id, name });
 // also used by hybrid.js (the SSH tab) through window.openContainers / openServices.
 function sshButtons(server) {
   const subject = { kind: "ssh", id: server.id, name: server.name };
   return [
     el("button", { class: "mini", title: "Bu sunucudaki Docker konteynerleri", onclick: () => openCtrs(subject) }, "Konteynerler"),
     el("button", { class: "mini", title: "Bu sunucudaki systemd servisleri", onclick: () => openSvcs(subject) }, "Servisler"),
+    el("button", { class: "mini", title: "Dinleyen portlar, güvenlik duvarı ve güvenlik özeti", onclick: () => openNet(subject) }, "Ağ ve güvenlik"),
   ];
 }
 window.openContainers = openCtrs;
@@ -3328,12 +3427,13 @@ $("agentOffYes").addEventListener("click", async () => { $("agentConfirm").hidde
 $("closePanel").addEventListener("click", () => invoke("hide_panel"));
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
-  // Esc leaves Süreçler, Konteynerler and Servisler (the logs first), Terminal, Dosyalar (the editor first), Yapay zekâ
+  // Esc leaves Süreçler, Konteynerler and Servisler (the logs first), Ağ ve güvenlik, Terminal, Dosyalar (the editor first), Yapay zekâ
   // yetkileri, a task form or an alert's Ayrıntılar
   // first, then hides the panel.
   if (procsOpen()) { closeProcs(); return; }
   if (ctrsOpen()) { ctrsBack(); return; }
   if (svcsOpen()) { svcsBack(); return; }
+  if (netOpen()) { closeNet(); return; }
   if (termOpen()) { closeTerm(); return; }
   if (filesOpen()) { filesBack(); return; }
   if (permsOpen()) { closePerms(); return; }

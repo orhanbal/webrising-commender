@@ -814,4 +814,46 @@
     <string name="endpoints_error_redirects">Too many redirects</string>
     <string name="endpoints_error_target">Invalid target</string>
     <string name="endpoints_error_agent">The agent couldn\'t run the check</string>
+
+    <!-- Ağ ve güvenlik (read-only): ports, firewall, security summary -->
+    <string name="network_button">Network and security</string>
+    <string name="network_title">Network and security — %1$s</string>
+    <string name="network_readonly_line">View only; nothing is changed from here.</string>
+    <string name="security_summary_title">Security summary</string>
+    <string name="security_no_checks">No security checks.</string>
+    <string name="security_status_ok">OK</string>
+    <string name="security_status_warn">Warning</string>
+    <string name="security_status_critical">Critical</string>
+    <string name="security_status_unknown">Unknown</string>
+    <string name="security_counts">Critical: %1$d · warnings: %2$d</string>
+    <string name="security_check_reboot_required">Pending restart</string>
+    <string name="security_check_updates_pending">Pending updates</string>
+    <string name="security_check_failed_logins">Failed logins (24 hours)</string>
+    <string name="security_check_ssh_root_login">SSH root login</string>
+    <string name="security_check_ssh_password_auth">SSH password login</string>
+    <string name="security_check_local_admins">Local administrators</string>
+    <string name="security_check_firewall">Firewall</string>
+    <string name="security_check_exposed_ports">Exposed ports</string>
+    <string name="security_check_tls_certificates">TLS certificates</string>
+    <string name="firewall_title">Firewall</string>
+    <string name="firewall_active">On</string>
+    <string name="firewall_inactive">Off</string>
+    <string name="firewall_product_windows">Windows Firewall</string>
+    <string name="firewall_product_macos">macOS application firewall</string>
+    <string name="firewall_rules">Rules: %1$d</string>
+    <string name="firewall_profile_on">on</string>
+    <string name="firewall_profile_off">off</string>
+    <string name="firewall_inbound_block">inbound blocked</string>
+    <string name="firewall_inbound_allow">inbound allowed</string>
+    <string name="ports_title">Listening ports</string>
+    <string name="ports_counts">Ports: %1$d · exposed: %2$d</string>
+    <string name="ports_exposed_only">Exposed only</string>
+    <string name="ports_partial_note">Some processes couldn\'t be seen; the agent must run as root for the full list.</string>
+    <string name="ports_none">No listening ports.</string>
+    <string name="ports_none_exposed">No exposed ports.</string>
+    <string name="ports_exposed_badge">exposed</string>
+    <string name="network_part_failed">Couldn\'t read this part.</string>
+    <string name="network_agent_update">The agent on the device doesn\'t support this; update the agent.</string>
+    <string name="network_needs_root">This needs root.</string>
+    <string name="network_forbidden">You don\'t have permission to see this.</string>
 </resources>

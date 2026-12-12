@@ -441,6 +441,8 @@ public sealed partial class ServersWindow
         private readonly MenuFlyoutItem _containers = new() { Visibility = Visibility.Collapsed };
         // Servisler: next to Konteynerler in the card's menu, with the same gating.
         private readonly MenuFlyoutItem _services = new() { Visibility = Visibility.Collapsed };
+        // Ağ ve güvenlik (read-only): next to Servisler, with the same gating.
+        private readonly MenuFlyoutItem _network = new() { Visibility = Visibility.Collapsed };
         // Yeniden başlat… / Kapat…: admins, an agent that can or an SSH server not shared read-only (MachinePower.Shows).
         private readonly MenuFlyoutItem _restart = new() { Visibility = Visibility.Collapsed };
         private readonly MenuFlyoutItem _shutdown = new() { Visibility = Visibility.Collapsed };
@@ -539,6 +541,13 @@ public sealed partial class ServersWindow
                 catch (Exception e) { App.LogCrash(e); }
             };
             menu.Items.Add(_services);
+            _network.Text = DeviceNetwork.MenuText;
+            _network.Click += (_, _) =>
+            {
+                try { if (_id.Length > 0) DeviceNetworkWindow.OpenFor(Subject); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            menu.Items.Add(_network);
             menu.Items.Add(_powerSeparator);
             _restart.Text = MachinePower.MenuText(PowerAction.Restart);
             _restart.Click += (_, _) =>
@@ -654,6 +663,7 @@ public sealed partial class ServersWindow
             }
             _containers.Visibility = FleetView.ShowsContainers(item) ? Visibility.Visible : Visibility.Collapsed;
             _services.Visibility = _containers.Visibility;
+            _network.Visibility = _containers.Visibility;
             _restart.Visibility = MachinePower.Shows(item, canUpdate) ? Visibility.Visible : Visibility.Collapsed;
             _shutdown.Visibility = _powerSeparator.Visibility = _restart.Visibility;
             _power.Text = MachinePower.StateText(item.PowerOperation);

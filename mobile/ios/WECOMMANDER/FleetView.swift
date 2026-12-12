@@ -39,6 +39,8 @@ struct FleetView: View {
     @State private var containers: ContainersTarget?
     /// The device or shared SSH server whose "Servisler" is open.
     @State private var services: ServicesTarget?
+    /// The device or shared SSH server whose "Ağ ve güvenlik" is open.
+    @State private var network: NetworkTarget?
     /// The device or shared SSH server whose Terminal or Dosyalar is open.
     @State private var workspace: WorkspaceTarget?
     /// The device or SSH server whose "Yapay zekâ yetkileri" is open.
@@ -65,6 +67,7 @@ struct FleetView: View {
             .navigationDestination(item: $processes) { target in DeviceProcessesView(target: target) }
             .navigationDestination(item: $containers) { target in DeviceContainersView(target: target) }
             .navigationDestination(item: $services) { target in DeviceServicesView(target: target) }
+            .navigationDestination(item: $network) { target in DeviceNetworkView(target: target) }
             .navigationDestination(item: $workspace) { target in WorkspaceDestination(target: target) }
             .navigationDestination(item: $permissions) { target in AiPermissionsView(target: target) }
         }
@@ -118,6 +121,7 @@ struct FleetView: View {
                              // An SSH server's İzleme id is its target_id: the same screens over its computer.
                              openContainers: { containers = ContainersTarget(subject: ServerSubject(fleetItem: item)) },
                              openServices: { services = ServicesTarget(subject: ServerSubject(fleetItem: item)) },
+                             openNetwork: { network = NetworkTarget(subject: ServerSubject(fleetItem: item)) },
                              openTerminal: { workspace = WorkspaceTarget(subject: ServerSubject(fleetItem: item), screen: .terminal) },
                              openFiles: { workspace = WorkspaceTarget(subject: ServerSubject(fleetItem: item), screen: .files) },
                              // An SSH server's İzleme id is its target_id.
@@ -154,6 +158,8 @@ struct FleetCardRow: View {
     var openContainers: (() -> Void)? = nil
     /// "Servisler" of an online device: its systemd services.
     var openServices: (() -> Void)? = nil
+    /// "Ağ ve güvenlik" of an online device or shared SSH server: ports, firewall, security summary (read-only).
+    var openNetwork: (() -> Void)? = nil
     /// "Terminal" and "Dosyalar" of an online device or shared SSH server (an SSH server's
     /// Terminal: admins and owners, not on a read-only share).
     var openTerminal: (() -> Void)? = nil
@@ -240,6 +246,9 @@ struct FleetCardRow: View {
                 if let openServices {
                     Button { openServices() } label: { Label(L.t("Servisler"), systemImage: "gearshape.2") }
                 }
+                if let openNetwork {
+                    Button { openNetwork() } label: { Label(L.t("Ağ ve güvenlik"), systemImage: "network.badge.shield.half.filled") }
+                }
                 if let openTerminal {
                     Button { openTerminal() } label: { Label(L.t("Terminal"), systemImage: "terminal") }
                 }
@@ -254,6 +263,9 @@ struct FleetCardRow: View {
                 }
                 if let openServices {
                     Button { openServices() } label: { Label(L.t("Servisler"), systemImage: "gearshape.2") }
+                }
+                if let openNetwork {
+                    Button { openNetwork() } label: { Label(L.t("Ağ ve güvenlik"), systemImage: "network.badge.shield.half.filled") }
                 }
                 if let openTerminal, sshTerminal {
                     Button { openTerminal() } label: { Label(L.t("Terminal"), systemImage: "terminal") }
@@ -309,6 +321,16 @@ struct FleetCardRow: View {
                 .tint(Brand.accent)
                 .accessibilityLabel(L.t("Servisler"))
             }
+            if let openNetwork {
+                Button { openNetwork() } label: {
+                    Label(L.t("Ağ ve güvenlik"), systemImage: "network.badge.shield.half.filled")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(Brand.accent)
+                .accessibilityLabel(L.t("Ağ ve güvenlik"))
+            }
             if let openTerminal, sshTerminal {
                 Button { openTerminal() } label: {
                     Label(L.t("Terminal"), systemImage: "terminal")
@@ -357,6 +379,16 @@ struct FleetCardRow: View {
                 .controlSize(.small)
                 .tint(Brand.accent)
                 .accessibilityLabel(L.t("Servisler"))
+            }
+            if let openNetwork {
+                Button { openNetwork() } label: {
+                    Label(L.t("Ağ ve güvenlik"), systemImage: "network.badge.shield.half.filled")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(Brand.accent)
+                .accessibilityLabel(L.t("Ağ ve güvenlik"))
             }
             if let openTerminal {
                 Button { openTerminal() } label: {

@@ -18,6 +18,7 @@ mod hybrid;
 #[path = "hybrid_stub.rs"]
 mod hybrid;
 mod live;
+mod netsec;
 mod oplog;
 mod perms;
 mod power;
@@ -2535,6 +2536,7 @@ fn main() {
             services::service_confirm,
             services::service_action,
             power::machine_power,
+            netsec::netsec_load,
             services::service_logs,
             perms::permissions_open,
             perms::permissions_check,

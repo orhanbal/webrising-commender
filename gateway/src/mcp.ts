@@ -28,6 +28,7 @@ import { confirmNameMatches, NAME_MISMATCH_MESSAGE, NEVER_AUTO_APPROVED, pending
 import { hasCapability } from "./fleet.js";
 import { incidentContextFor } from "./incident-context.js";
 import { listChecks } from "./endpoint-checks.js";
+import { NETWORK_SECURITY_CAPABILITY, NETWORK_SECURITY_KINDS } from "./network-security.js";
 
 const SSH_CAPABLE = new Set<string>(SSH_TARGET_TOOLS);
 const TARGET_HELP = "Where to run: a target_id from targets_list, either an agent device (same as device_id) or a saved SSH server shared through the person's own computer (runs over SSH/SFTP from there; commands and file changes need the person's approval unless that server's trust is full or the command is on its allowlist; targets_list shows its trust, run_as and safety_net).";
@@ -147,6 +148,9 @@ export const tools = [
     confirm_name: { type: "string", maxLength: 255, description: "The device's or SSH server's name exactly as targets_list shows it." },
     delay_seconds: { type: "integer", minimum: 0, maximum: 300, description: "Seconds before the power command runs (default 5)." },
   }, ["action", "confirm_name"]),
+  tool("listening_ports", "Read-only: the TCP ports listening and the UDP ports bound on the machine, sorted by port (at most 2000): ports [{proto tcp|udp, address (0.0.0.0, ::, 127.0.0.1...), port, exposed (true unless bound to loopback), pid, process, user}], partial and note. On Linux (agent devices and SSH targets) from /proc/net with each socket's process; without root or passwordless sudo other users' processes stay unknown (partial true, note \"run as root to see all processes\"). On Windows devices Get-NetTCPConnection and Get-NetUDPEndpoint (user is null); on macOS devices lsof. Works on Linux, Windows and macOS agent devices and SSH targets.", {}),
+  tool("firewall_status", "Read-only: the machine's firewall, {active (null when it cannot be told), product (ufw, firewalld, nftables, iptables, windows, macos-alf or pf), summary, profiles? [{name, enabled, defaultInbound allow|block}], rules?, error?}. Linux checks ufw, then firewalld, then nftables, then iptables (rules need root or passwordless sudo, otherwise error \"needs root\"); Windows reads the Domain, Private and Public profiles and counts enabled inbound rules; macOS reads the application firewall (and pf as root). Works on Linux, Windows and macOS agent devices and SSH targets.", {}),
+  tool("security_summary", "Read-only: a short security review of the machine, {checks: [{id, status ok|warn|critical|unknown, title, detail}], generatedAt}. Check ids (each platform reports what applies): reboot_required (Linux /var/run/reboot-required, Windows pending-reboot keys), updates_pending (Linux update-notifier's cached count; unknown on Windows and macOS), failed_logins_24h (sshd failures in the journal or auth log, Windows Security event 4625 as administrator; warn from 20, critical from 200), ssh_root_login and ssh_password_auth (Linux and macOS sshd settings), local_admins (sudo/wheel/admin members, the Administrators group, the macOS admin group), firewall (as firewall_status: off is warn) and exposed_ports (ports not bound to loopback; warn above 20). Some checks need root or administrator and are unknown otherwise. Details are masked and at most 300 characters. Fix nothing from here: any change is an ordinary tool call with its usual approval. Works on Linux, Windows and macOS agent devices and SSH targets.", {}),
   tool("log_query", "Read-only, bounded log search on a device, newest first. source 'journal' (Linux systemd journal: since_minutes window, unit, level), 'eventlog' (Windows Event Log, System and Application logs: since_minutes window, level, unit = a Windows service name for its own events and the Service Control Manager's messages about it) 'unifiedlog' (macOS unified log: since_minutes window, level, unit = a launchd label for the messages of its program, subsystem or image) or 'file' (tail of a log file inside the allowed roots). Filters: level (error|warning|info|debug, default info), pattern (case-insensitive regex), limit (1-1000, default 100). Repeated messages are grouped; secrets are masked.", {
     source: { type: "string", enum: ["journal", "eventlog", "unifiedlog", "file"] },
     path: { type: "string", description: "Log file for source 'file'." },
@@ -535,6 +539,9 @@ export function actionFromTool(name: string, a: any): AgentAction {
       action: String(a.action) as "start" | "stop" | "restart",
     };
     case "service_list": return { kind: "service_list" };
+    case "listening_ports": return { kind: "listening_ports" };
+    case "firewall_status": return { kind: "firewall_status" };
+    case "security_summary": return { kind: "security_summary" };
     // A service's logs: log_query on agent devices, the journal for a
     // systemd unit and the Windows Event Log for a Windows service name
     // (callTool picks the source by the device's platform, so a macOS
@@ -999,6 +1006,15 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
     return ok(request.id, toolResult({ error: "invalid_arguments", tool: name,
       ...(action.kind === "machine_power"
         ? { message: "action must be restart or shutdown, confirm_name the device's name, delay_seconds 0-300" } : {}) }, true));
+  }
+
+  // Listening ports, the firewall and the security summary (P5c): agents
+  // that report network-security only.
+  if ((NETWORK_SECURITY_KINDS as readonly string[]).includes(action.kind) &&
+      !hasCapability(device.rows[0]!.capabilities, NETWORK_SECURITY_CAPABILITY)) {
+    await audit(orgId, principal.actor, deviceId, name, risk, "denied", JSON.stringify({ reason: "agent_update_required" }));
+    return ok(request.id, toolResult({ error: "agent_update_required",
+      message: "This device's agent is too old for listening_ports, firewall_status and security_summary; update the agent first." }, true));
   }
 
   if (name === "terminal_input" &&

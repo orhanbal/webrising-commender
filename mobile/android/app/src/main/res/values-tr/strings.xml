@@ -812,4 +812,46 @@
     <string name="endpoints_error_redirects">Çok fazla yönlendirme</string>
     <string name="endpoints_error_target">Hedef geçersiz</string>
     <string name="endpoints_error_agent">Ajan kontrolü çalıştıramadı</string>
+
+    <!-- Ağ ve güvenlik (read-only): ports, firewall, security summary -->
+    <string name="network_button">Ağ ve güvenlik</string>
+    <string name="network_title">Ağ ve güvenlik — %1$s</string>
+    <string name="network_readonly_line">Yalnızca görüntüleme; buradan bir şey değiştirilmez.</string>
+    <string name="security_summary_title">Güvenlik özeti</string>
+    <string name="security_no_checks">Güvenlik kontrolü yok.</string>
+    <string name="security_status_ok">Sorun yok</string>
+    <string name="security_status_warn">Uyarı</string>
+    <string name="security_status_critical">Kritik</string>
+    <string name="security_status_unknown">Bilinmiyor</string>
+    <string name="security_counts">Kritik: %1$d · uyarı: %2$d</string>
+    <string name="security_check_reboot_required">Bekleyen yeniden başlatma</string>
+    <string name="security_check_updates_pending">Bekleyen güncellemeler</string>
+    <string name="security_check_failed_logins">Başarısız girişler (24 saat)</string>
+    <string name="security_check_ssh_root_login">SSH ile root girişi</string>
+    <string name="security_check_ssh_password_auth">SSH parola ile giriş</string>
+    <string name="security_check_local_admins">Yerel yöneticiler</string>
+    <string name="security_check_firewall">Güvenlik duvarı</string>
+    <string name="security_check_exposed_ports">Dışa açık portlar</string>
+    <string name="security_check_tls_certificates">TLS sertifikaları</string>
+    <string name="firewall_title">Güvenlik duvarı</string>
+    <string name="firewall_active">Etkin</string>
+    <string name="firewall_inactive">Devre dışı</string>
+    <string name="firewall_product_windows">Windows Güvenlik Duvarı</string>
+    <string name="firewall_product_macos">macOS uygulama güvenlik duvarı</string>
+    <string name="firewall_rules">Kural: %1$d</string>
+    <string name="firewall_profile_on">etkin</string>
+    <string name="firewall_profile_off">kapalı</string>
+    <string name="firewall_inbound_block">gelen bağlantılar engellenir</string>
+    <string name="firewall_inbound_allow">gelen bağlantılara izin verilir</string>
+    <string name="ports_title">Dinleyen portlar</string>
+    <string name="ports_counts">Port: %1$d · dışa açık: %2$d</string>
+    <string name="ports_exposed_only">Yalnız dışa açık</string>
+    <string name="ports_partial_note">Bazı süreçler görülemedi; tam liste için ajan root olarak çalışmalı.</string>
+    <string name="ports_none">Dinleyen port yok.</string>
+    <string name="ports_none_exposed">Dışa açık port yok.</string>
+    <string name="ports_exposed_badge">dışa açık</string>
+    <string name="network_part_failed">Bu bölüm okunamadı.</string>
+    <string name="network_agent_update">Cihazdaki ajan bunu desteklemiyor; ajanı güncelle.</string>
+    <string name="network_needs_root">Bunun için root yetkisi gerekir.</string>
+    <string name="network_forbidden">Bunu görme yetkin yok.</string>
 </resources>

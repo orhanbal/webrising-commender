@@ -18,6 +18,10 @@ export type AgentAction =
   | { kind: "docker_container_logs"; daemon: string; container: string; tail?: number; since?: string }
   | { kind: "docker_container_action"; daemon: string; container: string; action: "start" | "stop" | "restart" }
   | { kind: "service_list" }
+  // Network and security, read-only (P5c, network-security.ts).
+  | { kind: "listening_ports" }
+  | { kind: "firewall_status" }
+  | { kind: "security_summary" }
   | { kind: "service_action"; unit: string; action: ServiceAction }
   | { kind: "machine_power"; action: "restart" | "shutdown"; confirmName: string; deviceName?: string; delaySeconds?: number }
   // Endpoint checks (P5b): the check's own kind travels as checkKind. Read-only.
@@ -151,6 +155,9 @@ export const agentActionSchema = z.discriminatedUnion("kind", [
     action: z.enum(["start", "stop", "restart"]),
   }).strict(),
   z.object({ kind: z.literal("service_list") }).strict(),
+  z.object({ kind: z.literal("listening_ports") }).strict(),
+  z.object({ kind: z.literal("firewall_status") }).strict(),
+  z.object({ kind: z.literal("security_summary") }).strict(),
   z.object({ kind: z.literal("service_action"), unit: serviceUnitSchema, action: z.enum(SERVICE_ACTIONS) }).strict(),
   z.object({
     kind: z.literal("machine_power"), action: z.enum(["restart", "shutdown"]),
@@ -431,6 +438,10 @@ export function actionRisk(kind: AgentAction["kind"] | string): Risk {
     case "docker_containers_list":
     case "docker_container_logs":
     case "service_list":
+    // Listening ports, the firewall and the security summary (P5c).
+    case "listening_ports":
+    case "firewall_status":
+    case "security_summary":
     case "log_query":
     // A read-only network check from the device (endpoint checks, P5b).
     case "endpoint_check":

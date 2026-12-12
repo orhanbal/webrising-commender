@@ -899,6 +899,7 @@ public sealed partial class ServersWindow : Window
             flyout.Items.Add(Item(L.T("Süreçler"), () => OpenDeviceWindow(() => DeviceProcessesWindow.OpenFor(device.Id, device.Name))));
             flyout.Items.Add(Item(L.T("Konteynerler"), () => OpenDeviceWindow(() => DeviceContainersWindow.OpenFor(device.Id, device.Name))));
             flyout.Items.Add(Item(L.T("Servisler"), () => OpenDeviceWindow(() => DeviceServicesWindow.OpenFor(device.Id, device.Name, device.Platform))));
+            flyout.Items.Add(Item(DeviceNetwork.MenuText, () => OpenDeviceWindow(() => DeviceNetworkWindow.OpenFor(DeviceSubject.Device(device.Id, device.Name, device.Platform)))));
         }
         else ToolTipService.SetToolTip(card, L.T("Cihaz çevrimdışı."));
         flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => OpenDeviceWindow(() => AiPermissionsWindow.OpenForDevice(device.Id, device.Name))));
@@ -971,6 +972,7 @@ public sealed partial class ServersWindow : Window
             flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => OpenDeviceWindow(() => AiPermissionsWindow.OpenForSshTarget(targetId, host.Label))));
             flyout.Items.Add(Item(L.T("Konteynerler"), () => OpenDeviceWindow(() => DeviceContainersWindow.OpenFor(DeviceSubject.Ssh(targetId, host.Label)))));
             flyout.Items.Add(Item(L.T("Servisler"), () => OpenDeviceWindow(() => DeviceServicesWindow.OpenFor(DeviceSubject.Ssh(targetId, host.Label)))));
+            flyout.Items.Add(Item(DeviceNetwork.MenuText, () => OpenDeviceWindow(() => DeviceNetworkWindow.OpenFor(DeviceSubject.Ssh(targetId, host.Label)))));
         }
         AddRootSetupItems(flyout, host);
         flyout.Items.Add(new MenuFlyoutSeparator());

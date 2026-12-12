@@ -107,6 +107,8 @@ fun MonitorScreen(
     /** Konteynerler and Servisler of an agent device or (an "ssh" card) its shared SSH server. */
     onContainers: (PermissionRef) -> Unit = {},
     onServices: (PermissionRef) -> Unit = {},
+    /** Ağ ve güvenlik (read-only) of an agent device or (an "ssh" card) its shared SSH server. */
+    onNetwork: (PermissionRef) -> Unit = {},
 ) {
     var segment by rememberSaveable { mutableStateOf(MonitorSegment.Devices) }
     val progress = mergedProgress(state.devices, monitor.items)
@@ -137,7 +139,7 @@ fun MonitorScreen(
         when (segment) {
             MonitorSegment.Devices -> MonitorDevices(
                 state, monitor, progress, Modifier.weight(1f), model, onProcesses, onTerminal, onFiles, onPermissions,
-                onContainers, onServices,
+                onContainers, onServices, onNetwork,
             )
             MonitorSegment.Live -> LiveActivityScreen(state, monitor, live, Modifier.weight(1f), model)
         }
@@ -166,6 +168,7 @@ private fun MonitorDevices(
     onPermissions: (PermissionRef) -> Unit,
     onContainers: (PermissionRef) -> Unit,
     onServices: (PermissionRef) -> Unit,
+    onNetwork: (PermissionRef) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -236,6 +239,7 @@ private fun MonitorDevices(
                         onPermissions = { onPermissions(PermissionRef.of(item)) },
                         onContainers = { onContainers(HostSubject.of(item).ref) },
                         onServices = { onServices(HostSubject.of(item).ref) },
+                        onNetwork = { onNetwork(HostSubject.of(item).ref) },
                         onPower = if (showsPower(item, state.me?.role)) { action -> powerAsk = item to action } else null,
                     )
                 }
@@ -334,6 +338,8 @@ fun MonitorCard(
     onContainers: (() -> Unit)? = null,
     /** Servisler (next to Konteynerler, and in the card's menu): an agent device, or an "ssh" card's shared server. */
     onServices: (() -> Unit)? = null,
+    /** Ağ ve güvenlik (in the card's menu, next to Servisler): an agent device, or an "ssh" card's shared server. */
+    onNetwork: (() -> Unit)? = null,
     /** Yeniden başlat / Kapat (in the card's menu): admins only, never for an SSH server shared read-only. */
     onPower: ((PowerAction) -> Unit)? = null,
 ) {
@@ -389,6 +395,12 @@ fun MonitorCard(
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.services_button)) },
                                     onClick = { menu = false; onServices() },
+                                )
+                            }
+                            if (onNetwork != null && showsHostButtons(item)) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.network_button)) },
+                                    onClick = { menu = false; onNetwork() },
                                 )
                             }
                             if (onPower != null) {

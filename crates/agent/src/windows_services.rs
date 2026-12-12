@@ -150,7 +150,7 @@ fn service_from_row(row: Row) -> Option<Service> {
 /// The items of a JSON value PowerShell printed for a list: an array, a
 /// single object (one item), null (none), or Windows PowerShell 5.1's
 /// `{"value": [...], "Count": n}` wrapping of arrays.
-fn json_items(value: Value) -> Vec<Value> {
+pub(crate) fn json_items(value: Value) -> Vec<Value> {
     match value {
         Value::Array(items) => items,
         Value::Null => Vec::new(),

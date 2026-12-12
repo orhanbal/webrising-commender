@@ -933,6 +933,44 @@ const machinePower = doc({
   ],
 });
 
+const networkSecurity = doc({
+  slug: "network-security",
+  group: "Server management",
+  title: "Network and security",
+  description: "See which ports a Linux server, Windows computer or Mac listens on, whether its firewall is on, and a short security summary: pending restart and updates, failed logins, SSH settings, administrators and certificates.",
+  intro: "Network and security (Ağ ve güvenlik) is a read-only look at one machine: what listens on the network, the firewall's state and a handful of security checks, each ok, warn, critical or unknown. Nothing is changed from here.",
+  blocks: [
+    { h2: "In the apps" },
+    { ul: [
+      "On the monitoring screen, a device's or shared SSH server's card has Network and security next to Services and Containers. Anyone in the workspace who can see the machine (viewer and up) can open it; it works on SSH servers shared read-only too.",
+      "Security summary: each check with its status colour (ok green, warn orange, critical red, unknown grey) and a short detail.",
+      "Firewall: on, off or unknown, which firewall (ufw, firewalld, nftables, iptables, Windows Firewall with its Domain, Private and Public profiles, the macOS application firewall or pf) and its rule count.",
+      "Listening ports: protocol, address, port and process (PID) of every listening TCP port and bound UDP port, with an exposed badge on those not bound to the machine itself (loopback); a filter shows only exposed ones.",
+    ] },
+    { h2: "Checks" },
+    { table: {
+      head: ["Check", "Warns when", "Where"],
+      rows: [
+        ["reboot_required", "A restart is pending to finish updates", "Linux (/var/run/reboot-required, needs-restarting), Windows (pending-reboot keys)"],
+        ["updates_pending", "Security updates are waiting (Ubuntu and Debian's cached count)", "Linux; unknown on Windows and macOS"],
+        ["failed_logins_24h", "20 or more failed logins in 24 hours (critical from 200)", "Linux (sshd in the journal or auth log), Windows (Security event 4625)"],
+        ["ssh_root_login, ssh_password_auth", "PermitRootLogin yes; password logins accepted", "Linux and macOS"],
+        ["local_admins", "Never: lists sudo, wheel and admin members, the Administrators group or the macOS admin group", "Everywhere"],
+        ["firewall", "The firewall is off (or a Windows profile is)", "Everywhere"],
+        ["exposed_ports", "More than 20 ports open beyond the machine", "Everywhere"],
+        ["tls_certificates", "A certificate of an endpoint check on this machine's name expires within its warning days (critical within 3 days)", "From your endpoint checks"],
+      ],
+    } },
+    { ul: [
+      "Some reads need root or passwordless sudo (Linux, macOS) or administrator (Windows): process owners of other users, firewall rules, login logs. Without them the check says unknown and the port list is marked partial.",
+      "Every detail is masked for secrets and cut to 300 characters. An older agent answers agent_update_required; update it from the device menu.",
+    ] },
+    { h2: "For AI" },
+    { p: "listening_ports, firewall_status and security_summary are read-only MCP tools (viewer role, no approval) on Linux, Windows and macOS agent devices (device_id) and SSH servers shared through Hybrid Access (target). Acting on a finding is an ordinary tool call with its usual approval." },
+    { see: ["/docs/services", "/docs/alerts", "/docs/mcp-tools", "/docs/ai-permissions"] },
+  ],
+});
+
 const scheduledTasks = doc({
   slug: "scheduled-tasks",
   group: "Server management",
@@ -1420,6 +1458,11 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
   { title: "Restart and shut down", intro: "The whole machine, after typing its exact name. WECOMMANDER follows it until it is back with a new boot; a restart not back within 15 minutes opens a critical alert.", rows: [
     ["machine_power", "Restart or shut down the machine after delay_seconds (0\u2013300, default 5); confirm_name must equal the device's or SSH server's name exactly. Answers with the current boot id and boot time before it goes down.", "High risk: a human approval on every call, even under full trust; never allowlisted; not in local stdio mode; refused on read-only SSH servers", SERVICES, "action (restart|shutdown), confirm_name, delay_seconds"],
   ] },
+  { title: "Network and security", intro: "Read-only: what listens on the network, the firewall and a short security summary, on every platform (see Network and security).", rows: [
+    ["listening_ports", "Listening TCP and bound UDP ports sorted by port (at most 2000) with address, exposed (not loopback), pid, process and user; partial when owners are unknown without root.", READ, SERVICES, "target or device_id"],
+    ["firewall_status", "Whether the firewall is on, which one (ufw, firewalld, nftables, iptables, windows, macos-alf, pf), a summary, Windows profiles and the rule count.", READ, SERVICES, "target or device_id"],
+    ["security_summary", "Checks reboot_required, updates_pending, failed_logins_24h, ssh_root_login, ssh_password_auth, local_admins, firewall and exposed_ports, each ok, warn, critical or unknown with a short masked detail.", READ, SERVICES, "target or device_id"],
+  ] },
   { title: "Scheduled tasks", intro: "WECOMMANDER's own scheduled tasks for the workspace. Changes need the admin role.", rows: [
     ["scheduled_tasks_list", "Tasks with target, command (secrets masked), schedule, time zone, enabled, next run and the last run's status.", READ, "Workspace", "none"],
     ["scheduled_task_create", "Create a task on an agent device with a cron, interval or one-time schedule.", "High risk: approval of the exact change unless the device is on full trust; safety net applies", "Agent devices", "device_id, name, command, schedule, timezone, enabled, timeout_sec, notify"],
@@ -1878,7 +1921,7 @@ export const docPages: PublicPage[] = [
   gettingStarted, install, webDashboard,
   desktopApp, hosts, terminals, sftp, tunnels, protocols, keys, syncBackup, teamLibrary,
   windowsDock, macosMenuBar, linuxCenter, androidApp,
-  serverOverview, diskCleanup, processes, serverTimers, docker, services, alerts, machinePower, scheduledTasks,
+  serverOverview, diskCleanup, processes, serverTimers, docker, services, alerts, machinePower, networkSecurity, scheduledTasks,
   mcp, connectClaude, connectChatgpt, connectOther, localMcp, agent, hybrid, mcpTools,
   aiPermissions, approvals, auditLog, secretMasking, securityModel,
   teams, billing,

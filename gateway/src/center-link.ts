@@ -4,6 +4,7 @@ import { matchIncidentRoute } from "./incident-context.js";
 import { matchSshAppRoute, matchSshWorkspaceRoute } from "./ssh-app-routes.js";
 import { matchContainerRoute } from "./device-containers.js";
 import { matchServiceRoute } from "./device-services.js";
+import { matchNetworkSecurityRoute } from "./network-security.js";
 import { matchWorkspaceRoute } from "./device-workspace.js";
 import crypto from "node:crypto";
 import { db } from "./db.js";
@@ -175,6 +176,8 @@ export function centerMayAccess(method: string, pathname: string) {
   if (matchSshWorkspaceRoute(method, pathname)) return true;
   // Servisler screen (device-services.ts; viewer reads, admin actions).
   if (matchServiceRoute(method, pathname)) return true;
+  // Ağ ve güvenlik: listening ports, firewall and security summary (network-security.ts; viewer, read-only).
+  if (matchNetworkSecurityRoute(method, pathname)) return true;
   // Yeniden başlat / Kapat (machine-power.ts; viewer reads the state, admin acts).
   if ((method === "GET" || method === "POST") &&
       (/^\/api\/devices\/[0-9a-f-]{36}\/power$/i.test(pathname) || /^\/api\/ssh-targets\/ssh-[0-9a-f]{24}\/power$/.test(pathname))) return true;

@@ -266,6 +266,45 @@ try {
   assert.equal((await request(`/api/endpoint-checks/${web1.id}/results`, { headers: stranger })).status, 404);
   assert.equal((await request(`/api/endpoint-checks/${web1.id}`, { method: "DELETE", headers: stranger })).status, 404);
 
+  // 11b. Ağ ve güvenlik (P5c): a viewer reads the device's network and
+  // security summary, with tls_certificates from an endpoint check on the
+  // device's name; another workspace gets 404; an older agent
+  // agent_update_required (REST and MCP).
+  {
+    assert.ok(device.capabilities.includes("network-security"), `capabilities ${JSON.stringify(device.capabilities)}`);
+    const deviceName = (await db.query("select name from devices where id=$1", [deviceId])).rows[0].name;
+    const tlsCheck = (await db.query(
+      `insert into endpoint_checks(organization_id,name,kind,target,enabled,tls_warn_days)
+       values($1,'netsec-e2e cert','tls',$2,false,14) returning id`, [organizationId, `${deviceName.toLowerCase()}:443`])).rows[0].id;
+    createdChecks.push(tlsCheck);
+    await db.query("insert into endpoint_results(check_id,organization_id,ok,tls_expires_at) values($1,$2,true,now() + interval '6 days')",
+      [tlsCheck, organizationId]);
+    const network = await ok(`/api/devices/${deviceId}/network`, { headers: viewer });
+    assert.ok(Array.isArray(network.ports.ports), JSON.stringify(network).slice(0, 400));
+    assert.ok(network.ports.ports.some((p) => p.port === webPort && p.address === "127.0.0.1" && p.exposed === false), "the local web server is listed, not exposed");
+    assert.equal(typeof network.firewall.summary, "string", JSON.stringify(network.firewall));
+    const summary = await ok(`/api/devices/${deviceId}/security`, { headers: viewer });
+    const tls = summary.checks.find((c) => c.id === "tls_certificates");
+    assert.ok(tls, JSON.stringify(summary.checks.map((c) => c.id)));
+    assert.equal(tls.status, "warn");
+    assert.match(tls.detail, /netsec-e2e cert: 6 days left/);
+    const viewerMcp = await mcp("security_summary", { device_id: deviceId }, viewer);
+    assert.ok(viewerMcp.checks.some((c) => c.id === "exposed_ports"), JSON.stringify(viewerMcp).slice(0, 300));
+    assert.ok(Array.isArray((await mcp("listening_ports", { device_id: deviceId }, viewer)).ports));
+    assert.equal(typeof (await mcp("firewall_status", { device_id: deviceId }, viewer)).summary, "string");
+    for (const op of ["network", "security"]) {
+      const r = await request(`/api/devices/${deviceId}/${op}`, { headers: stranger });
+      assert.deepEqual([r.status, r.body.error], [404, "device_not_found"], op);
+    }
+    assert.match(JSON.stringify(await mcp("listening_ports", { device_id: deviceId }, stranger)), /device_not_found/);
+    await db.query("update devices set capabilities = capabilities - 'network-security' where id=$1", [deviceId]);
+    const old = await request(`/api/devices/${deviceId}/network`, { headers: viewer });
+    assert.deepEqual([old.status, old.body.error], [422, "agent_update_required"]);
+    assert.equal((await mcp("security_summary", { device_id: deviceId })).error, "agent_update_required");
+    await db.query("update devices set capabilities = capabilities || '[\"network-security\"]'::jsonb where id=$1", [deviceId]);
+    console.log(`endpoint-e2e: network and security ok for a viewer (${network.ports.ports.length} ports, tls_certificates ${tls.status}); other workspace 404; older agent agent_update_required`);
+  }
+
   // 12. Delete: gone, audited.
   for (const id of createdChecks.splice(0)) assert.deepEqual(await ok(`/api/endpoint-checks/${id}`, { method: "DELETE" }), { ok: true });
   assert.equal((await request(`/api/endpoint-checks/${web1.id}`)).status, 404);

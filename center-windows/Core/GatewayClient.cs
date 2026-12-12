@@ -281,6 +281,20 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
             await SendAsync(HttpMethod.Post, SubjectPath(subject) + "/services/action", token, DeviceServices.ActionBody(service, action), ct).ConfigureAwait(false),
             service.Unit, action);
 
+    /// <summary>
+    /// Ağ ve güvenlik: the subject's listening ports and firewall (viewer and up;
+    /// read-only). A part the machine could not read comes back as its error;
+    /// 409 device_offline / connector_offline and agent_update_required as the other screens.
+    /// </summary>
+    public async Task<NetworkReport> NetworkAsync(string token, DeviceSubject subject, CancellationToken ct = default) =>
+        DeviceNetwork.ParseNetwork(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/network", token, null, ct).ConfigureAwait(false))
+        ?? throw BadReply();
+
+    /// <summary>Ağ ve güvenlik: the subject's security checks (viewer and up; read-only); errors as <see cref="NetworkAsync"/>.</summary>
+    public async Task<SecuritySummary> SecurityAsync(string token, DeviceSubject subject, CancellationToken ct = default) =>
+        DeviceNetwork.ParseSecurity(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/security", token, null, ct).ConfigureAwait(false))
+        ?? throw BadReply();
+
     // The agent-device forms (a device id).
 
     public Task<DeviceContainerList> DeviceContainersAsync(string token, string deviceId, CancellationToken ct = default) =>

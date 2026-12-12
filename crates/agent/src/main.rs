@@ -5,6 +5,7 @@ mod endpoint_ops;
 mod fs_ops;
 mod image_ops;
 mod log_ops;
+mod macos_security;
 mod macos_services;
 mod ops;
 mod parent_watch;
@@ -26,6 +27,7 @@ mod terminal;
 mod terminal_history;
 #[cfg(windows)]
 mod windows_job;
+mod windows_security;
 #[cfg(windows)]
 mod windows_service_host;
 mod windows_services;
@@ -642,6 +644,9 @@ async fn connected_loop(
         // endpoint_check: HTTP, TCP and TLS checks from this machine
         // (the gateway's endpoint checks "via device").
         "endpoint-check".into(),
+        // listening_ports, firewall_status and security_summary (Ağ ve
+        // güvenlik in the apps).
+        "network-security".into(),
     ];
     if root_capable {
         hello_capabilities.push("root-capable".into());

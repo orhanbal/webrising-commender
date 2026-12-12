@@ -693,7 +693,11 @@ const LAUNCHCTL: &str = "/bin/launchctl";
 
 /// Runs a program (no shell); (success, stdout, stderr).
 #[cfg(target_os = "macos")]
-async fn run(program: &str, args: &[String], secs: u64) -> Result<(bool, String, String), String> {
+pub(crate) async fn run(
+    program: &str,
+    args: &[String],
+    secs: u64,
+) -> Result<(bool, String, String), String> {
     const MAX_STDOUT: usize = 16 * 1024 * 1024;
     let child = tokio::process::Command::new(program)
         .args(args)
@@ -732,7 +736,7 @@ async fn launchctl_as_root(args: &[String], secs: u64) -> Result<(bool, String, 
 
 /// "root", "sudo" (passwordless) or "".
 #[cfg(target_os = "macos")]
-async fn privilege() -> String {
+pub(crate) async fn privilege() -> String {
     if crate::privilege::agent_is_root() {
         return "root".into();
     }
