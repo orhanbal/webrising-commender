@@ -1,3 +1,4 @@
+import { matchContainerRoute } from "./device-containers.js";
 import { matchWorkspaceRoute } from "./device-workspace.js";
 import crypto from "node:crypto";
 import { db } from "./db.js";
@@ -164,6 +165,7 @@ export function centerMayAccess(method: string, pathname: string) {
   if (method === "DELETE" && /^\/api\/ssh-targets\/ssh-[0-9a-f]{24}\/command-allowlist\/[0-9a-f-]{36}$/i.test(pathname)) return true;
   // Terminal and Files screens (device-workspace.ts; roles and approvals there).
   if (matchWorkspaceRoute(method, pathname)) return true;
+  if (matchContainerRoute(method, pathname)) return true;
   // WECOMMANDER scheduled tasks: managed from the app, SSH runs claimed and reported by it.
   if (centerMayUseScheduledTasks(method, pathname)) return true;
   return false;
