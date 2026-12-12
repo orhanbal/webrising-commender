@@ -18,9 +18,15 @@ test("the desktop app may change trust, run as and the safety net", () => {
   assert.equal(centerMayAccess("GET", "/api/ssh-targets"), true);
 });
 
-test("the desktop app never reaches the command allowlists or other device routes", () => {
-  assert.equal(centerMayAccess("POST", `/api/devices/${DEVICE}/command-allowlist`), false);
-  assert.equal(centerMayAccess("POST", `/api/ssh-targets/${TARGET}/command-allowlist`), false);
+test("the app may edit command allowlists (adding needs the password in the handler)", () => {
+  assert.equal(centerMayAccess("GET", `/api/devices/${DEVICE}/command-allowlist`), true);
+  assert.equal(centerMayAccess("POST", `/api/devices/${DEVICE}/command-allowlist`), true);
+  assert.equal(centerMayAccess("POST", `/api/ssh-targets/${TARGET}/command-allowlist`), true);
+  assert.equal(centerMayAccess("DELETE", `/api/devices/${DEVICE}/command-allowlist/${DEVICE}`), true);
+});
+
+test("the desktop app never reaches other device routes", () => {
+  assert.equal(centerMayAccess("PUT", `/api/devices/${DEVICE}/command-allowlist`), false);
   assert.equal(centerMayAccess("DELETE", `/api/devices/${DEVICE}`), false);
   assert.equal(centerMayAccess("POST", `/api/devices/${DEVICE}/trust`), false);
   assert.equal(centerMayAccess("PUT", `/api/devices/${DEVICE}/trust/extra`), false);
