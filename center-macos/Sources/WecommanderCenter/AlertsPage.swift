@@ -7,8 +7,9 @@ enum AlertsTab: Hashable { case list, settings }
 
 /// "Alarmlar": the server's alerts (AlertMonitor reads them every 30 s). The
 /// first tab lists the open ones (critical first, newest first) and the ones
-/// resolved in the last 24 hours, with "Onayla" and a button that opens the
-/// device's İzleme card, Servisler or Konteynerler. "Alarm ayarları" has the
+/// resolved in the last 24 hours, with "Onayla", "Ayrıntılar" (the server's
+/// evidence bundle, AlertContextSheet) and a button that opens the device's
+/// İzleme card, Servisler or Konteynerler. "Alarm ayarları" has the
 /// person's own notification choices, the mutes (the whole workspace or one
 /// device: 1 h / 8 h / 24 h / custom) and the rules of the workspace or of one
 /// device ("Varsayılana dön"). Rules and mutes are for admins; everyone else
@@ -29,6 +30,8 @@ struct AlertsPage: View {
     @State private var ruleScope = ""
     @State private var muteScope = ""
     @State private var customHours = 2
+    /// "Ayrıntılar": the evidence the server gathered around this alert.
+    @State private var detailsFor: ServerAlert?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -60,6 +63,9 @@ struct AlertsPage: View {
             }
         }
         .navigationTitle(L.t("Alarmlar"))
+        .sheet(item: $detailsFor) { item in
+            AlertContextSheet(app: app, item: item) { detailsFor = nil }
+        }
         .task { await loadList() }
         .onChange(of: tab) { next in
             notice = nil
@@ -136,6 +142,8 @@ struct AlertsPage: View {
                     .disabled(busy)
                     .help(L.t("Ekibe ilgilendiğini bildirir; cihazda hiçbir şey değişmez."))
             }
+            Button(L.t("Ayrıntılar")) { detailsFor = item }
+                .help(L.t("Sunucunun bu alarm için topladığı kanıtlar: ölçümler, olaylar, kayıtlar. Yalnız okunur."))
             Button(destinationText(item)) { open(item) }
         }
         .padding(12)

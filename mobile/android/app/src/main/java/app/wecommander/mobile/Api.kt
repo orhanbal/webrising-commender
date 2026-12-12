@@ -340,6 +340,12 @@ class Api(base: String, private val token: String? = null) {
         return AlertItem.from(request("GET", "/api/alerts/${id.lowercase()}"))
     }
 
+    /** "Ayrıntılar": the read-only evidence bundle of one alert (the server takes up to ~15 s for live parts). */
+    fun alertContext(id: String, minutes: Int? = null): IncidentContext {
+        requireId(id)
+        return parseIncidentContext(request("GET", incidentContextPath(id, minutes), readTimeoutMs = 45_000))
+    }
+
     /** 409 already_resolved comes as [Error.Http]. */
     fun acknowledgeAlert(id: String): AlertItem? {
         requireId(id)

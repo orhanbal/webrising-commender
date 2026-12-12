@@ -29,6 +29,7 @@ const KINDS: Record<string, [Kind, string]> = {
   targets_list: ["read", "List targets"],
   app_errors: ["read", "Recent app errors"],
   alerts_list: ["read", "List alerts"],
+  incident_context: ["read", "Incident evidence bundle"],
   system_info: ["read", "System information"],
   health_snapshot: ["read", "Health snapshot"],
   server_overview: ["read", "Server overview"],

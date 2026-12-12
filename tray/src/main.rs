@@ -2566,6 +2566,7 @@ fn main() {
             alerts::alerts_list,
             alerts::alerts_refresh,
             alerts::alert_ack,
+            alerts::alert_context,
             alerts::alert_settings,
             alerts::alert_rule_save,
             alerts::alert_rule_reset,

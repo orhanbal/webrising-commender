@@ -485,6 +485,20 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// "Ayrıntılar": the evidence the server gathered around the alert (read-only). Throws the
+    /// server's refusal as GatewayError; a lost session signs out as everywhere else.
+    func alertContext(_ item: PhoneAlerts.Item) async throws -> ServerAlertContext {
+        guard let client = alertClient else {
+            throw GatewayError(.unauthorized, 401, "unauthorized", Texts.signedOutByServer)
+        }
+        do {
+            return try await client.context(item.id)
+        } catch let e as GatewayError where e.kind == .unauthorized {
+            signOutLocally(message: e.message)
+            throw e
+        }
+    }
+
     /// "Onayla": someone is on it (changes nothing on the device).
     func acknowledge(_ item: PhoneAlerts.Item) async {
         guard let client = alertClient, acknowledging.insert(item.id).inserted else { return }

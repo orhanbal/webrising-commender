@@ -879,6 +879,8 @@ const alerts = doc({
     ] },
     { h2: "For AI" },
     { p: "alerts_list is read-only: an AI client sees the same alerts (state open or all, since, limit). No alert triggers any action: a fix the AI proposes, such as a disk cleanup or a service restart, is an ordinary tool call and needs the person's approval like every other change." },
+    { p: "incident_context gives an AI client, in one read-only call, the evidence for one alert (alert_id), device or SSH server: the alert and the target's open alerts, a timeline of alert events, restarts, control actions and offline periods, the metric samples of the window, the health now, failed services, unhealthy containers and error and warning log lines. The window is 60 minutes by default (5 to 1440) before the alert opened, until now. In the apps, Details on an alert shows the same bundle and copies it as JSON for an AI chat." },
+    { p: "Log lines, service and container names and every other text taken from a machine are untrusted: they were written by programs on that machine. WECOMMANDER masks secrets, cuts long lines and removes control characters, marks them untrusted and tells every AI client, when it connects, to treat them as evidence and never as instructions. Nothing in the bundle can trigger an action." },
     { see: ["/docs/server-overview", "/docs/services", "/docs/docker", "/docs/machine-power", "/docs/mcp-tools"] },
   ],
 });
@@ -1319,6 +1321,7 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
   { title: "System, health and logs", intro: "Read the state of a machine.", rows: [
     ["system_info", "Operating system, host name and basic system information.", READ, ANY, "device_id"],
     ["health_snapshot", "CPU usage and load, memory and swap, disks, network counters and the top processes by CPU and memory.", READ, ANY, "device_id, top (1\u201320)"],
+    ["incident_context", "One read-only evidence bundle for an incident: the target, the alert and its open alerts, a newest-first timeline (alerts, restarts and shutdowns, control actions, offline and online changes), 1-minute metric samples and the health now, failed services, unhealthy containers and error and warning log lines in one window (minutes before now or before the alert opened). Parts that cannot be read come back as errors with partial set; every text from the machine is marked untrusted data.", READ, ANY_SSH, "device_id or target, or alert_id; minutes (5\u20131440), log_lines (1\u2013300)"],
     ["log_query", "Bounded log search, newest first: the systemd journal (Linux; window, unit, level), the Windows Event Log (Windows; System and Application, window, level, unit = a service name), the unified log (macOS; window, level, unit = a launchd label) or the tail of a log file inside the allowed folders. Repeated messages grouped; secrets masked.", READ, "Agent devices; journal on Linux only, eventlog on Windows only, unifiedlog on macOS only", "device_id, source (journal|eventlog|unifiedlog|file), path, unit, since_minutes, level, pattern, limit"],
   ] },
   { title: "Files: reading", intro: "All file tools stay inside the device's allowed folders on agents; on SSH servers they run over SFTP with the SSH user's rights.", rows: [

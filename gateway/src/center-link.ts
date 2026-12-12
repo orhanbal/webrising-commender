@@ -1,4 +1,5 @@
 import { centerMayUseAlerts } from "./alerts-api.js";
+import { matchIncidentRoute } from "./incident-context.js";
 import { matchSshAppRoute, matchSshWorkspaceRoute } from "./ssh-app-routes.js";
 import { matchContainerRoute } from "./device-containers.js";
 import { matchServiceRoute } from "./device-services.js";
@@ -178,6 +179,8 @@ export function centerMayAccess(method: string, pathname: string) {
       (/^\/api\/devices\/[0-9a-f-]{36}\/power$/i.test(pathname) || /^\/api\/ssh-targets\/ssh-[0-9a-f]{24}\/power$/.test(pathname))) return true;
   // WECOMMANDER scheduled tasks: managed from the app, SSH runs claimed and reported by it.
   if (centerMayUseScheduledTasks(method, pathname)) return true;
+  // Ayrıntılar: an alert's, device's or SSH server's incident context (read-only, viewer).
+  if (matchIncidentRoute(method, pathname)) return true;
   // Server-side alerts: the list (polled with ?since=), acknowledge, rules, mutes and preferences.
   if (centerMayUseAlerts(method, pathname)) return true;
   return false;
