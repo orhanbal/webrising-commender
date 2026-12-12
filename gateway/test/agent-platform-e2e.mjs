@@ -181,7 +181,10 @@ try {
   {
     const dev = `/api/devices/${deviceId}`;
     const roots = await jsonFetch(`${dev}/files`);
-    assert.ok(roots.roots.some((r) => tempRoot.startsWith(r) || r.startsWith(tempRoot)), JSON.stringify(roots));
+    // Compare real paths: Windows may give an 8.3 short name or other case.
+    const real = (p) => { try { return fs.realpathSync.native(p).toLowerCase(); } catch { return p.toLowerCase(); } };
+    assert.ok(roots.roots.some((r) => real(r) === real(tempRoot)), JSON.stringify({ roots, tempRoot }));
+    assert.ok(roots.roots.every((r) => !r.startsWith("\\\\?\\")), "plain paths, not verbatim");
     const folder = path.join(tempRoot, "app-files");
     const send = (route, method, body) => fetch(base + route, { method, headers, body: JSON.stringify(body) });
     assert.equal((await send(`${dev}/files/mkdir`, "POST", { path: folder })).status, 200);
