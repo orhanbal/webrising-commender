@@ -1,3 +1,4 @@
+import { matchSshAppRoute } from "./ssh-app-routes.js";
 import { matchContainerRoute } from "./device-containers.js";
 import { matchServiceRoute } from "./device-services.js";
 import { matchWorkspaceRoute } from "./device-workspace.js";
@@ -167,6 +168,7 @@ export function centerMayAccess(method: string, pathname: string) {
   // Terminal and Files screens (device-workspace.ts; roles and approvals there).
   if (matchWorkspaceRoute(method, pathname)) return true;
   if (matchContainerRoute(method, pathname)) return true;
+  if (matchSshAppRoute(method, pathname)) return true;
   // Servisler screen (device-services.ts; viewer reads, admin actions).
   if (matchServiceRoute(method, pathname)) return true;
   // WECOMMANDER scheduled tasks: managed from the app, SSH runs claimed and reported by it.

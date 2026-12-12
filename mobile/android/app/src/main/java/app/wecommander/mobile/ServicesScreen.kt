@@ -145,28 +145,30 @@ fun durationTexts() = DurationTexts(
 )
 
 /**
- * Servisler: one agent device's systemd services, refreshed every 10 s while shown (the poll
+ * Servisler: one agent device's or shared SSH server's ([ref]) systemd services, refreshed every 10 s while shown (the poll
  * stops when the screen closes or the app goes to the background). Loglar for everyone; an
- * admin starts, stops, restarts or changes a service's boot start after a confirmation naming it.
+ * admin starts, stops, restarts or changes a service's boot start after a confirmation naming it. On an SSH server there is no
+ * Loglar (its journal is not readable yet), and one shared read-only has no actions (a line says so).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ServicesScreen(
-    deviceId: String,
+    ref: PermissionRef,
     state: UiState,
     services: ServicesState,
     modifier: Modifier,
     model: AppModel,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, deviceId) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runServices(deviceId) }
+    LaunchedEffect(lifecycle, ref) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runServices(ref) }
     }
     var confirm by remember { mutableStateOf<Pair<ServiceUnit, ServiceAction>?>(null) }
     var filter by rememberSaveable { mutableStateOf(ServiceFilter.All) }
     var query by rememberSaveable { mutableStateOf("") }
-    val current = services.deviceId == deviceId
-    val isAdmin = canUpdateRole(state.me?.role)
+    val current = services.ref == ref
+    val subject = HostSubject(ref, readonly = current && services.readonly)
+    val isAdmin = canUpdateRole(state.me?.role) && subject.allowsActions
     val list = if (current) services.list else null
     val visible = remember(list, filter, query) { list?.let { visibleServices(it.items, filter, query) }.orEmpty() }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -174,7 +176,7 @@ fun ServicesScreen(
     val now = System.currentTimeMillis()
 
     PullToRefreshBox(
-        isRefreshing = services.refreshing, onRefresh = { model.refreshServices(deviceId) },
+        isRefreshing = services.refreshing, onRefresh = { model.refreshServices(ref) },
         modifier = modifier.fillMaxSize(),
     ) {
         LazyColumn(
@@ -182,6 +184,11 @@ fun ServicesScreen(
             contentPadding = PaddingValues(start = ServiceGap, end = ServiceGap, top = 8.dp, bottom = ServiceGap),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (subject.readonly) {
+                item(key = "readonly") {
+                    Text(stringResource(R.string.ssh_readonly_notice), color = Brand.Accent, style = MaterialTheme.typography.bodySmall)
+                }
+            }
             when {
                 !current || !services.loaded -> item(key = "loading") {
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -196,7 +203,7 @@ fun ServicesScreen(
                 list == null -> {}
                 else -> {
                     item(key = "summary") { ServicesSummary(list) }
-                    if (!list.canChange) {
+                    if (!list.canChange && !subject.readonly) {
                         item(key = "no-privilege") {
                             Text(stringResource(R.string.services_no_privilege), color = Brand.Warning, style = MaterialTheme.typography.bodySmall)
                         }
@@ -235,7 +242,7 @@ fun ServicesScreen(
                             details = serviceDetails(unit, now, texts),
                             actions = serviceActions(unit, isAdmin, list.privilege),
                             busy = unit.unit in services.busy,
-                            onLogs = { model.openServiceLogs(deviceId, unit) },
+                            onLogs = if (subject.showsServiceLogs) ({ model.openServiceLogs(ref, unit) }) else null,
                             onAction = { confirm = unit to it },
                         )
                     }
@@ -251,7 +258,7 @@ fun ServicesScreen(
             title = { Text(stringResource(R.string.container_confirm_title, verb, unit.unit)) },
             text = { Text(stringResource(actionConfirmText(action))) },
             confirmButton = {
-                TextButton(onClick = { confirm = null; model.serviceAction(deviceId, unit, action) }) {
+                TextButton(onClick = { confirm = null; model.serviceAction(ref, unit, action) }) {
                     Text(verb, color = if (isDanger(action)) Brand.Danger else Brand.Accent)
                 }
             },
@@ -309,7 +316,8 @@ private fun ServiceRow(
     details: List<ServiceDetail>,
     actions: List<ServiceAction>,
     busy: Boolean,
-    onLogs: () -> Unit,
+    /** null: no Loglar (an SSH server). */
+    onLogs: (() -> Unit)?,
     onAction: (ServiceAction) -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -340,15 +348,17 @@ private fun ServiceRow(
             if (details.isNotEmpty()) {
                 Text(details.map { detailText(it) }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = muted)
             }
-            Row(
+            if (onLogs != null || actions.isNotEmpty()) Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedButton(
-                    onClick = onLogs, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                    modifier = Modifier.height(32.dp),
-                ) { Text(stringResource(R.string.container_logs)) }
+                if (onLogs != null) {
+                    OutlinedButton(
+                        onClick = onLogs, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) { Text(stringResource(R.string.container_logs)) }
+                }
                 actions.forEach { action ->
                     val danger = isDanger(action)
                     OutlinedButton(

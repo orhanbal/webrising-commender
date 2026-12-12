@@ -194,4 +194,85 @@ class ContainersTest {
         assertEquals(ContainerError.Other, containerError(422, ""))
         assertEquals(ContainerError.Other, containerError(500, ""))
     }
+
+    @Test
+    fun mapsSshErrors() {
+        // The device mapping is unchanged.
+        assertEquals(ContainerError.NotFound, containerError(404, "target_not_found"))
+        assertEquals(ContainerError.Offline, containerError(409, "connector_offline"))
+        // A shared SSH server: its own 404, the computer offline, and a read-only refusal.
+        assertEquals(ContainerError.SshNotFound, containerError(404, "Not found", ssh = true, reason = "target_not_found"))
+        assertEquals(ContainerError.ConnectorOffline, containerError(409, "The computer is off.", ssh = true, reason = "connector_offline"))
+        assertEquals(ContainerError.ConnectorOffline, containerError(409, "connector_offline", ssh = true))
+        assertEquals(ContainerError.Readonly, containerError(422, "This server is read-only.", ssh = true, reason = "readonly_preset"))
+        assertEquals(ContainerError.Device, containerError(422, "Docker yok.", ssh = true, reason = "error"))
+        assertEquals(ContainerError.Forbidden, containerError(403, "forbidden", ssh = true, reason = "forbidden"))
+        assertEquals(ContainerError.Invalid, containerError(400, "invalid_request", ssh = true))
+        assertEquals(ContainerError.Other, containerError(500, "", ssh = true))
+        // The gateway's own words for a read-only refusal; nothing when it sent only the code.
+        assertEquals("This server is read-only.", serverErrorText("This server is read-only.", null))
+        assertEquals("Salt okunur.", serverErrorText("readonly_preset", "Salt okunur."))
+        assertNull(serverErrorText("readonly_preset", null))
+        assertNull(serverErrorText("", " "))
+    }
+
+    @Test
+    fun buildsSubjectPaths() {
+        val device = HostSubject.device("0B5A2C7E-1D3F-4A6B-8C9D-0E1F2A3B4C5D")
+        assertFalse(device.isSsh)
+        assertTrue(device.showsServiceLogs)
+        assertTrue(device.allowsActions)
+        assertEquals("/api/devices/0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d", device.basePath)
+        assertEquals("/api/devices/0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d/containers", hostPath(device.ref, "/containers"))
+
+        val ssh = HostSubject.ssh("ssh-0123456789abcdef01234567")
+        assertTrue(ssh.isSsh)
+        assertFalse(ssh.showsServiceLogs)
+        assertTrue(ssh.allowsActions)
+        assertEquals("/api/ssh-targets/ssh-0123456789abcdef01234567/services", hostPath(ssh.ref, "/services"))
+        assertEquals(
+            "/api/ssh-targets/ssh-0123456789abcdef01234567/containers/logs?daemon=system&container=abc&tail=300",
+            hostPath(ssh.ref, "/containers/logs?" + containerLogsQuery("system", "abc", 300)),
+        )
+        // The encoded form round-trips (the screen keeps it across rotation).
+        assertEquals(ssh.ref, PermissionRef.decode(ssh.ref.encode()))
+        assertEquals(device.ref, PermissionRef.decode(device.ref.encode()))
+
+        // Ids the server would refuse build no path.
+        assertNull(hostPath(PermissionRef(PermissionKind.Ssh, "ssh-XYZ"), "/containers"))
+        assertNull(hostPath(PermissionRef(PermissionKind.Ssh, "../devices"), "/containers"))
+        assertNull(hostPath(PermissionRef(PermissionKind.Device, "not-an-id"), "/services"))
+    }
+
+    @Test
+    fun readsReadonlyPreset() {
+        assertTrue(HostSubject.ssh("ssh-0123456789abcdef01234567", "readonly").readonly)
+        assertFalse(HostSubject.ssh("ssh-0123456789abcdef01234567", "readonly").allowsActions)
+        assertFalse(HostSubject.ssh("ssh-0123456789abcdef01234567", "approval").readonly)
+        assertFalse(HostSubject.ssh("ssh-0123456789abcdef01234567", null).readonly)
+        val targets = parseSshTargets(
+            JSONObject(
+                """{"items":[
+                  {"target_id":"ssh-0123456789abcdef01234567","name":"web","preset":"readonly"},
+                  {"target_id":"ssh-89abcdef0123456789abcdef","name":"db","preset":"approval"}
+                ]}""",
+            ),
+        )
+        assertTrue(sshReadonly(PermissionRef(PermissionKind.Ssh, "ssh-0123456789abcdef01234567"), targets))
+        assertFalse(sshReadonly(PermissionRef(PermissionKind.Ssh, "ssh-89abcdef0123456789abcdef"), targets))
+        assertFalse(sshReadonly(PermissionRef(PermissionKind.Ssh, "ssh-ffffffffffffffffffffffff"), targets))
+        assertFalse(sshReadonly(PermissionRef(PermissionKind.Device, "ssh-0123456789abcdef01234567"), targets))
+    }
+
+    @Test
+    fun subjectOfFleetItem() {
+        val ssh = FleetItem("ssh-0123456789abcdef01234567", "web", "linux", null, true, null, null, kind = FleetKind.Ssh)
+        assertEquals(PermissionRef(PermissionKind.Ssh, "ssh-0123456789abcdef01234567"), HostSubject.of(ssh).ref)
+        assertTrue(showsHostButtons(ssh))
+        assertFalse(showsProcessesButton(ssh))
+        assertFalse(showsHostButtons(ssh.copy(online = false, status = FleetStatus.Offline)))
+        val agent = FleetItem("0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d", "pc", "linux", "1.0", true, null, null)
+        assertEquals(PermissionKind.Device, HostSubject.of(agent).ref.kind)
+        assertTrue(showsHostButtons(agent))
+    }
 }

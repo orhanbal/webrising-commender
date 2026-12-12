@@ -6,8 +6,16 @@
 //! the last lines of one; POST …/containers/action {daemon, container,
 //! action, name} starts, stops or restarts one (admin; the gateway logs it).
 //! The window gets ready groups and rows with their texts in Turkish.
+//!
+//! The same routes and shapes serve a shared SSH server under
+//! /api/ssh-targets/{target_id} (see `Target`, also used by services.rs):
+//! 404 there means not this person's server or no longer shared, 409
+//! `connector_offline` that the computer it is reached through is offline,
+//! and a read-only share refuses changes (422 `readonly_preset`), so its
+//! action buttons are left out up front.
 use crate::api::{Api, ApiError};
-use crate::procs::{device_name, valid_id};
+use crate::perms::Kind;
+use crate::procs::device_name;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,6 +25,109 @@ use std::sync::Mutex;
 pub const REFRESH_SECS: u64 = 10;
 /// The log length when none is chosen (the window offers 100, 300, 1000).
 pub const DEFAULT_TAIL: u32 = 300;
+
+// ---- whose: an agent device or a shared SSH server ----
+
+/// Whose containers (or services, services.rs) the screen shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub kind: Kind,
+    pub id: String,
+}
+
+impl Target {
+    /// "device" (or nothing: the device screens as before) or "ssh", with a
+    /// valid id only; nothing else ever reaches a URL.
+    pub fn parse(kind: Option<&str>, id: &str) -> Option<Target> {
+        let kind = match kind.map(str::trim).filter(|k| !k.is_empty()) {
+            None => Kind::Device,
+            Some(k) => Kind::parse(k)?,
+        };
+        crate::perms::valid_id(kind, id).then(|| Target {
+            kind,
+            id: id.to_owned(),
+        })
+    }
+
+    pub fn is_ssh(&self) -> bool {
+        self.kind == Kind::Ssh
+    }
+
+    /// "/api/devices/{id}" or "/api/ssh-targets/{target_id}".
+    pub fn base(&self) -> String {
+        crate::perms::base_path(self.kind, &self.id)
+    }
+
+    /// The base and `rest` ("/containers", "/services/action", …).
+    pub fn path(&self, rest: &str) -> String {
+        format!("{}{rest}", self.base())
+    }
+
+    /// The name in titles: the device's own (from the device list) or the
+    /// one the window gave for an SSH server.
+    pub(crate) fn name(&self, app: &tauri::AppHandle, given: Option<&str>) -> String {
+        match self.kind {
+            Kind::Device => device_name(app, &self.id),
+            Kind::Ssh => given
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(|n| n.chars().take(200).collect())
+                .unwrap_or_else(|| "Sunucu".into()),
+        }
+    }
+}
+
+/// Why the subject could not be opened (an id that is not valid).
+pub fn not_found(kind: Option<&str>) -> String {
+    if kind == Some("ssh") {
+        SSH_NOT_FOUND.into()
+    } else {
+        "Cihaz bulunamadı.".into()
+    }
+}
+
+pub const SSH_NOT_FOUND: &str = "Bu sunucu bulunamadı ya da paylaşılmıyor.";
+pub const CONNECTOR_OFFLINE: &str = "Bu sunucuya bağlanan bilgisayar çevrimdışı.";
+pub const READONLY: &str = "Bu sunucu salt okunur paylaşılıyor; değişiklik yapılamaz.";
+
+/// The answers only an SSH server gives (None: the device wording applies).
+/// A read-only refusal shows the gateway's own sentence.
+pub fn ssh_error(status: u16, body: &Value) -> Option<String> {
+    let field = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or("");
+    let is = |code: &str| field("code") == code || field("error") == code;
+    if is("readonly_preset") {
+        return Some(
+            text_of(body, &["error", "message"])
+                .filter(|t| t != "readonly_preset")
+                .unwrap_or_else(|| READONLY.into()),
+        );
+    }
+    if is("connector_offline") || status == 409 {
+        return Some(CONNECTOR_OFFLINE.into());
+    }
+    (status == 404).then(|| SSH_NOT_FOUND.into())
+}
+
+/// Whether GET /api/ssh-targets shares `id` read-only (None: not listed).
+pub fn readonly_in(body: &Value, id: &str) -> Option<bool> {
+    crate::perms::find_subject(Kind::Ssh, id, body, chrono::Utc::now())
+        .map(|s| s.preset.as_deref() == Some("readonly"))
+}
+
+/// A device is never read-only; an SSH server is when its share says so
+/// (None: the list could not be read, asked again on the next read).
+pub(crate) async fn read_readonly(api: &Api, token: &str, target: &Target) -> Option<bool> {
+    if !target.is_ssh() {
+        return Some(false);
+    }
+    match api
+        .raw(token, reqwest::Method::GET, "/api/ssh-targets", None)
+        .await
+    {
+        Ok((200, body)) => Some(readonly_in(&body, &target.id).unwrap_or(false)),
+        _ => None,
+    }
+}
 
 // ---- gateway shapes ----
 
@@ -246,6 +357,11 @@ pub struct ContainerGroup {
 pub struct ContainerView {
     pub device_id: String,
     pub device_name: String,
+    /// A shared SSH server (not an agent device).
+    pub ssh: bool,
+    /// "Bu sunucu salt okunur paylaşılıyor; değişiklik yapılamaz." for a
+    /// read-only SSH share (its rows then have no actions).
+    pub readonly_text: Option<String>,
     /// "Konteynerler — <device>".
     pub title: String,
     pub groups: Vec<ContainerGroup>,
@@ -491,6 +607,15 @@ pub fn call_error(status: u16, body: &Value) -> String {
     }
 }
 
+/// `call_error` with an SSH server's own answers first.
+pub fn error_for(target: &Target, status: u16, body: &Value) -> String {
+    target
+        .is_ssh()
+        .then(|| ssh_error(status, body))
+        .flatten()
+        .unwrap_or_else(|| call_error(status, body))
+}
+
 // ---- requests ----
 
 /// "system" or "u<uid>"; anything else never reaches the URL.
@@ -515,15 +640,19 @@ pub fn clamp_tail(tail: Option<u32>) -> u32 {
     tail.unwrap_or(DEFAULT_TAIL).clamp(1, 2000)
 }
 
-pub fn list_path(id: &str) -> String {
-    format!("/api/devices/{id}/containers")
+pub fn list_path(target: &Target) -> String {
+    target.path("/containers")
 }
 
-pub fn logs_path(id: &str, daemon: &str, container: &str, tail: u32) -> String {
-    format!(
-        "/api/devices/{id}/containers/logs?daemon={daemon}&container={container}&tail={}",
+pub fn action_path(target: &Target) -> String {
+    target.path("/containers/action")
+}
+
+pub fn logs_path(target: &Target, daemon: &str, container: &str, tail: u32) -> String {
+    target.path(&format!(
+        "/containers/logs?daemon={daemon}&container={container}&tail={}",
         clamp_tail(Some(tail))
-    )
+    ))
 }
 
 pub fn action_body(daemon: &str, container: &str, action: Action, name: &str) -> Value {
@@ -647,6 +776,8 @@ pub fn log_view(name: &str, reply: &LogReply, query: &str, tail: u32) -> LogView
 #[derive(Clone, Debug, Default)]
 struct Cached {
     device_id: String,
+    /// The SSH share is read-only (None: not known yet).
+    readonly: Option<bool>,
     list: Option<ContainerList>,
     /// A 422: the agent's reason, shown as the empty state.
     unavailable: Option<String>,
@@ -673,15 +804,21 @@ fn observed_text(at: Option<&str>) -> Option<String> {
     ))
 }
 
-fn build_view(cached: Option<&Cached>, id: &str, device: &str) -> ContainerView {
+fn build_view(cached: Option<&Cached>, target: &Target, device: &str) -> ContainerView {
+    let id = target.id.as_str();
     let mut view = ContainerView {
         device_id: id.to_owned(),
         device_name: device.to_owned(),
+        ssh: target.is_ssh(),
         title: format!("Konteynerler — {device}"),
         refresh_secs: REFRESH_SECS,
         ..ContainerView::default()
     };
-    match cached.filter(|c| c.device_id == id) {
+    let cached = cached.filter(|c| c.device_id == id);
+    if target.is_ssh() && cached.and_then(|c| c.readonly) == Some(true) {
+        view.readonly_text = Some(READONLY.into());
+    }
+    match cached {
         None => view.loading = true,
         Some(Cached { error: Some(e), .. }) => view.error = Some(e.clone()),
         Some(Cached {
@@ -701,6 +838,11 @@ fn build_view(cached: Option<&Cached>, id: &str, device: &str) -> ContainerView 
             view.summary_text = Some(main);
             view.warn_text = warn;
             view.groups = group_rows(list);
+            if view.readonly_text.is_some() {
+                for row in view.groups.iter_mut().flat_map(|g| g.rows.iter_mut()) {
+                    row.actions.clear();
+                }
+            }
             if view.groups.is_empty() {
                 view.empty_text = Some(NO_CONTAINERS.into());
             }
@@ -710,13 +852,18 @@ fn build_view(cached: Option<&Cached>, id: &str, device: &str) -> ContainerView 
     view
 }
 
-async fn read(api: &Api, token: &str, id: &str) -> Cached {
+async fn read(api: &Api, token: &str, target: &Target, readonly: Option<bool>) -> Cached {
+    let readonly = match readonly {
+        Some(known) => Some(known),
+        None => read_readonly(api, token, target).await,
+    };
     let mut cached = Cached {
-        device_id: id.to_owned(),
+        device_id: target.id.clone(),
+        readonly,
         ..Cached::default()
     };
     match api
-        .raw(token, reqwest::Method::GET, &list_path(id), None)
+        .raw(token, reqwest::Method::GET, &list_path(target), None)
         .await
     {
         Ok((200, body)) => match parse_list(&body) {
@@ -725,8 +872,8 @@ async fn read(api: &Api, token: &str, id: &str) -> Cached {
                 cached.error = Some("Konteynerler okunamadı: sunucunun yanıtı anlaşılamadı.".into())
             }
         },
-        Ok((422, body)) => cached.unavailable = Some(call_error(422, &body)),
-        Ok((status, body)) => cached.error = Some(call_error(status, &body)),
+        Ok((422, body)) => cached.unavailable = Some(error_for(target, 422, &body)),
+        Ok((status, body)) => cached.error = Some(error_for(target, status, &body)),
         Err(e) => cached.error = Some(e.message()),
     }
     cached
@@ -734,26 +881,27 @@ async fn read(api: &Api, token: &str, id: &str) -> Cached {
 
 // ---- commands ----
 
-/// Reads the device's containers (`auto`: the 10 s refresh, skipped while
-/// the window is hidden).
+/// Reads the containers of a device or (`kind` "ssh") a shared SSH server
+/// named `name` (`auto`: the 10 s refresh, skipped while the window is hidden).
 #[tauri::command]
 pub async fn containers_load(
     app: tauri::AppHandle,
     id: String,
     auto: bool,
+    kind: Option<String>,
+    name: Option<String>,
 ) -> Result<ContainerView, String> {
-    if !valid_id(&id) {
-        return Err("Cihaz bulunamadı.".into());
-    }
-    let device = device_name(&app, &id);
+    let target = Target::parse(kind.as_deref(), &id).ok_or_else(|| not_found(kind.as_deref()))?;
+    let device = target.name(&app, name.as_deref());
     let cached = CACHE.lock().unwrap().clone();
-    let same = cached.as_ref().is_some_and(|c| c.device_id == id);
-    if auto && same && !crate::window_visible(&app) {
-        return Ok(build_view(cached.as_ref(), &id, &device));
+    let same = cached.as_ref().filter(|c| c.device_id == id);
+    if auto && same.is_some() && !crate::window_visible(&app) {
+        return Ok(build_view(cached.as_ref(), &target, &device));
     }
+    let readonly = same.and_then(|c| c.readonly);
     let (api, token) = crate::session(&app)?;
-    let fresh = read(&api, &token, &id).await;
-    let view = build_view(Some(&fresh), &id, &device);
+    let fresh = read(&api, &token, &target, readonly).await;
+    let view = build_view(Some(&fresh), &target, &device);
     *CACHE.lock().unwrap() = Some(fresh);
     Ok(view)
 }
@@ -775,6 +923,7 @@ pub fn container_confirm(action: String, name: String) -> Result<Confirm, String
 /// Starts, stops or restarts one container. Ok with "<name>: <state>";
 /// Err with the reason in words.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn container_action(
     app: tauri::AppHandle,
     id: String,
@@ -782,13 +931,15 @@ pub async fn container_action(
     container: String,
     action: String,
     name: String,
+    kind: Option<String>,
 ) -> Result<String, String> {
     let action = Action::parse(&action).ok_or_else(|| BAD_REQUEST.to_owned())?;
-    if !valid_id(&id) || !valid_daemon(&daemon) || !valid_container(&container) {
+    let target = Target::parse(kind.as_deref(), &id).ok_or_else(|| BAD_REQUEST.to_owned())?;
+    if !valid_daemon(&daemon) || !valid_container(&container) {
         return Err(BAD_REQUEST.into());
     }
     let (api, token) = crate::session(&app)?;
-    let path = format!("/api/devices/{id}/containers/action");
+    let path = action_path(&target);
     let body = action_body(&daemon, &container, action, &name);
     match api
         .raw(&token, reqwest::Method::POST, &path, Some(body))
@@ -797,7 +948,7 @@ pub async fn container_action(
         Ok((200, body)) if action_ok(&body) => Ok(action_done(&name, &body)),
         Ok((200, body)) => Err(text_of(&body, &["error", "message"])
             .unwrap_or_else(|| "Cihaz bu isteği yerine getiremedi.".into())),
-        Ok((status, body)) => Err(call_error(status, &body)),
+        Ok((status, body)) => Err(error_for(&target, status, &body)),
         Err(e) => Err(e.message()),
     }
 }
@@ -815,8 +966,10 @@ pub async fn container_logs(
     tail: u32,
     query: String,
     fresh: bool,
+    kind: Option<String>,
 ) -> Result<LogView, String> {
-    if !valid_id(&id) || !valid_daemon(&daemon) || !valid_container(&container) {
+    let target = Target::parse(kind.as_deref(), &id).ok_or_else(|| BAD_REQUEST.to_owned())?;
+    if !valid_daemon(&daemon) || !valid_container(&container) {
         return Err(BAD_REQUEST.into());
     }
     let tail = clamp_tail(Some(tail));
@@ -828,7 +981,7 @@ pub async fn container_logs(
         }
     }
     let (api, token) = crate::session(&app)?;
-    let path = logs_path(&id, &daemon, &container, tail);
+    let path = logs_path(&target, &daemon, &container, tail);
     let failed = |error: String| LogView {
         title: format!("Loglar — {name}"),
         error: Some(error),
@@ -850,7 +1003,7 @@ pub async fn container_logs(
             });
             Ok(view)
         }
-        Ok((status, body)) => Ok(failed(call_error(status, &body))),
+        Ok((status, body)) => Ok(failed(error_for(&target, status, &body))),
         Err(e) => Ok(failed(e.message())),
     }
 }
@@ -1018,7 +1171,8 @@ mod tests {
     #[test]
     fn view_states() {
         let id = "99413e59-492a-4b60-b53a-9c36d5433112";
-        let v = build_view(None, id, "Web");
+        let dev = Target::parse(None, id).unwrap();
+        let v = build_view(None, &dev, "Web");
         assert!(v.loading);
         assert_eq!(v.title, "Konteynerler — Web");
         assert_eq!(v.refresh_secs, 10);
@@ -1027,7 +1181,7 @@ mod tests {
             list: Some(sample()),
             ..Cached::default()
         };
-        let v = build_view(Some(&ok), id, "Web");
+        let v = build_view(Some(&ok), &dev, "Web");
         assert_eq!(v.groups.len(), 2);
         assert_eq!(v.summary_text.as_deref(), Some("3 çalışıyor · 1 durdu"));
         assert!(v.observed_text.unwrap().starts_with("Son okuma: "));
@@ -1037,7 +1191,7 @@ mod tests {
             list: parse_list(&json!({"dockerInstalled": false, "daemons": []})),
             ..Cached::default()
         };
-        let v = build_view(Some(&missing), id, "Web");
+        let v = build_view(Some(&missing), &dev, "Web");
         assert_eq!(v.empty_text.as_deref(), Some(NO_DOCKER));
         assert!(v.summary_text.is_none());
         let empty = Cached {
@@ -1048,7 +1202,7 @@ mod tests {
             ..Cached::default()
         };
         assert_eq!(
-            build_view(Some(&empty), id, "Web").empty_text.as_deref(),
+            build_view(Some(&empty), &dev, "Web").empty_text.as_deref(),
             Some(NO_CONTAINERS)
         );
         // Windows/macOS: the agent's reason is the empty state, not an error.
@@ -1057,7 +1211,7 @@ mod tests {
             unavailable: Some("Konteynerler yalnızca Linux'ta desteklenir.".into()),
             ..Cached::default()
         };
-        let v = build_view(Some(&windows), id, "Web");
+        let v = build_view(Some(&windows), &dev, "Web");
         assert!(v.error.is_none() && !v.loading);
         assert!(v.empty_text.unwrap().contains("Linux"));
         let failed = Cached {
@@ -1066,11 +1220,18 @@ mod tests {
             ..Cached::default()
         };
         assert_eq!(
-            build_view(Some(&failed), id, "Web").error.as_deref(),
+            build_view(Some(&failed), &dev, "Web").error.as_deref(),
             Some(OFFLINE)
         );
         // Another device's answer is not shown.
-        assert!(build_view(Some(&failed), "other", "X").loading);
+        assert!(
+            build_view(
+                Some(&failed),
+                &Target::parse(Some("device"), "73314900-c094-45d9-a488-d169fcca5ae6").unwrap(),
+                "X"
+            )
+            .loading
+        );
     }
 
     #[test]
@@ -1103,7 +1264,7 @@ mod tests {
         );
         let id = "99413e59-492a-4b60-b53a-9c36d5433112";
         assert_eq!(
-            logs_path(id, "system", "abc", 5000),
+            logs_path(&Target::parse(None, id).unwrap(), "system", "abc", 5000),
             format!("/api/devices/{id}/containers/logs?daemon=system&container=abc&tail=2000")
         );
         assert_eq!(clamp_tail(None), 300);
@@ -1156,5 +1317,138 @@ mod tests {
         assert!(v.no_match && v.text.is_empty());
         let v = log_view("web", &LogReply::default(), "", 300);
         assert!(v.empty && !v.no_match && v.truncated_text.is_none());
+    }
+
+    const SSH: &str = "ssh-0123456789abcdef01234567";
+
+    #[test]
+    fn targets_and_paths() {
+        let id = "99413e59-492a-4b60-b53a-9c36d5433112";
+        let dev = Target::parse(None, id).unwrap();
+        assert_eq!(dev, Target::parse(Some("device"), id).unwrap());
+        assert_eq!(Target::parse(Some(""), id).unwrap().kind, Kind::Device);
+        assert!(!dev.is_ssh());
+        assert_eq!(list_path(&dev), format!("/api/devices/{id}/containers"));
+        assert_eq!(
+            action_path(&dev),
+            format!("/api/devices/{id}/containers/action")
+        );
+        let ssh = Target::parse(Some("ssh"), SSH).unwrap();
+        assert!(ssh.is_ssh());
+        assert_eq!(
+            list_path(&ssh),
+            format!("/api/ssh-targets/{SSH}/containers")
+        );
+        assert_eq!(
+            action_path(&ssh),
+            format!("/api/ssh-targets/{SSH}/containers/action")
+        );
+        assert_eq!(
+            logs_path(&ssh, "u1000", "abc", 100),
+            format!("/api/ssh-targets/{SSH}/containers/logs?daemon=u1000&container=abc&tail=100")
+        );
+        // An id of the other kind, a bad id or kind never reaches a URL.
+        assert!(Target::parse(Some("ssh"), id).is_none());
+        assert!(Target::parse(None, SSH).is_none());
+        assert!(Target::parse(Some("ssh"), "ssh-0123456789ABCDEF01234567").is_none());
+        assert!(Target::parse(Some("ssh"), "ssh-../../api/x").is_none());
+        assert!(Target::parse(Some("agent"), id).is_none());
+        assert_eq!(not_found(Some("ssh")), SSH_NOT_FOUND);
+        assert_eq!(not_found(None), "Cihaz bulunamadı.");
+    }
+
+    #[test]
+    fn ssh_errors_in_words() {
+        let ssh = Target::parse(Some("ssh"), SSH).unwrap();
+        let dev = Target::parse(None, "99413e59-492a-4b60-b53a-9c36d5433112").unwrap();
+        assert_eq!(
+            error_for(&ssh, 404, &json!({"error": "not_found"})),
+            SSH_NOT_FOUND
+        );
+        assert_eq!(error_for(&ssh, 404, &Value::Null), SSH_NOT_FOUND);
+        assert_eq!(
+            error_for(&ssh, 409, &json!({"error": "connector_offline"})),
+            CONNECTOR_OFFLINE
+        );
+        assert_eq!(
+            error_for(
+                &ssh,
+                409,
+                &json!({"ok": false, "code": "connector_offline", "error": "x"})
+            ),
+            CONNECTOR_OFFLINE
+        );
+        let refused = json!({"ok": false, "code": "readonly_preset",
+            "error": "Bu sunucu salt okunur paylaşılıyor."});
+        assert_eq!(
+            error_for(&ssh, 422, &refused),
+            "Bu sunucu salt okunur paylaşılıyor."
+        );
+        assert_eq!(
+            error_for(&ssh, 422, &json!({"error": "readonly_preset"})),
+            READONLY
+        );
+        // Other answers keep the device wording; a device never gets the SSH ones.
+        assert_eq!(
+            error_for(&ssh, 403, &json!({"error": "forbidden"})),
+            NOT_ADMIN
+        );
+        assert_eq!(error_for(&ssh, 400, &json!({})), BAD_REQUEST);
+        assert_eq!(error_for(&dev, 409, &json!({})), OFFLINE);
+        assert_eq!(
+            error_for(&dev, 404, &json!({"error": "device_not_found"})),
+            "Cihaz bulunamadı (kaldırılmış olabilir)."
+        );
+    }
+
+    #[test]
+    fn readonly_share() {
+        let list = json!({"items": [
+            {"target_id": SSH, "name": "db", "preset": "readonly"},
+            {"target_id": "ssh-ffffffffffffffffffffffff", "name": "web", "preset": "approval"}]});
+        assert_eq!(readonly_in(&list, SSH), Some(true));
+        assert_eq!(
+            readonly_in(&list, "ssh-ffffffffffffffffffffffff"),
+            Some(false)
+        );
+        assert_eq!(readonly_in(&list, "ssh-000000000000000000000000"), None);
+        let ssh = Target::parse(Some("ssh"), SSH).unwrap();
+        let cached = Cached {
+            device_id: SSH.into(),
+            readonly: Some(true),
+            list: Some(sample()),
+            ..Cached::default()
+        };
+        let v = build_view(Some(&cached), &ssh, "db");
+        assert!(v.ssh);
+        assert_eq!(v.title, "Konteynerler — db");
+        assert_eq!(v.readonly_text.as_deref(), Some(READONLY));
+        assert!(!v.groups.is_empty());
+        assert!(v
+            .groups
+            .iter()
+            .flat_map(|g| &g.rows)
+            .all(|r| r.actions.is_empty()));
+        // Shared with approval: the actions stay.
+        let open = Cached {
+            readonly: Some(false),
+            ..cached.clone()
+        };
+        let v = build_view(Some(&open), &ssh, "db");
+        assert!(v.readonly_text.is_none());
+        assert!(v
+            .groups
+            .iter()
+            .flat_map(|g| &g.rows)
+            .any(|r| !r.actions.is_empty()));
+        // A device is never read-only and not "ssh".
+        let id = "99413e59-492a-4b60-b53a-9c36d5433112";
+        let dev = Cached {
+            device_id: id.into(),
+            list: Some(sample()),
+            ..Cached::default()
+        };
+        let v = build_view(Some(&dev), &Target::parse(None, id).unwrap(), "Web");
+        assert!(!v.ssh && v.readonly_text.is_none());
     }
 }

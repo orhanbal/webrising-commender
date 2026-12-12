@@ -12,10 +12,15 @@ public struct GatewayError: Error, Equatable, LocalizedError {
     public let message: String
     /// The server's own explanation of a refused request (the JSON `message`), e.g. why a schedule is invalid.
     public let serverMessage: String?
+    /// The JSON `code` when the server sends one beside `error` (the SSH server routes:
+    /// `{ ok:false, error: "<words>", code: "readonly_preset" }`).
+    public let serverCode: String?
     public var errorDescription: String? { message }
 
-    public init(_ kind: GatewayErrorKind, _ status: Int, _ code: String, _ message: String, serverMessage: String? = nil) {
+    public init(_ kind: GatewayErrorKind, _ status: Int, _ code: String, _ message: String, serverMessage: String? = nil,
+                serverCode: String? = nil) {
         self.kind = kind; self.status = status; self.code = code; self.message = message; self.serverMessage = serverMessage
+        self.serverCode = serverCode
     }
 }
 
@@ -86,7 +91,9 @@ public struct GatewayClient: Sendable {
         guard (200..<300).contains(status) else {
             let code = ((json as? [String: Any])?["error"] as? String) ?? ""
             let explained = (json as? [String: Any])?["message"] as? String
-            throw GatewayError(.http, status, code, Texts.forErrorCode(code, status: status), serverMessage: explained)
+            let detail = (json as? [String: Any])?["code"] as? String
+            throw GatewayError(.http, status, code, Texts.forErrorCode(code, status: status), serverMessage: explained,
+                               serverCode: detail)
         }
         return json
     }

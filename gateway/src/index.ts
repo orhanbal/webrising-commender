@@ -64,6 +64,7 @@ import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
 import { containerRole, containerStep, matchContainerRoute, withContainerHealth } from "./device-containers.js";
 import { maskJournal, matchServiceRoute, serviceRole, serviceStep } from "./device-services.js";
+import { matchSshAppRoute, sshAppRole, sshAppStep, SSH_SERVICE_LOGS_UNSUPPORTED } from "./ssh-app-routes.js";
 import { matchWorkspaceRoute, plainRoot, withContentSha256, withPlainPaths, workspaceHasBody, workspaceRisk, workspaceRole, workspaceStep } from "./device-workspace.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { connectionsRoute } from "./connections.js";
@@ -4723,6 +4724,41 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         if (step.audit) await auditControl(principal!, deviceId, step.audit, "high", "error", `${step.label}: ${detail}`);
         return void json(res, 422, { ok: false, error: detail });
       }
+    }
+
+    // The same Konteynerler and Servisler screens for the person's shared SSH
+    // servers (ssh-app-routes.ts): run on the computer that reaches the server;
+    // the admin's click is the approval of that one action.
+    const sshApp = matchSshAppRoute(req.method ?? "", url.pathname);
+    if (sshApp) {
+      if (!requireRole(principal!, sshAppRole(sshApp.route), res)) return;
+      const { targetId, route } = sshApp;
+      let step;
+      try {
+        step = sshAppStep(route, url.searchParams, route.op.endsWith("_action") ? await readJson(req) : undefined);
+      } catch (error) {
+        if (error instanceof z.ZodError || error instanceof SyntaxError) return void json(res, 400, { error: "invalid_request" });
+        throw error;
+      }
+      if (!step) return void json(res, 422, { ok: false, error: SSH_SERVICE_LOGS_UNSUPPORTED });
+      const audited = step.audit;
+      const out = await sshTargetCall(principal!, step.tool, step.args, targetId,
+        audited ? (_tool, risk, outcome, detail) =>
+          auditControl(principal!, null, audited, risk, outcome, JSON.stringify({ ...detail, label: step.label }))
+          : async () => {},
+        { appApproved: Boolean(audited) });
+      if (out.isError) {
+        const data = (out.data ?? {}) as { error?: string; message?: string };
+        const code = String(data.error ?? "error");
+        const status = code === "target_not_found" ? 404 : code === "forbidden" ? 403 : code === "connector_offline" ? 409 : 422;
+        return void json(res, status, { ok: false, error: data.message ?? code, code });
+      }
+      if (route.op === "containers_list") {
+        return void json(res, 200, { ...(withContainerHealth(out.data) as object), observedAt: new Date().toISOString() });
+      }
+      if (route.op === "services_list") return void json(res, 200, { ...(out.data as object), observedAt: new Date().toISOString() });
+      if (route.op === "containers_logs") return void json(res, 200, redactDockerLogs(out.data));
+      return void json(res, 200, { ok: true, data: out.data });
     }
 
     // The desktop app on that computer says how it was installed (Microsoft Store or

@@ -8,12 +8,54 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * Konteynerler: the Docker containers of one agent device (GET /api/devices/{id}/containers),
+ * Konteynerler: the Docker containers of one agent device (GET /api/devices/{id}/containers) or of
+ * one shared SSH server (GET /api/ssh-targets/{target_id}/containers, the same routes and shapes),
  * their logs (…/containers/logs) and start/stop/restart (POST …/containers/action).
  * The models, the parsing (tolerant of missing fields and older agents), grouping and sorting,
  * which actions a state allows, the request building, the error mapping and the log filter.
  * Plain Kotlin (no Android types), covered by JVM unit tests.
  */
+
+// ---- subject: an agent device or a shared SSH server ----
+
+/**
+ * What Konteynerler and Servisler are open for: an agent device or a shared SSH server
+ * ([ref] carries the kind and id, as Yapay zekâ yetkileri). [readonly]: an SSH server shared
+ * read-only (`preset` "readonly" in GET /api/ssh-targets): reads work, the action buttons are hidden.
+ */
+data class HostSubject(val ref: PermissionRef, val readonly: Boolean = false) {
+    val id: String get() = ref.id
+    val isSsh: Boolean get() = ref.kind == PermissionKind.Ssh
+
+    /** "/api/devices/{id}" or "/api/ssh-targets/{target_id}"; null for an id the server would refuse. */
+    val basePath: String? get() = ref.basePath
+
+    /** A service's journal is not readable over SSH yet: no Loglar button there. */
+    val showsServiceLogs: Boolean get() = !isSsh
+
+    /** Start, stop and the rest: hidden up front on a read-only shared server. */
+    val allowsActions: Boolean get() = !readonly
+
+    companion object {
+        fun device(id: String) = HostSubject(PermissionRef(PermissionKind.Device, id))
+
+        /** [preset] from GET /api/ssh-targets ("readonly" or "approval"). */
+        fun ssh(targetId: String, preset: String? = null) =
+            HostSubject(PermissionRef(PermissionKind.Ssh, targetId), readonly = isReadonlyPreset(preset))
+
+        /** An İzleme card: an "ssh" item's id is its target_id. */
+        fun of(item: FleetItem) = HostSubject(PermissionRef.of(item))
+    }
+}
+
+fun isReadonlyPreset(preset: String?): Boolean = preset?.trim()?.lowercase() == "readonly"
+
+/** The read-only flag of [ref] from GET /api/ssh-targets; false for a device or a server not listed. */
+fun sshReadonly(ref: PermissionRef, targets: List<PermissionSubject>): Boolean =
+    ref.kind == PermissionKind.Ssh && targets.any { it.ref.id == ref.id && isReadonlyPreset(it.preset) }
+
+/** "{base}{suffix}" ("/containers", "/services/logs?…"); null when the id is not one the server accepts. */
+fun hostPath(ref: PermissionRef, suffix: String): String? = ref.basePath?.let { it + suffix }
 
 enum class ContainerState(val wire: String) {
     Running("running"),
@@ -315,6 +357,9 @@ enum class ContainerError {
     /** 409 device_offline: "Cihaz çevrimdışı." */
     Offline,
 
+    /** SSH 409 connector_offline: the computer that reaches the server is offline. */
+    ConnectorOffline,
+
     /** 403: listing needs viewer, actions need admin. */
     Forbidden,
 
@@ -324,6 +369,12 @@ enum class ContainerError {
     /** 404 device_not_found. */
     NotFound,
 
+    /** SSH 404: not this person's server, or no longer shared. */
+    SshNotFound,
+
+    /** SSH 422 code "readonly_preset": the server is shared read-only; the gateway's text is shown. */
+    Readonly,
+
     /** 422 {ok:false,error}: the agent's own text, shown as is. */
     Device,
 
@@ -331,11 +382,28 @@ enum class ContainerError {
     Other,
 }
 
-fun containerError(status: Int, code: String): ContainerError = when {
-    status == 409 || code == "device_offline" -> ContainerError.Offline
-    status == 403 -> ContainerError.Forbidden
-    status == 400 -> ContainerError.Invalid
-    status == 404 -> ContainerError.NotFound
-    status == 422 && code.isNotBlank() -> ContainerError.Device
-    else -> ContainerError.Other
+/**
+ * [code] is the reply's `error`, [reason] its `code` (sent by the SSH routes). A device keeps its
+ * mapping; an SSH server adds connector_offline, its own 404 and readonly_preset.
+ */
+fun containerError(status: Int, code: String, ssh: Boolean = false, reason: String = ""): ContainerError {
+    if (ssh) {
+        when {
+            reason == "readonly_preset" || code == "readonly_preset" -> return ContainerError.Readonly
+            status == 409 || reason == "connector_offline" || code == "connector_offline" -> return ContainerError.ConnectorOffline
+            status == 404 -> return ContainerError.SshNotFound
+        }
+    }
+    return when {
+        status == 409 || code == "device_offline" -> ContainerError.Offline
+        status == 403 -> ContainerError.Forbidden
+        status == 400 -> ContainerError.Invalid
+        status == 404 -> ContainerError.NotFound
+        status == 422 && code.isNotBlank() -> ContainerError.Device
+        else -> ContainerError.Other
+    }
 }
+
+/** The text a [ContainerError.Readonly] or [ContainerError.Device] shows: the server's own words, or null. */
+fun serverErrorText(code: String, serverMessage: String?): String? =
+    code.takeIf { it.isNotBlank() && it != "readonly_preset" } ?: serverMessage?.takeIf { it.isNotBlank() }

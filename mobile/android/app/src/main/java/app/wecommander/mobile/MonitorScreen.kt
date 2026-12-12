@@ -97,8 +97,9 @@ fun MonitorScreen(
     onTerminal: (String) -> Unit = {},
     onFiles: (String) -> Unit = {},
     onPermissions: (PermissionRef) -> Unit = {},
-    onContainers: (String) -> Unit = {},
-    onServices: (String) -> Unit = {},
+    /** Konteynerler and Servisler of an agent device or (an "ssh" card) its shared SSH server. */
+    onContainers: (PermissionRef) -> Unit = {},
+    onServices: (PermissionRef) -> Unit = {},
 ) {
     var segment by rememberSaveable { mutableStateOf(MonitorSegment.Devices) }
     val progress = mergedProgress(state.devices, monitor.items)
@@ -156,8 +157,8 @@ private fun MonitorDevices(
     onTerminal: (String) -> Unit,
     onFiles: (String) -> Unit,
     onPermissions: (PermissionRef) -> Unit,
-    onContainers: (String) -> Unit,
-    onServices: (String) -> Unit,
+    onContainers: (PermissionRef) -> Unit,
+    onServices: (PermissionRef) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -221,8 +222,8 @@ private fun MonitorDevices(
                         onTerminal = { onTerminal(item.id) },
                         onFiles = { onFiles(item.id) },
                         onPermissions = { onPermissions(PermissionRef.of(item)) },
-                        onContainers = { onContainers(item.id) },
-                        onServices = { onServices(item.id) },
+                        onContainers = { onContainers(HostSubject.of(item).ref) },
+                        onServices = { onServices(HostSubject.of(item).ref) },
                     )
                 }
             }
@@ -310,9 +311,9 @@ fun MonitorCard(
     onFiles: (() -> Unit)? = null,
     /** Yapay zekâ yetkileri (in the card's menu; an "ssh" item opens its SSH target). */
     onPermissions: (() -> Unit)? = null,
-    /** Konteynerler (next to Süreçler, and in the card's menu): agent devices only. */
+    /** Konteynerler (next to Süreçler, and in the card's menu): an agent device, or an "ssh" card's shared server. */
     onContainers: (() -> Unit)? = null,
-    /** Servisler (next to Konteynerler, and in the card's menu): agent devices only. */
+    /** Servisler (next to Konteynerler, and in the card's menu): an agent device, or an "ssh" card's shared server. */
     onServices: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -357,13 +358,13 @@ fun MonitorCard(
                                 text = { Text(stringResource(R.string.permissions)) },
                                 onClick = { menu = false; onPermissions() },
                             )
-                            if (onContainers != null && showsProcessesButton(item)) {
+                            if (onContainers != null && showsHostButtons(item)) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.containers_button)) },
                                     onClick = { menu = false; onContainers() },
                                 )
                             }
-                            if (onServices != null && showsProcessesButton(item)) {
+                            if (onServices != null && showsHostButtons(item)) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.services_button)) },
                                     onClick = { menu = false; onServices() },
@@ -419,6 +420,24 @@ fun MonitorCard(
             }
             // Süreçler: only for a connected agent (the server answers 409 for an offline one; never for SSH).
             // Terminal and Dosyalar: the same gating, inside the app (never the web panel).
+            // A shared SSH server: Konteynerler and Servisler only (no Süreçler, Terminal or Dosyalar here).
+            if (item.isSsh && showsHostButtons(item) && (onContainers != null || onServices != null)) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOfNotNull(
+                        onContainers?.let { R.string.containers_button to it },
+                        onServices?.let { R.string.services_button to it },
+                    ).forEach { (label, action) ->
+                        OutlinedButton(
+                            onClick = action,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp),
+                        ) { Text(stringResource(label)) }
+                    }
+                }
+            }
             if (showsProcessesButton(item) && (onProcesses != null || onContainers != null || onServices != null || onTerminal != null || onFiles != null)) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

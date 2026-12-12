@@ -405,10 +405,12 @@ function monitorCard(c) {
       c.address ? el("button", { class: "addr", title: "Kopyala", onclick: (e) => copyText(c.address, e.currentTarget, c.address) }, c.address) : null,
       ...details.map((d) => el("span", {}, d))));
   }
-  // SSH servers have no agent: no Süreçler, no Güncelle; their permissions
-  // are the SSH target's (the card id is its target_id).
+  // SSH servers have no agent: no Süreçler, no Güncelle; Konteynerler,
+  // Servisler and the permissions are the SSH target's (the card id is its target_id).
   if (c.ssh) {
-    const actions = actionRow([permsButton({ kind: "ssh", id: c.id, name: c.name })]);
+    const actions = actionRow([
+      ...(stateName === "online" ? sshButtons({ id: c.id, name: c.name }) : []),
+      permsButton({ kind: "ssh", id: c.id, name: c.name })]);
     if (actions) body.push(actions);
     return el("li", { class: "item mon" }, head, ...body);
   }
@@ -991,9 +993,10 @@ const ctrs = {
 function ctrsOpen() { return !!ctrs.device; }
 
 // Opened from an online agent device (İzleme card or Cihazlar list), like
-// Süreçler: the screen takes the whole panel until "←" or Esc.
+// Süreçler, or from a shared SSH server ({ kind: "ssh", id: target_id, name }:
+// its İzleme card or the SSH tab): the screen takes the whole panel until "←" or Esc.
 function openCtrs(device) {
-  ctrs.device = { id: device.id, name: device.name };
+  ctrs.device = { kind: device.kind === "ssh" ? "ssh" : "device", id: device.id, name: device.name || "" };
   ctrs.view = null; ctrs.confirm = null; ctrs.notice = null; ctrs.busy = false;
   ctrs.log = null; ctrs.logView = null;
   enterScreen("ctrScreen");
@@ -1028,7 +1031,7 @@ async function loadCtrs(auto) {
   ctrs.loading = true;
   const id = ctrs.device.id;
   try {
-    const view = await invoke("containers_load", { id, auto });
+    const view = await invoke("containers_load", { id, auto, kind: ctrs.device.kind, name: ctrs.device.name });
     if (ctrsOpen() && ctrs.device.id === id) {
       if (!ctrs.view || ctrs.view.refreshSecs !== view.refreshSecs) restartCtrTimer(view.refreshSecs || 10);
       ctrs.view = view;
@@ -1081,6 +1084,8 @@ function renderCtrs() {
     : v.error ? "" : [v.summaryText, v.observedText].filter(Boolean).join(" · ");
   $("ctrWarn").hidden = !(v && !v.error && v.warnText);
   $("ctrWarn").textContent = (v && v.warnText) || "";
+  $("ctrReadonly").hidden = !(v && !v.error && v.readonlyText);
+  $("ctrReadonly").textContent = (v && v.readonlyText) || "";
   $("ctrNotices").replaceChildren(...((v && !v.error && v.notices) || []).map((n) => el("p", { class: "small warntext" }, n)));
   const notice = noticeNode(ctrs.notice);
   $("ctrNotice").hidden = !notice;
@@ -1099,7 +1104,8 @@ function renderCtrs() {
   const groups = (v && !v.error && v.groups) || [];
   $("ctrEmpty").hidden = loading || !!v.error || groups.length > 0;
   $("ctrEmpty").textContent = (v && v.emptyText) || "Bu cihazda konteyner yok.";
-  const admin = canUpdate();
+  // A read-only SSH share: containers.rs already left the actions out.
+  const admin = canUpdate() && !(v && v.readonlyText);
   $("ctrGroups").replaceChildren(...groups.flatMap((g) => [
     el("div", { class: "ctrgroup ellipsis", title: g.compose ? "Compose projesi" : null }, g.title),
     ...g.rows.map((r) => ctrRow(r, admin))]));
@@ -1132,7 +1138,7 @@ async function runCtrAction() {
   renderCtrs();
   try {
     const text = await invoke("container_action", {
-      id: ctrs.device.id, daemon: c.row.daemon, container: c.row.id, action: c.action, name: c.row.name,
+      id: ctrs.device.id, daemon: c.row.daemon, container: c.row.id, action: c.action, name: c.row.name, kind: ctrs.device.kind,
     });
     showCtrNotice({ ok: true, text });
   } catch (error) {
@@ -1163,7 +1169,7 @@ async function loadCtrLog(fresh) {
   try {
     const view = await invoke("container_logs", {
       id: ctrs.device.id, daemon: log.daemon, container: log.container, name: log.name,
-      tail: Number($("ctrLogTail").value) || 300, query: $("ctrLogSearch").value, fresh,
+      tail: Number($("ctrLogTail").value) || 300, query: $("ctrLogSearch").value, fresh, kind: ctrs.device.kind,
     });
     if (ctrs.log === log) ctrs.logView = view;
   } catch (error) {
@@ -1206,10 +1212,11 @@ const svcs = {
 
 function svcsOpen() { return !!svcs.device; }
 
-// Opened from an online agent device (İzleme card or Cihazlar list), like
-// Konteynerler: the screen takes the whole panel until "←" or Esc.
+// Opened from an online agent device (İzleme card or Cihazlar list) or a
+// shared SSH server ({ kind: "ssh", … }), like Konteynerler: the screen takes
+// the whole panel until "←" or Esc.
 function openSvcs(device) {
-  svcs.device = { id: device.id, name: device.name };
+  svcs.device = { kind: device.kind === "ssh" ? "ssh" : "device", id: device.id, name: device.name || "" };
   svcs.view = null; svcs.confirm = null; svcs.notice = null; svcs.busy = false;
   svcs.log = null; svcs.logView = null; svcs.filter = "all";
   $("svcSearch").value = "";
@@ -1241,7 +1248,7 @@ function restartSvcTimer(seconds) {
 }
 
 function svcArgs() {
-  return { id: svcs.device.id, filter: svcs.filter, query: $("svcSearch").value };
+  return { id: svcs.device.id, filter: svcs.filter, query: $("svcSearch").value, kind: svcs.device.kind, name: svcs.device.name };
 }
 
 async function loadSvcs(auto) {
@@ -1273,8 +1280,9 @@ const SVC_ACTION_LABELS = {
   start: "Başlat", stop: "Durdur", restart: "Yeniden başlat", enable: "Açılışta başlat", disable: "Açılışta başlatma",
 };
 
-function svcRow(r, admin) {
-  const buttons = [el("button", { class: "ghost mini", title: "Servisin günlük kayıtları", onclick: () => openSvcLog(r) }, "Loglar")];
+function svcRow(r, admin, logs) {
+  // An SSH server's journal cannot be read yet: no Loglar there.
+  const buttons = logs ? [el("button", { class: "ghost mini", title: "Servisin günlük kayıtları", onclick: () => openSvcLog(r) }, "Loglar")] : [];
   // Admins only (the server refuses the others with 403 anyway); services.rs
   // already left out protected services and agents without root/sudo.
   if (admin) {
@@ -1311,9 +1319,12 @@ function renderSvcs() {
   $("svcObserved").textContent = (v && v.observedText) || "";
   $("svcTrunc").hidden = !(v && !v.error && v.truncatedText);
   $("svcTrunc").textContent = (v && v.truncatedText) || "";
-  const admin = canUpdate();
+  // A read-only SSH share: services.rs already left the actions out.
+  const admin = canUpdate() && !(v && v.readonlyText);
   $("svcPrivilege").hidden = !(admin && v && !v.error && v.privilegeNote);
   $("svcPrivilege").textContent = (v && v.privilegeNote) || "";
+  $("svcReadonly").hidden = !(v && !v.error && v.readonlyText);
+  $("svcReadonly").textContent = (v && v.readonlyText) || "";
   for (const b of $("svcFilter").querySelectorAll("button")) b.classList.toggle("active", b.dataset.filter === svcs.filter);
   const notice = noticeNode(svcs.notice);
   $("svcNotice").hidden = !notice;
@@ -1332,7 +1343,8 @@ function renderSvcs() {
   const rows = (v && !v.error && v.rows) || [];
   $("svcEmpty").hidden = loading || !!v.error || rows.length > 0;
   $("svcEmpty").textContent = (v && v.emptyText) || "Bu cihazda servis yok.";
-  $("svcRows").replaceChildren(...rows.map((r) => svcRow(r, admin)));
+  const logs = svcs.device.kind !== "ssh" && !(v && v.logs === false);
+  $("svcRows").replaceChildren(...rows.map((r) => svcRow(r, admin, logs)));
 }
 
 async function askSvcAction(r, action) {
@@ -1361,7 +1373,7 @@ async function runSvcAction() {
   svcs.busy = true;
   renderSvcs();
   try {
-    const text = await invoke("service_action", { id: svcs.device.id, unit: c.row.unit, action: c.action });
+    const text = await invoke("service_action", { id: svcs.device.id, unit: c.row.unit, action: c.action, kind: svcs.device.kind });
     showSvcNotice({ ok: true, text });
   } catch (error) {
     showSvcNotice({ ok: false, text: errorText(error) });
@@ -1392,7 +1404,7 @@ async function loadSvcLog(fresh) {
   try {
     const view = await invoke("service_logs", {
       id: svcs.device.id, unit: log.unit, minutes: Number($("svcLogMinutes").value) || 60,
-      level: $("svcLogLevel").value, query: $("svcLogSearch").value, fresh,
+      level: $("svcLogLevel").value, query: $("svcLogSearch").value, fresh, kind: svcs.device.kind,
     });
     if (svcs.log === log) svcs.logView = view;
   } catch (error) {
@@ -1674,6 +1686,18 @@ function deviceButtons(device) {
     el("button", { class: "mini", title: "Bu cihazın izin verilen klasörleri", onclick: () => openFiles(device) }, "Dosyalar"),
   ];
 }
+
+// Konteynerler and Servisler for a shared SSH server ({ id: target_id, name });
+// also used by hybrid.js (the SSH tab) through window.openContainers / openServices.
+function sshButtons(server) {
+  const subject = { kind: "ssh", id: server.id, name: server.name };
+  return [
+    el("button", { class: "mini", title: "Bu sunucudaki Docker konteynerleri", onclick: () => openCtrs(subject) }, "Konteynerler"),
+    el("button", { class: "mini", title: "Bu sunucudaki systemd servisleri", onclick: () => openSvcs(subject) }, "Servisler"),
+  ];
+}
+window.openContainers = openCtrs;
+window.openServices = openSvcs;
 
 function role() { return (state && state.me && state.me.role) || ""; }
 

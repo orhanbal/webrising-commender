@@ -316,6 +316,9 @@ public static class DeviceContainers
 
     public static string NotInstalled => L.T("Bu cihazda Docker kurulu değil.");
     public static string NoContainers => L.T("Bu cihazda konteyner yok.");
+    /// <summary>"…kurulu değil" for the device or the SSH server.</summary>
+    public static string NotInstalledFor(bool ssh) => ssh ? L.T("Bu sunucuda Docker kurulu değil.") : NotInstalled;
+    public static string NoContainersFor(bool ssh) => ssh ? L.T("Bu sunucuda konteyner yok.") : NoContainers;
     public static string TruncatedNote => L.T("İlk 500 konteyner gösteriliyor.");
     public static string LogsTruncatedNote => L.T("Daha eski satırlar kırpıldı.");
 
@@ -404,16 +407,17 @@ public static class DeviceContainers
     public static bool IsDeviceRefusal(Exception e) => e is GatewayException { Status: 422 };
 
     /// <summary>Why the list could not be read, never empty.</summary>
-    public static string ListError(Exception e) => Error(e, L.T("Konteynerler okunamadı: "), L.T("Konteynerler okunamadı."));
+    public static string ListError(Exception e, bool ssh = false) => Error(e, ssh, L.T("Konteynerler okunamadı: "), L.T("Konteynerler okunamadı."));
 
     /// <summary>Why the logs could not be read, never empty.</summary>
-    public static string LogsError(Exception e) => Error(e, L.T("Loglar okunamadı: "), L.T("Loglar okunamadı."));
+    public static string LogsError(Exception e, bool ssh = false) => Error(e, ssh, L.T("Loglar okunamadı: "), L.T("Loglar okunamadı."));
 
     /// <summary>Why an action failed, never empty.</summary>
-    public static string ActionError(Exception e) => Error(e, L.T("Konteyner işlemi yapılamadı: "), L.T("Konteyner işlemi yapılamadı."));
+    public static string ActionError(Exception e, bool ssh = false) => Error(e, ssh, L.T("Konteyner işlemi yapılamadı: "), L.T("Konteyner işlemi yapılamadı."));
 
-    private static string Error(Exception e, string prefix, string bare) => e switch
+    private static string Error(Exception e, bool ssh, string prefix, string bare) => e switch
     {
+        _ when DeviceSubject.SshErrorText(e, ssh) is { } sshText => sshText,
         GatewayException { Code: "device_offline" } => L.T("Cihaz çevrimdışı."),
         GatewayException { Code: "device_not_found" } => L.T("Cihaz bulunamadı."),
         GatewayException { Status: 403 } => L.T("Bu işlem için yönetici yetkisi gerekir."),

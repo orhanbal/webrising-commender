@@ -407,6 +407,9 @@ struct HostsPage: View {
                                     }
                                     if host.isSsh && AiAccessRules.of(host).remote {
                                         Button(L.t("Yapay zekâ yetkileri…")) { AiPermissionsWindows.show(app: app, host: host) }
+                                        // Shared with remote AI: it has a target id, so the same screens as an agent device.
+                                        Button(L.t("Konteynerler…")) { DeviceContainersWindows.show(app: app, host: host) }
+                                        Button(L.t("Servisler…")) { DeviceServicesWindows.show(app: app, host: host) }
                                     }
                                     if RootSetup.applies(host) {
                                         Divider()

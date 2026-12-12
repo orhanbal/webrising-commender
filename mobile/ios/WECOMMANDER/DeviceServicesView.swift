@@ -8,18 +8,28 @@ import CenterCore
 // screen is on and the app is in the foreground; "Loglar" shows a service's
 // journal and "Başlat" / "Durdur" / "Yeniden başlat" / "Açılışta başlat(ma)"
 // ask first (admin or owner, and an agent with root or passwordless sudo). Same
-// calls and wording as the Mac app (DeviceServices in CenterCore).
+// calls and wording as the Mac app (DeviceServices in CenterCore). The same
+// screen serves a shared SSH server (İzleme's SSH cards): routes under
+// /api/ssh-targets/{target_id}, no "Loglar" (the journal is not readable over
+// SSH yet) and no actions when it is shared read-only.
 
-/// The device whose services are shown (pushed onto İzleme's or Cihazlar's navigation).
+/// The device or shared SSH server whose services are shown (pushed onto İzleme's or Cihazlar's navigation).
 struct ServicesTarget: Hashable, Identifiable {
-    let id: String
-    let name: String
+    let subject: ServerSubject
+    var id: String { subject.key }
+    var name: String { subject.name }
+
+    init(subject: ServerSubject) { self.subject = subject }
+
+    /// An agent device.
+    init(id: String, name: String) { subject = .device(id: id, name: name) }
 }
 
 @MainActor
 final class DeviceServicesModel: ObservableObject {
-    let deviceId: String
-    let deviceName: String
+    /// The agent device or shared SSH server; its read-only flag comes from /api/ssh-targets.
+    @Published private(set) var subject: ServerSubject
+    var deviceName: String { subject.name }
 
     @Published private(set) var list: DeviceServiceList?
     @Published private(set) var loading = false
@@ -35,10 +45,11 @@ final class DeviceServicesModel: ObservableObject {
     private var lastLoad = Date.distantPast
     private(set) var credentials: () -> (GatewayClient, String)? = { nil }
     private(set) var role: () -> String? = { nil }
+    /// An SSH server's preset was read (once per screen).
+    private var presetChecked = false
 
-    init(deviceId: String, deviceName: String) {
-        self.deviceId = deviceId
-        self.deviceName = deviceName
+    init(subject: ServerSubject) {
+        self.subject = subject
     }
 
     func attach(_ model: AppModel) {
@@ -49,9 +60,9 @@ final class DeviceServicesModel: ObservableObject {
         role = { [weak model] in model?.me?.role }
     }
 
-    /// The actions the row offers: the role, the agent's privilege and the unit decide.
+    /// The actions the row offers: the role, the agent's privilege, the unit and a read-only SSH server decide.
     func actions(for s: DeviceService) -> [DeviceServiceAction] {
-        DeviceServices.actions(for: s, privilege: list?.privilege ?? "", canAct: DeviceServices.canAct(role: role()))
+        DeviceServices.actions(for: s, privilege: list?.privilege ?? "", role: role(), subject: subject)
     }
 
     /// Reads now, then every 5 seconds until `stop`.
@@ -86,18 +97,22 @@ final class DeviceServicesModel: ObservableObject {
         loading = true
         lastLoad = Date()
         defer { loading = false }
+        if subject.isSsh && !presetChecked, let targets = try? await gateway.sshTargets(token: token) {
+            presetChecked = true
+            subject = subject.updated(from: targets)
+        }
         do {
-            list = try await gateway.deviceServices(token: token, deviceId: deviceId)
+            list = try await gateway.services(token: token, subject: subject)
             loadError = nil
             unavailable = nil
         } catch {
             if DeviceServices.isEmptyState(error) {
-                unavailable = DeviceServices.error(error)
+                unavailable = DeviceServices.error(error, subject: subject)
                 loadError = nil
                 list = nil
                 return
             }
-            loadError = DeviceServices.error(error)
+            loadError = DeviceServices.error(error, subject: subject)
             // A refusal (offline, removed) makes the old list untrue; a network blip keeps it.
             if let g = error as? GatewayError, g.kind == .network {} else { list = nil }
         }
@@ -113,11 +128,11 @@ final class DeviceServicesModel: ObservableObject {
         let (gateway, token) = creds
         let s = request.service
         actingId = s.id
-        let deviceId = self.deviceId
+        let subject = self.subject
         Task {
             do {
-                let result = try await gateway.deviceServiceAction(token: token, deviceId: deviceId,
-                                                                   service: s, action: request.action)
+                let result = try await gateway.serviceAction(token: token, subject: subject,
+                                                             service: s, action: request.action)
                 let text = DeviceServices.doneText(result)
                 message = (text, false)
                 Task { [weak self] in
@@ -125,7 +140,9 @@ final class DeviceServicesModel: ObservableObject {
                     if self?.message?.text == text { self?.message = nil }
                 }
             } catch {
-                message = (s.unit + ": " + DeviceServices.error(error), true)
+                message = (s.unit + ": " + DeviceServices.error(error, subject: subject), true)
+                // Shared read-only after all: the actions go away.
+                if DeviceContainers.isReadonlyRefusal(error) { self.subject = self.subject.withReadonly(true) }
             }
             actingId = nil
             await load()
@@ -143,7 +160,7 @@ struct DeviceServicesView: View {
     @State private var query = ""
 
     init(target: ServicesTarget) {
-        _model = StateObject(wrappedValue: DeviceServicesModel(deviceId: target.id, deviceName: target.name))
+        _model = StateObject(wrappedValue: DeviceServicesModel(subject: target.subject))
     }
 
     var body: some View {
@@ -157,12 +174,15 @@ struct DeviceServicesView: View {
             if let error = model.loadError {
                 Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Brand.danger)
             }
+            if model.subject.readonly {
+                Label(ServerSubject.readonlyText, systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
+            }
             summary
             if let unavailable = model.unavailable {
                 Text(unavailable).foregroundStyle(.secondary)
             } else if let list = model.list {
-                if list.privilege.isEmpty && DeviceServices.canAct(role: app.me?.role) {
-                    Label(DeviceServices.noPrivilegeText, systemImage: "lock")
+                if list.privilege.isEmpty && model.subject.canChange && DeviceServices.canAct(role: app.me?.role) {
+                    Label(DeviceServices.subjectNoPrivilegeText(model.subject), systemImage: "lock")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if list.truncated {
@@ -176,7 +196,7 @@ struct DeviceServicesView: View {
                 .listRowSeparator(.hidden)
                 let rows = DeviceServices.visible(list.items, filter: filter, query: query)
                 if list.items.isEmpty {
-                    Text(DeviceServices.emptyText).foregroundStyle(.secondary)
+                    Text(DeviceServices.subjectEmptyText(model.subject)).foregroundStyle(.secondary)
                 } else if rows.isEmpty {
                     Text(DeviceServices.noMatchText).foregroundStyle(.secondary)
                 }
@@ -215,7 +235,7 @@ struct DeviceServicesView: View {
             Text(r.text)
         }
         .sheet(item: $logsFor) { s in
-            DeviceServiceLogsView(deviceId: model.deviceId, service: s)
+            DeviceServiceLogsView(subject: model.subject, service: s)
                 .environmentObject(app)
         }
         .onAppear {
@@ -250,6 +270,8 @@ struct DeviceServicesView: View {
 
     private func row(_ s: DeviceService) -> some View {
         let actions = model.actions(for: s)
+        // SSH servers: the journal is not readable over SSH yet, so no "Loglar".
+        let hasLogs = model.subject.hasServiceLogs
         return ServiceRow(service: s, busy: model.actingId == s.id)
             .brandRow()
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -259,11 +281,15 @@ struct DeviceServicesView: View {
                         .tint(tint(a))
                         .disabled(model.actingId != nil)
                 }
-                Button(L.t("Loglar")) { logsFor = s }
-                    .tint(Brand.surfaceHigh)
+                if hasLogs {
+                    Button(L.t("Loglar")) { logsFor = s }
+                        .tint(Brand.surfaceHigh)
+                }
             }
             .contextMenu {
-                Button { logsFor = s } label: { Label(L.t("Loglar"), systemImage: "doc.plaintext") }
+                if hasLogs {
+                    Button { logsFor = s } label: { Label(L.t("Loglar"), systemImage: "doc.plaintext") }
+                }
                 ForEach(actions, id: \.self) { a in
                     Button(role: !a.isDestructive ? ButtonRole?.none : ButtonRole.destructive) { model.ask(s, a) } label: {
                         Label(a.title, systemImage: icon(a))
@@ -361,7 +387,7 @@ private struct ServiceBadge: View {
 struct DeviceServiceLogsView: View {
     @EnvironmentObject var app: AppModel
     @Environment(\.dismiss) private var dismiss
-    let deviceId: String
+    let subject: ServerSubject
     let service: DeviceService
 
     @State private var logs: DeviceServiceLogs?
@@ -371,8 +397,8 @@ struct DeviceServiceLogsView: View {
     @State private var level = DeviceServiceLogLevel.all
     @State private var query = ""
 
-    init(deviceId: String, service: DeviceService) {
-        self.deviceId = deviceId
+    init(subject: ServerSubject, service: DeviceService) {
+        self.subject = subject
         self.service = service
     }
 
@@ -461,12 +487,12 @@ struct DeviceServiceLogsView: View {
         loading = true
         defer { loading = false }
         do {
-            logs = try await app.gateway.deviceServiceLogs(token: token, deviceId: deviceId, unit: service.unit,
-                                                           sinceMinutes: window, level: level)
+            logs = try await app.gateway.serviceLogs(token: token, subject: subject, unit: service.unit,
+                                                     sinceMinutes: window, level: level)
             loadError = nil
         } catch {
             // 422: the agent's own words (system logs turned off) shown as they are.
-            loadError = DeviceServices.error(error)
+            loadError = DeviceServices.error(error, subject: subject)
             logs = nil
         }
     }

@@ -145,6 +145,12 @@ test("a Center may read the fleet and ask for updates", () => {
   assert.equal(centerMayAccess("POST", `/api/devices/${id}/containers/action`), true);
   assert.equal(centerMayAccess("POST", `/api/devices/${id}/containers`), false);
   assert.equal(centerMayAccess("GET", `/api/devices/${id}/containers/action`), false);
+  const sshT = "ssh-0123456789abcdef01234567";
+  for (const [m, p] of [["GET", "containers"], ["GET", "containers/logs"], ["POST", "containers/action"],
+    ["GET", "services"], ["GET", "services/logs"], ["POST", "services/action"]] as const) {
+    assert.equal(centerMayAccess(m, `/api/ssh-targets/${sshT}/${p}`), true, `SSH ${m} ${p}`);
+  }
+  assert.equal(centerMayAccess("DELETE", `/api/ssh-targets/${sshT}/containers`), false);
   assert.equal(centerMayAccess("GET", `/api/devices/${id}/services`), true);
   assert.equal(centerMayAccess("GET", `/api/devices/${id}/services/logs`), true);
   assert.equal(centerMayAccess("POST", `/api/devices/${id}/services/action`), true);

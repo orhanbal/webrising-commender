@@ -7,9 +7,15 @@
 //! (newest first, secrets already masked); POST …/services/action {unit,
 //! action} changes one (admin; the gateway logs it). The window gets ready
 //! rows with their texts in Turkish.
+//!
+//! A shared SSH server has the same list and actions under
+//! /api/ssh-targets/{target_id} (containers::Target), but no journal yet:
+//! its "Loglar" button is left out (`logs` false in the view).
 use crate::api::{Api, ApiError};
-use crate::containers::{text_of, BAD_REQUEST, NOT_ADMIN, OFFLINE};
-use crate::procs::{bytes_text, device_name, valid_id};
+use crate::containers::{
+    read_readonly, ssh_error, text_of, Target, BAD_REQUEST, NOT_ADMIN, OFFLINE, READONLY,
+};
+use crate::procs::bytes_text;
 use chrono::{Local, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -355,6 +361,10 @@ pub fn summary_texts(s: &Summary) -> (String, Option<String>) {
 }
 
 pub const NO_PRIVILEGE: &str = "Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.";
+pub const NO_PRIVILEGE_SSH: &str =
+    "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.";
+/// The gateway cannot read an SSH server's journal yet (its 422 there).
+pub const NO_SSH_LOGS: &str = "Servis logları SSH üzerinden henüz okunamıyor.";
 pub const TRUNCATED: &str = "İlk 1000 servis gösteriliyor.";
 pub const NO_SERVICES: &str = "Bu cihazda servis yok.";
 pub const NO_MATCH: &str = "Bu filtreyle eşleşen servis yok.";
@@ -364,6 +374,13 @@ pub const NO_MATCH: &str = "Bu filtreyle eşleşen servis yok.";
 pub struct ServiceView {
     pub device_id: String,
     pub device_name: String,
+    /// A shared SSH server (not an agent device).
+    pub ssh: bool,
+    /// The rows have a "Loglar" button (not for an SSH server yet).
+    pub logs: bool,
+    /// "Bu sunucu salt okunur paylaşılıyor; değişiklik yapılamaz." for a
+    /// read-only SSH share (its rows then have no actions).
+    pub readonly_text: Option<String>,
     /// "Servisler — <device>".
     pub title: String,
     pub rows: Vec<ServiceRow>,
@@ -410,6 +427,15 @@ pub fn call_error(status: u16, body: &Value) -> String {
     }
 }
 
+/// `call_error` with an SSH server's own answers first.
+pub fn error_for(target: &Target, status: u16, body: &Value) -> String {
+    target
+        .is_ssh()
+        .then(|| ssh_error(status, body))
+        .flatten()
+        .unwrap_or_else(|| call_error(status, body))
+}
+
 // ---- requests ----
 
 /// systemd unit names only: letters, digits, ":_.@\-", at most 256.
@@ -436,16 +462,20 @@ pub fn parse_level(level: &str) -> Option<&'static str> {
     }
 }
 
-pub fn list_path(id: &str) -> String {
-    format!("/api/devices/{id}/services")
+pub fn list_path(target: &Target) -> String {
+    target.path("/services")
 }
 
-pub fn logs_path(id: &str, unit: &str, minutes: u32, level: Option<&str>) -> String {
+pub fn action_path(target: &Target) -> String {
+    target.path("/services/action")
+}
+
+pub fn logs_path(target: &Target, unit: &str, minutes: u32, level: Option<&str>) -> String {
     let unit: String = url::form_urlencoded::byte_serialize(unit.as_bytes()).collect();
-    let mut path = format!(
-        "/api/devices/{id}/services/logs?unit={unit}&sinceMinutes={}&limit={LOG_LIMIT}",
+    let mut path = target.path(&format!(
+        "/services/logs?unit={unit}&sinceMinutes={}&limit={LOG_LIMIT}",
         clamp_minutes(Some(minutes))
-    );
+    ));
     if let Some(level) = level {
         path.push_str("&level=");
         path.push_str(level);
@@ -687,6 +717,8 @@ pub fn log_view(
 #[derive(Clone, Debug, Default)]
 struct Cached {
     device_id: String,
+    /// The SSH share is read-only (None: not known yet).
+    readonly: Option<bool>,
     list: Option<ServiceList>,
     /// A 422: the agent's reason, shown as the empty state.
     unavailable: Option<String>,
@@ -713,20 +745,28 @@ fn observed_text(at: Option<&str>) -> Option<String> {
 
 fn build_view(
     cached: Option<&Cached>,
-    id: &str,
+    target: &Target,
     device: &str,
     filter: Filter,
     query: &str,
     now: f64,
 ) -> ServiceView {
+    let id = target.id.as_str();
     let mut view = ServiceView {
         device_id: id.to_owned(),
         device_name: device.to_owned(),
+        ssh: target.is_ssh(),
+        logs: !target.is_ssh(),
         title: format!("Servisler — {device}"),
         refresh_secs: REFRESH_SECS,
         ..ServiceView::default()
     };
-    match cached.filter(|c| c.device_id == id) {
+    let cached = cached.filter(|c| c.device_id == id);
+    let readonly = target.is_ssh() && cached.and_then(|c| c.readonly) == Some(true);
+    if readonly {
+        view.readonly_text = Some(READONLY.into());
+    }
+    match cached {
         None => view.loading = true,
         Some(Cached { error: Some(e), .. }) => view.error = Some(e.clone()),
         Some(Cached {
@@ -741,12 +781,19 @@ fn build_view(
             view.summary_text = Some(main);
             view.failed_text = failed;
             view.truncated_text = list.truncated.then(|| TRUNCATED.into());
-            view.privilege_note = list
-                .privilege
-                .trim()
-                .is_empty()
-                .then(|| NO_PRIVILEGE.into());
+            view.privilege_note = (!readonly && list.privilege.trim().is_empty()).then(|| {
+                if target.is_ssh() {
+                    NO_PRIVILEGE_SSH.into()
+                } else {
+                    NO_PRIVILEGE.into()
+                }
+            });
             view.rows = view_rows(list, filter, query, now);
+            if readonly {
+                for row in &mut view.rows {
+                    row.actions.clear();
+                }
+            }
             if list.items.is_empty() {
                 view.empty_text = Some(NO_SERVICES.into());
             } else if view.rows.is_empty() {
@@ -758,13 +805,18 @@ fn build_view(
     view
 }
 
-async fn read(api: &Api, token: &str, id: &str) -> Cached {
+async fn read(api: &Api, token: &str, target: &Target, readonly: Option<bool>) -> Cached {
+    let readonly = match readonly {
+        Some(known) => Some(known),
+        None => read_readonly(api, token, target).await,
+    };
     let mut cached = Cached {
-        device_id: id.to_owned(),
+        device_id: target.id.clone(),
+        readonly,
         ..Cached::default()
     };
     match api
-        .raw(token, reqwest::Method::GET, &list_path(id), None)
+        .raw(token, reqwest::Method::GET, &list_path(target), None)
         .await
     {
         Ok((200, body)) => match parse_list(&body) {
@@ -773,8 +825,8 @@ async fn read(api: &Api, token: &str, id: &str) -> Cached {
                 cached.error = Some("Servisler okunamadı: sunucunun yanıtı anlaşılamadı.".into())
             }
         },
-        Ok((422, body)) => cached.unavailable = Some(call_error(422, &body)),
-        Ok((status, body)) => cached.error = Some(call_error(status, &body)),
+        Ok((422, body)) => cached.unavailable = Some(error_for(target, 422, &body)),
+        Ok((status, body)) => cached.error = Some(error_for(target, status, &body)),
         Err(e) => cached.error = Some(e.message()),
     }
     cached
@@ -786,8 +838,9 @@ fn now_seconds() -> f64 {
 
 // ---- commands ----
 
-/// Reads the device's services (`auto`: the 10 s refresh, skipped while
-/// the window is hidden) and returns the rows for `filter` and `query`.
+/// Reads the services of a device or (`kind` "ssh") a shared SSH server
+/// named `name` (`auto`: the 10 s refresh, skipped while the window is
+/// hidden) and returns the rows for `filter` and `query`.
 #[tauri::command]
 pub async fn services_load(
     app: tauri::AppHandle,
@@ -795,27 +848,36 @@ pub async fn services_load(
     auto: bool,
     filter: String,
     query: String,
+    kind: Option<String>,
+    name: Option<String>,
 ) -> Result<ServiceView, String> {
-    if !valid_id(&id) {
-        return Err("Cihaz bulunamadı.".into());
-    }
-    let device = device_name(&app, &id);
+    let target = Target::parse(kind.as_deref(), &id)
+        .ok_or_else(|| crate::containers::not_found(kind.as_deref()))?;
+    let device = target.name(&app, name.as_deref());
     let filter = Filter::parse(&filter);
     let cached = CACHE.lock().unwrap().clone();
-    let same = cached.as_ref().is_some_and(|c| c.device_id == id);
-    if auto && same && !crate::window_visible(&app) {
+    let same = cached.as_ref().filter(|c| c.device_id == id);
+    if auto && same.is_some() && !crate::window_visible(&app) {
         return Ok(build_view(
             cached.as_ref(),
-            &id,
+            &target,
             &device,
             filter,
             &query,
             now_seconds(),
         ));
     }
+    let readonly = same.and_then(|c| c.readonly);
     let (api, token) = crate::session(&app)?;
-    let fresh = read(&api, &token, &id).await;
-    let view = build_view(Some(&fresh), &id, &device, filter, &query, now_seconds());
+    let fresh = read(&api, &token, &target, readonly).await;
+    let view = build_view(
+        Some(&fresh),
+        &target,
+        &device,
+        filter,
+        &query,
+        now_seconds(),
+    );
     *CACHE.lock().unwrap() = Some(fresh);
     Ok(view)
 }
@@ -827,15 +889,16 @@ pub fn services_view(
     id: String,
     filter: String,
     query: String,
+    kind: Option<String>,
+    name: Option<String>,
 ) -> Result<ServiceView, String> {
-    if !valid_id(&id) {
-        return Err("Cihaz bulunamadı.".into());
-    }
-    let device = device_name(&app, &id);
+    let target = Target::parse(kind.as_deref(), &id)
+        .ok_or_else(|| crate::containers::not_found(kind.as_deref()))?;
+    let device = target.name(&app, name.as_deref());
     let cached = CACHE.lock().unwrap().clone();
     Ok(build_view(
         cached.as_ref(),
-        &id,
+        &target,
         &device,
         Filter::parse(&filter),
         &query,
@@ -865,13 +928,15 @@ pub async fn service_action(
     id: String,
     unit: String,
     action: String,
+    kind: Option<String>,
 ) -> Result<String, String> {
     let action = Action::parse(&action).ok_or_else(|| BAD_REQUEST.to_owned())?;
-    if !valid_id(&id) || !valid_unit(&unit) {
+    let target = Target::parse(kind.as_deref(), &id).ok_or_else(|| BAD_REQUEST.to_owned())?;
+    if !valid_unit(&unit) {
         return Err(BAD_REQUEST.into());
     }
     let (api, token) = crate::session(&app)?;
-    let path = format!("/api/devices/{id}/services/action");
+    let path = action_path(&target);
     match api
         .raw(
             &token,
@@ -883,14 +948,16 @@ pub async fn service_action(
     {
         Ok((200, body)) if action_ok(&body) => Ok(action_done(&unit, &body)),
         Ok((200, body)) => Err(action_failed(&body)),
-        Ok((status, body)) => Err(call_error(status, &body)),
+        Ok((status, body)) => Err(error_for(&target, status, &body)),
         Err(e) => Err(e.message()),
     }
 }
 
 /// Reads one service's journal for the last `minutes` (`fresh`: read again;
 /// otherwise the last answer is filtered with `query` without a new read).
+/// An SSH server has no journal over the gateway yet.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn service_logs(
     app: tauri::AppHandle,
     id: String,
@@ -899,12 +966,23 @@ pub async fn service_logs(
     level: String,
     query: String,
     fresh: bool,
+    kind: Option<String>,
 ) -> Result<LogView, String> {
-    if !valid_id(&id) || !valid_unit(&unit) {
+    let target = Target::parse(kind.as_deref(), &id).ok_or_else(|| BAD_REQUEST.to_owned())?;
+    if !valid_unit(&unit) {
         return Err(BAD_REQUEST.into());
     }
     let minutes = clamp_minutes(Some(minutes));
     let level = parse_level(&level);
+    if target.is_ssh() {
+        return Ok(LogView {
+            title: format!("Loglar — {unit}"),
+            error: Some(NO_SSH_LOGS.into()),
+            minutes,
+            level: level.unwrap_or("").into(),
+            ..LogView::default()
+        });
+    }
     let today = Local::now().date_naive();
     let key = (
         id.clone(),
@@ -919,7 +997,7 @@ pub async fn service_logs(
         }
     }
     let (api, token) = crate::session(&app)?;
-    let path = logs_path(&id, &unit, minutes, level);
+    let path = logs_path(&target, &unit, minutes, level);
     let failed = |error: String| LogView {
         title: format!("Loglar — {unit}"),
         error: Some(error),
@@ -934,7 +1012,7 @@ pub async fn service_logs(
             *LOG.lock().unwrap() = Some(CachedLog { key, reply });
             Ok(view)
         }
-        Ok((status, body)) => Ok(failed(call_error(status, &body))),
+        Ok((status, body)) => Ok(failed(error_for(&target, status, &body))),
         Err(e) => Ok(failed(e.message())),
     }
 }
@@ -1082,7 +1160,8 @@ mod tests {
     #[test]
     fn view_states() {
         let id = "99413e59-492a-4b60-b53a-9c36d5433112";
-        let v = build_view(None, id, "Web", Filter::All, "", NOW);
+        let dev = Target::parse(None, id).unwrap();
+        let v = build_view(None, &dev, "Web", Filter::All, "", NOW);
         assert!(v.loading);
         assert_eq!(v.title, "Servisler — Web");
         assert_eq!(v.refresh_secs, 10);
@@ -1091,14 +1170,14 @@ mod tests {
             list: Some(sample()),
             ..Cached::default()
         };
-        let v = build_view(Some(&ok), id, "Web", Filter::All, "", NOW);
+        let v = build_view(Some(&ok), &dev, "Web", Filter::All, "", NOW);
         assert_eq!(v.rows.len(), 5);
         assert_eq!(v.summary_text.as_deref(), Some("2 çalışıyor · 6 servis"));
         assert_eq!(v.failed_text.as_deref(), Some("1 hatalı"));
         assert_eq!(v.truncated_text.as_deref(), Some(TRUNCATED));
         assert!(v.privilege_note.is_none());
         assert!(v.observed_text.unwrap().starts_with("Son okuma: "));
-        let v = build_view(Some(&ok), id, "Web", Filter::All, "yok böyle", NOW);
+        let v = build_view(Some(&ok), &dev, "Web", Filter::All, "yok böyle", NOW);
         assert_eq!(v.empty_text.as_deref(), Some(NO_MATCH));
         let mut plain = sample();
         plain.privilege = String::new();
@@ -1109,7 +1188,7 @@ mod tests {
                 list: Some(plain),
                 ..Cached::default()
             }),
-            id,
+            &dev,
             "Web",
             Filter::All,
             "",
@@ -1124,7 +1203,7 @@ mod tests {
             ..Cached::default()
         };
         assert_eq!(
-            build_view(Some(&empty), id, "Web", Filter::All, "", NOW)
+            build_view(Some(&empty), &dev, "Web", Filter::All, "", NOW)
                 .empty_text
                 .as_deref(),
             Some(NO_SERVICES)
@@ -1134,7 +1213,7 @@ mod tests {
             unavailable: Some("Servisler yalnızca systemd kullanan Linux'ta desteklenir.".into()),
             ..Cached::default()
         };
-        let v = build_view(Some(&windows), id, "Web", Filter::All, "", NOW);
+        let v = build_view(Some(&windows), &dev, "Web", Filter::All, "", NOW);
         assert!(v.error.is_none() && !v.loading);
         assert!(v.empty_text.unwrap().contains("Linux"));
         let failed = Cached {
@@ -1143,12 +1222,22 @@ mod tests {
             ..Cached::default()
         };
         assert_eq!(
-            build_view(Some(&failed), id, "Web", Filter::All, "", NOW)
+            build_view(Some(&failed), &dev, "Web", Filter::All, "", NOW)
                 .error
                 .as_deref(),
             Some(OFFLINE)
         );
-        assert!(build_view(Some(&failed), "other", "X", Filter::All, "", NOW).loading);
+        assert!(
+            build_view(
+                Some(&failed),
+                &Target::parse(None, "73314900-c094-45d9-a488-d169fcca5ae6").unwrap(),
+                "X",
+                Filter::All,
+                "",
+                NOW
+            )
+            .loading
+        );
     }
 
     #[test]
@@ -1173,16 +1262,17 @@ mod tests {
     #[test]
     fn requests_and_confirms() {
         let id = "99413e59-492a-4b60-b53a-9c36d5433112";
+        let dev = Target::parse(None, id).unwrap();
         assert_eq!(
             action_body("nginx.service", Action::Disable),
             json!({"unit": "nginx.service", "action": "disable"})
         );
         assert_eq!(
-            logs_path(id, "getty@tty1.service", 99999, Some("error")),
+            logs_path(&dev, "getty@tty1.service", 99999, Some("error")),
             format!("/api/devices/{id}/services/logs?unit=getty%40tty1.service&sinceMinutes=10080&limit=200&level=error")
         );
         assert_eq!(
-            logs_path(id, "a.service", 60, None),
+            logs_path(&dev, "a.service", 60, None),
             format!("/api/devices/{id}/services/logs?unit=a.service&sinceMinutes=60&limit=200")
         );
         assert_eq!(clamp_minutes(None), 60);
@@ -1277,5 +1367,93 @@ mod tests {
         assert_eq!(time_text(&json!("dün"), today), "dün");
         assert_eq!(level_class("ERR"), "danger");
         assert_eq!(level_class("warn"), "warn");
+    }
+
+    const SSH: &str = "ssh-0123456789abcdef01234567";
+
+    #[test]
+    fn ssh_targets() {
+        let id = "99413e59-492a-4b60-b53a-9c36d5433112";
+        let dev = Target::parse(None, id).unwrap();
+        assert_eq!(list_path(&dev), format!("/api/devices/{id}/services"));
+        assert_eq!(
+            action_path(&dev),
+            format!("/api/devices/{id}/services/action")
+        );
+        let ssh = Target::parse(Some("ssh"), SSH).unwrap();
+        assert_eq!(list_path(&ssh), format!("/api/ssh-targets/{SSH}/services"));
+        assert_eq!(
+            action_path(&ssh),
+            format!("/api/ssh-targets/{SSH}/services/action")
+        );
+        assert_eq!(
+            logs_path(&ssh, "a.service", 60, None),
+            format!(
+                "/api/ssh-targets/{SSH}/services/logs?unit=a.service&sinceMinutes=60&limit=200"
+            )
+        );
+        assert_eq!(
+            error_for(&ssh, 404, &json!({"error": "not_found"})),
+            crate::containers::SSH_NOT_FOUND
+        );
+        assert_eq!(
+            error_for(&ssh, 409, &json!({"error": "connector_offline"})),
+            crate::containers::CONNECTOR_OFFLINE
+        );
+        assert_eq!(
+            error_for(
+                &ssh,
+                422,
+                &json!({"code": "readonly_preset", "error": "Salt okunur."})
+            ),
+            "Salt okunur."
+        );
+        assert_eq!(
+            error_for(&ssh, 422, &json!({"error": "Sistem logları kapalı."})),
+            "Sistem logları kapalı."
+        );
+        assert!(error_for(&dev, 404, &json!({})).contains("Servisler"));
+        assert_eq!(error_for(&dev, 409, &json!({})), OFFLINE);
+
+        // SSH: no Loglar; the privilege note speaks of the SSH user.
+        let mut plain = sample();
+        plain.privilege = String::new();
+        let open = Cached {
+            device_id: SSH.into(),
+            readonly: Some(false),
+            list: Some(plain),
+            ..Cached::default()
+        };
+        let v = build_view(Some(&open), &ssh, "db", Filter::All, "", NOW);
+        assert!(v.ssh && !v.logs);
+        assert_eq!(v.title, "Servisler — db");
+        assert_eq!(v.privilege_note.as_deref(), Some(NO_PRIVILEGE_SSH));
+        assert!(v.readonly_text.is_none());
+        // Read-only: no actions, no privilege note, the read-only line.
+        let ro = Cached {
+            device_id: SSH.into(),
+            readonly: Some(true),
+            list: Some(sample()),
+            ..Cached::default()
+        };
+        let v = build_view(Some(&ro), &ssh, "db", Filter::All, "", NOW);
+        assert_eq!(v.readonly_text.as_deref(), Some(READONLY));
+        assert!(v.privilege_note.is_none());
+        assert!(!v.rows.is_empty() && v.rows.iter().all(|r| r.actions.is_empty()));
+        // With approval the actions stay.
+        let ok = Cached {
+            readonly: Some(false),
+            ..ro
+        };
+        let v = build_view(Some(&ok), &ssh, "db", Filter::All, "", NOW);
+        assert!(v.rows.iter().any(|r| !r.actions.is_empty()));
+        // A device keeps its Loglar.
+        let d = Cached {
+            device_id: id.into(),
+            list: Some(sample()),
+            ..Cached::default()
+        };
+        let v = build_view(Some(&d), &dev, "Web", Filter::All, "", NOW);
+        assert!(!v.ssh && v.logs && v.readonly_text.is_none());
     }
 }

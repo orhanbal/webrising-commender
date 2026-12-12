@@ -11,15 +11,19 @@ using Wecommander.Center.Core;
 namespace Wecommander.Center;
 
 /// <summary>
-/// Servisler: an agent device's systemd services, read over the gateway
-/// (GET /api/devices/{id}/services), failed ones first, with chips (Tümü /
+/// Servisler: an agent device's or a shared SSH server's systemd services, read
+/// over the gateway (GET /api/devices/{id}/services, or
+/// /api/ssh-targets/{target_id}/services: Core/DeviceSubject.cs), failed ones first, with chips (Tümü /
 /// Çalışan / Hatalı / Durmuş) and a search box. Each row has "Loglar" (its
 /// own window) and, for admins and owners when the agent has root or
 /// password-less sudo and the unit is not protected, Başlat / Durdur /
 /// Yeniden başlat / Açılışta başlat / Açılışta başlatma (POST
 /// …/services/action, after a confirmation). Opened next to Konteynerler:
 /// the device's İzleme card menu, its card under Sunucular and its line in
-/// the panel; one window per device. Reads every 5 s while the window is shown
+/// the panel; an SSH server's İzleme card and its card under Sunucular when it
+/// is shared. One window per device or server. An SSH server has no "Loglar"
+/// (its journal is not readable over SSH yet); one shared read-only shows a
+/// line saying so and no change buttons. Reads every 5 s while the window is shown
 /// and not minimized, and stops when it closes. The device's own refusal (no
 /// systemd, not Linux) is the empty state; other errors replace the list.
 /// Reading, filters, order and the texts are Core/DeviceServices.cs.
@@ -29,19 +33,23 @@ public sealed class DeviceServicesWindow : Window
     private static readonly Dictionary<string, DeviceServicesWindow> OpenWindows = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Opens the device's Servisler window (a second call brings it forward).</summary>
-    public static void OpenFor(string deviceId, string deviceName)
+    public static void OpenFor(string deviceId, string deviceName) => OpenFor(DeviceSubject.Device(deviceId, deviceName));
+
+    /// <summary>Opens the device's or SSH server's Servisler window (a second call brings it forward).</summary>
+    public static void OpenFor(DeviceSubject subject)
     {
-        if (!OpenWindows.TryGetValue(deviceId, out var window))
+        if (!OpenWindows.TryGetValue(subject.Key, out var window))
         {
-            window = new DeviceServicesWindow(deviceId, deviceName);
-            OpenWindows[deviceId] = window;
+            window = new DeviceServicesWindow(subject);
+            OpenWindows[subject.Key] = window;
         }
         window.AppWindow.Show();
         window.Activate();
         window.Resume();
     }
 
-    private readonly string _deviceId;
+    private DeviceSubject _subject;
+    private readonly TextBlock _readOnly = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Text = DeviceSubject.ReadOnlyNote };
     private readonly TextBlock _summary = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _notes = new() { Spacing = 2 };
     private readonly TextBlock _error = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, IsTextSelectionEnabled = true };
@@ -66,9 +74,10 @@ public sealed class DeviceServicesWindow : Window
     private static readonly Windows.UI.Color Success = ColorHelper.FromArgb(255, 0x34, 0xD3, 0x99);
     private static readonly Windows.UI.Color MutedSuccess = ColorHelper.FromArgb(255, 0x86, 0xB8, 0xA4);
 
-    private DeviceServicesWindow(string deviceId, string deviceName)
+    private DeviceServicesWindow(DeviceSubject subject)
     {
-        _deviceId = deviceId;
+        _subject = subject;
+        var deviceName = subject.Name;
         Title = DeviceServices.Title(deviceName);
         SystemBackdrop = new MicaBackdrop();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1040, 740));
@@ -86,6 +95,8 @@ public sealed class DeviceServicesWindow : Window
         _summary.Foreground = Secondary;
         _summary.Text = L.T("Yükleniyor…");
         head.Children.Add(_summary);
+        _readOnly.Foreground = new SolidColorBrush(Warning);
+        head.Children.Add(_readOnly);
         head.Children.Add(_notes);
         root.Children.Add(head);
 
@@ -166,9 +177,38 @@ public sealed class DeviceServicesWindow : Window
             _closed = true;
             _timer.Stop();
             _infoTimer.Stop();
-            OpenWindows.Remove(_deviceId);
+            OpenWindows.Remove(_subject.Key);
         };
+        ShowReadOnly();
+        if (subject.IsSsh) _ = LoadPreset();
     }
+
+    /// <summary>An SSH server: whether it is shared read-only (/api/ssh-targets), so the change buttons are hidden up front.</summary>
+    private async Task LoadPreset()
+    {
+        if (App.Current.Credentials() is not { } c) return;
+        try
+        {
+            var target = (await c.Gateway.SshTargetsAsync(c.Token)).FirstOrDefault(t => t.TargetId == _subject.Id);
+            if (_closed || target is null) return;
+            SetSubject(_subject.WithPreset(target.Preset));
+        }
+        catch (Exception e)
+        {
+            // Not known: the buttons stay and the server refuses a change (readonly_preset).
+            if (e is not GatewayException) App.LogCrash(e);
+        }
+    }
+
+    private void SetSubject(DeviceSubject subject)
+    {
+        if (_closed || subject == _subject) return;
+        _subject = subject;
+        ShowReadOnly();
+        Render();
+    }
+
+    private void ShowReadOnly() => _readOnly.Visibility = _subject.ReadOnly ? Visibility.Visible : Visibility.Collapsed;
 
     private bool OnScreen =>
         !_closed && AppWindow.IsVisible
@@ -210,7 +250,7 @@ public sealed class DeviceServicesWindow : Window
         var seq = ++_readSeq;
         try
         {
-            var list = await c.Gateway.DeviceServicesAsync(c.Token, _deviceId);
+            var list = await c.Gateway.ServicesAsync(c.Token, _subject);
             if (_closed || seq != _readSeq) return;
             _list = list;
             _error.Visibility = Visibility.Collapsed;
@@ -221,8 +261,8 @@ public sealed class DeviceServicesWindow : Window
         {
             if (e is not GatewayException) App.LogCrash(e);
             if (_closed || seq != _readSeq) return;
-            if (DeviceServices.IsDeviceRefusal(e)) ShowEmpty(DeviceServices.ListError(e));
-            else ShowError(DeviceServices.ListError(e));
+            if (DeviceServices.IsDeviceRefusal(e)) ShowEmpty(DeviceServices.ListError(e, _subject.IsSsh));
+            else ShowError(DeviceServices.ListError(e, _subject.IsSsh));
         }
         finally { _reading = false; }
     }
@@ -262,11 +302,12 @@ public sealed class DeviceServicesWindow : Window
 
         _notes.Children.Clear();
         if (list.Truncated) _notes.Children.Add(Note(DeviceServices.TruncatedNote, Warning));
-        if (!list.CanChange) _notes.Children.Add(Note(DeviceServices.NoPrivilegeNote, Warning));
+        if (!list.CanChange && !_subject.ReadOnly) _notes.Children.Add(Note(DeviceServices.NoPrivilegeNoteFor(_subject.IsSsh), Warning));
 
         var query = _search.Text ?? "";
         var items = DeviceServices.Visible(list.Items, _filter, query);
-        var isAdmin = DeviceServices.IsAdmin(App.Current.Me?.Role);
+        // Admins and owners change services; never on a server shared read-only.
+        var isAdmin = _subject.CanChange(DeviceServices.IsAdmin(App.Current.Me?.Role));
         var now = DateTimeOffset.UtcNow;
         // Rebuilt only when what is shown changed (an open dialog or a press is never pulled from under the pointer).
         var key = string.Join("\n", items.Select(s =>
@@ -277,7 +318,7 @@ public sealed class DeviceServicesWindow : Window
 
         _rows.Children.Clear();
         foreach (var item in items) _rows.Children.Add(Row(item, isAdmin, list.Privilege, now));
-        _empty.Text = list.Items.Count == 0 ? DeviceServices.NoServices : DeviceServices.NoMatches;
+        _empty.Text = list.Items.Count == 0 ? DeviceServices.NoServicesFor(_subject.IsSsh) : DeviceServices.NoMatches;
         _empty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -357,9 +398,13 @@ public sealed class DeviceServicesWindow : Window
         grid.Children.Add(badges);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        var logs = SmallButton(L.T("Loglar"));
-        logs.Click += (_, _) => Guard(() => DeviceServiceLogsWindow.OpenFor(_deviceId, s.Unit));
-        actions.Children.Add(logs);
+        // A unit's journal is read by the agent only: no "Loglar" for an SSH server.
+        if (_subject.HasServiceLogs)
+        {
+            var logs = SmallButton(L.T("Loglar"));
+            logs.Click += (_, _) => Guard(() => DeviceServiceLogsWindow.OpenFor(_subject.Id, s.Unit));
+            actions.Children.Add(logs);
+        }
         foreach (var action in DeviceServices.ActionsFor(s, isAdmin, privilege))
         {
             var button = SmallButton(DeviceServices.ActionLabel(action));
@@ -401,13 +446,15 @@ public sealed class DeviceServicesWindow : Window
         Render();
         try
         {
-            var result = await cred.Gateway.DeviceServiceActionAsync(cred.Token, _deviceId, s, action);
+            var result = await cred.Gateway.ServiceActionAsync(cred.Token, _subject, s, action);
             Show(DeviceServices.Done(result), InfoBarSeverity.Success, brief: true);
         }
         catch (Exception e)
         {
             if (e is not GatewayException) App.LogCrash(e);
-            Show(DeviceServices.ActionError(e), InfoBarSeverity.Error);
+            Show(DeviceServices.ActionError(e, _subject.IsSsh), InfoBarSeverity.Error);
+            // Shared read-only after all: no more change buttons.
+            if (_subject.IsSsh && DeviceSubject.IsReadOnlyRefusal(e)) SetSubject(_subject with { ReadOnly = true });
         }
         finally
         {

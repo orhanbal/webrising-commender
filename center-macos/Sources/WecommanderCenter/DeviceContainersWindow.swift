@@ -7,6 +7,9 @@ import SwiftUI
 // Süreçler. Read over the WECOMMANDER server (GET /api/devices/{id}/containers)
 // every 5 seconds while the window is on screen; "Loglar" shows a container's
 // log, and "Başlat" / "Durdur" / "Yeniden başlat" ask first (admin or owner).
+// The same window serves a shared SSH server (İzleme's SSH cards, a saved host
+// shared with remote AI): its routes are under /api/ssh-targets/{target_id}, and
+// a server shared read-only shows no actions.
 // Logic and texts: DeviceContainers in CenterCore. The look of DeviceProcessesWindow.
 
 @MainActor
@@ -17,32 +20,47 @@ enum DeviceContainersWindows {
 
     @discardableResult
     static func show(app: AppModel, deviceId: String, name: String) -> NSWindow {
-        if let window = windows[deviceId] {
-            models[deviceId]?.start()
+        show(app: app, subject: .device(id: deviceId, name: name))
+    }
+
+    /// A saved SSH host shared with remote AI: its target id comes from the computer that serves it.
+    static func show(app: AppModel, host: CoreHost) {
+        Task {
+            let centerId = await app.myCenterId()
+            guard let subject = ServerSubject.ssh(host: host, myCenterId: centerId) else { return }
+            show(app: app, subject: subject)
+        }
+    }
+
+    @discardableResult
+    static func show(app: AppModel, subject: ServerSubject) -> NSWindow {
+        let key = subject.key
+        if let window = windows[key] {
+            models[key]?.start()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return window
         }
-        let m = DeviceContainersModel(app: app, deviceId: deviceId, deviceName: name)
+        let m = DeviceContainersModel(app: app, subject: subject)
         let hosting = NSHostingController(rootView: DeviceContainersView(model: m))
         let w = NSWindow(contentViewController: hosting)
-        w.title = DeviceContainers.title(device: name)
+        w.title = DeviceContainers.title(device: subject.name)
         w.setContentSize(NSSize(width: 860, height: 620))
         w.contentMinSize = NSSize(width: 600, height: 400)
         WindowChrome.apply(w, hosting: hosting, id: "containers")
         w.isReleasedWhenClosed = false
         w.setFrameAutosaveName("WecommanderDeviceContainers")
         let d = ServerWindowDelegate {
-            DeviceContainersWindows.models[deviceId]?.stop()
-            DeviceContainersWindows.windows[deviceId] = nil
-            DeviceContainersWindows.models[deviceId] = nil
-            DeviceContainersWindows.delegates[deviceId] = nil
+            DeviceContainersWindows.models[key]?.stop()
+            DeviceContainersWindows.windows[key] = nil
+            DeviceContainersWindows.models[key] = nil
+            DeviceContainersWindows.delegates[key] = nil
         }
         w.delegate = d
         m.isOnScreen = { [weak w] in w.map { $0.isVisible && $0.occlusionState.contains(.visible) } ?? false }
-        windows[deviceId] = w
-        models[deviceId] = m
-        delegates[deviceId] = d
+        windows[key] = w
+        models[key] = m
+        delegates[key] = d
         w.center()
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -53,8 +71,9 @@ enum DeviceContainersWindows {
 
 @MainActor
 final class DeviceContainersModel: ObservableObject {
-    let deviceId: String
-    let deviceName: String
+    /// The agent device or shared SSH server; its read-only flag comes from /api/ssh-targets.
+    @Published private(set) var subject: ServerSubject
+    var deviceName: String { subject.name }
 
     @Published private(set) var list: DeviceContainerList?
     @Published private(set) var loading = false
@@ -74,15 +93,17 @@ final class DeviceContainersModel: ObservableObject {
     private(set) weak var app: AppModel?
     private var loop: Task<Void, Never>?
     private var lastLoad = Date.distantPast
+    /// An SSH server's preset was read (once per window).
+    private var presetChecked = false
 
-    init(app: AppModel, deviceId: String, deviceName: String) {
+    init(app: AppModel, subject: ServerSubject) {
         self.app = app
-        self.deviceId = deviceId
-        self.deviceName = deviceName
+        self.subject = subject
     }
 
-    /// The role allows actions; until it is known they show and the server decides.
-    var canAct: Bool { DeviceContainers.canAct(role: app?.me?.role) }
+    /// The role allows actions and the server is not shared read-only; until the
+    /// role is known they show and the server decides.
+    var canAct: Bool { DeviceContainers.canAct(role: app?.me?.role, subject: subject) }
 
     var groups: [DeviceContainerGroup] { list.map { DeviceContainers.groups($0) } ?? [] }
 
@@ -121,25 +142,29 @@ final class DeviceContainersModel: ObservableObject {
         loading = true
         lastLoad = Date()
         defer { loading = false }
+        if subject.isSsh && !presetChecked, let targets = try? await app.gateway.sshTargets(token: token) {
+            presetChecked = true
+            subject = subject.updated(from: targets)
+        }
         do {
-            list = try await app.gateway.deviceContainers(token: token, deviceId: deviceId)
+            list = try await app.gateway.containers(token: token, subject: subject)
             loadError = nil
             unavailable = nil
         } catch {
             if DeviceContainers.isEmptyState(error) {
-                unavailable = DeviceContainers.error(error)
+                unavailable = DeviceContainers.error(error, subject: subject)
                 loadError = nil
                 list = nil
                 return
             }
-            loadError = DeviceContainers.error(error)
+            loadError = DeviceContainers.error(error, subject: subject)
             // A refusal (offline, removed) makes the old list untrue; a network blip keeps it.
             if let g = error as? GatewayError, g.kind == .network {} else { list = nil }
         }
     }
 
     func ask(_ c: DeviceContainer, _ action: DeviceContainerAction) {
-        guard actingId == nil, DeviceContainers.actions(for: c.state).contains(action) else { return }
+        guard actingId == nil, canAct, DeviceContainers.actions(for: c.state).contains(action) else { return }
         confirming = DeviceContainerActionRequest(container: c, action: action)
     }
 
@@ -148,11 +173,11 @@ final class DeviceContainersModel: ObservableObject {
         let c = request.container
         actingId = c.id
         let gateway = app.gateway
-        let deviceId = self.deviceId
+        let subject = self.subject
         Task {
             do {
-                let result = try await gateway.deviceContainerAction(token: token, deviceId: deviceId,
-                                                                     container: c, action: request.action)
+                let result = try await gateway.containerAction(token: token, subject: subject,
+                                                               container: c, action: request.action)
                 message = .init(text: DeviceContainers.doneText(result), kind: .success)
                 let shown = message
                 Task { [weak self] in
@@ -160,7 +185,9 @@ final class DeviceContainersModel: ObservableObject {
                     if self?.message == shown { self?.message = nil }
                 }
             } catch {
-                message = .init(text: c.name + ": " + DeviceContainers.error(error), kind: .error)
+                message = .init(text: c.name + ": " + DeviceContainers.error(error, subject: subject), kind: .error)
+                // Shared read-only after all: the actions go away.
+                if DeviceContainers.isReadonlyRefusal(error) { self.subject = self.subject.withReadonly(true) }
             }
             actingId = nil
             await load()
@@ -181,6 +208,9 @@ struct DeviceContainersView: View {
             }
             if let error = model.loadError {
                 ServerNotice(title: nil, text: error, kind: .error, actionTitle: L.t("Yenile"), action: { model.refresh() })
+            }
+            if model.subject.readonly {
+                ServerNotice(title: nil, text: ServerSubject.readonlyText, kind: .info)
             }
             if let list = model.list {
                 ForEach(list.daemons) { d in
@@ -208,7 +238,7 @@ struct DeviceContainersView: View {
         }
         .sheet(item: $model.logsFor) { c in
             if let app = model.app {
-                DeviceContainerLogsView(model: DeviceContainerLogsModel(app: app, deviceId: model.deviceId, container: c),
+                DeviceContainerLogsView(model: DeviceContainerLogsModel(app: app, subject: model.subject, container: c),
                                         close: { model.logsFor = nil })
             }
         }
@@ -246,9 +276,9 @@ struct DeviceContainersView: View {
             emptyState(unavailable)
         } else if let list = model.list {
             if !list.dockerInstalled {
-                emptyState(DeviceContainers.notInstalledText)
+                emptyState(DeviceContainers.subjectNotInstalledText(model.subject))
             } else if list.containers.isEmpty {
-                emptyState(DeviceContainers.emptyText)
+                emptyState(DeviceContainers.subjectEmptyText(model.subject))
             } else {
                 List {
                     ForEach(model.groups) { g in
@@ -373,7 +403,7 @@ private struct DeviceContainerBadge: View {
 
 @MainActor
 final class DeviceContainerLogsModel: ObservableObject {
-    let deviceId: String
+    let subject: ServerSubject
     let container: DeviceContainer
 
     @Published private(set) var logs: DeviceContainerLogs?
@@ -384,9 +414,9 @@ final class DeviceContainerLogsModel: ObservableObject {
 
     private weak var app: AppModel?
 
-    init(app: AppModel, deviceId: String, container: DeviceContainer) {
+    init(app: AppModel, subject: ServerSubject, container: DeviceContainer) {
         self.app = app
-        self.deviceId = deviceId
+        self.subject = subject
         self.container = container
     }
 
@@ -403,11 +433,11 @@ final class DeviceContainerLogsModel: ObservableObject {
         loading = true
         defer { loading = false }
         do {
-            logs = try await app.gateway.deviceContainerLogs(token: token, deviceId: deviceId, daemon: container.daemon,
-                                                             container: container.containerId, tail: tail)
+            logs = try await app.gateway.containerLogs(token: token, subject: subject, daemon: container.daemon,
+                                                       container: container.containerId, tail: tail)
             loadError = nil
         } catch {
-            loadError = DeviceContainers.error(error)
+            loadError = DeviceContainers.error(error, subject: subject)
         }
     }
 }

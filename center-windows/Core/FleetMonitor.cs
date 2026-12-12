@@ -553,6 +553,12 @@ public static class FleetView
     /// <summary>Süreçler is an agent's: an online agent device only.</summary>
     public static bool ShowsProcesses(FleetItem item) => !item.IsSsh && StatusOf(item) == FleetStatus.Online;
 
+    /// <summary>
+    /// Konteynerler and Servisler: an online agent device, or an SSH server
+    /// whose computer is online (the gateway runs them over SSH there).
+    /// </summary>
+    public static bool ShowsContainers(FleetItem item) => StatusOf(item) == FleetStatus.Online;
+
     /// <summary>The network speed is measured for agent devices only.</summary>
     public static bool HasNetworkRate(FleetItem item) => !item.IsSsh;
 

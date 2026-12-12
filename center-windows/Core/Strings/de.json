@@ -1746,5 +1746,12 @@
  "{0} önce başladı": "vor {0} gestartet",
  "{0} önce değişti": "vor {0} geändert",
  "Çalışan": "Laufend",
- "İlk 1000 servis gösteriliyor.": "Die ersten 1000 Dienste werden angezeigt."
+ "İlk 1000 servis gösteriliyor.": "Die ersten 1000 Dienste werden angezeigt.",
+ "Bu sunucu salt okunur paylaşılıyor; değişiklik yapılamaz.": "Dieser Server ist schreibgeschützt freigegeben; Änderungen sind nicht möglich.",
+ "Bu sunucuya bağlanan bilgisayar çevrimdışı.": "Der Computer, der sich mit diesem Server verbindet, ist offline.",
+ "Bu sunucu bulunamadı ya da paylaşılmıyor.": "Dieser Server wurde nicht gefunden oder ist nicht freigegeben.",
+ "Bu sunucuda Docker kurulu değil.": "Docker ist auf diesem Server nicht installiert.",
+ "Bu sunucuda konteyner yok.": "Auf diesem Server gibt es keine Container.",
+ "Bu sunucuda servis yok.": "Auf diesem Server gibt es keine Dienste.",
+ "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.": "Für Änderungen braucht der SSH-Benutzer Root oder sudo ohne Passwort."
 }

@@ -118,7 +118,7 @@ pub fn valid_id(kind: Kind, id: &str) -> bool {
     }
 }
 
-fn base_path(kind: Kind, id: &str) -> String {
+pub(crate) fn base_path(kind: Kind, id: &str) -> String {
     match kind {
         Kind::Device => format!("/api/devices/{id}"),
         Kind::Ssh => format!("/api/ssh-targets/{id}"),

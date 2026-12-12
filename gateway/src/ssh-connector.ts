@@ -36,7 +36,7 @@ import { pushNewApproval } from "./push.js";
 import { redactSecrets } from "./security.js";
 import { safetyNetCheck } from "./safety-net.js";
 import { sshAllowlistMatch } from "./command-allowlist.js";
-import { DOCKER_LOG_LINES_MAX, dockerContainerSchema, dockerDaemonSchema, dockerSinceSchema, SERVICE_ACTIONS, serviceUnitSchema } from "./protocol.js";
+import { DOCKER_LOG_LINES_MAX, dockerContainerSchema, dockerDaemonSchema, dockerSinceSchema, isProtectedService, SERVICE_ACTIONS, serviceUnitSchema } from "./protocol.js";
 
 /** Tools an SSH target supports (the rest answer unsupported_for_target). */
 export const SSH_TARGET_TOOLS = [
@@ -507,6 +507,9 @@ export function normalize(tool: string, a: Record<string, any>, targetId: string
       if (!serviceUnitSchema.safeParse(unit).success) return bad("unit must be a service from service_list ending in .service");
       const action = a.action;
       if (!(SERVICE_ACTIONS as readonly unknown[]).includes(action)) return bad("action must be start, stop, restart, enable or disable");
+      if (isProtectedService(unit)) {
+        return { error: "protected_service", message: `${unit} is protected: WECOMMANDER never starts, stops or changes it.` };
+      }
       return { args: { unit, action }, action: { kind: "service_action", target: targetId, unit, action } };
     }
     default:
@@ -522,7 +525,10 @@ function maskOutput(data: unknown): unknown {
 }
 
 /** A tools/call whose target is an SSH target. */
-export async function sshTargetCall(principal: Principal, tool: string, rawArgs: Record<string, any>, targetId: string, audit: Audit): Promise<ToolOutcome> {
+/** appApproved: the call is a person's click in a WECOMMANDER app (the
+ *  route checked their role), which is the approval of that one action. */
+export async function sshTargetCall(principal: Principal, tool: string, rawArgs: Record<string, any>, targetId: string, audit: Audit,
+  options: { appApproved?: boolean } = {}): Promise<ToolOutcome> {
   const risk = SSH_CHANGE_TOOLS.has(tool) ? "high" : "low";
   if (!SSH_TOOLS.has(tool)) {
     await audit(tool, risk, "denied", { target: targetId, reason: "unsupported_for_target" });
@@ -556,7 +562,7 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
     if (hit) {
       await audit(tool, risk, "denied", { ...where, reason: "safety_net", rule: hit.rule, runAs: row.run_as ?? "user" });
       return err("safety_net_blocked",
-        `Refused by this server's safety net: ${hit.reason}. The owner can switch the safety net off for this server in the WECOMMANDER web panel (Devices > AI permissions).`,
+        `Refused by this server's safety net: ${hit.reason}. The owner can switch the safety net off for this server in any WECOMMANDER app (the device or server menu → AI permissions).`,
         { rule: hit.rule });
     }
   }
@@ -584,7 +590,10 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
   let preApproved = false;
   // A managed connection: full trust and the allowlist do not replace the per-call approval.
   const trust: SshTrust = managedCall() ? "strict" : row.trust ?? "standard";
-  if (action && trust === "full") {
+  if (action && options.appApproved) {
+    preApproved = true;
+    await audit(tool, risk, "app_approved", { ...where, kind: tool, runAs });
+  } else if (action && trust === "full") {
     // Full trust for this target: no per-call approval (readonly, the
     // safety net and the computer's own checks still apply).
     preApproved = true;

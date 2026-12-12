@@ -99,33 +99,35 @@ private fun healthColor(health: ContainerHealth): Color = when (health) {
 }
 
 /**
- * Konteynerler: one agent device's Docker containers, grouped by compose project, refreshed
+ * Konteynerler: one agent device's or shared SSH server's ([ref]) Docker containers, grouped by compose project, refreshed
  * every 10 s while shown (the poll stops when the screen closes or the app goes to the
  * background). Loglar for everyone; an admin starts, stops or restarts a container after a
- * confirmation naming it.
+ * confirmation naming it
+ * (not on an SSH server shared read-only: a line says so instead).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContainersScreen(
-    deviceId: String,
+    ref: PermissionRef,
     state: UiState,
     containers: ContainersState,
     modifier: Modifier,
     model: AppModel,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, deviceId) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runContainers(deviceId) }
+    LaunchedEffect(lifecycle, ref) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runContainers(ref) }
     }
     var confirm by remember { mutableStateOf<Pair<ContainerInfo, ContainerAction>?>(null) }
-    val current = containers.deviceId == deviceId
-    val isAdmin = canUpdateRole(state.me?.role)
+    val current = containers.ref == ref
+    val subject = HostSubject(ref, readonly = current && containers.readonly)
+    val isAdmin = canUpdateRole(state.me?.role) && subject.allowsActions
     val list = if (current) containers.list else null
     val groups = list?.let(::groupContainers).orEmpty()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
     PullToRefreshBox(
-        isRefreshing = containers.refreshing, onRefresh = { model.refreshContainers(deviceId) },
+        isRefreshing = containers.refreshing, onRefresh = { model.refreshContainers(ref) },
         modifier = modifier.fillMaxSize(),
     ) {
         LazyColumn(
@@ -133,6 +135,11 @@ fun ContainersScreen(
             contentPadding = PaddingValues(start = ContainerGap, end = ContainerGap, top = 8.dp, bottom = ContainerGap),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (subject.readonly) {
+                item(key = "readonly") {
+                    Text(stringResource(R.string.ssh_readonly_notice), color = Brand.Accent, style = MaterialTheme.typography.bodySmall)
+                }
+            }
             when {
                 !current || !containers.loaded -> item(key = "loading") {
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -183,7 +190,7 @@ fun ContainersScreen(
                         items(group.containers, key = { "${it.daemon}:${it.id}" }) { container ->
                             ContainerRow(
                                 container, isAdmin = isAdmin, busy = container.id in containers.busy,
-                                onLogs = { model.openContainerLogs(deviceId, container) },
+                                onLogs = { model.openContainerLogs(ref, container) },
                                 onAction = { confirm = container to it },
                             )
                         }
@@ -200,7 +207,7 @@ fun ContainersScreen(
             title = { Text(stringResource(R.string.container_confirm_title, verb, container.label)) },
             text = { Text(stringResource(actionConfirmText(action))) },
             confirmButton = {
-                TextButton(onClick = { confirm = null; model.containerAction(deviceId, container, action) }) {
+                TextButton(onClick = { confirm = null; model.containerAction(ref, container, action) }) {
                     Text(verb, color = if (action == ContainerAction.Start) Brand.Accent else Brand.Danger)
                 }
             },
