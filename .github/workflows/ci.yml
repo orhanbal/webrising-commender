@@ -257,6 +257,10 @@ jobs:
       MAIL_DELIVERY_INTERVAL_MS: 250
       MAIL_DELIVERY_BATCH: 20
       TRUST_EXPIRY_INTERVAL_MS: 500
+      # The fake SSH connectors below count the calls they answer; the alert
+      # sampler's own once-a-minute reads would land between them. Alerts are
+      # tested with a real agent in the agent-e2e job.
+      ALERT_SAMPLER_DISABLED: "true"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -386,6 +390,11 @@ jobs:
         run: node gateway/test/agent-e2e.mjs
       - name: Platform-neutral real-agent smoke (same test as Windows and macOS)
         run: node gateway/test/agent-platform-e2e.mjs
+      - name: Server-side alerts with a real agent (sample round, disk override opens, acknowledge, resolve, RBAC, isolation)
+        run: node gateway/test/alerts-e2e.mjs
+      - name: Alert sampler load (1/10/100 fake devices, 2 s latency, concurrency 16)
+        working-directory: gateway
+        run: node --import tsx test/alert-sampler-load.mjs
       - name: Local stdio MCP mode (no gateway)
         run: node gateway/test/local-stdio-e2e.mjs
       - name: Verify real Rust Agent and Gateway SIGKILL/restart checkpoint handoff

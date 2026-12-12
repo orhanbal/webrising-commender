@@ -13,7 +13,11 @@ export type PushProvider = "fcm" | "apns";
 export type PushMessage =
   | { type: "approval"; id: string; expiresAt: string }
   | { type: "approval_decided"; id: string; status: string }
-  | { type: "test"; id: string };
+  | { type: "test"; id: string }
+  // Server-side alerts (alert-notify.ts): only the event id and its new state;
+  // the phone reads /api/alerts/:id. A digest says only how many are new.
+  | { type: "alert"; id: string; state: "open" | "resolved" }
+  | { type: "alert_digest"; id: string; count: number };
 
 type Query = <T = Record<string, unknown>>(text: string, values?: unknown[]) => Promise<{ rows: T[]; rowCount: number | null }>;
 
@@ -119,6 +123,10 @@ export function fcmBody(token: string, message: PushMessage, now: number) {
     ttlSeconds = Math.max(0, Math.min(3600, Math.round((Date.parse(message.expiresAt) - now) / 1000)));
   } else if (message.type === "approval_decided") {
     data.status = message.status;
+  } else if (message.type === "alert") {
+    data.state = message.state;
+  } else if (message.type === "alert_digest") {
+    data.count = String(message.count);
   }
   return { message: { token, data, android: { priority: "HIGH", ttl: `${ttlSeconds}s`, collapse_key: message.id } } };
 }
@@ -208,6 +216,25 @@ export async function pushApproval(organizationId: string, message: PushMessage,
     return sent;
   } catch (error) {
     log(`approval ${message.id.slice(0, 8)} failed: ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
+    return 0;
+  }
+}
+
+export type PushTarget = { center_id: string; provider: PushProvider; token: string };
+
+/** Sends one message to the given phones (alerts choose their own recipients). Best effort. */
+export async function pushToTargets(targets: PushTarget[], message: PushMessage, deps = defaultDeps) {
+  try {
+    const account = deps.serviceAccount();
+    if (!account) return 0;
+    let sent = 0;
+    for (const target of targets.slice(0, MAX_RECIPIENTS)) {
+      if (target.provider !== "fcm") continue; // APNs: with the App Store stage.
+      const result = await sendFcm(account, target.center_id, target.token, message, deps).catch(() => "fcm_error");
+      if (result === "sent") sent++;
+    }
+    return sent;
+  } catch {
     return 0;
   }
 }

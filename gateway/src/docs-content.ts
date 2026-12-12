@@ -842,6 +842,46 @@ const services = doc({
   ],
 });
 
+const alerts = doc({
+  slug: "alerts",
+  group: "Server management",
+  title: "Alerts",
+  description: "WECOMMANDER checks every device and shared SSH server once a minute on the gateway and raises alerts for full disks, high CPU or memory, devices going offline, failed services, stopped containers and zombie processes.",
+  intro: "Alerts are evaluated on the WECOMMANDER gateway, not in an open app: once a minute it reads the same numbers as the apps' monitoring screen from every connected device and every SSH server whose computer is on, keeps them for 7 days and opens or resolves alert events. Phones with the WECOMMANDER app get a push, even when no app was open when it happened.",
+  blocks: [
+    { h2: "Default rules" },
+    { table: {
+      head: ["Rule", "Opens", "Resolves", "Severity"],
+      rows: [
+        ["disk_full", "System disk at 90 % or more in 2 samples in a row (about 2 minutes)", "Below 85 %", "Critical"],
+        ["cpu_high", "CPU at 90 % or more in 5 samples in a row", "Below 85 %", "Warning"],
+        ["memory_high", "Memory at 90 % or more in 5 samples in a row", "Below 85 %", "Warning"],
+        ["offline", "An agent device that was online misses 2 samples (not used for SSH servers: there it is the person's computer that is off)", "When it is back (a recovery notification)", "Critical"],
+        ["service_failed", "A service that newly enters the failed state (one alert per service), checked every 5 minutes", "When it is no longer failed", "Warning"],
+        ["container_down", "A running container that becomes unhealthy, restarts, or exits with a non-zero code, checked every 5 minutes", "When it runs healthy again, is stopped cleanly or is removed", "Warning"],
+        ["zombies", "20 or more zombie processes, or 10 more than at the previous 5-minute check (Linux)", "Below 10", "Warning"],
+      ],
+    } },
+    { p: "Services are checked on Linux, Windows and macOS agent devices and on SSH servers; containers and zombies on Linux agent devices and SSH servers. The first check after the gateway starts is the baseline: a service or container that was already failed then does not alert." },
+    { h2: "Changing the rules" },
+    { ul: [
+      "Admins and owners can switch each rule off or change its threshold, clear level and number of samples for the whole workspace or for one device or SSH server; a device's setting wins over the workspace's.",
+      "Admins can mute a device, an SSH server or the whole workspace for a maintenance window (1 minute to 30 days): events are still recorded, nobody is notified.",
+      "Every member chooses their own notifications: phone push (on by default), e-mail (off by default) and whether only critical alerts notify.",
+      "Every member can acknowledge an alert (someone is on it); acknowledging changes nothing on the machine. Rule and mute changes and acknowledgements are in the audit log.",
+    ] },
+    { h2: "Notifications" },
+    { ul: [
+      "One notification when an alert opens and one when it resolves, to the members who can see the target: everyone in the workspace for an agent device, only its owner for an SSH server shared from their own computer.",
+      "A phone push carries only the alert's id and state, never the device name or the numbers; the app reads the alert over its own connection.",
+      "At most 5 notifications per person in 10 minutes; more are combined into one \u201cN new alerts\u201d notification.",
+    ] },
+    { h2: "For AI" },
+    { p: "alerts_list is read-only: an AI client sees the same alerts (state open or all, since, limit). No alert triggers any action: a fix the AI proposes, such as a disk cleanup or a service restart, is an ordinary tool call and needs the person's approval like every other change." },
+    { see: ["/docs/server-overview", "/docs/services", "/docs/docker", "/docs/mcp-tools"] },
+  ],
+});
+
 const scheduledTasks = doc({
   slug: "scheduled-tasks",
   group: "Server management",
@@ -1226,6 +1266,7 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
     ["devices_list", "Enrolled agent devices with online state and each device's trust level, run as, root capability and safety net.", READ, "Workspace", "none"],
     ["targets_list", "Every place the AI can act on: agent devices and shared SSH servers, with target_id, kind, online, capabilities, preset, sudo, trust, run as and safety net. Pass target_id as target to other tools.", READ, "Workspace", "none"],
     ["app_errors", "Recent errors reported by the WECOMMANDER apps of this workspace, newest first, with platform, build, message and stack; user folder names removed.", READ, "Workspace", "limit (1\u2013100)"],
+    ["alerts_list", "The workspace's server-side alerts (disk, CPU, memory, offline, failed services, stopped containers, zombies) with target, rule, severity, state and times. Information only: an alert never runs anything.", READ, "Workspace", "state (open|all), since, limit (1\u2013500)"],
     ["get_recent_tool_calls", "Paginated, sanitised history of your own recent tool calls on the selected device.", READ, ANY, "device_id, limit, offset"],
     ["get_usage_stats", "Your tool calls by name over the past 30 days on the selected device.", READ, ANY, "device_id"],
     ["policy_info", "The agent-enforced allowed folders, limits and switches (commands, file writes, output redaction, system logs).", READ, ANY, "device_id"],
@@ -1773,7 +1814,7 @@ export const docPages: PublicPage[] = [
   gettingStarted, install, webDashboard,
   desktopApp, hosts, terminals, sftp, tunnels, protocols, keys, syncBackup, teamLibrary,
   windowsDock, macosMenuBar, linuxCenter, androidApp,
-  serverOverview, diskCleanup, processes, serverTimers, docker, services, scheduledTasks,
+  serverOverview, diskCleanup, processes, serverTimers, docker, services, alerts, scheduledTasks,
   mcp, connectClaude, connectChatgpt, connectOther, localMcp, agent, hybrid, mcpTools,
   aiPermissions, approvals, auditLog, secretMasking, securityModel,
   teams, billing,

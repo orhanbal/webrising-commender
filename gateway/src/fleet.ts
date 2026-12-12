@@ -170,6 +170,8 @@ export type FleetDeps = {
   rttMs?(id: string): number | null;
   snapshot(deviceId: string, signal: AbortSignal): Promise<unknown>;
   now(): number;
+  /** Bounds how many devices are asked at once (the alert sampler's global limit). */
+  limit?<T>(run: () => Promise<T>): Promise<T>;
 };
 
 const CACHE_MS = 4_000;
@@ -189,7 +191,8 @@ function shortError(error: unknown) {
   return text.replace(/[\r\n]+/g, " ").slice(0, 160);
 }
 
-async function collect(organizationId: string, deps: FleetDeps): Promise<FleetItem[]> {
+/** One uncached round over the workspace's devices (the alert sampler calls it without an HTTP request). */
+export async function collectFleet(organizationId: string, deps: FleetDeps): Promise<FleetItem[]> {
   const rows = await deps.devices(organizationId);
   const online = await deps.online(rows.map((r) => r.id));
   return Promise.all(rows.map(async (row): Promise<FleetItem> => {
@@ -208,16 +211,19 @@ async function collect(organizationId: string, deps: FleetDeps): Promise<FleetIt
       }),
     };
     if (!base.online) return { ...base, status: "offline", health: null, error: null };
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SNAPSHOT_TIMEOUT_MS);
-    try {
-      const data = await deps.snapshot(row.id, controller.signal);
-      return { ...base, status: "online", health: summarizeHealth(data), error: null };
-    } catch (error) {
-      return { ...base, status: "unresponsive", health: null, error: shortError(error) };
-    } finally {
-      clearTimeout(timer);
-    }
+    const ask = async (): Promise<FleetItem> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), SNAPSHOT_TIMEOUT_MS);
+      try {
+        const data = await deps.snapshot(row.id, controller.signal);
+        return { ...base, status: "online", health: summarizeHealth(data), error: null };
+      } catch (error) {
+        return { ...base, status: "unresponsive", health: null, error: shortError(error) };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    return deps.limit ? deps.limit(ask) : ask();
   }));
 }
 
@@ -227,7 +233,7 @@ export function fleetHealth(organizationId: string, deps: FleetDeps): Promise<Fl
   for (const [key, entry] of cache) if (now - entry.at > 60_000) cache.delete(key);
   const hit = cache.get(organizationId);
   if (hit && now - hit.at < CACHE_MS) return hit.value;
-  const value = collect(organizationId, deps);
+  const value = collectFleet(organizationId, deps);
   cache.set(organizationId, { at: now, value });
   value.catch(() => cache.delete(organizationId));
   return value;
@@ -285,6 +291,7 @@ export type SshFleetDeps = {
   /** server_overview on that server, through the person's computer. */
   overview(targetId: string): Promise<{ ok: true; data: unknown } | { ok: false; error: string }>;
   now(): number;
+  limit?<T>(run: () => Promise<T>): Promise<T>;
 };
 
 // An overview runs a script over SSH from the person's computer: read every
@@ -292,7 +299,8 @@ export type SshFleetDeps = {
 const SSH_CACHE_MS = 30_000;
 const sshCache = new Map<string, { at: number; value: Promise<FleetItem[]> }>();
 
-async function collectSsh(deps: SshFleetDeps): Promise<FleetItem[]> {
+/** One uncached round over the person's shared SSH servers. */
+export async function collectSshFleet(deps: SshFleetDeps): Promise<FleetItem[]> {
   const targets = await deps.targets();
   return Promise.all(targets.map(async (t): Promise<FleetItem> => {
     const base = {
@@ -300,7 +308,8 @@ async function collectSsh(deps: SshFleetDeps): Promise<FleetItem[]> {
       online: t.online, rttMs: null, lastSeenAt: null, canEndProcesses: false, update: null, via: t.center_name,
     };
     if (!t.online) return { ...base, status: "offline", health: null, error: "connector_offline" };
-    const reply = await deps.overview(t.target_id).catch((e) => ({ ok: false as const, error: shortError(e) }));
+    const read = () => deps.overview(t.target_id).catch((e) => ({ ok: false as const, error: shortError(e) }));
+    const reply = await (deps.limit ? deps.limit(read) : read());
     if (!reply.ok) return { ...base, status: "unresponsive", health: null, error: shortError(reply.error) };
     return { ...base, status: "online", health: summarizeOverview(reply.data, new Date(deps.now()).toISOString()), error: null };
   }));
@@ -312,7 +321,7 @@ export function sshFleetHealth(personKey: string, deps: SshFleetDeps): Promise<F
   for (const [key, entry] of sshCache) if (now - entry.at > 5 * 60_000) sshCache.delete(key);
   const hit = sshCache.get(personKey);
   if (hit && now - hit.at < SSH_CACHE_MS) return hit.value;
-  const value = collectSsh(deps);
+  const value = collectSshFleet(deps);
   sshCache.set(personKey, { at: now, value });
   value.catch(() => sshCache.delete(personKey));
   return value;
