@@ -19,6 +19,8 @@ struct AlertsPage: View {
     @ObservedObject var alerts: AlertMonitor
     /// The device's İzleme card (its name as the search).
     var openFleet: (String) -> Void
+    /// An endpoint alert: the check's details in Uç noktalar (its id).
+    var openEndpoint: (String) -> Void = { _ in }
     @State private var tab = AlertsTab.list
     /// The page's own read of the last day (also alerts resolved before the app started).
     @State private var loaded: [ServerAlert] = []
@@ -164,6 +166,7 @@ struct AlertsPage: View {
         case .services: return L.t("Servisler")
         case .containers: return L.t("Konteynerler")
         case .monitor: return L.t("İzleme'de göster")
+        case .endpoint: return L.t("Uç noktayı aç")
         }
     }
 
@@ -179,6 +182,7 @@ struct AlertsPage: View {
         switch (ServerAlerts.destination(item.rule), subject) {
         case (.services, let subject?): DeviceServicesWindows.show(app: app, subject: subject)
         case (.containers, let subject?): DeviceContainersWindows.show(app: app, subject: subject)
+        case (.endpoint, _): openEndpoint(item.checkId)
         default: openFleet(item.name)
         }
     }
@@ -400,6 +404,13 @@ struct AlertRuleEditor: View {
         _samples = State(initialValue: rule.samples)
     }
 
+    private var thresholdLabel: String {
+        if rule.kind == "percent" { return L.t("Eşik (%)") }
+        if rule.rule == "endpoint_slow" || rule.kind == "ms" { return L.t("Eşik (ms)") }
+        if rule.rule == "tls_expiry" || rule.kind == "days" { return L.t("Eşik (gün)") }
+        return L.t("Eşik (adet)")
+    }
+
     /// The scope has its own value: "Varsayılana dön" removes it.
     private var own: Bool { scope.isEmpty ? rule.source == "workspace" : rule.source == "target" }
 
@@ -414,8 +425,9 @@ struct AlertRuleEditor: View {
             }
             HStack(spacing: 16) {
                 if rule.kind != "state" {
-                    Stepper(value: $threshold, in: 1...(rule.kind == "percent" ? 100 : 100_000), step: rule.kind == "percent" ? 1 : 5) {
-                        Text((rule.kind == "percent" ? L.t("Eşik (%)") : L.t("Eşik (adet)")) + ": " + String(Int(threshold)))
+                    Stepper(value: $threshold, in: 1...(rule.kind == "percent" ? 100 : 100_000),
+                            step: rule.kind == "percent" ? 1 : rule.rule == "endpoint_slow" ? 250 : 5) {
+                        Text(thresholdLabel + ": " + String(Int(threshold)))
                     }
                     .fixedSize()
                     .disabled(!canEdit)

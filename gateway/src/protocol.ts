@@ -20,6 +20,9 @@ export type AgentAction =
   | { kind: "service_list" }
   | { kind: "service_action"; unit: string; action: ServiceAction }
   | { kind: "machine_power"; action: "restart" | "shutdown"; confirmName: string; deviceName?: string; delaySeconds?: number }
+  // Endpoint checks (P5b): the check's own kind travels as checkKind. Read-only.
+  | { kind: "endpoint_check"; checkKind: "http" | "tcp" | "tls"; target: string; timeoutMs: number;
+      http?: { method: "GET" | "HEAD"; expectStatus: "2xx" | "2xx-3xx" | number; contains?: string; followRedirects: boolean } }
   | { kind: "log_query"; source: "journal" | "eventlog" | "unifiedlog" | "file"; path?: string; unit?: string; sinceMinutes?: number; level?: "error" | "warning" | "info" | "debug"; pattern?: string; limit?: number }
   | { kind: "policy_info" }
   | { kind: "fs_list"; path: string }
@@ -154,6 +157,17 @@ export const agentActionSchema = z.discriminatedUnion("kind", [
     confirmName: z.string().min(1).max(255).regex(/^[^\n\r\0]+$/),
     deviceName: z.string().min(1).max(255).regex(/^[^\n\r\0]+$/).optional(),
     delaySeconds: z.number().int().min(0).max(300).optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal("endpoint_check"), checkKind: z.enum(["http", "tcp", "tls"]),
+    target: z.string().min(1).max(2048).regex(/^[^\s\0]+$/),
+    timeoutMs: z.number().int().min(1000).max(30_000),
+    http: z.object({
+      method: z.enum(["GET", "HEAD"]),
+      expectStatus: z.union([z.enum(["2xx", "2xx-3xx"]), z.number().int().min(100).max(599)]),
+      contains: z.string().max(200).optional(),
+      followRedirects: z.boolean(),
+    }).strict().optional(),
   }).strict(),
   z.object({
     kind: z.literal("log_query"), source: z.enum(["journal", "eventlog", "unifiedlog", "file"]), path: pathSchema.optional(),
@@ -418,6 +432,8 @@ export function actionRisk(kind: AgentAction["kind"] | string): Risk {
     case "docker_container_logs":
     case "service_list":
     case "log_query":
+    // A read-only network check from the device (endpoint checks, P5b).
+    case "endpoint_check":
     case "policy_info":
     case "fs_list":
     case "fs_stat":

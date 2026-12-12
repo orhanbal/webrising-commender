@@ -15,12 +15,14 @@ public struct GatewayError: Error, Equatable, LocalizedError {
     /// The JSON `code` when the server sends one beside `error` (the SSH server routes:
     /// `{ ok:false, error: "<words>", code: "readonly_preset" }`).
     public let serverCode: String?
+    /// The JSON `field` of a refused form (`{ error: "invalid_check", field: "target" }`).
+    public let field: String?
     public var errorDescription: String? { message }
 
     public init(_ kind: GatewayErrorKind, _ status: Int, _ code: String, _ message: String, serverMessage: String? = nil,
-                serverCode: String? = nil) {
+                serverCode: String? = nil, field: String? = nil) {
         self.kind = kind; self.status = status; self.code = code; self.message = message; self.serverMessage = serverMessage
-        self.serverCode = serverCode
+        self.serverCode = serverCode; self.field = field
     }
 }
 
@@ -92,8 +94,9 @@ public struct GatewayClient: Sendable {
             let code = ((json as? [String: Any])?["error"] as? String) ?? ""
             let explained = (json as? [String: Any])?["message"] as? String
             let detail = (json as? [String: Any])?["code"] as? String
+            let field = (json as? [String: Any])?["field"] as? String
             throw GatewayError(.http, status, code, Texts.forErrorCode(code, status: status), serverMessage: explained,
-                               serverCode: detail)
+                               serverCode: detail, field: field)
         }
         return json
     }

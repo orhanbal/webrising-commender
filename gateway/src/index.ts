@@ -92,6 +92,11 @@ import {
   type PowerObservation,
 } from "./machine-power.js";
 import type { AlertChange } from "./alert-sampler.js";
+import {
+  handleEndpointChecks, pgAdvisoryLock, pgEndpointStore, runProbe, settleAlerts, startEndpointScheduler, targetIsPublic,
+  inputFromRow, specOf, type ProbeEnv,
+} from "./endpoint-checks.js";
+import { probeFromGateway } from "./endpoint-probe.js";
 import { handleAlerts } from "./alerts-api.js";
 import { incidentContextFor, incidentRouteArgs, matchIncidentRoute } from "./incident-context.js";
 import { NotifyLimiter } from "./alerts.js";
@@ -346,6 +351,31 @@ const powerWatch = startPowerWatch({
   now: () => Date.now(),
   log: (line) => process.stderr.write(line + "\n"),
 }, process.env.POWER_WATCH_DISABLED === "true" ? null : undefined);
+
+// Endpoint checks (P5b, endpoint-checks.ts): HTTP, TCP and TLS checks of each
+// workspace on their own intervals, from the gateway (public targets only) or
+// from an agent device; one instance per tick, at most 8 at once. Disabled
+// with the alert sampler (ALERT_SAMPLER_DISABLED, the CI integration job).
+const endpointProbeEnv: ProbeEnv = {
+  gateway: (spec) => probeFromGateway(spec),
+  device: async (organizationId, deviceId) => (await db.query(
+    "select capabilities from devices where id=$1 and organization_id=$2 and revoked_at is null", [deviceId, organizationId],
+  )).rows[0] ?? null,
+  isOnline: (deviceId) => deviceRouter.isOnline(deviceId),
+  agentRequest: (deviceId, action, signal) => deviceRouter.request(deviceId, action, undefined, signal),
+};
+const endpointStore = pgEndpointStore(alertQuery);
+const endpointRecordDeps = {
+  store: endpointStore,
+  notify: (changes: AlertChange[]) => notifyAlerts(changes),
+  now: () => Date.now(),
+  log: (line: string) => process.stderr.write(line + "\n"),
+};
+const endpointScheduler = startEndpointScheduler({
+  ...endpointRecordDeps,
+  lock: () => pgAdvisoryLock(() => db.connect()),
+  run: (row) => { const input = inputFromRow(row); return runProbe(endpointProbeEnv, row.organization_id, specOf(input), input.via); },
+}, process.env.ALERT_SAMPLER_DISABLED === "true" ? null : 10_000);
 
 // Autonomous mode / time-limited full trust: when it expires, record it,
 // return the device to standard and tell the admins (instead of only
@@ -4632,6 +4662,19 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         sshCall: (p) => (tool, args, targetId) => sshTargetCall(p, tool, args, targetId, async () => {}),
       });
       return void json(res, reply.status, reply.body);
+    }
+
+    // Uç noktalar (endpoint-checks.ts): HTTP, TCP and TLS checks; viewer reads, admin changes.
+    if (url.pathname === "/api/endpoint-checks" || url.pathname.startsWith("/api/endpoint-checks/")) {
+      const reply = await handleEndpointChecks(req.method || "GET", url, principal!, () => readJson(req), {
+        query: alertQuery,
+        audit: (p, tool, risk, outcome, detail) => auditControl(p, null, tool, risk, outcome, detail),
+        publicTarget: (kind, target) => targetIsPublic(kind, target),
+        runCheck: (row) => endpointScheduler.runCheck(row),
+        testCheck: (organizationId, input) => endpointScheduler.test(organizationId, input, endpointProbeEnv),
+        settle: (row, override) => settleAlerts(row, endpointRecordDeps, override),
+      });
+      if (reply) return void json(res, reply.status, reply.body);
     }
 
     // Server-side alerts (alerts-api.ts): list, acknowledge, rules, mutes, preferences.

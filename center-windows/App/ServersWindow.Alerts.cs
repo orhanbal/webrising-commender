@@ -264,8 +264,9 @@ public sealed partial class ServersWindow
         return row;
     }
 
-    private static string AlertDestinationText(AlertItem item) => Alerts.Destination(item.Rule) switch
+    private static string AlertDestinationText(AlertItem item) => Alerts.Destination(item) switch
     {
+        AlertDestination.Endpoint => L.T("Uç noktayı göster"),
         AlertDestination.Services => L.T("Servisler"),
         AlertDestination.Containers => L.T("Konteynerler"),
         _ => L.T("İzleme'de göster"),
@@ -276,8 +277,11 @@ public sealed partial class ServersWindow
         DeviceSubject? subject = item.DeviceId is { } d
             ? DeviceSubject.Device(d, item.Name, App.Current.Fleet.FirstOrDefault(f => string.Equals(f.Id, d, StringComparison.OrdinalIgnoreCase))?.Platform)
             : item.SshTargetId is { } s ? DeviceSubject.Ssh(s, item.Name) : null;
-        switch (Alerts.Destination(item.Rule))
+        switch (Alerts.Destination(item))
         {
+            case AlertDestination.Endpoint when item.EndpointId.Length > 0:
+                OpenEndpoint(item.EndpointId);
+                break;
             case AlertDestination.Services when subject is { } services:
                 OpenDeviceWindow(() => DeviceServicesWindow.OpenFor(services));
                 break;
@@ -480,7 +484,7 @@ public sealed partial class ServersWindow
         {
             threshold = new NumberBox
             {
-                Header = rule.Kind == "percent" ? L.T("Eşik (%)") : L.T("Eşik (adet)"),
+                Header = rule.Kind switch { "percent" => L.T("Eşik (%)"), "ms" => L.T("Eşik (ms)"), "days" => L.T("Eşik (gün)"), _ => L.T("Eşik (adet)") },
                 Value = rule.Threshold ?? double.NaN,
                 Minimum = 1,
                 Maximum = rule.Kind == "percent" ? 100 : 100_000,
@@ -495,7 +499,12 @@ public sealed partial class ServersWindow
             Header = L.T("Art arda ölçüm"),
             Value = rule.Samples,
             Minimum = 1,
-            Maximum = rule.Rule is "service_failed" or "container_down" or "zombies" ? 1 : 60,
+            Maximum = rule.Rule switch
+            {
+                "service_failed" or "container_down" or "zombies" or "tls_expiry" => 1,
+                "endpoint_down" or "endpoint_slow" => 10,
+                _ => 60,
+            },
             IsEnabled = canEdit,
             Width = 130,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,

@@ -101,6 +101,7 @@ fun Root(model: AppModel, activity: MainActivity) {
     val terminal by model.workspace.terminal.collectAsStateWithLifecycle()
     val permissions by model.permissions.state.collectAsStateWithLifecycle()
     val alerts by model.alerts.state.collectAsStateWithLifecycle()
+    val endpoints by model.endpoints.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runWhileOpen() }
@@ -154,6 +155,8 @@ fun Root(model: AppModel, activity: MainActivity) {
         permissionsFor = null
         tasksOpen = false
         model.alerts.closeDetails()
+        model.endpoints.cancelEdit()
+        model.endpoints.closeDetails()
     }
     LaunchedEffect(signedIn) {
         if (!signedIn) closeSubScreens()
@@ -170,9 +173,11 @@ fun Root(model: AppModel, activity: MainActivity) {
     }
     // Alarm "Ayrıntılar" opens over the Alarmlar list.
     val alertDetails = alerts.detailsFor?.takeIf { tab == Tab.Alerts }
+    // Uç noktalar (a segment of Alarmlar): one check's details or the editor open over it.
+    val endpointOverlay = tab == Tab.Alerts && alertDetails == null && endpoints.subScreen
     val subScreen = signedIn &&
         (processesDevice != null || containersRef != null || servicesRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen ||
-            alertDetails != null)
+            alertDetails != null || endpointOverlay)
     // Back inside Dosyalar first closes the editor and goes up a folder.
     val back: () -> Unit = {
         when {
@@ -183,6 +188,7 @@ fun Root(model: AppModel, activity: MainActivity) {
             containersRef != null -> if (containerLogs.container != null) model.closeContainerLogs() else containersFor = null
             servicesRef != null -> if (serviceLogs.unit != null) model.closeServiceLogs() else servicesFor = null
             tasksOpen -> tasksOpen = false
+            endpointOverlay -> model.endpoints.back()
             else -> model.alerts.closeDetails()
         }
     }
@@ -262,7 +268,11 @@ fun Root(model: AppModel, activity: MainActivity) {
                         tab == Tab.Alerts && alertDetails != null -> IconButton(onClick = { model.alerts.loadDetails() }, enabled = !alerts.detailsLoading) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
-                        tab == Tab.Alerts -> IconButton(onClick = { model.alerts.refresh() }) {
+                        endpointOverlay && endpoints.editing != null -> {}
+                        endpointOverlay -> IconButton(onClick = { model.endpoints.refresh() }, enabled = !endpoints.refreshing) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                        }
+                        tab == Tab.Alerts -> IconButton(onClick = { model.alerts.refresh(); model.endpoints.refresh() }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
                         tab == Tab.Monitor || tab == Tab.Devices -> IconButton(onClick = { tasksOpen = true }) {
@@ -287,6 +297,10 @@ fun Root(model: AppModel, activity: MainActivity) {
                             R.string.alert_details_title,
                             alertDetails.targetName.ifEmpty { stringResource(R.string.unknown_device) },
                         )
+                        endpointOverlay && endpoints.editing != null -> stringResource(
+                            if (endpoints.editingId == null) R.string.endpoints_add_title else R.string.endpoints_edit_title,
+                        )
+                        endpointOverlay -> endpoints.details?.name ?: stringResource(R.string.endpoints_title)
                         tab == Tab.Approvals -> stringResource(R.string.tab_approvals)
                         tab == Tab.Autonomy -> stringResource(R.string.tab_autonomy)
                         tab == Tab.Monitor -> stringResource(R.string.tab_monitor)
@@ -401,10 +415,12 @@ fun Root(model: AppModel, activity: MainActivity) {
                     onContainers = onContainers, onServices = onServices,
                 )
                 Tab.Alerts -> AlertsScreen(
-                    alerts, modifier, model.alerts,
+                    alerts, modifier, model.alerts, state, endpoints, model.endpoints,
                     onOpen = { item ->
                         val ref = item.ref
                         when {
+                            alertDestination(item) == AlertDestination.Endpoint && item.endpointId.isNotEmpty() ->
+                                model.endpoints.openDetails(item.endpointId)
                             ref == null -> tab = Tab.Monitor
                             alertDestination(item.rule) == AlertDestination.Services -> onServices(ref)
                             alertDestination(item.rule) == AlertDestination.Containers -> onContainers(ref)

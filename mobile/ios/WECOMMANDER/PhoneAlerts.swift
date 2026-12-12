@@ -65,8 +65,12 @@ enum PhoneAlerts {
         /// The server's Turkish text, for a rule this app does not know.
         let message: String
         let updatedAt: Date
+        /// Endpoint check alerts (endpoint_down, endpoint_slow, tls_expiry): the check (its id is also the subject).
+        let endpointCheckId: String?
 
         var isOpen: Bool { state != "resolved" }
+        /// The check an endpoint alert opens in Uç noktalar.
+        var checkId: String { endpointCheckId ?? subject }
         var isCritical: Bool { severity == "critical" }
 
         init?(json: [String: Any]) {
@@ -89,6 +93,7 @@ enum PhoneAlerts {
             value = PhoneAlerts.number(json["value"])
             message = json["message"] as? String ?? ""
             updatedAt = PhoneAlerts.date(json["updatedAt"]) ?? openedAt
+            endpointCheckId = PhoneAlerts.string(json["endpointCheckId"])
         }
     }
 
@@ -178,7 +183,10 @@ enum PhoneAlerts {
         case "service_failed": text = item.subject.isEmpty ? nil : L.f("Servis durdu: {0}", item.subject)
         case "container_down": text = item.subject.isEmpty ? nil : L.f("Konteyner durdu: {0}", item.subject)
         case "zombies": text = item.value.map { L.f("Zombi süreç: {0}", whole($0)) }
-        default: text = nil
+        default:
+            // Endpoint checks (Uç noktalar): the subject is the check's id, the target name its name.
+            text = EndpointChecks.alertText(rule: item.rule, name: item.targetName.isEmpty ? item.subject : item.targetName,
+                                            value: item.value)
         }
         if let text { return text }
         if item.message.isEmpty { return item.rule.replacingOccurrences(of: "_", with: " ") }
@@ -194,7 +202,7 @@ enum PhoneAlerts {
         case "service_failed": return L.t("Duran servis")
         case "container_down": return L.t("Duran konteyner")
         case "zombies": return L.t("Zombi süreçler")
-        default: return rule.replacingOccurrences(of: "_", with: " ")
+        default: return EndpointChecks.ruleName(rule) ?? rule.replacingOccurrences(of: "_", with: " ")
         }
     }
 
@@ -208,14 +216,14 @@ enum PhoneAlerts {
         }
     }
 
-    /// Where a tap on the alert goes.
-    enum Destination { case monitor, services, containers }
+    /// Where a tap on the alert goes (an endpoint alert: the check's details in Uç noktalar).
+    enum Destination { case monitor, services, containers, endpoint }
 
     static func destination(_ rule: String) -> Destination {
         switch rule {
         case "service_failed": return .services
         case "container_down": return .containers
-        default: return .monitor
+        default: return EndpointChecks.isEndpointRule(rule) ? .endpoint : .monitor
         }
     }
 
@@ -235,7 +243,10 @@ enum PhoneAlerts {
         var id: String { rule }
 
         var hasThreshold: Bool { kind != "state" }
-        var maxSamples: Int { ["disk_full", "cpu_high", "memory_high", "offline"].contains(rule) ? 60 : 1 }
+        var maxSamples: Int {
+            if ["disk_full", "cpu_high", "memory_high", "offline"].contains(rule) { return 60 }
+            return ["endpoint_down", "endpoint_slow"].contains(rule) ? 10 : 1
+        }
         var thresholdRange: ClosedRange<Int> { kind == "percent" ? 1...100 : 1...100_000 }
 
         init?(json: [String: Any]) {

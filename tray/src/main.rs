@@ -10,6 +10,7 @@ mod alerts;
 mod api;
 mod containers;
 mod embedded;
+mod endpoints;
 mod fleet;
 #[cfg(target_os = "linux")]
 mod hybrid;
@@ -2573,6 +2574,13 @@ fn main() {
             alerts::alert_mute,
             alerts::alert_unmute,
             alerts::alert_prefs,
+            endpoints::endpoints_list,
+            endpoints::endpoint_detail,
+            endpoints::endpoint_save,
+            endpoints::endpoint_set_enabled,
+            endpoints::endpoint_delete,
+            endpoints::endpoint_run,
+            endpoints::endpoint_test,
             refresh,
             hide_panel,
             default_name,

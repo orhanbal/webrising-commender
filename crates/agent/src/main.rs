@@ -1,6 +1,7 @@
 mod approval;
 mod config;
 mod docx_ops;
+mod endpoint_ops;
 mod fs_ops;
 mod image_ops;
 mod log_ops;
@@ -638,6 +639,9 @@ async fn connected_loop(
         // machine_power, and bootId/bootTime in health_snapshot for the
         // gateway's "came back" check.
         "machine-power".into(),
+        // endpoint_check: HTTP, TCP and TLS checks from this machine
+        // (the gateway's endpoint checks "via device").
+        "endpoint-check".into(),
     ];
     if root_capable {
         hello_capabilities.push("root-capable".into());

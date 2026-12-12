@@ -65,16 +65,32 @@ import java.time.format.FormatStyle
 
 private val AlertGap = 16.dp
 
-private enum class AlertSegment { List, Settings }
+private enum class AlertSegment { List, Endpoints, Settings }
 
-/** Alarmlar: the open and recently resolved alerts, and (second segment) the alert settings. */
+/**
+ * Alarmlar: the open and recently resolved alerts, (second segment) Uç noktalar — the endpoint checks —
+ * and (third) the alert settings.
+ */
 @Composable
-fun AlertsScreen(state: AlertsState, modifier: Modifier, model: AlertsModel, onOpen: (AlertItem) -> Unit) {
+fun AlertsScreen(
+    state: AlertsState,
+    modifier: Modifier,
+    model: AlertsModel,
+    ui: UiState,
+    endpoints: EndpointsState,
+    endpointsModel: EndpointsModel,
+    onOpen: (AlertItem) -> Unit,
+) {
     var segment by rememberSaveable { mutableStateOf(AlertSegment.List) }
     LaunchedEffect(Unit) { if (state.settings == null) model.loadSettings() }
     // "Ayrıntılar" opens over the list (back and the top bar's refresh are MainActivity's).
     state.detailsFor?.let { item ->
         AlertDetailsScreen(item, state, modifier)
+        return
+    }
+    // An endpoint's details or the endpoint editor, also from an endpoint alert.
+    if (endpoints.subScreen) {
+        EndpointsOverlay(ui, endpoints, modifier, endpointsModel)
         return
     }
     Column(modifier.fillMaxSize()) {
@@ -85,12 +101,22 @@ fun AlertsScreen(state: AlertsState, modifier: Modifier, model: AlertsModel, onO
                     onClick = { segment = value },
                     shape = SegmentedButtonDefaults.itemShape(index, AlertSegment.entries.size),
                 ) {
-                    Text(stringResource(if (value == AlertSegment.List) R.string.tab_alerts else R.string.alerts_settings))
+                    Text(
+                        stringResource(
+                            when (value) {
+                                AlertSegment.List -> R.string.tab_alerts
+                                AlertSegment.Endpoints -> R.string.endpoints_title
+                                AlertSegment.Settings -> R.string.alerts_settings_short
+                            },
+                        ),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
         when (segment) {
             AlertSegment.List -> AlertList(state, model, onOpen)
+            AlertSegment.Endpoints -> EndpointsList(ui, endpoints, endpointsModel)
             AlertSegment.Settings -> AlertSettingsPane(state, model)
         }
     }
@@ -216,6 +242,9 @@ fun alertRuleName(rule: String): String = when (rule) {
     "container_down" -> stringResource(R.string.alert_rule_name_container_down)
     "zombies" -> stringResource(R.string.alert_rule_name_zombies)
     "restart_failed" -> stringResource(R.string.alert_rule_name_restart_failed)
+    "endpoint_down" -> stringResource(R.string.alert_rule_name_endpoint_down)
+    "endpoint_slow" -> stringResource(R.string.alert_rule_name_endpoint_slow)
+    "tls_expiry" -> stringResource(R.string.alert_rule_name_tls_expiry)
     else -> rule.replace('_', ' ')
 }
 
@@ -415,7 +444,18 @@ private fun RuleEditor(rule: AlertRuleView, ref: PermissionRef?, canEdit: Boolea
                     if (rule.hasThreshold) {
                         OutlinedTextField(
                             value = threshold, onValueChange = { threshold = it.filter(Char::isDigit).take(6) },
-                            label = { Text(stringResource(if (rule.kind == "percent") R.string.alerts_threshold_percent else R.string.alerts_threshold_count)) },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        when (rule.kind) {
+                                            "percent" -> R.string.alerts_threshold_percent
+                                            "ms" -> R.string.alerts_threshold_ms
+                                            "days" -> R.string.alerts_threshold_days
+                                            else -> R.string.alerts_threshold_count
+                                        },
+                                    ),
+                                )
+                            },
                             enabled = canEdit, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             isError = threshold.isNotEmpty() && parseThreshold(threshold, rule) == null,

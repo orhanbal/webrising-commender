@@ -12,6 +12,9 @@ import java.util.Locale
 /** The rules the server knows, in the order the settings show them. */
 val ALERT_RULES = listOf("disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies")
 
+/** The endpoint checks' rules (P5b): the subject is the check's id, the target name its name. */
+val ENDPOINT_ALERT_RULES = setOf("endpoint_down", "endpoint_slow", "tls_expiry")
+
 /** Resolved alerts stay listed this long after they resolved. */
 const val ALERT_RESOLVED_KEEP_MS = 24 * 60 * 60 * 1000L
 
@@ -40,7 +43,17 @@ data class AlertItem(
     /** The server's Turkish text, used when the rule is one this app does not know. */
     val message: String,
     val updatedAt: Long,
+    /** "endpoint" for an endpoint check's alert (P5b); null from older servers. */
+    val targetKind: String? = null,
+    /** The endpoint check an alert is about (P5b; its subject is the same id). */
+    val endpointCheckId: String? = null,
 ) {
+    /** An endpoint check's alert: [endpointId] is the check's id. */
+    val isEndpoint: Boolean get() = endpointCheckId != null || targetKind == "endpoint" || rule in ENDPOINT_ALERT_RULES
+
+    /** The check whose details a tap opens. */
+    val endpointId: String get() = endpointCheckId ?: subject
+
     /** Open or acknowledged: still a problem. */
     val isOpen: Boolean get() = state != "resolved"
     val isCritical: Boolean get() = severity == "critical"
@@ -77,6 +90,8 @@ data class AlertItem(
                 value = if (json.isNull("value") || !json.has("value")) null else json.optDouble("value").takeIf { !it.isNaN() },
                 message = json.optString("message"),
                 updatedAt = parseTime(json.optString("updatedAt")),
+                targetKind = json.optNullable("targetKind"),
+                endpointCheckId = json.optNullable("endpointCheckId"),
             )
         }
     }
@@ -179,6 +194,14 @@ data class AlertTexts(
     val containerDown: String,
     val zombies: String,
     val restartFailed: String = "",
+    /** "Uç nokta erişilemiyor: %1$s" (the check's name). */
+    val endpointDown: String = "",
+    /** "Uç nokta yavaş: %1$s (%2$s ms)". */
+    val endpointSlow: String = "",
+    /** "TLS sertifikası %1$s gün içinde bitiyor: %2$s". */
+    val tlsExpiry: String = "",
+    /** "TLS sertifikasının süresi doldu: %1$s". */
+    val tlsExpired: String = "",
 )
 
 private fun number(value: Double, locale: Locale): String =
@@ -198,18 +221,32 @@ fun alertRuleText(item: AlertItem, texts: AlertTexts, locale: Locale = Locale.ge
         "container_down" -> item.subject.takeIf { it.isNotEmpty() }?.let { fill(texts.containerDown, it) }
         "zombies" -> value?.let { fill(texts.zombies, number(it, locale)) }
         "restart_failed" -> texts.restartFailed.takeIf { it.isNotEmpty() }
+        "endpoint_down" -> texts.endpointDown.takeIf { it.isNotEmpty() }?.let { fill(it, item.targetName) }
+        "endpoint_slow" -> texts.endpointSlow.takeIf { it.isNotEmpty() }
+            ?.let { String.format(locale, it, item.targetName, value?.let { v -> number(Math.rint(v), locale) } ?: "?") }
+        "tls_expiry" -> if (value != null && value <= 0) {
+            texts.tlsExpired.takeIf { it.isNotEmpty() }?.let { fill(it, item.targetName) }
+        } else {
+            texts.tlsExpiry.takeIf { it.isNotEmpty() }
+                ?.let { String.format(locale, it, value?.let { v -> number(Math.rint(v), locale) } ?: "?", item.targetName) }
+        }
         else -> null
     } ?: item.message.replaceFirstChar { it.titlecase(locale) }.ifEmpty { item.rule.replace('_', ' ') }
 }
 
 /** Where a tap on the alert goes. */
-enum class AlertDestination { Monitor, Services, Containers }
+enum class AlertDestination { Monitor, Services, Containers, Endpoint }
 
 fun alertDestination(rule: String): AlertDestination = when (rule) {
     "service_failed" -> AlertDestination.Services
     "container_down" -> AlertDestination.Containers
+    in ENDPOINT_ALERT_RULES -> AlertDestination.Endpoint
     else -> AlertDestination.Monitor
 }
+
+/** Where a tap goes (an endpoint alert from a newer server may carry a rule this app does not know). */
+fun alertDestination(item: AlertItem): AlertDestination =
+    if (item.isEndpoint) AlertDestination.Endpoint else alertDestination(item.rule)
 
 // ---- Alarm ayarları (GET /api/alert-settings) ----
 
@@ -228,7 +265,11 @@ data class AlertRuleView(
     val hasThreshold: Boolean get() = kind != "state"
 
     /** The most samples the server accepts for this rule. */
-    val maxSamples: Int get() = if (rule in setOf("disk_full", "cpu_high", "memory_high", "offline")) 60 else 1
+    val maxSamples: Int get() = when (rule) {
+        "disk_full", "cpu_high", "memory_high", "offline" -> 60
+        "endpoint_down", "endpoint_slow" -> 10
+        else -> 1
+    }
 
     /** The threshold's bounds: a percentage, or a count. */
     val thresholdRange: IntRange get() = if (kind == "percent") 1..100 else 1..100_000

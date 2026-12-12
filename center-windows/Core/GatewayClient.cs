@@ -7,9 +7,11 @@ namespace Wecommander.Center.Core;
 
 public enum GatewayErrorKind { Unauthorized, Http, Network }
 
-public sealed class GatewayException(GatewayErrorKind kind, int status, string code, string message, string? serverMessage = null)
+public sealed class GatewayException(GatewayErrorKind kind, int status, string code, string message, string? serverMessage = null, string? field = null)
     : Exception(message)
 {
+    /// <summary>The field a 400 names (<c>{"error":"invalid_check","field":"target"}</c>), when it names one.</summary>
+    public string? Field { get; } = field;
     public GatewayErrorKind Kind { get; } = kind;
     public int Status { get; } = status;
     public string Code { get; } = code;
@@ -65,7 +67,8 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
                     serverMessage ??= code.Length > 0 ? code : null;
                     code = explicitCode;
                 }
-                throw new GatewayException(GatewayErrorKind.Http, status, code, Texts.ForErrorCode(code, status), serverMessage);
+                var field = json?["field"]?.GetValueKind() == JsonValueKind.String ? json["field"]!.GetValue<string>() : null;
+                throw new GatewayException(GatewayErrorKind.Http, status, code, Texts.ForErrorCode(code, status), serverMessage, field);
             }
             return json;
         }
@@ -510,6 +513,38 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
     /// <summary>The person's own: a body from <see cref="Alerts.PreferencesBody"/>.</summary>
     public async Task<AlertPreferences> PutAlertPreferencesAsync(string token, JsonObject body, CancellationToken ct = default) =>
         Read<AlertPreferences>(await SendAsync(HttpMethod.Put, "/api/alert-settings/preferences", token, body, ct).ConfigureAwait(false));
+
+    // ---- Uç noktalar (endpoint checks; every member reads, owner/admin change and run them) ----
+
+    public async Task<List<EndpointCheck>> EndpointChecksAsync(string token, CancellationToken ct = default) =>
+        Read<EndpointCheckList>(await SendAsync(HttpMethod.Get, Endpoints.ListPath, token, null, ct).ConfigureAwait(false)).Checks;
+
+    /// <summary>A body from <see cref="EndpointDraft.ToJson"/>; 400 invalid_check (with <see cref="GatewayException.Field"/>), target_not_public; 409 limit_reached.</summary>
+    public async Task<EndpointCheck> CreateEndpointCheckAsync(string token, JsonObject body, CancellationToken ct = default) =>
+        EndpointJson.Check((await SendAsync(HttpMethod.Post, Endpoints.ListPath, token, body, ct).ConfigureAwait(false))?["check"])
+        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    /// <summary>PATCH with the fields to change (the whole draft, or <see cref="Endpoints.EnabledBody"/>).</summary>
+    public async Task<EndpointCheck> UpdateEndpointCheckAsync(string token, string id, JsonObject changes, CancellationToken ct = default) =>
+        EndpointJson.Check((await SendAsync(HttpMethod.Patch, Endpoints.CheckPath(id), token, changes, ct).ConfigureAwait(false))?["check"])
+        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    public async Task DeleteEndpointCheckAsync(string token, string id, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Delete, Endpoints.CheckPath(id), token, null, ct).ConfigureAwait(false);
+
+    /// <summary>Newest first, at most 500.</summary>
+    public async Task<List<EndpointResult>> EndpointResultsAsync(string token, string id, int hours = 24, CancellationToken ct = default) =>
+        Read<EndpointResultList>(await SendAsync(HttpMethod.Get, Endpoints.ResultsPath(id, hours), token, null, ct).ConfigureAwait(false)).Results;
+
+    /// <summary>"Şimdi dene": runs the saved check now; the result is stored.</summary>
+    public async Task<EndpointResult> RunEndpointCheckAsync(string token, string id, CancellationToken ct = default) =>
+        EndpointJson.Result((await SendAsync(HttpMethod.Post, Endpoints.RunPath(id), token, new JsonObject(), ct).ConfigureAwait(false))?["result"])
+        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    /// <summary>The editor's "Dene": runs an unsaved check once; nothing is stored.</summary>
+    public async Task<EndpointResult> TestEndpointCheckAsync(string token, JsonObject body, CancellationToken ct = default) =>
+        EndpointJson.Result((await SendAsync(HttpMethod.Post, Endpoints.TestPath, token, body, ct).ConfigureAwait(false))?["result"])
+        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
 
     // ---- WECOMMANDER scheduled tasks (owner/admin change them; viewer reads) ----
 

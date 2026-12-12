@@ -108,8 +108,9 @@ try {
   const list = await ok("/api/alerts?state=open");
   const event = list.items.find((i) => i.deviceId === deviceId && i.rule === "disk_full");
   assert.ok(event, `disk_full open after one round: ${JSON.stringify(list).slice(0, 600)}`);
-  assert.deepEqual(Object.keys(event).sort(), ["acknowledgedAt", "acknowledgedBy", "deviceId", "id", "message", "openedAt",
-    "resolvedAt", "rule", "severity", "sshTargetId", "state", "subject", "targetName", "updatedAt", "value"]);
+  assert.deepEqual(Object.keys(event).sort(), ["acknowledgedAt", "acknowledgedBy", "deviceId", "endpointCheckId", "id", "message",
+    "openedAt", "resolvedAt", "rule", "severity", "sshTargetId", "state", "subject", "targetName", "updatedAt", "value"]);
+  assert.equal(event.endpointCheckId, null);
   assert.equal(event.state, "open");
   assert.equal(event.severity, "critical");
   assert.equal(event.sshTargetId, null);

@@ -285,3 +285,21 @@ It runs only read tools (health, service list, container list, error/warning
 logs) within about 15 s, writes nothing but one read audit
 (`incident_context`, MCP only), and needs no approval. No permission changes
 because of it.
+
+## Endpoint checks (P5b, INF-16)
+
+Endpoint checks (HTTP, TCP, TLS; `gateway/src/endpoint-checks.ts`) are created,
+changed, run, tried and deleted by admins and owners in the apps only
+(`/api/endpoint-checks`, audited as `app.endpoint_check_create|update|delete|run|test`);
+viewers read them. AI clients get `endpoint_checks_list` (read-only, viewer)
+and no tool that creates, changes or runs a check. A check "via gateway"
+reaches public addresses only, with `url_fetch`'s rules (`public-net.ts`:
+private, loopback, link-local and metadata addresses refused at connect time,
+after DNS and on every redirect; 400 `target_not_public` when saved). A check
+"via device" runs the agent's typed, read-only `endpoint_check` action (low
+risk, no approval, not an MCP tool; agents advertise the `endpoint-check`
+capability, older ones answer `agent_update_required`), so internal addresses
+can be checked from that machine. No response body is returned or stored:
+only whether `contains` matched (at most 1 MiB read), the status, latency and
+the TLS leaf certificate's expiry, issuer and subject. Their alerts
+(`endpoint_down`, `endpoint_slow`, `tls_expiry`) trigger nothing.

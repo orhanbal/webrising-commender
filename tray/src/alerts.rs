@@ -47,6 +47,8 @@ pub struct AlertItem {
     /// The server's Turkish text, used only for a rule this app does not know.
     pub message: String,
     pub updated_at: String,
+    /// Endpoint check alerts (endpoint_down, endpoint_slow, tls_expiry): the check (its id is also the subject).
+    pub endpoint_check_id: Option<String>,
 }
 
 impl AlertItem {
@@ -65,7 +67,7 @@ impl AlertItem {
             self.device_id
                 .as_deref()
                 .or(self.ssh_target_id.as_deref())
-                .unwrap_or("")
+                .unwrap_or(&self.subject)
         }
     }
 
@@ -195,6 +197,9 @@ pub fn rule_text(item: &AlertItem) -> String {
         "container_down" => format!("Konteyner durdu: {}", item.subject),
         "zombies" => format!("Zombi süreç: {}", percent(item.value)),
         "restart_failed" => "Yeniden başlatma sonrası dönmedi".into(),
+        rule if crate::endpoints::is_endpoint_rule(rule) => {
+            crate::endpoints::alert_text(rule, item.name(), item.value).unwrap_or_default()
+        }
         _ if !item.message.is_empty() => item.message.clone(),
         other => other.to_owned(),
     }
@@ -211,7 +216,7 @@ pub fn rule_name(rule: &str) -> &str {
         "container_down" => "Duran konteyner",
         "zombies" => "Zombi süreçler",
         "restart_failed" => "Dönmeyen yeniden başlatma",
-        other => other,
+        other => crate::endpoints::rule_name(other).unwrap_or(other),
     }
 }
 
@@ -248,11 +253,13 @@ pub fn mute_choice_text(minutes: u32) -> String {
     }
 }
 
-/// Where a click on the alert goes: the device's İzleme card, its Servisler or its Konteynerler.
+/// Where a click on the alert goes: the device's İzleme card, its Servisler or its Konteynerler,
+/// or (an endpoint alert) the check's details in Uç noktalar.
 pub fn destination(rule: &str) -> &'static str {
     match rule {
         "service_failed" => "services",
         "container_down" => "containers",
+        rule if crate::endpoints::is_endpoint_rule(rule) => "endpoint",
         _ => "monitor",
     }
 }
@@ -554,7 +561,8 @@ pub struct AlertRow {
     /// monitor, services or containers.
     pub destination: &'static str,
     pub destination_text: &'static str,
-    /// "ssh" or "device", with the id the Servisler / Konteynerler screens take.
+    /// "ssh", "device" or "endpoint", with the id the Servisler / Konteynerler screens
+    /// (or, for an endpoint alert, Uç noktalar) take.
     pub kind: &'static str,
     pub target_id: String,
 }
@@ -586,18 +594,26 @@ pub fn row(item: &AlertItem, now: f64) -> AlertRow {
         destination_text: match destination {
             "services" => "Servisler",
             "containers" => "Konteynerler",
+            "endpoint" => "Uç noktayı aç",
             _ => "İzleme'de göster",
         },
-        kind: if item.device_id.is_some() {
+        kind: if destination == "endpoint" {
+            "endpoint"
+        } else if item.device_id.is_some() {
             "device"
         } else {
             "ssh"
         },
-        target_id: item
-            .device_id
-            .clone()
-            .or_else(|| item.ssh_target_id.clone())
-            .unwrap_or_default(),
+        target_id: if destination == "endpoint" {
+            item.endpoint_check_id
+                .clone()
+                .unwrap_or_else(|| item.subject.clone())
+        } else {
+            item.device_id
+                .clone()
+                .or_else(|| item.ssh_target_id.clone())
+                .unwrap_or_default()
+        },
     }
 }
 
@@ -679,13 +695,10 @@ fn rule_rows(rules: &[RuleView], own: &str) -> Vec<RuleRow> {
             enabled: r.enabled,
             threshold: r.threshold,
             samples: r.samples,
-            max_samples: if matches!(
-                r.rule.as_str(),
-                "service_failed" | "container_down" | "zombies"
-            ) {
-                1
-            } else {
-                60
+            max_samples: match r.rule.as_str() {
+                "service_failed" | "container_down" | "zombies" | "tls_expiry" => 1,
+                "endpoint_down" | "endpoint_slow" => 10,
+                _ => 60,
             },
             can_reset: r.source == own,
         })
@@ -1547,6 +1560,25 @@ mod tests {
             items,
             observed_at: observed.into(),
         }
+    }
+
+    #[test]
+    fn endpoint_alerts_open_the_check() {
+        let mut slow = item("e", "endpoint_slow", "open", "warning", 5, 5);
+        slow.device_id = None;
+        slow.target_name = "api".into();
+        slow.subject = "chk-0".into();
+        slow.endpoint_check_id = Some("chk-1".into());
+        slow.value = Some(3400.4);
+        assert_eq!(rule_text(&slow), "Uç nokta yavaş: api (3400 ms)");
+        let r = row(&slow, secs(NOW));
+        assert_eq!(r.destination, "endpoint");
+        assert_eq!(r.destination_text, "Uç noktayı aç");
+        assert_eq!(r.kind, "endpoint");
+        assert_eq!(r.target_id, "chk-1");
+        assert_eq!(rule_name("tls_expiry"), "TLS sertifikasının bitişi");
+        slow.target_name.clear();
+        assert_eq!(slow.name(), "chk-0");
     }
 
     #[test]

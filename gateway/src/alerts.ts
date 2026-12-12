@@ -18,8 +18,18 @@ import { z } from "zod";
 
 export const ALERT_RULES = [
   "disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies",
+  "endpoint_down", "endpoint_slow", "tls_expiry",
 ] as const;
 export type AlertRule = (typeof ALERT_RULES)[number];
+/** Endpoint check rules (P5b, endpoint-checks.ts): workspace settings only,
+ *  no per-device or per-server overrides (a check is paused instead). */
+export const ENDPOINT_RULES = ["endpoint_down", "endpoint_slow", "tls_expiry"] as const;
+export type EndpointRule = (typeof ENDPOINT_RULES)[number];
+export function isEndpointRule(rule: string): rule is EndpointRule {
+  return (ENDPOINT_RULES as readonly string[]).includes(rule);
+}
+/** The rules a device or SSH server has (and may override). */
+export const TARGET_RULES = ALERT_RULES.filter((r) => !isEndpointRule(r)) as Exclude<AlertRule, EndpointRule>[];
 /** Events that no sampled rule raises: restart_failed (machine-power.ts: a
  *  restart from WECOMMANDER not back within 15 minutes, critical). They have
  *  no thresholds or overrides; mutes and notification preferences apply. */
@@ -38,7 +48,7 @@ export type RuleConfig = {
   samples: number;
 };
 
-type RuleKind = "percent" | "count" | "state";
+type RuleKind = "percent" | "count" | "state" | "ms";
 
 export const RULE_META: Record<AlertRule, { severity: AlertSeverity; kind: RuleKind; defaults: RuleConfig; maxSamples: number }> = {
   disk_full: { severity: "critical", kind: "percent", defaults: { enabled: true, threshold: 90, clearBelow: 85, samples: 2 }, maxSamples: 60 },
@@ -48,6 +58,12 @@ export const RULE_META: Record<AlertRule, { severity: AlertSeverity; kind: RuleK
   service_failed: { severity: "warning", kind: "state", defaults: { enabled: true, threshold: null, clearBelow: null, samples: 1 }, maxSamples: 1 },
   container_down: { severity: "warning", kind: "state", defaults: { enabled: true, threshold: null, clearBelow: null, samples: 1 }, maxSamples: 1 },
   zombies: { severity: "warning", kind: "count", defaults: { enabled: true, threshold: 20, clearBelow: 10, samples: 1 }, maxSamples: 1 },
+  // Endpoint checks: consecutive results of one check (at its own interval).
+  // endpoint_slow: latency above `threshold` ms; resolves at or below it (no clearBelow).
+  // tls_expiry: warning within the check's tlsWarnDays, critical within 3 days or expired.
+  endpoint_down: { severity: "critical", kind: "state", defaults: { enabled: true, threshold: null, clearBelow: null, samples: 2 }, maxSamples: 10 },
+  endpoint_slow: { severity: "warning", kind: "ms", defaults: { enabled: true, threshold: 3000, clearBelow: null, samples: 3 }, maxSamples: 10 },
+  tls_expiry: { severity: "warning", kind: "state", defaults: { enabled: true, threshold: null, clearBelow: null, samples: 1 }, maxSamples: 1 },
 };
 
 /** zombies also opens when the count grew this much since the previous 5-minute check. */
@@ -68,8 +84,14 @@ export const ruleOverrideSchema = z.object({
   reset: z.literal(true).optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.deviceId && value.sshTargetId) ctx.addIssue({ code: "custom", message: "deviceId or sshTargetId, not both" });
+  if (isEndpointRule(value.rule) && (value.deviceId || value.sshTargetId)) {
+    ctx.addIssue({ code: "custom", message: `${value.rule} is a workspace rule: no deviceId or sshTargetId (pause a check instead)` });
+  }
   const meta = RULE_META[value.rule];
-  const range = meta.kind === "percent" ? [1, 100] : [1, 100_000];
+  const range = meta.kind === "percent" ? [1, 100] : meta.kind === "ms" ? [100, 60_000] : [1, 100_000];
+  if (meta.kind === "ms" && value.clearBelow != null) {
+    ctx.addIssue({ code: "custom", path: ["clearBelow"], message: `${value.rule} resolves at or below its threshold: no clearBelow` });
+  }
   if (meta.kind === "state") {
     if (value.threshold != null || value.clearBelow != null) {
       ctx.addIssue({ code: "custom", path: ["threshold"], message: `${value.rule} has no threshold` });
@@ -187,6 +209,10 @@ export function alertMessage(rule: AlertRule, subject: string, value: number | n
     case "container_down": return extra?.unhealthy ? `konteyner sağlıksız: ${subject}`
       : `konteyner durdu: ${subject}${extra?.exitCode != null ? ` (çıkış ${extra.exitCode})` : ""}`;
     case "zombies": return `zombi süreç: ${value ?? 0}`;
+    // Endpoint checks: the subject is the check id; endpoint-checks.ts writes the text with the check's name.
+    case "endpoint_down": return `Uç nokta erişilemiyor: ${subject}`;
+    case "endpoint_slow": return `Uç nokta yavaş: ${subject} (${Math.round(value ?? 0)} ms)`;
+    case "tls_expiry": return `TLS sertifikası ${Math.round(value ?? 0)} gün içinde bitiyor: ${subject}`;
   }
 }
 

@@ -20,7 +20,7 @@
 import { z } from "zod";
 import { roleAtLeast, type Principal } from "./auth.js";
 import {
-  ALERT_RULES, ALERT_SEVERITIES, defaultRules, mergeRule, RULE_META, ruleOverrideSchema,
+  ALERT_RULES, ALERT_SEVERITIES, defaultRules, mergeRule, RULE_META, ruleOverrideSchema, TARGET_RULES,
   type AlertRule, type RuleOverride,
 } from "./alerts.js";
 
@@ -56,6 +56,8 @@ export type AlertItem = {
   id: string;
   deviceId: string | null;
   sshTargetId: string | null;
+  /** Endpoint check alerts (endpoint_down, endpoint_slow, tls_expiry): the check; subject is its id too. */
+  endpointCheckId: string | null;
   targetName: string;
   rule: string;
   subject: string;
@@ -77,6 +79,7 @@ function toItem(r: any): AlertItem {
     id: r.id,
     deviceId: r.device_id ?? null,
     sshTargetId: r.ssh_target_id ?? null,
+    endpointCheckId: r.endpoint_check_id ?? null,
     targetName: r.target_name ?? "",
     rule: r.rule,
     subject: r.subject ?? "",
@@ -93,15 +96,17 @@ function toItem(r: any): AlertItem {
 }
 
 // An SSH server's events: only its owner sees them ($2 = that user).
+// Endpoint check events: every member, like agent devices.
 const SELECT = `
-  select e.id,e.device_id,e.ssh_target_id,coalesce(d.name,t.name,'') as target_name,e.rule,e.subject,e.severity,e.state,
+  select e.id,e.device_id,e.ssh_target_id,e.endpoint_check_id,coalesce(d.name,t.name,ec.name,'') as target_name,e.rule,e.subject,e.severity,e.state,
          e.opened_at,e.acknowledged_at,e.acknowledged_by,e.resolved_at,e.value,e.message,e.updated_at
     from alert_events e
     left join devices d on d.id=e.device_id and d.organization_id=e.organization_id
     left join connector_targets t on t.organization_id=e.organization_id and t.target_id=e.ssh_target_id
     left join management_centers c on c.id=t.center_id and c.revoked_at is null
+    left join endpoint_checks ec on ec.id=e.endpoint_check_id and ec.organization_id=e.organization_id
    where e.organization_id=$1
-     and (e.device_id is not null or (c.user_id is not null and c.user_id=$2::uuid))`;
+     and (e.device_id is not null or e.endpoint_check_id is not null or (c.user_id is not null and c.user_id=$2::uuid))`;
 
 export const listQuerySchema = z.object({
   state: z.enum(["open", "all"]).default("open"),
@@ -179,9 +184,10 @@ function ruleView(rule: AlertRule, config: ReturnType<typeof defaultRules>[Alert
 }
 
 /** Effective rules for one scope: defaults, then the workspace, then the target. */
-function effective(org: Map<string, OverrideRow>, target?: Map<string, OverrideRow>) {
+function effective(org: Map<string, OverrideRow>, target?: Map<string, OverrideRow>, forTarget = target !== undefined) {
   const base = defaultRules();
-  return ALERT_RULES.map((rule) => {
+  // Endpoint check rules are workspace settings only: a device's or server's list leaves them out.
+  return (forTarget ? TARGET_RULES : ALERT_RULES).map((rule) => {
     const o = org.get(rule), t = target?.get(rule);
     const config = mergeRule(mergeRule(base[rule], o ? layer(o) : null), t ? layer(t) : null);
     return ruleView(rule, config, t ? "target" : o ? "workspace" : "default");
@@ -223,9 +229,9 @@ async function settings(ctx: AlertsContext, principal: Principal, userId: string
     rules: effective(orgLayer),
     targets: [
       ...devices.rows.map((d: any) => ({ kind: "agent", deviceId: d.id, sshTargetId: null, name: d.name,
-        rules: effective(orgLayer, targetLayers.get(`d:${d.id}`)), mutedUntil: iso(muteOf(`d:${d.id}`)?.until) })),
+        rules: effective(orgLayer, targetLayers.get(`d:${d.id}`), true), mutedUntil: iso(muteOf(`d:${d.id}`)?.until) })),
       ...ssh.rows.map((t: any) => ({ kind: "ssh", deviceId: null, sshTargetId: t.target_id, name: t.name,
-        rules: effective(orgLayer, targetLayers.get(`s:${t.target_id}`)), mutedUntil: iso(muteOf(`s:${t.target_id}`)?.until) })),
+        rules: effective(orgLayer, targetLayers.get(`s:${t.target_id}`), true), mutedUntil: iso(muteOf(`s:${t.target_id}`)?.until) })),
     ],
     mutes: visibleMutes.map((m: any) => ({
       id: m.id, deviceId: m.device_id ?? null, sshTargetId: m.ssh_target_id ?? null,
@@ -272,7 +278,7 @@ export async function handleAlerts(method: string, url: URL, principal: Principa
     const updated = await ctx.query(
       `update alert_events e set state='acknowledged', acknowledged_at=now(), acknowledged_by=$3, updated_at=now()
         where e.id=$1 and e.organization_id=$2 and e.state='open'
-          and (e.device_id is not null or exists(
+          and (e.device_id is not null or e.endpoint_check_id is not null or exists(
             select 1 from connector_targets t join management_centers c on c.id=t.center_id and c.revoked_at is null
              where t.organization_id=e.organization_id and t.target_id=e.ssh_target_id and c.user_id=$4::uuid))
         returning e.id,e.device_id`,

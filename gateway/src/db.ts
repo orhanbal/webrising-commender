@@ -1090,6 +1090,51 @@ export async function migrate() {
     create index if not exists power_operations_active_idx
       on power_operations(requested_at) where state in ('scheduled','went_down','timed_out');
 
+    -- P5b (INF-16, INF-20): endpoint checks (HTTP, TCP, TLS) on a schedule, from
+    -- the gateway (public targets only) or from one agent device (endpoint-checks.ts).
+    -- Results are kept 7 days; their alerts are alert_events with endpoint_check_id
+    -- (subject = the check id). No foreign key from alert_events: a deleted check's
+    -- resolved events stay in the history.
+    create table if not exists endpoint_checks (
+      id uuid primary key default gen_random_uuid(),
+      organization_id uuid not null references organizations(id) on delete cascade,
+      name text not null,
+      kind text not null check (kind in ('http','tcp','tls')),
+      target text not null,
+      via_device_id uuid,
+      interval_seconds integer not null default 300 check (interval_seconds in (60,300,900,3600)),
+      timeout_ms integer not null default 10000 check (timeout_ms between 1000 and 30000),
+      enabled boolean not null default true,
+      http jsonb,
+      tls_warn_days integer not null default 14 check (tls_warn_days between 1 and 90),
+      created_by text not null default '',
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    );
+    create index if not exists endpoint_checks_org_idx on endpoint_checks(organization_id,created_at);
+    create table if not exists endpoint_results (
+      id bigserial primary key,
+      check_id uuid not null references endpoint_checks(id) on delete cascade,
+      organization_id uuid not null references organizations(id) on delete cascade,
+      at timestamptz not null default now(),
+      ok boolean not null,
+      latency_ms integer,
+      status integer,
+      error text,
+      tls_expires_at timestamptz,
+      tls_issuer text,
+      tls_subject text
+    );
+    create index if not exists endpoint_results_check_idx on endpoint_results(check_id,at desc);
+    create index if not exists endpoint_results_at_idx on endpoint_results(at);
+    alter table alert_events add column if not exists endpoint_check_id uuid;
+    alter table alert_events drop constraint if exists alert_events_check;
+    alter table alert_events drop constraint if exists alert_events_target_check;
+    alter table alert_events add constraint alert_events_target_check
+      check (num_nonnulls(device_id, ssh_target_id, endpoint_check_id) = 1);
+    create index if not exists alert_events_endpoint_idx
+      on alert_events(endpoint_check_id) where endpoint_check_id is not null;
+
     insert into organizations(name)
       select 'Self Hosted'
       where not exists(select 1 from organizations);
@@ -1219,13 +1264,17 @@ export async function housekeeping() {
   await db.query("delete from alert_events where state='resolved' and resolved_at < now() - interval '90 days'");
   await db.query("delete from alert_mutes where until < now() - interval '1 day'");
   await db.query("delete from power_operations where requested_at < now() - interval '90 days'");
+  // Endpoint checks (P5b): results 7 days.
+  await db.query("delete from endpoint_results where at < now() - interval '7 days'");
   // Events of a revoked device or an SSH server no longer shared cannot clear by themselves.
   await db.query(
     `update alert_events e set state='resolved', resolved_at=now(), updated_at=now()
       where e.state<>'resolved' and (
         (e.device_id is not null and exists(select 1 from devices d where d.id=e.device_id and d.revoked_at is not null))
         or (e.ssh_target_id is not null and not exists(
-          select 1 from connector_targets t where t.organization_id=e.organization_id and t.target_id=e.ssh_target_id)))`,
+          select 1 from connector_targets t where t.organization_id=e.organization_id and t.target_id=e.ssh_target_id))
+        or (e.endpoint_check_id is not null and not exists(
+          select 1 from endpoint_checks c where c.id=e.endpoint_check_id)))`,
   );
   // Remote SSH calls are answered within minutes; nothing of them is kept.
   await db.query("delete from connector_calls where deadline < now() - interval '10 minutes'");

@@ -2607,10 +2607,11 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
-    if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeSvcs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; alerts.view = null; alerts.settings = null; alerts.notice = null; alerts.detail = null; }
+    if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeSvcs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; alerts.view = null; alerts.settings = null; alerts.notice = null; alerts.detail = null; eps.view = null; eps.pane = null; eps.notice = null; eps.deleting = null; eps.focus = null; }
     if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
     if (state.phase === "signedIn" && tab === "tasks") loadTasks();
     if (state.phase === "signedIn" && tab === "alerts") loadAlerts();
+    if (state.phase === "signedIn" && tab === "endpoints") loadEndpoints();
   }
   $("signedOut").hidden = state.phase !== "signedOut";
   $("linking").hidden = state.phase !== "linking";
@@ -2692,8 +2693,10 @@ async function alertAction(command, args, reload) {
   else renderAlerts();
 }
 
-// A click on an alert: the device's İzleme card, its Servisler or its Konteynerler.
+// A click on an alert: the device's İzleme card, its Servisler or its Konteynerler,
+// or an endpoint alarm's check in Uç noktalar.
 function openAlert(a) {
+  if (a.destination === "endpoint") { openEndpointFromAlert(a.targetId); return; }
   const device = { kind: a.kind, id: a.targetId, name: a.target };
   if (a.destination === "services" && a.targetId) { openSvcs(device); return; }
   if (a.destination === "containers" && a.targetId) { openCtrs(device); return; }
@@ -2883,7 +2886,7 @@ function ruleCard(r, scopeKey, canEdit) {
       el("span", { class: "badge" }, r.severityText + " · " + r.sourceText)),
     el("div", { class: "row" },
       el("label", { class: "inline small" }, enabled, " Açık"),
-      threshold ? el("label", { class: "inline small" }, r.kind === "percent" ? "Eşik % " : "Eşik ", threshold) : null,
+      threshold ? el("label", { class: "inline small" }, r.kind === "percent" ? "Eşik % " : r.rule === "endpoint_slow" ? "Eşik (ms) " : r.rule === "tls_expiry" ? "Eşik (gün) " : "Eşik ", threshold) : null,
       el("label", { class: "inline small" }, "Art arda ölçüm ", samples)),
     canEdit
       ? el("div", { class: "row" },
@@ -2950,6 +2953,325 @@ document.querySelectorAll("[data-al]").forEach((b) => b.addEventListener("click"
 }));
 $("alertRefresh").addEventListener("click", () => { alerts.notice = null; invoke("alerts_refresh").catch(() => {}); loadAlerts(); });
 
+// ---- Uç noktalar: HTTP / TCP / TLS checks the server runs (endpoints.rs) ----
+// pane: null (the list), { kind: "detail", row, view, error, loading, ran } or
+// { kind: "editor", row (null: new), draft, error, tested, busy }; deleting: the row awaiting "Evet".
+const eps = { view: null, error: null, notice: null, loading: false, busy: false, pane: null, deleting: null, focus: null };
+
+function epCanEdit() { return canUpdate(); }
+
+async function loadEndpoints() {
+  if (eps.loading) return;
+  eps.loading = true;
+  renderEndpoints();
+  try {
+    eps.view = await invoke("endpoints_list");
+    eps.error = null;
+  } catch (error) {
+    eps.error = errorText(error);
+  } finally {
+    eps.loading = false;
+  }
+  if (eps.focus && eps.view) {
+    const row = eps.view.items.find((r) => r.id === eps.focus);
+    eps.focus = null;
+    if (row) { openEndpointDetail(row); return; }
+    eps.notice = { ok: false, text: "Uç nokta bulunamadı (silinmiş olabilir)." };
+  }
+  renderEndpoints();
+}
+
+// An endpoint alarm: Uç noktalar with that check's details.
+function openEndpointFromAlert(id) {
+  eps.focus = id || null;
+  eps.pane = null;
+  eps.notice = null;
+  selectTab("endpoints");
+}
+
+async function epAction(command, args) {
+  if (eps.busy) return false;
+  eps.busy = true;
+  renderEndpoints();
+  let ok = false;
+  try {
+    eps.notice = { ok: true, text: await invoke(command, args) };
+    ok = true;
+  } catch (error) {
+    eps.notice = { ok: false, text: errorText(error) };
+  } finally {
+    eps.busy = false;
+  }
+  await loadEndpoints();
+  return ok;
+}
+
+function epRow(r) {
+  const canEdit = epCanEdit();
+  const confirming = eps.deleting === r.id;
+  return el("li", { class: "item" },
+    el("div", { class: "meta" },
+      el("span", { class: "dot " + r.tone, title: r.stateText }),
+      el("strong", { class: "grow ellipsis", title: r.name }, r.name),
+      el("span", { class: "badge" }, r.kindText),
+      toneBadge(r.tone === "on" ? "good" : r.tone === "bad" ? "bad" : r.tone === "warn" ? "warn" : "none", r.stateText)),
+    el("div", { class: "small mono ellipsis", title: r.target }, r.target),
+    el("div", { class: "small muted" }, r.summary),
+    el("div", { class: "small muted" }, r.schedule),
+    r.alertText ? el("div", { class: "small " + (r.alertCritical ? "dangertext" : "warntext") }, r.alertText) : null,
+    confirming
+      ? el("div", { class: "row" },
+          el("span", { class: "small grow" }, `${r.name} silinsin mi? Denetim ve sonuçları silinir; bu geri alınamaz.`),
+          el("button", { class: "mini danger", disabled: eps.busy, onclick: () => { eps.deleting = null; epAction("endpoint_delete", { id: r.id, name: r.name }); } }, "Evet, sil"),
+          el("button", { class: "mini ghost", onclick: () => { eps.deleting = null; renderEndpoints(); } }, "Vazgeç"))
+      : el("div", { class: "row" },
+          el("button", { class: "mini", onclick: () => openEndpointDetail(r) }, "Ayrıntılar"),
+          canEdit ? el("button", { class: "mini", disabled: eps.busy,
+            onclick: () => epAction("endpoint_set_enabled", { id: r.id, name: r.name, enabled: !r.enabled }) }, r.enabled ? "Duraklat" : "Sürdür") : null,
+          canEdit ? el("button", { class: "mini", disabled: eps.busy, onclick: () => openEndpointEditor(r) }, "Düzenle") : null,
+          canEdit ? el("button", { class: "mini ghost", disabled: eps.busy, onclick: () => { eps.deleting = r.id; renderEndpoints(); } }, "Sil") : null));
+}
+
+async function openEndpointDetail(row) {
+  const pane = { kind: "detail", row, view: null, error: null, loading: true, ran: null, running: false };
+  eps.pane = pane;
+  renderEndpoints();
+  try {
+    pane.view = await invoke("endpoint_detail", { id: row.id });
+    pane.error = null;
+  } catch (error) {
+    pane.error = errorText(error);
+  } finally {
+    pane.loading = false;
+  }
+  if (eps.pane === pane) renderEndpoints();
+}
+
+async function runEndpointNow(pane) {
+  pane.running = true;
+  renderEndpoints();
+  try {
+    pane.ran = await invoke("endpoint_run", { id: pane.row.id });
+    pane.error = null;
+  } catch (error) {
+    pane.ran = null;
+    pane.error = errorText(error);
+  } finally {
+    pane.running = false;
+  }
+  if (eps.pane !== pane) return;
+  try { pane.view = await invoke("endpoint_detail", { id: pane.row.id }); } catch (_) { /* the run's result is shown */ }
+  loadEndpoints();
+}
+
+function closeEndpointPane() {
+  eps.pane = null;
+  renderEndpoints();
+  loadEndpoints();
+}
+
+function renderEndpointDetail(box) {
+  const d = eps.pane;
+  const r = d.row;
+  const v = d.view;
+  const parts = [el("div", { class: "row monhead" },
+    el("button", { class: "mini ghost", onclick: closeEndpointPane, title: "Geri (Esc)" }, "← Uç noktalar"),
+    el("strong", { class: "grow ellipsis" }, r.name),
+    el("button", { class: "mini", disabled: d.loading, onclick: () => openEndpointDetail(r) }, "Yenile"),
+    epCanEdit() ? el("button", { class: "mini primary", disabled: d.running, title: "Denetimi hemen çalıştırır ve sonucu kaydeder.",
+      onclick: () => runEndpointNow(d) }, d.running ? "Deneniyor…" : "Şimdi dene") : null)];
+  parts.push(el("div", { class: "card" },
+    el("div", { class: "meta" },
+      el("span", { class: "dot " + r.tone }),
+      el("strong", { class: "grow" }, r.stateText),
+      el("span", { class: "badge" }, r.kindText)),
+    el("div", { class: "small mono" }, r.target),
+    el("div", { class: "small muted" }, r.summary),
+    el("div", { class: "small muted" }, r.schedule),
+    r.alertText ? el("div", { class: "small " + (r.alertCritical ? "dangertext" : "warntext") }, r.alertText) : null));
+  if (d.ran) parts.push(el("p", { class: "small " + (d.ran.ok ? "oktext" : "warntext"), role: "status" }, "Şimdi denendi: " + d.ran.text));
+  if (d.error) parts.push(el("p", { class: "small warntext", role: "alert" }, d.error));
+  if (d.loading && !v) parts.push(el("p", { class: "small muted" }, "Okunuyor…"));
+  if (v) {
+    if (v.tls) {
+      parts.push(detailSection("TLS sertifikası",
+        el("div", { class: "small" }, [v.tls.text, "bitiş: " + v.tls.expires].filter(Boolean).join(" · ")),
+        v.tls.subject ? el("div", { class: "small muted" }, "Konu: " + v.tls.subject) : null,
+        v.tls.issuer ? el("div", { class: "small muted" }, "Veren: " + v.tls.issuer) : null));
+    }
+    parts.push(detailSection("Son sonuçlar (24 saat)", v.results.length
+      ? el("table", { class: "proctable" },
+          el("thead", {}, el("tr", {}, el("th", {}, "Saat"), el("th", {}, "Durum"), el("th", { class: "num" }, "Gecikme"), el("th", { class: "num" }, "HTTP"), el("th", {}, "Hata"))),
+          el("tbody", {}, ...v.results.map((x) => el("tr", {},
+            el("td", {}, x.time),
+            el("td", { class: x.ok ? "oktext" : "dangertext" }, x.ok ? "Başarılı" : "Başarısız"),
+            el("td", { class: "num" }, x.latency),
+            el("td", { class: "num" }, x.status),
+            el("td", {}, x.error)))))
+      : el("p", { class: "small muted" }, "Bu aralıkta sonuç yok.")));
+  }
+  box.replaceChildren(...parts);
+}
+
+function openEndpointEditor(row) {
+  const draft = row ? Object.assign({}, row.draft) : {
+    name: "", kind: "http", target: "", viaDeviceId: null, intervalSeconds: 300, timeoutMs: 10000, enabled: true,
+    method: "GET", expectStatus: "2xx", contains: "", followRedirects: true, tlsWarnDays: 14,
+  };
+  eps.pane = { kind: "editor", row: row || null, draft, error: null, tested: null, busy: false };
+  renderEndpoints();
+}
+
+const EP_HINTS = { http: "https://example.com/health", tcp: "db.example.com:5432", tls: "example.com:443" };
+const EP_TARGET_HELP = {
+  http: "Tam adres: http:// ya da https:// ile başlar.",
+  tcp: "Ana makine ve bağlantı noktası: db.example.com:5432",
+  tls: "Ana makine, isteğe bağlı bağlantı noktasıyla (varsayılan 443).",
+};
+
+function renderEndpointEditor(box) {
+  const p = eps.pane;
+  const d = p.draft;
+  const input = (type, value, attrs) => el("input", Object.assign({ type, value: value == null ? "" : String(value) }, attrs || {}));
+  const select = (value, options) => {
+    const s = el("select", {}, ...options.map(([v, label]) => el("option", { value: String(v) }, label)));
+    s.value = String(value);
+    return s;
+  };
+  // The online agent devices (and the one the check already uses, even when offline).
+  const devices = ((state && state.devices) || []).filter((x) => !x.revokedAt
+    && (x.online || (d.viaDeviceId && x.id.toLowerCase() === String(d.viaDeviceId).toLowerCase())));
+  const fixedExpect = ["2xx", "2xx-3xx"].includes(d.expectStatus);
+  const f = {
+    name: input("text", d.name, { maxlength: "100", placeholder: "Web sitesi" }),
+    kind: select(d.kind, [["http", "HTTP"], ["tcp", "TCP"], ["tls", "TLS"]]),
+    target: input("text", d.target, { spellcheck: "false", class: "mono", placeholder: EP_HINTS[d.kind] || "" }),
+    via: select(d.viaDeviceId || "", [["", "Ağ geçidinden"], ...devices.map((x) => [x.id, x.online ? x.name : x.name + " (çevrimdışı)"])]),
+    interval: select(d.intervalSeconds, [[60, "1 dk"], [300, "5 dk"], [900, "15 dk"], [3600, "1 saat"]]),
+    timeout: input("number", d.timeoutMs, { min: "1000", max: "30000", step: "1000" }),
+    method: select(d.method, [["GET", "GET"], ["HEAD", "HEAD"]]),
+    expect: select(fixedExpect ? d.expectStatus : "code", [["2xx", "2xx"], ["2xx-3xx", "2xx-3xx"], ["code", "Belirli kod"]]),
+    code: input("number", fixedExpect ? "200" : d.expectStatus, { min: "100", max: "599" }),
+    contains: input("text", d.contains, { maxlength: "200", placeholder: "isteğe bağlı" }),
+    follow: el("input", { type: "checkbox", checked: d.followRedirects }),
+    tlsWarn: input("number", d.tlsWarnDays, { min: "1", max: "90" }),
+    enabled: el("input", { type: "checkbox", checked: d.enabled }),
+  };
+  const read = () => ({
+    name: f.name.value, kind: f.kind.value, target: f.target.value, viaDeviceId: f.via.value || null,
+    intervalSeconds: Number(f.interval.value), timeoutMs: Math.max(0, Math.round(Number(f.timeout.value) || 0)), enabled: f.enabled.checked,
+    method: f.method.value, expectStatus: f.expect.value === "code" ? String(f.code.value).trim() : f.expect.value,
+    contains: f.contains.value, followRedirects: f.follow.checked, tlsWarnDays: Math.max(0, Math.round(Number(f.tlsWarn.value) || 0)),
+  });
+  const targetHelp = el("p", { class: "small muted" }, EP_TARGET_HELP[d.kind] || "");
+  const viaHelp = el("p", { class: "small muted" });
+  const rows = {
+    http: el("div", {},
+      field("Yöntem", f.method),
+      field("Beklenen durum", f.expect),
+      field("HTTP kodu", f.code),
+      field("İçermesi gereken metin", f.contains),
+      el("label", { class: "inline small" }, f.follow, " Yönlendirmeleri izle")),
+    tlsWarn: field("TLS uyarısı (gün önce)", f.tlsWarn),
+  };
+  const sync = () => {
+    p.draft = read();
+    const kind = f.kind.value;
+    rows.http.hidden = kind !== "http";
+    rows.http.children[2].hidden = f.expect.value !== "code";
+    rows.tlsWarn.hidden = !(kind === "tls" || (kind === "http" && f.target.value.trim().toLowerCase().startsWith("https:")));
+    f.target.placeholder = EP_HINTS[kind] || "";
+    targetHelp.textContent = EP_TARGET_HELP[kind] || "";
+    viaHelp.textContent = f.via.value
+      ? "Denetim bu cihazın ajanında çalışır; iç ağdaki adreslere de ulaşır."
+      : "Ağ geçidi yalnız herkese açık adreslere ulaşır. İç ağdaki bir adres için o ağdaki çevrimiçi bir cihazı seç.";
+  };
+  for (const c of Object.values(f)) { c.addEventListener("change", sync); c.addEventListener("input", sync); }
+  sync();
+  const tested = p.tested
+    ? el("p", { class: "small " + (p.tested.ok ? "oktext" : "warntext"), role: "status" }, "Deneme: " + p.tested.text)
+    : null;
+  const errorBox = p.error ? el("p", { class: "error", role: "alert" }, p.error) : null;
+  const tryIt = async () => {
+    p.draft = read();
+    p.busy = true;
+    renderEndpoints();
+    try {
+      p.tested = await invoke("endpoint_test", { draft: p.draft });
+      p.error = null;
+    } catch (error) {
+      p.tested = null;
+      p.error = errorText(error);
+    } finally {
+      p.busy = false;
+    }
+    if (eps.pane === p) renderEndpoints();
+  };
+  const save = async () => {
+    p.draft = read();
+    p.busy = true;
+    renderEndpoints();
+    try {
+      eps.notice = { ok: true, text: await invoke("endpoint_save", { id: p.row ? p.row.id : null, draft: p.draft }) };
+      p.error = null;
+      if (eps.pane === p) eps.pane = null;
+    } catch (error) {
+      p.error = errorText(error);
+    } finally {
+      p.busy = false;
+    }
+    renderEndpoints();
+    if (!eps.pane) loadEndpoints();
+  };
+  box.replaceChildren(
+    el("div", { class: "row monhead" },
+      el("button", { class: "mini ghost", onclick: closeEndpointPane, title: "Geri (Esc)" }, "← Uç noktalar"),
+      el("strong", { class: "grow" }, p.row ? "Uç noktayı düzenle" : "Uç nokta ekle")),
+    el("div", { class: "card" },
+      field("Ad", f.name),
+      field("Tür", f.kind),
+      field("Hedef", f.target, targetHelp),
+      field("Nereden", f.via, viaHelp),
+      field("Sıklık", f.interval),
+      field("Zaman aşımı (ms)", f.timeout),
+      rows.http,
+      rows.tlsWarn,
+      el("label", { class: "inline small" }, f.enabled, " Açık")),
+    tested,
+    errorBox,
+    el("div", { class: "row" },
+      el("button", { disabled: p.busy, title: "Kaydetmeden bir kez dener; sonuç saklanmaz.", onclick: tryIt }, p.busy ? "Bekleniyor…" : "Dene"),
+      el("button", { class: "primary", disabled: p.busy, onclick: save }, "Kaydet"),
+      el("button", { class: "ghost", onclick: closeEndpointPane }, "Vazgeç")));
+}
+
+function renderEndpoints() {
+  if (!state || state.phase !== "signedIn") return;
+  const pane = eps.pane;
+  $("epListView").hidden = !!pane;
+  $("epPane").hidden = !pane;
+  const notice = noticeNode(eps.notice);
+  $("epNotice").hidden = !notice;
+  $("epNotice").replaceChildren(...(notice ? [notice] : []));
+  if (pane && pane.kind === "detail") { renderEndpointDetail($("epPane")); return; }
+  if (pane && pane.kind === "editor") { renderEndpointEditor($("epPane")); return; }
+  const v = eps.view;
+  const canEdit = epCanEdit();
+  $("epAdd").hidden = !canEdit;
+  $("epAdd").disabled = !v || v.count >= v.max;
+  $("epRefresh").disabled = eps.loading;
+  $("epStatus").classList.toggle("warntext", !!eps.error);
+  $("epStatus").textContent = eps.loading && !v ? "Uç noktalar okunuyor…" : eps.error || (v ? v.status : "");
+  const items = (v && v.items) || [];
+  const rows = items.map(epRow);
+  if (v && !items.length && canEdit) rows.push(el("li", { class: "small muted" }, "Henüz uç nokta yok. \"Ekle\" ile bir adres ekle."));
+  if (v && items.length && !canEdit) rows.unshift(el("li", { class: "small muted" }, "Uç noktaları yalnız yöneticiler değiştirebilir; burada yalnız görüntülenir."));
+  $("epList").replaceChildren(...rows);
+}
+
+$("epRefresh").addEventListener("click", () => { eps.notice = null; loadEndpoints(); });
+$("epAdd").addEventListener("click", () => { eps.notice = null; openEndpointEditor(null); });
+
 function selectTab(name) {
   tab = name;
   for (const button of document.querySelectorAll(".tabs button")) button.classList.toggle("active", button.dataset.tab === name);
@@ -2957,6 +3279,7 @@ function selectTab(name) {
   if (name === "ssh" && window.hybridShow) window.hybridShow();
   if (name === "tasks") loadTasks();
   if (name === "alerts") loadAlerts();
+  if (name === "endpoints") loadEndpoints();
   syncMonitorViews();
 }
 
@@ -3016,6 +3339,8 @@ document.addEventListener("keydown", (event) => {
   if (permsOpen()) { closePerms(); return; }
   if (tab === "tasks" && tasks.pane) { closePane(); return; }
   if (tab === "alerts" && alerts.detail) { closeAlertDetail(); return; }
+  if (tab === "endpoints" && eps.deleting) { eps.deleting = null; renderEndpoints(); return; }
+  if (tab === "endpoints" && eps.pane) { closeEndpointPane(); return; }
   invoke("hide_panel");
 });
 
@@ -3031,5 +3356,9 @@ setInterval(() => {
   await listen("fleet", (event) => { fleet = event.payload; renderMonitor(); });
   await listen("live", (event) => onLive(event.payload));
   // The background poll found something new: the list on screen follows.
-  await listen("alerts", () => { if (tab === "alerts" && alerts.sub === "list" && !alerts.busy) loadAlerts(); });
+  await listen("alerts", () => {
+    if (tab === "alerts" && alerts.sub === "list" && !alerts.busy) loadAlerts();
+    // Uç noktalar follows the same 30 s beat while its list is on screen.
+    if (tab === "endpoints" && !eps.pane && !eps.busy && !eps.deleting) loadEndpoints();
+  });
 })();

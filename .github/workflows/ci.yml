@@ -392,6 +392,8 @@ jobs:
         run: node gateway/test/agent-platform-e2e.mjs
       - name: Server-side alerts with a real agent (sample round, disk override opens, acknowledge, resolve, RBAC, isolation)
         run: node gateway/test/alerts-e2e.mjs
+      - name: Endpoint checks with a real agent (gateway refuses internal targets, device HTTP/TCP/TLS, alerts, RBAC, limit, MCP)
+        run: node gateway/test/endpoint-checks-e2e.mjs
       - name: Alert sampler load (1/10/100 fake devices, 2 s latency, concurrency 16)
         working-directory: gateway
         run: node --import tsx test/alert-sampler-load.mjs
