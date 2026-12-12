@@ -358,10 +358,11 @@ fun DevicesScreen(
     onTasks: () -> Unit = {},
     onTerminal: (String) -> Unit = {},
     onFiles: (String) -> Unit = {},
+    onPermissions: (PermissionRef) -> Unit = {},
 ) {
     val forever = stringResource(R.string.forever)
     var refreshing by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Device?>(null) }
+    val editPermissions: (Device) -> Unit = { onPermissions(PermissionRef(PermissionKind.Device, it.id)) }
     var confirmUpdate by remember { mutableStateOf<Device?>(null) }
     val canUpdate = canUpdateRole(state.me?.role)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -378,11 +379,6 @@ fun DevicesScreen(
             },
             dismissButton = { TextButton(onClick = { confirmUpdate = null }) { Text(stringResource(R.string.cancel)) } },
         )
-    }
-    editing?.let { device ->
-        PermissionsDialog(device, busy = state.busy, onDismiss = { editing = null }) { level, minutes, root, net, password ->
-            model.setDevicePermissions(device, level, minutes, root, net, password) { ok -> if (ok) editing = null }
-        }
     }
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = { refreshing = true; onRefresh() }, modifier = modifier.fillMaxSize()) {
         LaunchedEffect(state.devices) { refreshing = false }
@@ -410,7 +406,7 @@ fun DevicesScreen(
                 }
                 items(state.devices, key = { it.id }) { device ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { editing = device }.padding(horizontal = Gap, vertical = 12.dp),
+                        Modifier.fillMaxWidth().clickable { editPermissions(device) }.padding(horizontal = Gap, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -440,7 +436,7 @@ fun DevicesScreen(
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            TextButton(onClick = { editing = device }) { Text(stringResource(R.string.permissions)) }
+                            TextButton(onClick = { editPermissions(device) }) { Text(stringResource(R.string.permissions)) }
                             if (device.online) {
                                 TextButton(onClick = { onProcesses(device.id) }) { Text(stringResource(R.string.processes_button)) }
                                 TextButton(onClick = { onTerminal(device.id) }) { Text(stringResource(R.string.terminal_button)) }
@@ -453,106 +449,6 @@ fun DevicesScreen(
             }
         }
     }
-}
-
-private val TrustOrder = mapOf("strict" to 0, "standard" to 1, "full" to 2)
-
-/**
- * The AI permissions of one device, as in the desktop apps: approval level (strict, standard,
- * autonomous for a time), commands as root, safety net. Widening asks for the account password.
- */
-@Composable
-fun PermissionsDialog(
-    device: Device,
-    busy: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (level: String?, minutes: Int?, root: Boolean, safetyNet: Boolean, password: String?) -> Unit,
-) {
-    val expired = device.trustLevel == "full" && device.trustFullUntil?.let { runCatching { parseTime(it) }.getOrNull() }
-        ?.let { it <= System.currentTimeMillis() } == true
-    val currentLevel = when {
-        expired -> "standard"
-        device.trustLevel == "strict" || device.trustLevel == "full" -> device.trustLevel
-        else -> "standard"
-    }
-    val wasRoot = device.runAs == "root"
-    val hadNet = device.safetyNet
-    var level by rememberSaveable(device.id) { mutableStateOf(currentLevel) }
-    var duration by rememberSaveable(device.id) { mutableStateOf("60") }
-    var durationTouched by rememberSaveable(device.id) { mutableStateOf(false) }
-    var root by rememberSaveable(device.id) { mutableStateOf(wasRoot) }
-    var net by rememberSaveable(device.id) { mutableStateOf(hadNet) }
-    var password by rememberSaveable(device.id) { mutableStateOf("") }
-
-    val trustChanged = level != currentLevel || (level == "full" && durationTouched)
-    val widens = (trustChanged && (level == "full" || TrustOrder.getValue(level) > TrustOrder.getValue(currentLevel))) ||
-        (!wasRoot && root) || (hadNet && !net)
-    val changed = trustChanged || root != wasRoot || net != hadNet
-    val forever = stringResource(R.string.forever)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.permissions_title, device.name)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.trust_level), style = MaterialTheme.typography.labelLarge)
-                listOf(
-                    "strict" to R.string.trust_strict_long,
-                    "standard" to R.string.trust_standard_long,
-                    "full" to R.string.trust_full_long,
-                ).forEach { (value, label) ->
-                    Row(Modifier.fillMaxWidth().clickable { level = value }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = level == value, onClick = { level = value })
-                        Text(stringResource(label), style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                if (level == "full") {
-                    Text(stringResource(R.string.autonomy_duration), style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            "60" to stringResource(R.string.duration_1h),
-                            "480" to stringResource(R.string.duration_8h),
-                            "1440" to stringResource(R.string.duration_24h),
-                            "10080" to stringResource(R.string.duration_7d),
-                            "" to forever,
-                        ).forEach { (value, label) ->
-                            FilterChip(selected = duration == value, onClick = { duration = value; durationTouched = true }, label = { Text(label) })
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.run_as_root), Modifier.weight(1f))
-                    Switch(checked = root, onCheckedChange = { root = it }, enabled = wasRoot || device.rootCapable)
-                }
-                if (!wasRoot && !device.rootCapable) {
-                    Text(stringResource(R.string.root_not_allowed), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.safety_net), Modifier.weight(1f))
-                    Switch(checked = net, onCheckedChange = { net = it })
-                }
-                if (widens) {
-                    OutlinedTextField(
-                        value = password, onValueChange = { password = it },
-                        label = { Text(stringResource(R.string.password_to_widen)) },
-                        singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onSave(if (trustChanged) level else null, duration.toIntOrNull(), root, net, if (widens) password else null)
-                },
-                enabled = !busy && changed && (!widens || password.isNotEmpty()),
-            ) { Text(stringResource(R.string.save)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
 }
 
 fun platformName(platform: String?): String? = when (platform) {

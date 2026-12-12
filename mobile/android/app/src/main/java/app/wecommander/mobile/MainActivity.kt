@@ -85,6 +85,7 @@ fun Root(model: AppModel, activity: MainActivity) {
     val scheduled by model.scheduled.collectAsStateWithLifecycle()
     val files by model.workspace.files.collectAsStateWithLifecycle()
     val terminal by model.workspace.terminal.collectAsStateWithLifecycle()
+    val permissions by model.permissions.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runWhileOpen() }
@@ -111,20 +112,26 @@ fun Root(model: AppModel, activity: MainActivity) {
     // Terminal and Dosyalar of one agent device, inside the app.
     var terminalDevice by rememberSaveable { mutableStateOf<String?>(null) }
     var filesDevice by rememberSaveable { mutableStateOf<String?>(null) }
+    // Yapay zekâ yetkileri of a device or a shared SSH server (PermissionRef.encode()).
+    var permissionsFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val permissionsRef = PermissionRef.decode(permissionsFor)
     val signedIn = state.phase == Phase.SignedIn
     val closeSubScreens: () -> Unit = {
         processesDevice = null
         terminalDevice = null
         filesDevice = null
+        permissionsFor = null
         tasksOpen = false
     }
     LaunchedEffect(signedIn) {
         if (!signedIn) closeSubScreens()
     }
-    val subScreen = signedIn && (processesDevice != null || terminalDevice != null || filesDevice != null || tasksOpen)
+    val subScreen = signedIn &&
+        (processesDevice != null || terminalDevice != null || filesDevice != null || permissionsRef != null || tasksOpen)
     // Back inside Dosyalar first closes the editor and goes up a folder.
     val back: () -> Unit = {
         when {
+            permissionsRef != null -> permissionsFor = null
             filesDevice != null -> if (!model.workspace.filesBack()) filesDevice = null
             terminalDevice != null -> terminalDevice = null
             processesDevice != null -> processesDevice = null
@@ -141,6 +148,13 @@ fun Root(model: AppModel, activity: MainActivity) {
     } ?: false
     val onTerminal: (String) -> Unit = { closeSubScreens(); terminalDevice = it }
     val onFiles: (String) -> Unit = { closeSubScreens(); filesDevice = it }
+    val onPermissions: (PermissionRef) -> Unit = { closeSubScreens(); permissionsFor = it.encode() }
+    val permissionsName = permissionsRef?.let { ref ->
+        permissions.subject?.takeIf { it.ref == ref }?.name
+            ?: monitor.items.firstOrNull { it.id == ref.id }?.name
+            ?: state.devices.firstOrNull { it.id == ref.id }?.name
+            ?: stringResource(R.string.unknown_device)
+    }
 
     Scaffold(
         topBar = {
@@ -156,6 +170,9 @@ fun Root(model: AppModel, activity: MainActivity) {
                     val device = processesDevice
                     when {
                         !signedIn -> {}
+                        permissionsRef != null -> IconButton(onClick = { model.permissions.reload() }) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                        }
                         filesDevice != null -> IconButton(onClick = { model.workspace.refreshFiles() }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
@@ -175,6 +192,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                 Text(
                     when {
                         state.phase != Phase.SignedIn -> stringResource(R.string.app_name)
+                        permissionsName != null -> stringResource(R.string.permissions_title, permissionsName)
                         deviceName != null && filesDevice != null -> stringResource(R.string.files_title, deviceName)
                         deviceName != null && terminalDevice != null -> stringResource(R.string.terminal_title, deviceName)
                         deviceName != null -> stringResource(R.string.processes_title, deviceName)
@@ -238,7 +256,9 @@ fun Root(model: AppModel, activity: MainActivity) {
                 onOpen = { state.approveUrl?.let(activity::openInBrowser) },
                 onCancel = model::cancelSignIn,
             )
-            Phase.SignedIn -> if (filesDevice != null) {
+            Phase.SignedIn -> if (permissionsRef != null) {
+                AiPermissionsScreen(permissionsRef, permissions, modifier, model.permissions)
+            } else if (filesDevice != null) {
                 FilesScreen(filesDevice!!, state, files, modifier.consumeWindowInsets(padding), model.workspace)
             } else if (terminalDevice != null) {
                 TerminalScreen(terminalDevice!!, windowsDevice, terminal, modifier.consumeWindowInsets(padding), model.workspace)
@@ -265,12 +285,12 @@ fun Root(model: AppModel, activity: MainActivity) {
                         processesKillBlocked = processKillBlocked(true, monitor.items.firstOrNull { it.id == id }?.canEndProcesses)
                         processesDevice = id
                     },
-                    onTerminal = onTerminal, onFiles = onFiles,
+                    onTerminal = onTerminal, onFiles = onFiles, onPermissions = onPermissions,
                 )
                 Tab.Devices -> DevicesScreen(
                     state, modifier, model, onRefresh = { model.refresh() },
                     onProcesses = { processesKillBlocked = false; processesDevice = it }, onTasks = { tasksOpen = true },
-                    onTerminal = onTerminal, onFiles = onFiles,
+                    onTerminal = onTerminal, onFiles = onFiles, onPermissions = onPermissions,
                 )
                 Tab.Settings -> SettingsScreen(
                     state, modifier, model,
