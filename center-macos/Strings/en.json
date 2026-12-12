@@ -367,5 +367,12 @@
  "Yeniden adlandırılamadı.": "Could not rename.",
  "Yeniden dene": "Try again",
  "{0} klasörü ve içindekiler silinsin mi?": "Delete the folder {0} and everything in it?",
- "İzin verilen klasörler": "Allowed folders"
+ "İzin verilen klasörler": "Allowed folders",
+ "Bu ayarları yapay zekâ istemcileri değiştiremez.": "AI clients cannot change these settings.",
+ "Komut kalıbı": "Command pattern",
+ "Yapay zekânın bu SSH sunucusunda ne yapabileceğini seç. Sunucuya bu bilgisayar üzerinden erişilir:": "Choose what the AI may do on this SSH server. It is reached through this computer:",
+ "Bu sunucu yapay zekâyla paylaşılmıyor. Önce Yapay zekâ erişimi sayfasında paylaş.": "This server is not shared with AI. Share it on the AI access page first.",
+ "Bu yalnız ilk anahtardır: root, bir yönetici Yapay zekâ yetkileri'nde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "This is only the first key: root stays off until an admin turns it on with their password in AI permissions. To undo: right-click the server → Remove root permission.",
+ "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri'nde root'u açar.": "The command is running in the terminal; type your sudo password there. When it's done, the second key: an admin turns root on in AI permissions.",
+ "Yapay zekâ yetkilerini aç": "Open AI permissions"
 }

@@ -367,5 +367,12 @@
  "Yeniden adlandırılamadı.": "Impossible de renommer.",
  "Yeniden dene": "Réessayer",
  "{0} klasörü ve içindekiler silinsin mi?": "Supprimer le dossier {0} et tout son contenu ?",
- "İzin verilen klasörler": "Dossiers autorisés"
+ "İzin verilen klasörler": "Dossiers autorisés",
+ "Bu ayarları yapay zekâ istemcileri değiştiremez.": "Les clients IA ne peuvent pas modifier ces réglages.",
+ "Komut kalıbı": "Modèle de commande",
+ "Yapay zekânın bu SSH sunucusunda ne yapabileceğini seç. Sunucuya bu bilgisayar üzerinden erişilir:": "Choisissez ce que l’IA peut faire sur ce serveur SSH. Il est joint via cet ordinateur :",
+ "Bu sunucu yapay zekâyla paylaşılmıyor. Önce Yapay zekâ erişimi sayfasında paylaş.": "Ce serveur n’est pas partagé avec l’IA. Partagez-le d’abord sur la page Accès IA.",
+ "Bu yalnız ilk anahtardır: root, bir yönetici Yapay zekâ yetkileri'nde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "Ce n’est que la première clé : root reste désactivé jusqu’à ce qu’un administrateur l’active avec son mot de passe dans Autorisations de l'IA. Pour annuler : clic droit sur le serveur → Retirer l’autorisation root.",
+ "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri'nde root'u açar.": "La commande s’exécute dans le terminal ; tapez-y votre mot de passe sudo. Ensuite, la deuxième clé : un administrateur active root dans Autorisations de l'IA.",
+ "Yapay zekâ yetkilerini aç": "Ouvrir les autorisations de l'IA"
 }

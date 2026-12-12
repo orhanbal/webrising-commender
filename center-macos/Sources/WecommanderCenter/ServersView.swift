@@ -49,15 +49,13 @@ struct ServersView: View {
         }
         .alert("WECOMMANDER", isPresented: Binding(get: { model.rootSetupDone != nil }, set: { if !$0 { model.rootSetupDone = nil } }),
                presenting: model.rootSetupDone) { done in
-            if let url = done.permissionsURL {
-                Button(L.t("Web'de yetkileri aç")) {
-                    if let u = URL(string: url) { NSWorkspace.shared.open(u) }
-                }
+            if let device = done.device {
+                Button(L.t("Yapay zekâ yetkilerini aç")) { app.openDevicePermissions(device) }
             }
             Button(L.t("Tamam"), role: .cancel) {}
         } message: { done in
             Text(done.allow
-                ? L.t("Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici web panelinde root'u açar.")
+                ? L.t("Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri'nde root'u açar.")
                 : L.t("Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner."))
         }
         .modifier(FleetUpdateDialogs(app: app))
@@ -288,6 +286,8 @@ struct RootSetupRequest: Identifiable {
 struct RootSetupSheet: View {
     @ObservedObject var model: ServersModel
     let request: RootSetupRequest
+    /// After the command was sent (another window brings the Servers window forward).
+    var onRun: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -301,7 +301,7 @@ struct RootSetupSheet: View {
             Text(L.t("sudo parolanı terminalde kendin yazarsın; WECOMMANDER parolayı görmez ve saklamaz."))
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if request.allow {
-                Text(L.t("Bu yalnız ilk anahtardır: root, bir yönetici web panelinde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır."))
+                Text(L.t("Bu yalnız ilk anahtardır: root, bir yönetici Yapay zekâ yetkileri'nde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır."))
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Text(L.t("Çalışacak komut")).font(.body.weight(.semibold))
@@ -318,6 +318,7 @@ struct RootSetupSheet: View {
                 Button(L.t("Terminalde çalıştır")) {
                     dismiss()
                     model.runRootSetup(request.host, allow: request.allow)
+                    onRun?()
                 }
                 .keyboardShortcut(.defaultAction)
             }
@@ -404,6 +405,9 @@ struct HostsPage: View {
                                     if host.savedSecret {
                                         Button(L.t("Kayıtlı giriş bilgisini unut")) { Task { await model.forgetSecret(host) } }
                                     }
+                                    if host.isSsh && AiAccessRules.of(host).remote {
+                                        Button(L.t("Yapay zekâ yetkileri…")) { AiPermissionsWindows.show(app: app, host: host) }
+                                    }
                                     if RootSetup.applies(host) {
                                         Divider()
                                         Button(L.t("Yapay zekâya root izni ver (bu sunucuda)")) { rootSetup = RootSetupRequest(host: host, allow: true) }
@@ -440,7 +444,7 @@ struct HostsPage: View {
                                             DeviceProcessesWindows.show(app: app, deviceId: device.id, name: device.name)
                                         }
                                     }
-                                    Button(L.t("Yapay zekâ yetkileri…")) { app.openDevicePermissions(device.id) }
+                                    Button(L.t("Yapay zekâ yetkileri…")) { app.openDevicePermissions(device) }
                                     if FleetUpdate.action(device, progress: device.update) == .update && app.canUpdateDevices {
                                         Button(L.t("Güncelle")) { app.askUpdate(device) }
                                     }

@@ -354,6 +354,10 @@ struct FleetCardView: View {
                 Button(L.t("Terminal…")) { openTerminal() }
                 Button(L.t("Dosyalar…")) { openFiles() }
             }
+            // SSH servers open their target's permissions: the İzleme id is the target_id.
+            Button(L.t("Yapay zekâ yetkileri…")) {
+                AiPermissionsWindows.show(app: app, kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name)
+            }
             if let address = FleetText.primaryAddress(item.health) {
                 Button(L.t("IP adresini kopyala")) { FleetAddressButton.copy(address) }
             }

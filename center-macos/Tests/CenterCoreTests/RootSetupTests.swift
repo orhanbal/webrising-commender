@@ -32,9 +32,4 @@ final class RootSetupTests: XCTestCase {
         let twice = try devices(#"[{"id":"a","name":"web-1","platform":"linux"},{"id":"b","name":"WEB-1","platform":"linux"}]"#)
         XCTAssertNil(RootSetup.matchDevice(try host("web-1", "web-1"), in: twice))
     }
-
-    func testThePermissionsLinkOpensTheDeviceOrTheList() {
-        XCTAssertEqual(RootSetup.permissionsURL(server: "https://wecommander.app/", deviceId: "d 1"), "https://wecommander.app/devices?permissions=d%201")
-        XCTAssertEqual(RootSetup.permissionsURL(server: "https://wecommander.app", deviceId: nil), "https://wecommander.app/devices")
-    }
 }

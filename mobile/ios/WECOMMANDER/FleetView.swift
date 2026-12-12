@@ -37,6 +37,8 @@ struct FleetView: View {
     @State private var processes: ProcessesTarget?
     /// The device whose Terminal or Dosyalar is open.
     @State private var workspace: WorkspaceTarget?
+    /// The device or SSH server whose "Yapay zekâ yetkileri" is open.
+    @State private var permissions: AiPermissionsTarget?
 
     var body: some View {
         NavigationStack {
@@ -58,6 +60,7 @@ struct FleetView: View {
             .navigationTitle(L.t("İzleme"))
             .navigationDestination(item: $processes) { target in DeviceProcessesView(target: target) }
             .navigationDestination(item: $workspace) { target in WorkspaceDestination(target: target) }
+            .navigationDestination(item: $permissions) { target in AiPermissionsView(target: target) }
         }
         .onAppear { model.fleetVisible = true }
         .onDisappear { model.fleetVisible = false }
@@ -107,7 +110,11 @@ struct FleetView: View {
                                  processes = ProcessesTarget(id: item.id, name: item.name, agentCanEnd: item.canEndProcesses)
                              },
                              openTerminal: { workspace = WorkspaceTarget(deviceId: item.id, name: item.name, screen: .terminal) },
-                             openFiles: { workspace = WorkspaceTarget(deviceId: item.id, name: item.name, screen: .files) })
+                             openFiles: { workspace = WorkspaceTarget(deviceId: item.id, name: item.name, screen: .files) },
+                             // An SSH server's İzleme id is its target_id.
+                             openPermissions: {
+                                 permissions = AiPermissionsTarget(kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name)
+                             })
                     .listRowBackground(
                         RoundedRectangle(cornerRadius: 18).fill(Brand.surfaceHigh)
                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Brand.stroke, lineWidth: 1))
@@ -137,6 +144,8 @@ struct FleetCardRow: View {
     /// "Terminal" and "Dosyalar" of an online device.
     var openTerminal: (() -> Void)? = nil
     var openFiles: (() -> Void)? = nil
+    /// "Yapay zekâ yetkileri" of the device or SSH server (in the card's menu).
+    var openPermissions: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -207,6 +216,9 @@ struct FleetCardRow: View {
                 if let openFiles {
                     Button { openFiles() } label: { Label(L.t("Dosyalar"), systemImage: "folder") }
                 }
+            }
+            if let openPermissions {
+                Button { openPermissions() } label: { Label(L.t("Yapay zekâ yetkileri"), systemImage: "lock.shield") }
             }
         }
     }

@@ -4,7 +4,7 @@ import Foundation
 /// app: a new terminal to a saved Linux host runs one fixed command, and the
 /// person types their own sudo password there. Nothing of the host or the
 /// person is put into the command, and the app never sees the password. The
-/// web panel's switch (the admin's password) stays the second key. Same as
+/// admin's switch in "Yapay zekâ yetkileri" (their password) stays the second key. Same as
 /// the Windows app (center-windows/Core/RootSetup.cs).
 public enum RootSetup {
     private static let installed = "/opt/wecommander/libexec/install-linux.sh"
@@ -41,14 +41,5 @@ public enum RootSetup {
             .filter { names.contains($0.name.trimmingCharacters(in: .whitespaces).lowercased()) }
             .map(\.id))
         return found.count == 1 ? found.first : nil
-    }
-
-    /// The web page where an admin turns root on: the device's permissions, else the device list.
-    public static func permissionsURL(server: String, deviceId: String?) -> String {
-        var base = server
-        while base.hasSuffix("/") { base.removeLast() }
-        guard let deviceId else { return base + "/devices" }
-        let escaped = deviceId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? deviceId
-        return base + "/devices?permissions=" + escaped
     }
 }
