@@ -33,9 +33,6 @@ public sealed record DeviceSubject(bool IsSsh, string Id, string Name, bool Read
     /// <summary>Start / stop / … buttons: admins and owners, never on a server shared read-only.</summary>
     public bool CanChange(bool isAdmin) => isAdmin && !ReadOnly;
 
-    /// <summary>A unit's journal ("Loglar" in Servisler) is read by the agent only; not over SSH yet.</summary>
-    public bool HasServiceLogs => !IsSsh;
-
     /// <summary>The line under the title of a server shared read-only.</summary>
     public static string ReadOnlyNote => L.T("Bu sunucu salt okunur paylaşılıyor; değişiklik yapılamaz.");
 

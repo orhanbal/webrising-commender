@@ -220,19 +220,26 @@ class ContainersTest {
     fun buildsSubjectPaths() {
         val device = HostSubject.device("0B5A2C7E-1D3F-4A6B-8C9D-0E1F2A3B4C5D")
         assertFalse(device.isSsh)
-        assertTrue(device.showsServiceLogs)
         assertTrue(device.allowsActions)
         assertEquals("/api/devices/0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d", device.basePath)
         assertEquals("/api/devices/0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d/containers", hostPath(device.ref, "/containers"))
 
         val ssh = HostSubject.ssh("ssh-0123456789abcdef01234567")
         assertTrue(ssh.isSsh)
-        assertFalse(ssh.showsServiceLogs)
         assertTrue(ssh.allowsActions)
         assertEquals("/api/ssh-targets/ssh-0123456789abcdef01234567/services", hostPath(ssh.ref, "/services"))
         assertEquals(
             "/api/ssh-targets/ssh-0123456789abcdef01234567/containers/logs?daemon=system&container=abc&tail=300",
             hostPath(ssh.ref, "/containers/logs?" + containerLogsQuery("system", "abc", 300)),
+        )
+        // Loglar of a service: the same route as a device, under the SSH server's base path.
+        assertEquals(
+            "/api/ssh-targets/ssh-0123456789abcdef01234567/services/logs?unit=nginx.service&sinceMinutes=60&limit=200&level=error",
+            hostPath(ssh.ref, "/services/logs?" + serviceLogsQuery("nginx.service", 60, ServiceLogLevel.Error)),
+        )
+        assertEquals(
+            "/api/devices/0b5a2c7e-1d3f-4a6b-8c9d-0e1f2a3b4c5d/services/logs?unit=nginx.service&sinceMinutes=60&limit=200",
+            hostPath(device.ref, "/services/logs?" + serviceLogsQuery("nginx.service", 60, ServiceLogLevel.All)),
         )
         // The encoded form round-trips (the screen keeps it across rotation).
         assertEquals(ssh.ref, PermissionRef.decode(ssh.ref.encode()))

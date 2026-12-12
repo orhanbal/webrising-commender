@@ -446,8 +446,7 @@ public enum DeviceServices {
         logsPath(base: "/api/devices/" + deviceUUID, unit: unit, sinceMinutes: sinceMinutes, limit: limit, level: level)
     }
 
-    /// The same under a subject's base path. SSH servers answer it with a 422 (the journal
-    /// is not readable over SSH yet): the screens hide "Loglar" there (ServerSubject.hasServiceLogs).
+    /// The same under a subject's base path ("/api/devices/{uuid}" or "/api/ssh-targets/{target_id}").
     public static func logsPath(base: String, unit: String, sinceMinutes: Int, limit: Int = defaultLimit,
                                 level: DeviceServiceLogLevel = .all) -> String {
         var allowed = CharacterSet.alphanumerics

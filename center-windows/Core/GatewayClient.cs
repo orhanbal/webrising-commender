@@ -263,7 +263,7 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
         DeviceServices.Parse(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/services", token, null, ct).ConfigureAwait(false))
         ?? throw BadReply();
 
-    /// <summary>A unit's journal lines, oldest first (viewer and up; secrets already masked). 422 when the agent's system logs are off, and always for an SSH server.</summary>
+    /// <summary>A unit's journal lines, oldest first (viewer and up; secrets already masked). 422 when the agent's (or the SSH server's) system logs are off; errors as <see cref="ContainersAsync"/>.</summary>
     public async Task<ServiceLogs> ServiceLogsAsync(string token, DeviceSubject subject, string unit, int sinceMinutes, string? level, int limit = DeviceServices.DefaultLogLimit, CancellationToken ct = default) =>
         DeviceServices.ParseLogs(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/services/logs" + DeviceServices.LogsQuery(unit, sinceMinutes, limit, level), token, null, ct).ConfigureAwait(false))
         ?? throw BadReply();

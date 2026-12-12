@@ -31,18 +31,16 @@ public class DeviceSubjectTests
     }
 
     [Fact]
-    public void ReadOnlyServersOfferNoChangesAndSshHasNoServiceLogs()
+    public void ReadOnlyServersOfferNoChanges()
     {
         var device = DeviceSubject.Device(DeviceId, "web-01");
         Assert.False(device.IsSsh);
-        Assert.True(device.HasServiceLogs);
         Assert.True(device.CanChange(isAdmin: true));
         Assert.False(device.CanChange(isAdmin: false));
         Assert.Same(device, device.WithPreset("readonly"));
 
         var ssh = DeviceSubject.Ssh(TargetId, "db");
         Assert.True(ssh.IsSsh);
-        Assert.False(ssh.HasServiceLogs);
         Assert.False(ssh.ReadOnly);
         Assert.True(ssh.CanChange(isAdmin: true));
 
@@ -123,6 +121,7 @@ public class DeviceSubjectTests
             var p when p.EndsWith("/containers/action") => (HttpStatusCode.OK, """{"ok":true,"data":{"ok":true,"name":"web","state":"exited"}}"""),
             var p when p.EndsWith("/containers/logs") => (HttpStatusCode.OK, """{"text":"l1\n","lines":1}"""),
             var p when p.EndsWith("/containers") => (HttpStatusCode.OK, """{"dockerInstalled":true,"daemons":[]}"""),
+            var p when p.EndsWith("/services/logs") => (HttpStatusCode.OK, """{"order":"newest_first","matched":2,"returned":2,"truncated":false,"entries":[{"time":"2026-12-10T12:00:02Z","level":"error","unit":"nginx.service","message":"b"},{"time":"2026-12-10T12:00:01Z","level":"info","unit":"nginx.service","message":"a"}],"repeated":[],"limitations":[]}"""),
             var p when p.EndsWith("/services/action") => (HttpStatusCode.OK, """{"ok":true,"data":{"ok":true,"unit":"nginx.service","activeState":"active","subState":"running"}}"""),
             _ => (HttpStatusCode.OK, """{"privilege":"sudo","items":[]}"""),
         });
@@ -136,10 +135,12 @@ public class DeviceSubjectTests
         Assert.Equal("exited", (await gateway.ContainerActionAsync("tok", subject, "system", c, ContainerAction.Stop)).State);
         Assert.Equal("sudo", (await gateway.ServicesAsync("tok", subject)).Privilege);
         Assert.Equal("active", (await gateway.ServiceActionAsync("tok", subject, s, ServiceAction.Start)).ActiveState);
+        Assert.Equal(["a", "b"], (await gateway.ServiceLogsAsync("tok", subject, "nginx.service", 60, "error")).Entries.Select(e => e.Message));
 
         var root = $"https://wecommander.app/api/ssh-targets/{TargetId}";
         Assert.Equal(
-            [root + "/containers", root + "/containers/logs?daemon=system&container=a1&tail=300", root + "/containers/action", root + "/services", root + "/services/action"],
+            [root + "/containers", root + "/containers/logs?daemon=system&container=a1&tail=300", root + "/containers/action", root + "/services", root + "/services/action",
+             root + "/services/logs?unit=nginx.service&sinceMinutes=60&limit=500&level=error"],
             handler.Calls.Select(x => x.Url));
         Assert.Equal("""{"daemon":"system","container":"a1","action":"stop","name":"web"}""", handler.Calls[2].Body);
         Assert.Equal("""{"unit":"nginx.service","action":"start"}""", handler.Calls[4].Body);
@@ -147,7 +148,7 @@ public class DeviceSubjectTests
         // A bad id never reaches the network.
         var bad = await Assert.ThrowsAsync<GatewayException>(() => gateway.ContainersAsync("tok", DeviceSubject.Ssh("ssh-nope", "x")));
         Assert.Equal(400, bad.Status);
-        Assert.Equal(5, handler.Calls.Count);
+        Assert.Equal(6, handler.Calls.Count);
     }
 
     [Fact]
@@ -172,9 +173,12 @@ public class DeviceSubjectTests
         Assert.True(DeviceSubject.IsReadOnlyRefusal(readOnly));
         Assert.Equal("This server is read-only for AI.", DeviceServices.ActionError(readOnly, ssh: true));
 
-        // The service journal over SSH: a plain 422 with the gateway's sentence (the screen hides "Loglar" anyway).
-        var logs = await Assert.ThrowsAsync<GatewayException>(() =>
-            Answering(HttpStatusCode.UnprocessableEntity, """{"ok":false,"error":"Servis logları SSH sunucularında henüz okunamıyor."}""").ServiceLogsAsync("tok", subject, "a.service", 60, null));
-        Assert.Equal("Servis logları SSH sunucularında henüz okunamıyor.", DeviceServices.LogsError(logs, ssh: true));
+        // The service journal over SSH: the server gone or its computer offline get the SSH sentences.
+        var logsMissing = await Assert.ThrowsAsync<GatewayException>(() =>
+            Answering(HttpStatusCode.NotFound, """{"ok":false,"error":"No such target."}""").ServiceLogsAsync("tok", subject, "a.service", 60, null));
+        Assert.Equal("Bu sunucu bulunamadı ya da paylaşılmıyor.", DeviceServices.LogsError(logsMissing, ssh: true));
+        var logsOffline = await Assert.ThrowsAsync<GatewayException>(() =>
+            Answering(HttpStatusCode.Conflict, """{"ok":false,"error":"The computer is offline.","code":"connector_offline"}""").ServiceLogsAsync("tok", subject, "a.service", 60, null));
+        Assert.Equal("Bu sunucuya bağlanan bilgisayar çevrimdışı.", DeviceServices.LogsError(logsOffline, ssh: true));
     }
 }
