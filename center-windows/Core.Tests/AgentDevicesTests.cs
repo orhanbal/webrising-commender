@@ -60,8 +60,6 @@ public class AgentDevicesTests
     [Fact]
     public void WebPanelLinksCarryTheDevice()
     {
-        Assert.Equal("https://wecommander.app/terminal?device=a%2Fb", AgentDevices.TerminalUrl("https://wecommander.app/", "a/b"));
-        Assert.Equal("https://wecommander.app/files?device=abc", AgentDevices.FilesUrl("https://wecommander.app", "abc"));
         Assert.Equal("https://wecommander.app/devices?permissions=abc", AgentDevices.PermissionsUrl("https://wecommander.app", "abc"));
     }
 

@@ -19,9 +19,10 @@ namespace Wecommander.Center;
 /// are on each card. Cards are sorted by importance (FleetView: problems,
 /// warnings, healthy, offline), with chips (Tümü / Sorunlu / Çevrimiçi /
 /// Çevrimdışı, remembered in the settings) and a search box over them. An
-/// online device's card has a "Süreçler" button (DeviceProcessesWindow). Saved
+/// online device's card has "Süreçler", "Terminal" and "Dosyalar" buttons
+/// (DeviceProcessesWindow, DeviceTerminalWindow, DeviceFilesWindow). Saved
 /// SSH servers shared through one of the person's computers get the same card
-/// with an "SSH" badge and "(computer) üzerinden", and without Süreçler,
+/// with an "SSH" badge and "(computer) üzerinden", and without those buttons,
 /// update, agent version, latency or network speed. The second tab,
 /// "Canlı Akış", is in ServersWindow.Live.cs.
 /// </summary>
@@ -364,6 +365,9 @@ public sealed partial class ServersWindow
         private readonly UpdateProgressView _progress = new();
         // Süreçler: the device's processes in their own window (online devices only).
         private readonly Button _processes = new() { Padding = new Thickness(8, 2, 8, 3), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        // Terminal and Dosyalar: the same gating as Süreçler, in the app's own windows.
+        private readonly Button _terminal = new() { Padding = new Thickness(8, 2, 8, 3), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        private readonly Button _files = new() { Padding = new Thickness(8, 2, 8, 3), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         private string _id = "", _deviceName = "";
         private bool _clickable, _canEnd;
 
@@ -412,12 +416,30 @@ public sealed partial class ServersWindow
                 try { if (_id.Length > 0) DeviceProcessesWindow.OpenFor(_id, _deviceName, canEnd: _canEnd); }
                 catch (Exception e) { App.LogCrash(e); }
             };
+            _terminal.Content = CardButtonLabel(IconName.Terminal, L.T("Terminal"));
+            ToolTipService.SetToolTip(_terminal, L.T("Bu cihazda bir terminal aç"));
+            _terminal.Click += (_, _) =>
+            {
+                try { if (_id.Length > 0) DeviceTerminalWindow.OpenFor(_id, _deviceName); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            _files.Content = CardButtonLabel(IconName.Folder, L.T("Dosyalar"));
+            ToolTipService.SetToolTip(_files, L.T("Bu cihazın dosyalarını gör ve düzenle"));
+            _files.Click += (_, _) =>
+            {
+                try { if (_id.Length > 0) DeviceFilesWindow.OpenFor(_id, _deviceName); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            actions.Children.Add(_processes);
+            actions.Children.Add(_terminal);
+            actions.Children.Add(_files);
             var head = new Grid { ColumnSpacing = 8 };
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.Children.Add(title);
-            Grid.SetColumn(_processes, 1);
-            head.Children.Add(_processes);
+            Grid.SetColumn(actions, 1);
+            head.Children.Add(actions);
             var left = new StackPanel { Spacing = 6 };
             left.Children.Add(_cpu.Root);
             left.Children.Add(_memory.Root);
@@ -459,6 +481,14 @@ public sealed partial class ServersWindow
             };
         }
 
+        private static StackPanel CardButtonLabel(IconName icon, string text)
+        {
+            var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            label.Children.Add(Icons.Make(icon, size: 12));
+            label.Children.Add(new TextBlock { Text = text, FontSize = 12 });
+            return label;
+        }
+
         public void Update(FleetItem item, Device? device, DeviceUpdate? update, (double? Rx, double? Tx) rate, FleetHistory history, bool canUpdate, DateTimeOffset now)
         {
             _id = item.Id;
@@ -469,6 +499,7 @@ public sealed partial class ServersWindow
             _ssh.Visibility = ssh ? Visibility.Visible : Visibility.Collapsed;
             _canEnd = FleetView.CanEndProcesses(item);
             _processes.Visibility = FleetView.ShowsProcesses(item) ? Visibility.Visible : Visibility.Collapsed;
+            _terminal.Visibility = _files.Visibility = _processes.Visibility;
             _dot.Fill = status switch
             {
                 FleetStatus.Online => new SolidColorBrush(FleetSuccess),

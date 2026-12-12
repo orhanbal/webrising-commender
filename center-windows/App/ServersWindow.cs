@@ -818,13 +818,13 @@ public sealed partial class ServersWindow : Window
         RenderAgents(agents);
     }
 
-    /// <summary>The account's agent devices: terminal, files and AI permissions open in the web panel.</summary>
+    /// <summary>The account's agent devices: terminal, files and processes open in the app's own windows.</summary>
     private void RenderAgents(IReadOnlyList<Device> agents)
     {
         if (agents.Count == 0) return;
         var head = new StackPanel { Spacing = 2 };
         head.Children.Add(new TextBlock { Text = $"{L.T("Agent ile bağlı")}  ·  {agents.Count}", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
-        head.Children.Add(new TextBlock { Text = L.T("Bu makinelerde WECOMMANDER agent'ı çalışıyor. Tıkla: terminali web panelinde açılır. Sağ tık: dosyalar, yapay zekâ yetkileri ya da SSH sunucusu olarak ekle."), Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        head.Children.Add(new TextBlock { Text = L.T("Bu makinelerde WECOMMANDER agent'ı çalışıyor. Tıkla: terminal açılır. Sağ tık: dosyalar, süreçler, yapay zekâ yetkileri ya da SSH sunucusu olarak ekle."), Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         _hostGroups.Children.Add(head);
         // Taller cards while an update's bar or status line, or the update button, is shown.
         var height = 108 + (agents.Any(d => d.Update is not null) ? 48 : 0) + (agents.Any(d => FleetUpdateUi.Button(d) != UpdateButton.Hidden) ? 34 : 0);
@@ -878,11 +878,17 @@ public sealed partial class ServersWindow : Window
             Margin = new Thickness(0, 0, 10, 10),
             Padding = new Thickness(12),
         };
-        ToolTipService.SetToolTip(card, L.T("Terminali web panelinde aç"));
-        card.Click += (_, _) => App.OpenUrl(AgentDevices.TerminalUrl(server, device.Id));
+        // Terminal and Dosyalar open in the app's own windows (online devices: the shell and folders are the agent's).
         var flyout = new MenuFlyout();
-        flyout.Items.Add(Item(L.T("Terminali web panelinde aç"), () => App.OpenUrl(AgentDevices.TerminalUrl(server, device.Id))));
-        flyout.Items.Add(Item(L.T("Dosyaları web panelinde aç"), () => App.OpenUrl(AgentDevices.FilesUrl(server, device.Id))));
+        if (device.Online)
+        {
+            ToolTipService.SetToolTip(card, L.T("Bu cihazda bir terminal aç"));
+            card.Click += (_, _) => OpenDeviceWindow(() => DeviceTerminalWindow.OpenFor(device.Id, device.Name));
+            flyout.Items.Add(Item(L.T("Terminal aç"), () => OpenDeviceWindow(() => DeviceTerminalWindow.OpenFor(device.Id, device.Name))));
+            flyout.Items.Add(Item(L.T("Dosyalar"), () => OpenDeviceWindow(() => DeviceFilesWindow.OpenFor(device.Id, device.Name))));
+            flyout.Items.Add(Item(L.T("Süreçler"), () => OpenDeviceWindow(() => DeviceProcessesWindow.OpenFor(device.Id, device.Name))));
+        }
+        else ToolTipService.SetToolTip(card, L.T("Cihaz çevrimdışı."));
         flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => App.OpenUrl(AgentDevices.PermissionsUrl(server, device.Id))));
         flyout.Items.Add(Item(L.T("İzleme'de göster"), () => Navigate("monitor")));
         if (FleetUpdateUi.Button(device) is var button && UpdateProgress.Clickable(button))
@@ -981,6 +987,12 @@ public sealed partial class ServersWindow : Window
             ? L.T("Ekiple paylaşıldı. Ekipteki herkesin uygulamasına birkaç saniye içinde gelir; kayıtlı parolası da şifreli olarak paylaşılır.")
             : L.T("Artık yalnız sende. Ekipteki diğer uygulamalardan kaldırılır."), InfoBarSeverity.Success);
         if (kind == "snippet") await ShowSnippets();
+    }
+
+    private static void OpenDeviceWindow(Action open)
+    {
+        try { open(); }
+        catch (Exception e) { App.LogCrash(e); }
     }
 
     private static MenuFlyoutItem Item(string text, Action action)

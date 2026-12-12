@@ -419,16 +419,22 @@ public sealed partial class CenterPanel : UserControl
             var permissions = new HyperlinkButton { Content = L.T("Agent Yetkilendirme"), VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 2, 6, 2) };
             permissions.Click += async (_, _) => await EditPermissionsAsync(device);
             row.Children.Add(permissions);
-            // Süreçler: the device's processes in their own window (online devices only).
+            // Süreçler, Terminal and Dosyalar: the device in the app's own windows (online devices only).
             if (device.Online)
             {
-                var processes = new HyperlinkButton { Content = L.T("Süreçler"), VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 2, 6, 2) };
-                processes.Click += (_, _) =>
+                void Link(string text, Action open)
                 {
-                    try { DeviceProcessesWindow.OpenFor(device.Id, device.Name); }
-                    catch (Exception e) { App.LogCrash(e); }
-                };
-                row.Children.Add(processes);
+                    var link = new HyperlinkButton { Content = text, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 2, 6, 2) };
+                    link.Click += (_, _) =>
+                    {
+                        try { open(); }
+                        catch (Exception e) { App.LogCrash(e); }
+                    };
+                    row.Children.Add(link);
+                }
+                Link(L.T("Süreçler"), () => DeviceProcessesWindow.OpenFor(device.Id, device.Name));
+                Link(L.T("Terminal"), () => DeviceTerminalWindow.OpenFor(device.Id, device.Name));
+                Link(L.T("Dosyalar"), () => DeviceFilesWindow.OpenFor(device.Id, device.Name));
             }
             DevicesPanel.Children.Add(new Border
             {
