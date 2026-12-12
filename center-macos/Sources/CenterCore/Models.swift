@@ -70,6 +70,10 @@ public struct Device: Decodable, Identifiable, Equatable {
     /// The machine owner allowed root when installing the agent.
     public let rootCapable: Bool?
     public let safetyNet: Bool?
+    /// The safety net lets shutdown and reboot commands through.
+    public let safetyNetAllowPower: Bool?
+    /// The agent itself runs as root.
+    public let agentRoot: Bool?
     /// The machine's own host name, reported by the agent.
     public let hostname: String?
     /// The agent's version ("1.0.2146"), as it last reported it.
@@ -96,6 +100,8 @@ public struct Device: Decodable, Identifiable, Equatable {
         case runAs = "run_as"
         case rootCapable = "root_capable"
         case safetyNet = "safety_net"
+        case safetyNetAllowPower = "safety_net_allow_power"
+        case agentRoot = "agent_root"
     }
 
     public init(from decoder: Decoder) throws {
@@ -110,6 +116,8 @@ public struct Device: Decodable, Identifiable, Equatable {
         runAs = try c.decodeIfPresent(String.self, forKey: .runAs)
         rootCapable = try c.decodeIfPresent(Bool.self, forKey: .rootCapable)
         safetyNet = try c.decodeIfPresent(Bool.self, forKey: .safetyNet)
+        safetyNetAllowPower = try? c.decodeIfPresent(Bool.self, forKey: .safetyNetAllowPower)
+        agentRoot = try? c.decodeIfPresent(Bool.self, forKey: .agentRoot)
         hostname = try c.decodeIfPresent(String.self, forKey: .hostname)
         agentVersion = try? c.decodeIfPresent(String.self, forKey: .agentVersion)
         updateAvailable = try? c.decodeIfPresent(Bool.self, forKey: .updateAvailable)

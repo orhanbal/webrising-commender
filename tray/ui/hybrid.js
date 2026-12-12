@@ -64,12 +64,13 @@
       "Bu sunucuda yeni bir terminal açılır ve aşağıdaki komut çalışır. Komut, WECOMMANDER ajanının servis kullanıcısına sudo izni veren bir sudoers dosyası yazar (/etc/sudoers.d/wecommander-agent) ve servisin sudo'yu engelleyen kısıtlamalarını gevşetir. Ajan kurulu değilse önce kurar.": "A new terminal opens on this server and runs the command below. It writes a sudoers file that gives the WECOMMANDER agent's service user sudo (/etc/sudoers.d/wecommander-agent) and relaxes the service restrictions that block sudo. If the agent isn't installed, it installs it first.",
       "Bu sunucuda yeni bir terminal açılır ve aşağıdaki komut çalışır. Komut, ajanın sudoers dosyasını siler ve servisin kısıtlamalarını geri getirir. Yapay zekâ bu cihazda artık root olarak çalışamaz.": "A new terminal opens on this server and runs the command below. It deletes the agent's sudoers file and restores the service restrictions. AI can then no longer run as root on this device.",
       "sudo parolanı terminalde kendin yazarsın; WECOMMANDER parolayı görmez ve saklamaz.": "You type your sudo password in the terminal yourself; WECOMMANDER doesn't see or store it.",
-      "Bu yalnız ilk anahtardır: root, bir yönetici web panelinde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "This is only the first key: root stays off until an admin turns it on in the web panel with their password. To undo: right-click the server → Remove root permission.",
+      "Bu yalnız ilk anahtardır: root, bir yönetici Yapay zekâ yetkileri ekranında parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "This is only the first key: root stays off until an admin turns it on in AI permissions with their password. To undo: right-click the server → Remove root permission.",
       "Çalışacak komut": "Command to run",
       "Terminalde çalıştır": "Run in terminal",
-      "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici web panelinde root'u açar.": "The command is running in the terminal; type your sudo password there. When it's done, the second key: an admin turns root on in the web panel.",
+      "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri ekranında root'u açar.": "The command is running in the terminal; type your sudo password there. When it's done, the second key: an admin turns root on in AI permissions.",
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner.": "The command is running in the terminal; type your sudo password there. When it's done, the agent reconnects and the device goes back to running as the user.",
-      "Web'de yetkileri aç": "Open permissions on the web",
+      "Yapay zekâ yetkileri": "AI permissions",
+      "Cihaz bağlanınca İzleme ya da Cihazlar listesinde «Yapay zekâ yetkileri» ile root'u aç.": "Once the device connects, turn root on with «AI permissions» in Monitoring or the Devices list.",
       "Bitti. Kapatmak için Enter'a bas.": "Done. Press Enter to close.",
       "Terminal bulunamadı: gnome-terminal, konsole, xfce4-terminal ya da xterm kur.": "No terminal found: install gnome-terminal, konsole, xfce4-terminal or xterm.",
       "Bu bilgisayarın terminali açılır ve ssh ile bu sunucuya bağlanır; SSH girişini ve sudo parolanı orada kendin yaparsın.": "This computer's terminal opens and connects to this server with ssh; you log in and type your sudo password there yourself.",
@@ -129,12 +130,13 @@
       "Bu sunucuda yeni bir terminal açılır ve aşağıdaki komut çalışır. Komut, WECOMMANDER ajanının servis kullanıcısına sudo izni veren bir sudoers dosyası yazar (/etc/sudoers.d/wecommander-agent) ve servisin sudo'yu engelleyen kısıtlamalarını gevşetir. Ajan kurulu değilse önce kurar.": "Auf diesem Server öffnet sich ein neues Terminal und führt den Befehl unten aus. Er schreibt eine sudoers-Datei, die dem Dienstbenutzer des WECOMMANDER-Agenten sudo erlaubt (/etc/sudoers.d/wecommander-agent), und lockert die Dienst-Einschränkungen, die sudo blockieren. Ist der Agent nicht installiert, wird er zuerst installiert.",
       "Bu sunucuda yeni bir terminal açılır ve aşağıdaki komut çalışır. Komut, ajanın sudoers dosyasını siler ve servisin kısıtlamalarını geri getirir. Yapay zekâ bu cihazda artık root olarak çalışamaz.": "Auf diesem Server öffnet sich ein neues Terminal und führt den Befehl unten aus. Er löscht die sudoers-Datei des Agenten und stellt die Dienst-Einschränkungen wieder her. Die KI kann auf diesem Gerät dann nicht mehr als root arbeiten.",
       "sudo parolanı terminalde kendin yazarsın; WECOMMANDER parolayı görmez ve saklamaz.": "Dein sudo-Passwort tippst du selbst im Terminal ein; WECOMMANDER sieht und speichert es nicht.",
-      "Bu yalnız ilk anahtardır: root, bir yönetici web panelinde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "Das ist nur der erste Schlüssel: Root bleibt aus, bis ein Admin es im Webpanel mit seinem Passwort einschaltet. Rückgängig machen: Rechtsklick auf den Server → Root-Rechte entfernen.",
+      "Bu yalnız ilk anahtardır: root, bir yönetici Yapay zekâ yetkileri ekranında parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "Das ist nur der erste Schlüssel: Root bleibt aus, bis ein Admin es unter KI-Berechtigungen mit seinem Passwort einschaltet. Rückgängig machen: Rechtsklick auf den Server → Root-Rechte entfernen.",
       "Çalışacak komut": "Auszuführender Befehl",
       "Terminalde çalıştır": "Im Terminal ausführen",
-      "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici web panelinde root'u açar.": "Der Befehl läuft im Terminal; gib dort dein sudo-Passwort ein. Danach der zweite Schlüssel: Ein Admin schaltet Root im Webpanel ein.",
+      "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri ekranında root'u açar.": "Der Befehl läuft im Terminal; gib dort dein sudo-Passwort ein. Danach der zweite Schlüssel: Ein Admin schaltet Root unter KI-Berechtigungen ein.",
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner.": "Der Befehl läuft im Terminal; gib dort dein sudo-Passwort ein. Danach verbindet sich der Agent neu und das Gerät arbeitet wieder als Benutzer.",
-      "Web'de yetkileri aç": "Berechtigungen im Web öffnen",
+      "Yapay zekâ yetkileri": "KI-Berechtigungen",
+      "Cihaz bağlanınca İzleme ya da Cihazlar listesinde «Yapay zekâ yetkileri» ile root'u aç.": "Sobald das Gerät verbunden ist, schalte Root mit «KI-Berechtigungen» in der Überwachung oder der Geräteliste ein.",
       "Bitti. Kapatmak için Enter'a bas.": "Fertig. Zum Schließen Enter drücken.",
       "Terminal bulunamadı: gnome-terminal, konsole, xfce4-terminal ya da xterm kur.": "Kein Terminal gefunden: Installiere gnome-terminal, konsole, xfce4-terminal oder xterm.",
       "Bu bilgisayarın terminali açılır ve ssh ile bu sunucuya bağlanır; SSH girişini ve sudo parolanı orada kendin yaparsın.": "Das Terminal dieses Computers öffnet sich und verbindet sich per ssh mit diesem Server; Anmeldung und sudo-Passwort gibst du dort selbst ein.",
@@ -194,12 +196,13 @@
       "Bu sunucuda yeni bir terminal açılır ve aşağıdaki komut çalışır. Komut, WECOMMANDER ajanının servis kullanıcısına sudo izni veren bir sudoers dosyası yazar (/etc/sudoers.d/wecommander-agent) ve servisin sudo'yu engelleyen kısıtlamalarını gevşetir. Ajan kurulu değilse önce kurar.": "Um novo terminal abre neste servidor e executa o comando abaixo. Ele grava um arquivo sudoers que dá sudo ao usuário de serviço do agente WECOMMANDER (/etc/sudoers.d/wecommander-agent) e relaxa as restrições do serviço que bloqueiam o sudo. Se o agente não estiver instalado, ele o instala primeiro.",
       "Bu sunucuda yeni bir terminal açılır ve aşağıdaki komut çalışır. Komut, ajanın sudoers dosyasını siler ve servisin kısıtlamalarını geri getirir. Yapay zekâ bu cihazda artık root olarak çalışamaz.": "Um novo terminal abre neste servidor e executa o comando abaixo. Ele apaga o arquivo sudoers do agente e restaura as restrições do serviço. A IA não poderá mais rodar como root neste dispositivo.",
       "sudo parolanı terminalde kendin yazarsın; WECOMMANDER parolayı görmez ve saklamaz.": "Você mesmo digita sua senha do sudo no terminal; o WECOMMANDER não a vê nem a guarda.",
-      "Bu yalnız ilk anahtardır: root, bir yönetici web panelinde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "Esta é só a primeira chave: o root continua desligado até um administrador ativá-lo no painel web com a senha dele. Para desfazer: clique com o botão direito no servidor → Remover permissão root.",
+      "Bu yalnız ilk anahtardır: root, bir yönetici Yapay zekâ yetkileri ekranında parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "Esta é só a primeira chave: o root continua desligado até um administrador ativá-lo em Permissões de IA com a senha dele. Para desfazer: clique com o botão direito no servidor → Remover permissão root.",
       "Çalışacak komut": "Comando a executar",
       "Terminalde çalıştır": "Executar no terminal",
-      "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici web panelinde root'u açar.": "O comando está rodando no terminal; digite sua senha do sudo lá. Quando terminar, a segunda chave: um administrador ativa o root no painel web.",
+      "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri ekranında root'u açar.": "O comando está rodando no terminal; digite sua senha do sudo lá. Quando terminar, a segunda chave: um administrador ativa o root em Permissões de IA.",
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner.": "O comando está rodando no terminal; digite sua senha do sudo lá. Quando terminar, o agente se reconecta e o dispositivo volta a rodar como usuário.",
-      "Web'de yetkileri aç": "Abrir permissões na web",
+      "Yapay zekâ yetkileri": "Permissões de IA",
+      "Cihaz bağlanınca İzleme ya da Cihazlar listesinde «Yapay zekâ yetkileri» ile root'u aç.": "Quando o dispositivo se conectar, ative o root em «Permissões de IA» no Monitoramento ou na lista de Dispositivos.",
       "Bitti. Kapatmak için Enter'a bas.": "Pronto. Pressione Enter para fechar.",
       "Terminal bulunamadı: gnome-terminal, konsole, xfce4-terminal ya da xterm kur.": "Nenhum terminal encontrado: instale gnome-terminal, konsole, xfce4-terminal ou xterm.",
       "Bu bilgisayarın terminali açılır ve ssh ile bu sunucuya bağlanır; SSH girişini ve sudo parolanı orada kendin yaparsın.": "O terminal deste computador abre e se conecta a este servidor com ssh; você mesmo faz o login e digita sua senha do sudo lá.",
@@ -259,12 +262,13 @@
       "Bu sunucuda yeni bir terminal açılır ve aşağıdaki komut çalışır. Komut, WECOMMANDER ajanının servis kullanıcısına sudo izni veren bir sudoers dosyası yazar (/etc/sudoers.d/wecommander-agent) ve servisin sudo'yu engelleyen kısıtlamalarını gevşetir. Ajan kurulu değilse önce kurar.": "Se abre un terminal nuevo en este servidor y ejecuta el comando de abajo. Escribe un archivo sudoers que da sudo al usuario de servicio del agente de WECOMMANDER (/etc/sudoers.d/wecommander-agent) y relaja las restricciones del servicio que bloquean sudo. Si el agente no está instalado, primero lo instala.",
       "Bu sunucuda yeni bir terminal açılır ve aşağıdaki komut çalışır. Komut, ajanın sudoers dosyasını siler ve servisin kısıtlamalarını geri getirir. Yapay zekâ bu cihazda artık root olarak çalışamaz.": "Se abre un terminal nuevo en este servidor y ejecuta el comando de abajo. Borra el archivo sudoers del agente y restaura las restricciones del servicio. La IA ya no podrá ejecutarse como root en este dispositivo.",
       "sudo parolanı terminalde kendin yazarsın; WECOMMANDER parolayı görmez ve saklamaz.": "Escribes tú mismo tu contraseña de sudo en el terminal; WECOMMANDER no la ve ni la guarda.",
-      "Bu yalnız ilk anahtardır: root, bir yönetici web panelinde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "Esta es solo la primera llave: root sigue desactivado hasta que un administrador lo active en el panel web con su contraseña. Para deshacerlo: clic derecho en el servidor → Quitar el permiso root.",
+      "Bu yalnız ilk anahtardır: root, bir yönetici Yapay zekâ yetkileri ekranında parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "Esta es solo la primera llave: root sigue desactivado hasta que un administrador lo active en Permisos de IA con su contraseña. Para deshacerlo: clic derecho en el servidor → Quitar el permiso root.",
       "Çalışacak komut": "Comando que se ejecutará",
       "Terminalde çalıştır": "Ejecutar en el terminal",
-      "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici web panelinde root'u açar.": "El comando se está ejecutando en el terminal; escribe allí tu contraseña de sudo. Cuando termine, la segunda llave: un administrador activa root en el panel web.",
+      "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri ekranında root'u açar.": "El comando se está ejecutando en el terminal; escribe allí tu contraseña de sudo. Cuando termine, la segunda llave: un administrador activa root en Permisos de IA.",
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner.": "El comando se está ejecutando en el terminal; escribe allí tu contraseña de sudo. Cuando termine, el agente se vuelve a conectar y el dispositivo vuelve a ejecutarse como usuario.",
-      "Web'de yetkileri aç": "Abrir permisos en la web",
+      "Yapay zekâ yetkileri": "Permisos de IA",
+      "Cihaz bağlanınca İzleme ya da Cihazlar listesinde «Yapay zekâ yetkileri» ile root'u aç.": "Cuando el dispositivo se conecte, activa root con «Permisos de IA» en Monitorización o en la lista de Dispositivos.",
       "Bitti. Kapatmak için Enter'a bas.": "Listo. Pulsa Enter para cerrar.",
       "Terminal bulunamadı: gnome-terminal, konsole, xfce4-terminal ya da xterm kur.": "No se encontró ningún terminal: instala gnome-terminal, konsole, xfce4-terminal o xterm.",
       "Bu bilgisayarın terminali açılır ve ssh ile bu sunucuya bağlanır; SSH girişini ve sudo parolanı orada kendin yaparsın.": "Se abre el terminal de este ordenador y se conecta a este servidor con ssh; tú mismo inicias sesión y escribes tu contraseña de sudo allí.",
@@ -324,12 +328,13 @@
       "Bu sunucuda yeni bir terminal açılır ve aşağıdaki komut çalışır. Komut, WECOMMANDER ajanının servis kullanıcısına sudo izni veren bir sudoers dosyası yazar (/etc/sudoers.d/wecommander-agent) ve servisin sudo'yu engelleyen kısıtlamalarını gevşetir. Ajan kurulu değilse önce kurar.": "Un nouveau terminal s'ouvre sur ce serveur et exécute la commande ci-dessous. Elle écrit un fichier sudoers qui donne sudo à l'utilisateur de service de l'agent WECOMMANDER (/etc/sudoers.d/wecommander-agent) et assouplit les restrictions du service qui bloquent sudo. Si l'agent n'est pas installé, elle l'installe d'abord.",
       "Bu sunucuda yeni bir terminal açılır ve aşağıdaki komut çalışır. Komut, ajanın sudoers dosyasını siler ve servisin kısıtlamalarını geri getirir. Yapay zekâ bu cihazda artık root olarak çalışamaz.": "Un nouveau terminal s'ouvre sur ce serveur et exécute la commande ci-dessous. Elle supprime le fichier sudoers de l'agent et rétablit les restrictions du service. L'IA ne peut alors plus s'exécuter en root sur cet appareil.",
       "sudo parolanı terminalde kendin yazarsın; WECOMMANDER parolayı görmez ve saklamaz.": "Vous tapez vous-même votre mot de passe sudo dans le terminal ; WECOMMANDER ne le voit pas et ne l'enregistre pas.",
-      "Bu yalnız ilk anahtardır: root, bir yönetici web panelinde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "Ce n'est que la première clé : root reste désactivé jusqu'à ce qu'un administrateur l'active dans le panneau web avec son mot de passe. Pour annuler : clic droit sur le serveur → Retirer l'autorisation root.",
+      "Bu yalnız ilk anahtardır: root, bir yönetici Yapay zekâ yetkileri ekranında parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "Ce n'est que la première clé : root reste désactivé jusqu'à ce qu'un administrateur l'active dans Autorisations IA avec son mot de passe. Pour annuler : clic droit sur le serveur → Retirer l'autorisation root.",
       "Çalışacak komut": "Commande exécutée",
       "Terminalde çalıştır": "Exécuter dans le terminal",
-      "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici web panelinde root'u açar.": "La commande s'exécute dans le terminal ; tapez-y votre mot de passe sudo. Ensuite, la deuxième clé : un administrateur active root dans le panneau web.",
+      "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri ekranında root'u açar.": "La commande s'exécute dans le terminal ; tapez-y votre mot de passe sudo. Ensuite, la deuxième clé : un administrateur active root dans Autorisations IA.",
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner.": "La commande s'exécute dans le terminal ; tapez-y votre mot de passe sudo. Ensuite, l'agent se reconnecte et l'appareil repasse en utilisateur.",
-      "Web'de yetkileri aç": "Ouvrir les autorisations sur le web",
+      "Yapay zekâ yetkileri": "Autorisations IA",
+      "Cihaz bağlanınca İzleme ya da Cihazlar listesinde «Yapay zekâ yetkileri» ile root'u aç.": "Une fois l'appareil connecté, activez root avec « Autorisations IA » dans Surveillance ou la liste des appareils.",
       "Bitti. Kapatmak için Enter'a bas.": "Terminé. Appuyez sur Entrée pour fermer.",
       "Terminal bulunamadı: gnome-terminal, konsole, xfce4-terminal ya da xterm kur.": "Aucun terminal trouvé : installez gnome-terminal, konsole, xfce4-terminal ou xterm.",
       "Bu bilgisayarın terminali açılır ve ssh ile bu sunucuya bağlanır; SSH girişini ve sudo parolanı orada kendin yaparsın.": "Le terminal de cet ordinateur s'ouvre et se connecte à ce serveur avec ssh ; vous vous y connectez et tapez vous-même votre mot de passe sudo.",
@@ -380,14 +385,14 @@
         : T("Bu sunucuda yeni bir terminal açılır ve aşağıdaki komut çalışır. Komut, ajanın sudoers dosyasını siler ve servisin kısıtlamalarını geri getirir. Yapay zekâ bu cihazda artık root olarak çalışamaz.")),
       el("p", { class: "small muted" }, T("Bu bilgisayarın terminali açılır ve ssh ile bu sunucuya bağlanır; SSH girişini ve sudo parolanı orada kendin yaparsın.")),
       el("p", { class: "small muted" }, T("sudo parolanı terminalde kendin yazarsın; WECOMMANDER parolayı görmez ve saklamaz.")),
-      allow ? el("p", { class: "small muted" }, T("Bu yalnız ilk anahtardır: root, bir yönetici web panelinde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.")) : null,
+      allow ? el("p", { class: "small muted" }, T("Bu yalnız ilk anahtardır: root, bir yönetici Yapay zekâ yetkileri ekranında parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.")) : null,
       el("p", { class: "small" }, el("strong", {}, T("Çalışacak komut"))),
       el("code", {}, command),
       el("div", { class: "row" },
         el("button", { class: "primary", onclick: async () => {
           rootAsk = null;
           const result = await run("hybrid_root_terminal", { id: host.id, allow, closeText: T("Bitti. Kapatmak için Enter'a bas.") });
-          if (result) rootDone = { allow, url: result.permissionsUrl };
+          if (result) rootDone = { allow, deviceId: result.deviceId || null, deviceName: result.deviceName || host.label };
           render();
         } }, T("Terminalde çalıştır")),
         el("button", { class: "ghost", onclick: () => { rootAsk = null; render(); } }, T("Vazgeç"))));
@@ -395,11 +400,14 @@
 
   function rootNotice() {
     return el("div", { class: "card" },
+      rootDone.allow && !rootDone.deviceId ? el("p", { class: "small muted" }, T("Cihaz bağlanınca İzleme ya da Cihazlar listesinde «Yapay zekâ yetkileri» ile root'u aç.")) : null,
       el("p", { class: "small" }, rootDone.allow
-        ? T("Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici web panelinde root'u açar.")
+        ? T("Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri ekranında root'u açar.")
         : T("Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner.")),
       el("div", { class: "row" },
-        rootDone.allow ? el("button", { class: "primary", onclick: () => run("hybrid_open_permissions", { url: rootDone.url }) }, T("Web'de yetkileri aç")) : null,
+        rootDone.allow && rootDone.deviceId && window.openAiPermissions
+          ? el("button", { class: "primary", onclick: () => window.openAiPermissions({ kind: "device", id: rootDone.deviceId, name: rootDone.deviceName }) }, T("Yapay zekâ yetkileri"))
+          : null,
         el("button", { class: "ghost", onclick: () => { rootDone = null; render(); } }, "×")));
   }
 
@@ -543,6 +551,11 @@
       sw.addEventListener("change", () => setAccess(host, { remote: sw.checked }));
       body.push(el("label", { class: "switch" }, sw, " " + T("Uzak yapay zekâlar (ChatGPT web ve mobil, Claude.ai)")));
       if (host.remote && !host.servedHere) body.push(el("p", { class: "small muted" }, T("Başka bir bilgisayar üzerinden paylaşılıyor.")));
+      // Shared through this computer: its AI permissions (the gateway's target).
+      if (host.targetId && window.openAiPermissions) {
+        body.push(el("div", { class: "row" }, el("button", { class: "mini",
+          onclick: () => window.openAiPermissions({ kind: "ssh", id: host.targetId, name: host.label }) }, T("Yapay zekâ yetkileri"))));
+      }
       const preset = el("select", { "aria-label": T("Onaylı (önerilen)") },
         el("option", { value: "approval", selected: host.preset !== "readonly" }, T("Onaylı (önerilen)")),
         el("option", { value: "readonly", selected: host.preset === "readonly" }, T("Salt okunur")));

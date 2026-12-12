@@ -367,5 +367,12 @@
  "Yeniden adlandırılamadı.": "Konnte nicht umbenannt werden.",
  "Yeniden dene": "Erneut versuchen",
  "{0} klasörü ve içindekiler silinsin mi?": "Ordner {0} mit seinem gesamten Inhalt löschen?",
- "İzin verilen klasörler": "Erlaubte Ordner"
+ "İzin verilen klasörler": "Erlaubte Ordner",
+ "Bu ayarları yapay zekâ istemcileri değiştiremez.": "KI-Clients können diese Einstellungen nicht ändern.",
+ "Komut kalıbı": "Befehlsmuster",
+ "Yapay zekânın bu SSH sunucusunda ne yapabileceğini seç. Sunucuya bu bilgisayar üzerinden erişilir:": "Lege fest, was die KI auf diesem SSH-Server darf. Er wird über diesen Computer erreicht:",
+ "Bu sunucu yapay zekâyla paylaşılmıyor. Önce Yapay zekâ erişimi sayfasında paylaş.": "Dieser Server ist nicht für KI freigegeben. Gib ihn zuerst auf der Seite „KI-Zugriff“ frei.",
+ "Bu yalnız ilk anahtardır: root, bir yönetici Yapay zekâ yetkileri'nde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.": "Das ist nur der erste Schlüssel: Root bleibt aus, bis ein Admin es unter KI-Berechtigungen mit seinem Passwort einschaltet. Rückgängig: Rechtsklick auf den Server → Root-Berechtigung entfernen.",
+ "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri'nde root'u açar.": "Der Befehl läuft im Terminal; gib dort dein sudo-Passwort ein. Danach der zweite Schlüssel: Ein Admin schaltet Root unter KI-Berechtigungen ein.",
+ "Yapay zekâ yetkilerini aç": "KI-Berechtigungen öffnen"
 }

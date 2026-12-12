@@ -58,12 +58,6 @@ public class AgentDevicesTests
     }
 
     [Fact]
-    public void WebPanelLinksCarryTheDevice()
-    {
-        Assert.Equal("https://wecommander.app/devices?permissions=abc", AgentDevices.PermissionsUrl("https://wecommander.app", "abc"));
-    }
-
-    [Fact]
     public void TheSignatureChangesOnlyWithWhatTheListShows()
     {
         var a = new[] { D("1", "web", "linux", true), D("2", "db", "linux", false) };

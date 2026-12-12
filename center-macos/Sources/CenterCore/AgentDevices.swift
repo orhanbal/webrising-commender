@@ -59,8 +59,4 @@ public enum AgentDevices {
         guard let dot = name.firstIndex(of: "."), dot != name.startIndex, !(name.first?.isNumber ?? false) else { return name }
         return String(name[..<dot])
     }
-
-    public static func permissionsURL(server: String, deviceId: String) -> String {
-        RootSetup.permissionsURL(server: server, deviceId: deviceId)
-    }
 }

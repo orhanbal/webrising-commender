@@ -39,9 +39,12 @@ public class RootSetupTests
     }
 
     [Fact]
-    public void ThePermissionsLinkOpensTheDeviceOrTheList()
+    public void ADeviceFindsTheSavedHostToRunTheRootCommandOn()
     {
-        Assert.Equal("https://wecommander.app/devices?permissions=d%201", RootSetup.PermissionsUrl("https://wecommander.app/", "d 1"));
-        Assert.Equal("https://wecommander.app/devices", RootSetup.PermissionsUrl("https://wecommander.app", null));
+        var device = Linux("d1", "web-1");
+        Assert.Equal("h1", RootSetup.HostFor(device, [Host("Web", "web-1.example.com")])?.Id);
+        Assert.Null(RootSetup.HostFor(device, [Host("Web", "web-1", "telnet")]));
+        Assert.Null(RootSetup.HostFor(device, [Host("db", "10.0.0.5")]));
+        Assert.Null(RootSetup.HostFor(new Device { Id = "w", Name = "web-1", Platform = "windows" }, [Host("Web", "web-1")]));
     }
 }

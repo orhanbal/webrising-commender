@@ -267,6 +267,83 @@
     </div>
   </div>
 
+  <!-- Yapay zekâ yetkileri: one device's or shared SSH server's AI permissions (perms.rs). -->
+  <div id="permScreen" hidden>
+    <div class="screenhead">
+      <button id="permBack" class="icon" title="Geri (Esc)" aria-label="Geri">←</button>
+      <h2 id="permTitle" class="screen-title ellipsis"></h2>
+    </div>
+    <p id="permStatus" class="small muted" hidden></p>
+    <p id="permLoadError" class="error" role="alert" hidden></p>
+    <div id="permBody" hidden>
+      <p id="permDescription" class="small muted"></p>
+      <div id="permReadonly" class="card small" hidden>
+        <strong>Bu sunucu salt okunur paylaşılıyor</strong>
+        <div class="muted">O bilgisayarda salt okunur seçildiği için güven seviyesi ne olursa olsun yapay zekâ bu sunucuda komut çalıştıramaz ve değişiklik yapamaz.</div>
+      </div>
+      <div id="permBadges" class="permbadges"></div>
+      <p id="permUntil" class="small muted" hidden></p>
+
+      <fieldset>
+        <legend><strong>Güven seviyesi</strong></legend>
+        <div id="permTrust"></div>
+        <div id="permDurations" hidden>
+          <div class="small"><strong>Süre</strong></div>
+          <div id="permDurationButtons" class="row tight"></div>
+          <p id="permNoLimit" class="small warntext" hidden>Süre sınırı olmadan tam güven, siz değiştirene kadar açık kalır.</p>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend><strong>Çalıştıran kullanıcı</strong></legend>
+        <label class="permopt"><input type="radio" name="permRunAs" id="permUser" value="user"><span><strong>Kullanıcı olarak</strong><span id="permUserText" class="small muted block"></span></span></label>
+        <label class="permopt" id="permRootOpt"><input type="radio" name="permRunAs" id="permRoot" value="root"><span><strong>Root olarak</strong><span id="permRootText" class="small muted block"></span></span></label>
+        <div id="permRootOff" class="card small" hidden>
+          <strong id="permRootOffTitle"></strong>
+          <div id="permRootOffText" class="muted"></div>
+          <div id="permRootCmd" class="cmd" hidden><code id="permRootCmdText"></code><button id="permRootCopy" class="mini">Kopyala</button></div>
+          <p id="permRootHint" class="small muted" hidden>Ya da WECOMMANDER uygulamasında sunucuya sağ tıkla → Yapay zekâya root izni ver</p>
+          <button id="permRootSsh" class="mini" hidden>Yapay zekâya root izni ver (SSH sunucuları)</button>
+        </div>
+        <div id="permRootWarn" class="card warn small" hidden>
+          <strong>Root tam yönetici yetkisidir</strong>
+          <div>Yapay zekâ bu makinede her şeyi değiştirebilir. Değişiklik tüm yöneticilere e-postayla bildirilir ve denetim kaydına yazılır.</div>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend><strong>Güvenlik ağı</strong></legend>
+        <label class="permopt"><input type="checkbox" id="permSafety"><span><strong>Güvenlik ağı açık</strong><span class="small muted block">Root ve tam güvende bile şu komutlar hiç çalışmaz: rm -rf /, disk biçimlendirme ve üzerine yazma (mkfs, wipefs, dd), fork bomb, kapatma/yeniden başlatma ve agent servisini silme.</span></span></label>
+        <label class="permopt nested" id="permPowerOpt"><input type="checkbox" id="permPower"><span>Kapatma ve yeniden başlatma komutlarına izin ver</span></label>
+        <div id="permSafetyWarn" class="card warn small" hidden>
+          <strong>Güvenlik ağını kapatmak geri alınamaz hatalara izin verir</strong>
+          <div>Değişiklik tüm yöneticilere e-postayla bildirilir ve denetim kaydına yazılır.</div>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend><strong>İzinli komutlar</strong></legend>
+        <p class="small muted">Standart seviyede bu komutlarla başlayan process_exec çağrıları onaysız çalışır. Kabuk karakterleri, yorumlayıcılar, sudo ve silme komutları hiçbir zaman eklenemez.</p>
+        <p id="permAllowError" class="small warntext" hidden></p>
+        <ul id="permAllowList" class="plain allowlist"></ul>
+        <p id="permAllowEmpty" class="small muted" hidden></p>
+        <div class="row tight">
+          <input type="text" id="permPattern" class="mono grow" placeholder="df -h" maxlength="512" aria-label="Komut kalıbı" autocomplete="off" spellcheck="false">
+          <button id="permAdd">Ekle</button>
+        </div>
+        <p id="permAddHint" class="small muted" hidden>Eklemek için aşağıya mevcut şifreni yaz.</p>
+      </fieldset>
+
+      <label id="permPasswordBox" hidden>Mevcut şifren
+        <input type="password" id="permPassword" autocomplete="current-password">
+      </label>
+      <div id="permNotice" hidden></div>
+      <div class="row">
+        <button id="permSave" class="primary">Kaydet</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Linux: SSH servers shared with remote AI through this computer (hybrid.js). -->
   <div id="tab-ssh" class="tab" hidden></div>
 

@@ -16,6 +16,7 @@ mod hybrid;
 mod hybrid;
 mod live;
 mod oplog;
+mod perms;
 mod procs;
 mod sched;
 mod selfupdate;
@@ -2512,6 +2513,12 @@ fn main() {
             procs::processes_view,
             procs::processes_close,
             procs::process_kill,
+            perms::permissions_open,
+            perms::permissions_check,
+            perms::permissions_save,
+            perms::permissions_allow_add,
+            perms::permissions_allow_remove,
+            perms::permissions_close,
             workspace::files_roots,
             workspace::files_list,
             workspace::file_open,
@@ -2543,8 +2550,7 @@ fn main() {
             hybrid::hybrid_verify,
             hybrid::hybrid_set,
             hybrid::hybrid_delete,
-            hybrid::hybrid_root_terminal,
-            hybrid::hybrid_open_permissions
+            hybrid::hybrid_root_terminal
         ])
         .run(tauri::generate_context!())
         .expect("WECOMMANDER Management Center failed to start");

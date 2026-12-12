@@ -130,28 +130,25 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
         await SendAsync(HttpMethod.Post, "/api/trust/autonomy", token, body, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Agent permissions of one device (docs/AI_PERMISSIONS.md). Widening needs the account password.</summary>
-    public async Task SetTrustAsync(string token, string deviceId, string level, int? minutes, string? password, CancellationToken ct = default)
-    {
-        var body = new JsonObject { ["level"] = level };
-        if (minutes is not null) body["minutes"] = minutes;
-        if (!string.IsNullOrEmpty(password)) body["currentPassword"] = password;
-        await SendAsync(HttpMethod.Put, $"/api/devices/{DeviceGuid(deviceId):D}/trust", token, body, ct).ConfigureAwait(false);
-    }
+    /// <summary>The person's SSH servers shared with remote AI, with their AI permissions.</summary>
+    public Task<List<SshTarget>> SshTargetsAsync(string token, CancellationToken ct = default) =>
+        ItemsAsync<SshTarget>("/api/ssh-targets", token, ct);
 
-    public async Task SetRunAsAsync(string token, string deviceId, bool root, string? password, CancellationToken ct = default)
-    {
-        var body = new JsonObject { ["runAs"] = root ? "root" : "user" };
-        if (!string.IsNullOrEmpty(password)) body["currentPassword"] = password;
-        await SendAsync(HttpMethod.Put, $"/api/devices/{DeviceGuid(deviceId):D}/run-as", token, body, ct).ConfigureAwait(false);
-    }
+    /// <summary>One request of an AI permissions save (Core/AiPermissions.cs builds them).</summary>
+    public async Task SendPermissionAsync(string token, AiPermissionRequest request, CancellationToken ct = default) =>
+        await SendAsync(new HttpMethod(request.Method), request.Path, token, request.Body, ct).ConfigureAwait(false);
 
-    public async Task SetSafetyNetAsync(string token, string deviceId, bool enabled, string? password, CancellationToken ct = default)
-    {
-        var body = new JsonObject { ["enabled"] = enabled };
-        if (!string.IsNullOrEmpty(password)) body["currentPassword"] = password;
-        await SendAsync(HttpMethod.Put, $"/api/devices/{DeviceGuid(deviceId):D}/safety-net", token, body, ct).ConfigureAwait(false);
-    }
+    /// <summary>The subject's allowed commands.</summary>
+    public async Task<List<AllowlistEntry>> CommandAllowlistAsync(string token, AiPermissionSubject subject, CancellationToken ct = default) =>
+        AiPermissions.ParseAllowlist(await SendAsync(HttpMethod.Get, PermissionPath(subject) + "/command-allowlist", token, null, ct).ConfigureAwait(false));
+
+    public async Task RemoveAllowedCommandAsync(string token, AiPermissionSubject subject, string entryId, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Delete, AiPermissions.RemovePath(subject, entryId) ?? throw InvalidRequest(), token, null, ct).ConfigureAwait(false);
+
+    private static string PermissionPath(AiPermissionSubject subject) => AiPermissions.BasePath(subject) ?? throw InvalidRequest();
+
+    private static GatewayException InvalidRequest() =>
+        new(GatewayErrorKind.Http, 400, "invalid_request", Texts.ForErrorCode("invalid_request", 400));
 
     private static Guid DeviceGuid(string id) => Guid.TryParse(id, out var guid)
         ? guid

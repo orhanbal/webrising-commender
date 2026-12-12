@@ -67,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             return (server: self.model.settings.server, devices: self.model.devices)
         }
         servers.startLibrarySync()
+        AiPermissionsWindows.servers = servers
+        AiPermissionsWindows.showServers = { [weak self] in self?.showServers() }
         servers.loadTutorial(step: model.settings.tutorialStep, off: model.settings.tutorialOff)
         servers.onTutorialChange = { [weak self] step, off in self?.model.rememberTutorial(step: step, off: off) }
         servers.scheduled = scheduled

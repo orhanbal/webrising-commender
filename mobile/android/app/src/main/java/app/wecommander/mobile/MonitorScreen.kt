@@ -51,6 +51,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,6 +96,7 @@ fun MonitorScreen(
     onProcesses: (String) -> Unit = {},
     onTerminal: (String) -> Unit = {},
     onFiles: (String) -> Unit = {},
+    onPermissions: (PermissionRef) -> Unit = {},
 ) {
     var segment by rememberSaveable { mutableStateOf(MonitorSegment.Devices) }
     val progress = mergedProgress(state.devices, monitor.items)
@@ -118,7 +125,9 @@ fun MonitorScreen(
             )
         }
         when (segment) {
-            MonitorSegment.Devices -> MonitorDevices(state, monitor, progress, Modifier.weight(1f), model, onProcesses, onTerminal, onFiles)
+            MonitorSegment.Devices -> MonitorDevices(
+                state, monitor, progress, Modifier.weight(1f), model, onProcesses, onTerminal, onFiles, onPermissions,
+            )
             MonitorSegment.Live -> LiveActivityScreen(state, monitor, live, Modifier.weight(1f), model)
         }
     }
@@ -143,6 +152,7 @@ private fun MonitorDevices(
     onProcesses: (String) -> Unit,
     onTerminal: (String) -> Unit,
     onFiles: (String) -> Unit,
+    onPermissions: (PermissionRef) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -205,6 +215,7 @@ private fun MonitorDevices(
                         onProcesses = { onProcesses(item.id) },
                         onTerminal = { onTerminal(item.id) },
                         onFiles = { onFiles(item.id) },
+                        onPermissions = { onPermissions(PermissionRef.of(item)) },
                     )
                 }
             }
@@ -290,7 +301,10 @@ fun MonitorCard(
     onProcesses: (() -> Unit)? = null,
     onTerminal: (() -> Unit)? = null,
     onFiles: (() -> Unit)? = null,
+    /** Yapay zekâ yetkileri (in the card's menu; an "ssh" item opens its SSH target). */
+    onPermissions: (() -> Unit)? = null,
 ) {
+    var menu by remember { mutableStateOf(false) }
     Card(
         Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -321,6 +335,19 @@ fun MonitorCard(
                 }
                 platformName(item.platform)?.let {
                     Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (onPermissions != null) {
+                    Box {
+                        IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Outlined.MoreVert, stringResource(R.string.more_actions))
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.permissions)) },
+                                onClick = { menu = false; onPermissions() },
+                            )
+                        }
+                    }
                 }
             }
             if (item.isSsh) {

@@ -149,29 +149,31 @@ class Api(base: String, private val token: String? = null) {
         request("POST", "/api/trust/autonomy", body)
     }
 
-    // ---- AI permissions of one device (docs/AI_PERMISSIONS.md); widening needs the account password ----
+    // ---- Yapay zekâ yetkileri of a device or a shared SSH server (docs/AI_PERMISSIONS.md; AiPermissions.kt) ----
+    // Widening needs the account password; 403 reauthentication_failed / forbidden come as [Error.Http].
 
-    fun setTrust(deviceId: String, level: String, minutes: Int?, password: String?) {
-        requireId(deviceId)
-        val body = JSONObject().put("level", level)
-        minutes?.let { body.put("minutes", it) }
-        if (!password.isNullOrEmpty()) body.put("currentPassword", password)
-        request("PUT", "/api/devices/${deviceId.lowercase()}/trust", body)
+    /** Shared SSH servers with their AI permissions (target_id = the İzleme item's id). */
+    fun sshTargets(): List<PermissionSubject> = parseSshTargets(request("GET", "/api/ssh-targets"))
+
+    /** One call of a save (see [permissionRequests]). */
+    fun permissionCall(call: PermissionRequest) {
+        request(call.method, call.path, call.body)
     }
 
-    fun setRunAs(deviceId: String, root: Boolean, password: String?) {
-        requireId(deviceId)
-        val body = JSONObject().put("runAs", if (root) "root" else "user")
-        if (!password.isNullOrEmpty()) body.put("currentPassword", password)
-        request("PUT", "/api/devices/${deviceId.lowercase()}/run-as", body)
+    fun commandAllowlist(ref: PermissionRef): List<AllowEntry> =
+        parseAllowlist(request("GET", "${permissionBase(ref)}/command-allowlist"))
+
+    /** 400 pattern_not_allowed, 409 pattern_exists / allowlist_full, 403 reauthentication_failed. */
+    fun addCommandAllowlist(ref: PermissionRef, pattern: String, password: String) {
+        request("POST", "${permissionBase(ref)}/command-allowlist", allowlistAddBody(pattern, password))
     }
 
-    fun setSafetyNet(deviceId: String, enabled: Boolean, password: String?) {
-        requireId(deviceId)
-        val body = JSONObject().put("enabled", enabled)
-        if (!password.isNullOrEmpty()) body.put("currentPassword", password)
-        request("PUT", "/api/devices/${deviceId.lowercase()}/safety-net", body)
+    fun removeCommandAllowlist(ref: PermissionRef, entryId: String) {
+        requireId(entryId)
+        request("DELETE", "${permissionBase(ref)}/command-allowlist/${entryId.lowercase()}")
     }
+
+    private fun permissionBase(ref: PermissionRef): String = ref.basePath ?: throw Error.Http(400, "invalid_request")
 
     // ---- Süreçler: one device's processes, and ending one (an admin's click is the approval) ----
 
@@ -347,6 +349,10 @@ data class Device(
     val rootCapable: Boolean = false,
     /** Destructive commands are always refused (on unless turned off). */
     val safetyNet: Boolean = true,
+    /** The safety net lets shutdown and reboot through. */
+    val safetyNetAllowPower: Boolean = false,
+    /** The agent itself runs as root. */
+    val agentRoot: Boolean = false,
     val agentVersion: String? = null,
     /** null: the server does not know. */
     val updateAvailable: Boolean? = null,
@@ -369,6 +375,8 @@ data class Device(
             runAs = json.optNullable("run_as") ?: json.optNullable("runAs"),
             rootCapable = json.optBoolean("root_capable", json.optBoolean("rootCapable", false)),
             safetyNet = json.optBoolean("safety_net", json.optBoolean("safetyNet", true)),
+            safetyNetAllowPower = json.optBoolean("safety_net_allow_power", json.optBoolean("safetyNetAllowPower", false)),
+            agentRoot = json.optBoolean("agent_root", json.optBoolean("agentRoot", false)),
             agentVersion = json.optNullable("agent_version") ?: json.optNullable("agentVersion"),
             updateAvailable = json.optBooleanOrNull("update_available") ?: json.optBooleanOrNull("updateAvailable"),
             updateVia = json.optNullable("update_via") ?: json.optNullable("updateVia"),

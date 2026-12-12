@@ -149,7 +149,7 @@ function renderDevices() {
          d.agentVersion ? "sürüm " + d.agentVersion : null,
          d.trustLevel === "full" ? `otonom (${until(d.trustFullUntil)})` : d.trustLevel === "strict" ? "sıkı" : "standart"]
           .filter(Boolean).join(" · ")),
-      d.online ? el("div", { class: "row cardactions" }, ...deviceButtons(d)) : null,
+      actionRow([...(d.online ? deviceButtons(d) : []), permsButton({ kind: "device", id: d.id, name: d.name })]),
       updateControls(d, progressFor(d.id))))));
 }
 
@@ -405,12 +405,17 @@ function monitorCard(c) {
       c.address ? el("button", { class: "addr", title: "Kopyala", onclick: (e) => copyText(c.address, e.currentTarget, c.address) }, c.address) : null,
       ...details.map((d) => el("span", {}, d))));
   }
-  // SSH servers have no agent: no Süreçler, no Güncelle.
-  if (c.ssh) return el("li", { class: "item mon" }, head, ...body);
-  if (stateName === "online") {
-    body.push(el("div", { class: "row cardactions" },
-      ...deviceButtons({ id: c.id, name: c.name, canEndProcesses: c.canEndProcesses === true })));
+  // SSH servers have no agent: no Süreçler, no Güncelle; their permissions
+  // are the SSH target's (the card id is its target_id).
+  if (c.ssh) {
+    const actions = actionRow([permsButton({ kind: "ssh", id: c.id, name: c.name })]);
+    if (actions) body.push(actions);
+    return el("li", { class: "item mon" }, head, ...body);
   }
+  const actions = actionRow([
+    ...(stateName === "online" ? deviceButtons({ id: c.id, name: c.name, canEndProcesses: c.canEndProcesses === true }) : []),
+    permsButton({ kind: "device", id: c.id, name: c.name })]);
+  if (actions) body.push(actions);
   return el("li", { class: "item mon" }, head, ...body,
     updateControls(Object.assign({ id: c.id, name: c.name, online: c.online }, device), progressFor(c.id, c.updateView)));
 }
@@ -850,14 +855,15 @@ function closeProcs() {
   leaveScreen("procScreen");
 }
 
-// A device screen (Süreçler, Terminal, Dosyalar) takes the whole panel; only
+// A device screen (Süreçler, Terminal, Dosyalar, Yapay zekâ yetkileri) takes the whole panel; only
 // one is open at a time.
-const SCREENS = ["procScreen", "termScreen", "fileScreen"];
+const SCREENS = ["procScreen", "termScreen", "fileScreen", "permScreen"];
 
 function enterScreen(id) {
   if (id !== "procScreen") closeProcs();
   if (id !== "termScreen") closeTerm();
   if (id !== "fileScreen") closeFiles();
+  if (id !== "permScreen") closePerms();
   document.querySelector(".tabs").hidden = true;
   for (const panel of document.querySelectorAll(".tab")) panel.hidden = true;
   for (const screen of SCREENS) $(screen).hidden = screen !== id;
@@ -973,6 +979,229 @@ $("procSearch").addEventListener("input", reviewProcs);
 $("procSort").addEventListener("change", () => { procs.sort = $("procSort").value; reviewProcs(); });
 $("procConfirmNo").addEventListener("click", () => { procs.confirm = null; renderProcs(); });
 $("procConfirmYes").addEventListener("click", killProc);
+
+// ---- Yapay zekâ yetkileri: a device's or shared SSH server's AI permissions ----
+// perms.rs reads the subject, decides what needs the password, builds the
+// requests and words the errors; this page only keeps the controls.
+const perms = { subject: null, view: null, form: null, plan: null, busy: false, checkGen: 0 };
+
+function permsOpen() { return !!perms.subject; }
+
+// subject: { kind: "device" | "ssh", id, name }. Also used by hybrid.js.
+function openPerms(subject) {
+  perms.subject = { kind: subject.kind, id: subject.id, name: subject.name || "" };
+  perms.view = null; perms.form = null; perms.plan = null; perms.busy = false;
+  $("permPassword").value = "";
+  $("permPattern").value = "";
+  enterScreen("permScreen");
+  renderPerms();
+  loadPerms();
+}
+window.openAiPermissions = openPerms;
+
+function closePerms() {
+  if (!permsOpen()) return;
+  perms.subject = null; perms.view = null; perms.form = null; perms.plan = null;
+  $("permPassword").value = "";
+  invoke("permissions_close").catch(() => {});
+  leaveScreen("permScreen");
+}
+
+async function loadPerms() {
+  const subject = perms.subject;
+  try {
+    const view = await invoke("permissions_open", subject);
+    if (perms.subject !== subject) return;
+    setPermView(view);
+  } catch (error) {
+    if (perms.subject !== subject) return;
+    perms.view = { error: errorText(error), title: "Yapay zekâ yetkileri — " + subject.name };
+    renderPerms();
+  }
+}
+
+// A fresh view from the app: the controls start from the current values.
+function setPermView(view) {
+  perms.view = view;
+  perms.form = view.form ? Object.assign({ duration: null }, view.form) : null;
+  perms.plan = null;
+  renderPerms();
+  if (perms.form) checkPerms();
+}
+
+async function checkPerms() {
+  if (!perms.form) return;
+  const gen = ++perms.checkGen;
+  try {
+    const plan = await invoke("permissions_check", { form: perms.form });
+    if (gen === perms.checkGen && permsOpen()) { perms.plan = plan; renderPerms(); }
+  } catch (_) { /* the screen closed */ }
+}
+
+function setPermForm(changes) {
+  Object.assign(perms.form, changes);
+  if (perms.view) perms.view.notice = null;
+  renderPerms();
+  checkPerms();
+}
+
+function renderPerms() {
+  if (!permsOpen()) return;
+  const v = perms.view;
+  $("permTitle").textContent = (v && v.title) || "Yapay zekâ yetkileri — " + perms.subject.name;
+  $("permStatus").hidden = !!v;
+  $("permStatus").textContent = v ? "" : "Okunuyor…";
+  $("permLoadError").hidden = !(v && v.error);
+  $("permLoadError").textContent = (v && v.error) || "";
+  const ready = !!(v && !v.error && perms.form);
+  $("permBody").hidden = !ready;
+  if (!ready) return;
+  const f = perms.form;
+  const p = perms.plan || {};
+  $("permDescription").textContent = v.description;
+  $("permReadonly").hidden = !v.readonly;
+  $("permBadges").replaceChildren(...v.badges.map((b) => el("span", { class: "permbadge" + (b.warn ? " warn" : "") }, b.text)));
+  $("permUntil").hidden = !v.untilText;
+  $("permUntil").textContent = v.untilText || "";
+
+  $("permTrust").replaceChildren(...v.trustOptions.map((o) => {
+    const input = el("input", { type: "radio", name: "permTrust", value: o.key, checked: f.trust === o.key, disabled: perms.busy });
+    input.addEventListener("change", () => setPermForm({ trust: o.key, duration: null }));
+    return el("label", { class: "permopt" + (f.trust === o.key ? " selected" : "") }, input,
+      el("span", {}, el("strong", {}, o.title), o.current ? el("span", { class: "muted" }, " · şu an") : null,
+        el("span", { class: "small muted block" }, o.text)));
+  }));
+  $("permDurations").hidden = f.trust !== "full";
+  const chosen = p.durationIndex == null ? null : p.durationIndex;
+  $("permDurationButtons").replaceChildren(...v.durations.map((label, i) => el("button", {
+    class: "mini", "aria-pressed": chosen === i ? "true" : "false", disabled: perms.busy,
+    onclick: () => setPermForm({ duration: i }),
+  }, label)));
+  $("permNoLimit").hidden = !p.noLimitWarning;
+
+  $("permUser").checked = f.runAs !== "root";
+  $("permRoot").checked = f.runAs === "root";
+  $("permUser").disabled = perms.busy;
+  $("permRoot").disabled = perms.busy || !v.rootCapable;
+  $("permUser").closest("label").classList.toggle("selected", f.runAs !== "root");
+  $("permRootOpt").classList.toggle("selected", f.runAs === "root");
+  $("permRootOpt").classList.toggle("disabled", !v.rootCapable);
+  $("permUserText").textContent = v.userText;
+  $("permRootText").textContent = v.rootText;
+  $("permRootOff").hidden = !v.rootOffTitle;
+  $("permRootOffTitle").textContent = v.rootOffTitle || "";
+  $("permRootOffText").textContent = v.rootOffText || "";
+  $("permRootCmd").hidden = !v.rootCommand;
+  $("permRootCmdText").textContent = v.rootCommand || "";
+  // Linux: the SSH tab already has "Yapay zekâya root izni ver" for saved servers.
+  const sshTab = !!(state && state.hybrid);
+  $("permRootSsh").hidden = !v.rootCommand || !sshTab;
+  $("permRootHint").hidden = !v.rootCommand || sshTab;
+  $("permRootWarn").hidden = !p.rootWarning;
+
+  $("permSafety").checked = f.safety;
+  $("permSafety").disabled = perms.busy;
+  $("permPowerOpt").hidden = !f.safety;
+  $("permPower").checked = f.power;
+  $("permPower").disabled = perms.busy;
+  $("permSafetyWarn").hidden = !p.safetyWarning;
+
+  $("permAllowError").hidden = !v.allowError;
+  $("permAllowError").textContent = v.allowError || "";
+  $("permAllowList").replaceChildren(...v.allow.map((a) => el("li", {},
+    el("code", {}, a.pattern),
+    el("button", { class: "ghost mini", disabled: perms.busy, onclick: () => removePattern(a.id) }, "Kaldır"))));
+  $("permAllowEmpty").hidden = v.allow.length > 0 || !!v.allowError;
+  $("permAllowEmpty").textContent = v.allowEmptyText;
+  const pattern = $("permPattern").value.trim();
+  const password = $("permPassword").value;
+  // Adding a command always needs the password; so does a widening change.
+  const showPassword = !!p.needsPassword || pattern.length > 0;
+  $("permPasswordBox").hidden = !showPassword;
+  $("permAdd").disabled = perms.busy || !pattern || !password;
+  $("permAddHint").hidden = !pattern || !!password;
+  $("permSave").disabled = perms.busy || !p.changed || (p.needsPassword && !password);
+  $("permSave").textContent = perms.busy ? "Kaydediliyor…" : "Kaydet";
+  const notice = noticeNode(v.notice);
+  $("permNotice").hidden = !notice;
+  $("permNotice").replaceChildren(...(notice ? [notice] : []));
+}
+
+// Runs one change; returns the fresh view (null on a refusal, shown as the notice).
+async function permCall(command, args) {
+  if (perms.busy || !permsOpen()) return null;
+  const subject = perms.subject;
+  perms.busy = true;
+  renderPerms();
+  try {
+    const view = await invoke(command, args);
+    return perms.subject === subject ? view : null;
+  } catch (error) {
+    if (perms.subject === subject && perms.view) perms.view.notice = { ok: false, text: errorText(error) };
+    return null;
+  } finally {
+    perms.busy = false;
+    if (perms.subject === subject) renderPerms();
+  }
+}
+
+// Shows a fresh view; the choices stay when `keep` (a refusal, or an
+// allowlist change while other choices are pending).
+function showPermResult(view, keep) {
+  const form = perms.form;
+  setPermView(view);
+  if (keep && form && perms.form) { perms.form = Object.assign({}, form); renderPerms(); checkPerms(); }
+}
+
+async function savePerms() {
+  const view = await permCall("permissions_save", { form: perms.form, password: $("permPassword").value });
+  if (!view) return;
+  const ok = !!(view.notice && view.notice.ok);
+  if (ok) $("permPassword").value = "";
+  showPermResult(view, !ok);
+}
+
+async function addPattern() {
+  const pattern = $("permPattern").value.trim();
+  const password = $("permPassword").value;
+  if (!pattern || !password) return;
+  const view = await permCall("permissions_allow_add", { pattern, password });
+  if (!view) return;
+  $("permPattern").value = "";
+  $("permPassword").value = "";
+  showPermResult(view, true);
+}
+
+async function removePattern(entry) {
+  const view = await permCall("permissions_allow_remove", { entry });
+  if (view) showPermResult(view, true);
+}
+
+$("permBack").addEventListener("click", closePerms);
+$("permUser").addEventListener("change", () => setPermForm({ runAs: "user" }));
+$("permRoot").addEventListener("change", () => setPermForm({ runAs: "root" }));
+$("permSafety").addEventListener("change", () => setPermForm({ safety: $("permSafety").checked }));
+$("permPower").addEventListener("change", () => setPermForm({ power: $("permPower").checked }));
+$("permPassword").addEventListener("input", renderPerms);
+$("permPattern").addEventListener("input", renderPerms);
+$("permPattern").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addPattern(); } });
+$("permAdd").addEventListener("click", addPattern);
+$("permSave").addEventListener("click", savePerms);
+$("permRootCopy").addEventListener("click", (e) => copyText($("permRootCmdText").textContent, e.currentTarget));
+$("permRootSsh").addEventListener("click", () => { closePerms(); selectTab("ssh"); });
+
+// "Yapay zekâ yetkileri" on a device row or an İzleme card (admins only:
+// the routes need the admin or owner role).
+function permsButton(subject) {
+  if (!canUpdate()) return null;
+  return el("button", { class: "mini", title: "Yapay zekânın burada ne yapabileceği", onclick: () => openPerms(subject) }, "Yapay zekâ yetkileri");
+}
+
+// The buttons under a device or card; nothing when there are none.
+function actionRow(buttons) {
+  const shown = buttons.filter(Boolean);
+  return shown.length ? el("div", { class: "row cardactions" }, ...shown) : null;
+}
 
 function procsButton(device) {
   return el("button", { class: "mini", title: "Bu cihazda çalışan süreçler", onclick: () => openProcs(device) }, "Süreçler");
@@ -1793,7 +2022,7 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
-    if (state.phase !== "signedIn") { closeProcs(); closeTerm(); closeFiles(); tasks.view = null; tasks.pane = null; tasks.notice = null; }
+    if (state.phase !== "signedIn") { closeProcs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; }
     if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
     if (state.phase === "signedIn" && tab === "tasks") loadTasks();
   }
@@ -1888,11 +2117,13 @@ $("agentOffYes").addEventListener("click", async () => { $("agentConfirm").hidde
 $("closePanel").addEventListener("click", () => invoke("hide_panel"));
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
-  // Esc leaves Süreçler, Terminal, Dosyalar (the editor first) or a task
+  // Esc leaves Süreçler, Terminal, Dosyalar (the editor first), Yapay zekâ
+  // yetkileri or a task
   // form first, then hides the panel.
   if (procsOpen()) { closeProcs(); return; }
   if (termOpen()) { closeTerm(); return; }
   if (filesOpen()) { filesBack(); return; }
+  if (permsOpen()) { closePerms(); return; }
   if (tab === "tasks" && tasks.pane) { closePane(); return; }
   invoke("hide_panel");
 });

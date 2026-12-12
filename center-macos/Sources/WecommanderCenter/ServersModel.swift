@@ -29,8 +29,8 @@ final class TerminalSession: ObservableObject, Identifiable {
 struct RootSetupDone: Identifiable {
     let id = UUID()
     let allow: Bool
-    /// The web page where an admin turns root on (nil: not signed in, or after "remove").
-    let permissionsURL: String?
+    /// The agent device on that server, whose "Yapay zekâ yetkileri" turns root on (nil: not found, or after "remove").
+    let device: Device?
 }
 
 /// What the connect sheet is asking for.
@@ -338,11 +338,11 @@ final class ServersModel: ObservableObject {
     private func typePending(_ command: String, allow: Bool, into sessionId: String, host: CoreHost) {
         guard let core else { return }
         Task { try? await core.call("terminal.write", ["sessionId": sessionId, "data": command + "\r"]) }
-        var url: String?
-        if allow, let account = account?() {
-            url = RootSetup.permissionsURL(server: account.server, deviceId: RootSetup.matchDevice(host, in: account.devices))
+        var device: Device?
+        if allow, let account = account?(), let id = RootSetup.matchDevice(host, in: account.devices) {
+            device = account.devices.first { $0.id == id }
         }
-        rootSetupDone = RootSetupDone(allow: allow, permissionsURL: url)
+        rootSetupDone = RootSetupDone(allow: allow, device: device)
     }
 
     // MARK: terminal

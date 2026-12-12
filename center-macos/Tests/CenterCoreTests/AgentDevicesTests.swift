@@ -45,8 +45,4 @@ final class AgentDevicesTests: XCTestCase {
         let ten = try devices(#"[{"id":"2","name":"10","platform":"linux"}]"#)[0]
         XCTAssertFalse(AgentDevices.hasSavedHost(ten, hosts: [try host("x", "10.0.0.5")]))
     }
-
-    func testPermissionsLinkCarriesTheDevice() {
-        XCTAssertEqual(AgentDevices.permissionsURL(server: "https://wecommander.app", deviceId: "abc"), "https://wecommander.app/devices?permissions=abc")
-    }
 }
