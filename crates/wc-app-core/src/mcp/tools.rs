@@ -8,7 +8,7 @@
 //! `fs_delete`; then `server_cleanup_scan`, `server_cleanup_run`,
 //! `server_process_signal`, `server_timers_list`, `docker_containers_list`,
 //! `docker_container_logs`, `docker_container_action`, `service_list`,
-//! `service_action`, the same
+//! `service_logs`, `service_action`, the same
 //! `wc-server` scripts as the server window) plus `targets_list`; each takes a `target` (a host the
 //! person exposed with `aiAccess.local`, or `aiAccess.remote` for remote
 //! calls). Order of checks for every call: target exposed → host key
@@ -40,7 +40,7 @@ use crate::AppState;
 const TOOLS: &str = include_str!("tools.json");
 
 /// Tools an SSH target supports.
-pub const SSH_TOOLS: [&str; 21] = [
+pub const SSH_TOOLS: [&str; 22] = [
     "targets_list",
     "process_exec",
     "fs_list",
@@ -61,6 +61,7 @@ pub const SSH_TOOLS: [&str; 21] = [
     "docker_container_logs",
     "docker_container_action",
     "service_list",
+    "service_logs",
     "service_action",
 ];
 
@@ -1476,6 +1477,12 @@ pub enum ServerRead {
         tail: usize,
         since: Option<String>,
     },
+    Journal {
+        unit: String,
+        since_minutes: Option<u64>,
+        limit: Option<usize>,
+        level: Option<String>,
+    },
 }
 
 pub fn check_server_read(name: &str, args: &Map<String, Value>) -> Result<ServerRead, Fail> {
@@ -1522,6 +1529,48 @@ pub fn check_server_read(name: &str, args: &Map<String, Value>) -> Result<Server
                 since,
             })
         }
+        "service_logs" => {
+            let unit = arg_str(args, "unit").unwrap_or("").trim();
+            if !wc_server::is_journal_unit(unit) {
+                return Err(invalid(
+                    "unit must be a service from service_list ending in .service",
+                ));
+            }
+            let number = |key: &str, max: u64, what: &str| match args.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => v
+                    .as_u64()
+                    .filter(|n| (1..=max).contains(n))
+                    .map(Some)
+                    .ok_or_else(|| invalid(what)),
+            };
+            let since_minutes = number(
+                "since_minutes",
+                wc_server::JOURNAL_MAX_MINUTES,
+                "since_minutes must be 1-10080",
+            )?;
+            let limit = number(
+                "limit",
+                wc_server::JOURNAL_MAX_LIMIT as u64,
+                "limit must be 1-1000",
+            )?
+            .map(|n| n as usize);
+            let level = match args.get("level") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(l))
+                    if ["error", "warning", "info", "debug"].contains(&l.as_str()) =>
+                {
+                    Some(l.clone())
+                }
+                Some(_) => return Err(invalid("level must be error, warning, info or debug")),
+            };
+            Ok(ServerRead::Journal {
+                unit: unit.to_owned(),
+                since_minutes,
+                limit,
+                level,
+            })
+        }
         _ => Ok(ServerRead::None),
     }
 }
@@ -1535,7 +1584,7 @@ fn to_json<T: serde::Serialize>(v: T) -> Result<Value, Fail> {
 }
 
 /// `server_cleanup_scan`, `server_timers_list`, `docker_containers_list`,
-/// `docker_container_logs`, `service_list`.
+/// `docker_container_logs`, `service_list`, `service_logs`.
 async fn server_read(sh: Guarded, name: &str, read: ServerRead) -> Result<Value, Fail> {
     match (name, read) {
         ("server_cleanup_scan", _) => {
@@ -1547,6 +1596,25 @@ async fn server_read(sh: Guarded, name: &str, read: ServerRead) -> Result<Value,
             Ok(v)
         }
         ("service_list", _) => to_json(wc_server::service_list(&sh).await.map_err(server_fail)?),
+        (
+            "service_logs",
+            ServerRead::Journal {
+                unit,
+                since_minutes,
+                limit,
+                level,
+            },
+        ) => {
+            let mut v =
+                wc_server::service_journal(&sh, &unit, since_minutes, limit, level.as_deref())
+                    .await
+                    .map_err(server_fail)?;
+            // Messages are masked here (and again on the gateway).
+            for key in ["entries", "repeated"] {
+                redact::redact_value(&mut v[key]);
+            }
+            Ok(v)
+        }
         ("docker_containers_list", ServerRead::Daemon(only)) => to_json(
             wc_server::docker_containers(&sh, only.as_deref())
                 .await
@@ -1882,6 +1950,7 @@ mod tests {
             "docker_container_logs",
             "docker_container_action",
             "service_list",
+            "service_logs",
             "service_action",
         ] {
             assert!(SSH_TOOLS.contains(&name), "{name}");
@@ -1896,6 +1965,7 @@ mod tests {
             "docker_containers_list",
             "docker_container_logs",
             "service_list",
+            "service_logs",
         ] {
             assert!(!CHANGE_TOOLS.contains(&name), "{name}");
         }
@@ -2117,6 +2187,49 @@ mod tests {
         assert!(
             check_server_read("docker_containers_list", &args(json!({"daemon": "x;id"}))).is_err()
         );
+    }
+
+    #[test]
+    fn service_logs_arguments_are_checked_before_connecting() {
+        assert_eq!(
+            check_server_read("service_logs", &args(json!({"unit": " nginx.service "}))).unwrap(),
+            ServerRead::Journal {
+                unit: "nginx.service".into(),
+                since_minutes: None,
+                limit: None,
+                level: None
+            }
+        );
+        assert_eq!(
+            check_server_read(
+                "service_logs",
+                &args(json!({"unit": "dev-x\\x2dy.service", "since_minutes": 30, "limit": 50, "level": "error"}))
+            )
+            .unwrap(),
+            ServerRead::Journal {
+                unit: "dev-x\\x2dy.service".into(),
+                since_minutes: Some(30),
+                limit: Some(50),
+                level: Some("error".into())
+            }
+        );
+        for bad in [
+            json!({}),
+            json!({"unit": "nginx"}),
+            json!({"unit": "-x.service"}),
+            json!({"unit": "a;id.service"}),
+            json!({"unit": "getty@.service"}),
+            json!({"unit": "nginx.service", "since_minutes": 0}),
+            json!({"unit": "nginx.service", "since_minutes": 10081}),
+            json!({"unit": "nginx.service", "limit": 1001}),
+            json!({"unit": "nginx.service", "limit": "5"}),
+            json!({"unit": "nginx.service", "level": "loud"}),
+        ] {
+            assert!(
+                check_server_read("service_logs", &args(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

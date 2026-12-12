@@ -966,8 +966,24 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # Plugins and libraries come from the cache instead of being
+          # downloaded on every run (a failed download from the plugin
+          # portal used to fail the whole job).
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/*.gradle.kts
+            mobile/android/app/*.gradle.kts
+            mobile/android/gradle/wrapper/gradle-wrapper.properties
       - name: Android SDK platform and build tools
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0" > /dev/null
+      - name: Resolve Gradle plugins and dependencies (retried on download errors)
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon :app:dependencies --configuration debugUnitTestRuntimeClasspath > /dev/null; then exit 0; fi
+            echo "::warning::Gradle could not download its dependencies (attempt $attempt); retrying"
+            sleep $((attempt * 20))
+          done
+          exit 1
       - name: Unit tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest
       - name: Release APK

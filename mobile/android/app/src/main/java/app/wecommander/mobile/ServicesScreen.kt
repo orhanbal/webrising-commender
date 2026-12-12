@@ -147,8 +147,8 @@ fun durationTexts() = DurationTexts(
 /**
  * Servisler: one agent device's or shared SSH server's ([ref]) systemd services, refreshed every 10 s while shown (the poll
  * stops when the screen closes or the app goes to the background). Loglar for everyone; an
- * admin starts, stops, restarts or changes a service's boot start after a confirmation naming it. On an SSH server there is no
- * Loglar (its journal is not readable yet), and one shared read-only has no actions (a line says so).
+ * admin starts, stops, restarts or changes a service's boot start after a confirmation naming it. An SSH server reads Loglar
+ * under its own base path like a device; one shared read-only has no actions (a line says so).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -242,7 +242,7 @@ fun ServicesScreen(
                             details = serviceDetails(unit, now, texts),
                             actions = serviceActions(unit, isAdmin, list.privilege),
                             busy = unit.unit in services.busy,
-                            onLogs = if (subject.showsServiceLogs) ({ model.openServiceLogs(ref, unit) }) else null,
+                            onLogs = { model.openServiceLogs(ref, unit) },
                             onAction = { confirm = unit to it },
                         )
                     }
@@ -316,8 +316,7 @@ private fun ServiceRow(
     details: List<ServiceDetail>,
     actions: List<ServiceAction>,
     busy: Boolean,
-    /** null: no Loglar (an SSH server). */
-    onLogs: (() -> Unit)?,
+    onLogs: () -> Unit,
     onAction: (ServiceAction) -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -348,17 +347,15 @@ private fun ServiceRow(
             if (details.isNotEmpty()) {
                 Text(details.map { detailText(it) }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = muted)
             }
-            if (onLogs != null || actions.isNotEmpty()) Row(
+            Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (onLogs != null) {
-                    OutlinedButton(
-                        onClick = onLogs, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp),
-                    ) { Text(stringResource(R.string.container_logs)) }
-                }
+                OutlinedButton(
+                    onClick = onLogs, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                    modifier = Modifier.height(32.dp),
+                ) { Text(stringResource(R.string.container_logs)) }
                 actions.forEach { action ->
                     val danger = isDanger(action)
                     OutlinedButton(

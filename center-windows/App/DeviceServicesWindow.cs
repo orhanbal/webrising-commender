@@ -21,9 +21,9 @@ namespace Wecommander.Center;
 /// …/services/action, after a confirmation). Opened next to Konteynerler:
 /// the device's İzleme card menu, its card under Sunucular and its line in
 /// the panel; an SSH server's İzleme card and its card under Sunucular when it
-/// is shared. One window per device or server. An SSH server has no "Loglar"
-/// (its journal is not readable over SSH yet); one shared read-only shows a
-/// line saying so and no change buttons. Reads every 5 s while the window is shown
+/// is shared. One window per device or server. An SSH server reads "Loglar"
+/// through /api/ssh-targets/{target_id} like a device; one shared read-only
+/// shows a line saying so and no change buttons. Reads every 5 s while the window is shown
 /// and not minimized, and stops when it closes. The device's own refusal (no
 /// systemd, not Linux) is the empty state; other errors replace the list.
 /// Reading, filters, order and the texts are Core/DeviceServices.cs.
@@ -398,13 +398,9 @@ public sealed class DeviceServicesWindow : Window
         grid.Children.Add(badges);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        // A unit's journal is read by the agent only: no "Loglar" for an SSH server.
-        if (_subject.HasServiceLogs)
-        {
-            var logs = SmallButton(L.T("Loglar"));
-            logs.Click += (_, _) => Guard(() => DeviceServiceLogsWindow.OpenFor(_subject.Id, s.Unit));
-            actions.Children.Add(logs);
-        }
+        var logs = SmallButton(L.T("Loglar"));
+        logs.Click += (_, _) => Guard(() => DeviceServiceLogsWindow.OpenFor(_subject, s.Unit));
+        actions.Children.Add(logs);
         foreach (var action in DeviceServices.ActionsFor(s, isAdmin, privilege))
         {
             var button = SmallButton(DeviceServices.ActionLabel(action));
@@ -479,7 +475,7 @@ public sealed class DeviceServicesWindow : Window
 }
 
 /// <summary>
-/// Loglar: one unit's journal (GET …/services/logs), oldest at the top and
+/// Loglar: one unit's journal (GET {device or SSH server}/services/logs), oldest at the top and
 /// scrolled to the end, with the time window (15 dk / 1 saat / 24 saat /
 /// 7 gün), the level (Tümü / Hata / Uyarı ve üstü), a filter that hides lines
 /// without the text, Yenile and Kopyala. Errors red, warnings orange; folded
@@ -489,12 +485,12 @@ public sealed class DeviceServiceLogsWindow : Window
 {
     private static readonly Dictionary<string, DeviceServiceLogsWindow> OpenWindows = new(StringComparer.Ordinal);
 
-    public static void OpenFor(string deviceId, string unit)
+    public static void OpenFor(DeviceSubject subject, string unit)
     {
-        var key = $"{deviceId}|{unit}";
+        var key = $"{subject.Key}|{unit}";
         if (!OpenWindows.TryGetValue(key, out var window))
         {
-            window = new DeviceServiceLogsWindow(key, deviceId, unit);
+            window = new DeviceServiceLogsWindow(key, subject, unit);
             OpenWindows[key] = window;
         }
         window.AppWindow.Show();
@@ -502,7 +498,8 @@ public sealed class DeviceServiceLogsWindow : Window
         _ = window.Load();
     }
 
-    private readonly string _deviceId, _unit;
+    private readonly DeviceSubject _subject;
+    private readonly string _unit;
     private readonly ComboBox _since = new() { Width = 140 };
     private readonly ComboBox _level = new() { Width = 160 };
     private readonly TextBox _filter = new() { Width = 240 };
@@ -528,9 +525,9 @@ public sealed class DeviceServiceLogsWindow : Window
     private static readonly Windows.UI.Color Warning = ColorHelper.FromArgb(255, 0xFB, 0xBF, 0x24);
     private static readonly Windows.UI.Color Orange = ColorHelper.FromArgb(255, 0xFB, 0x92, 0x3C);
 
-    private DeviceServiceLogsWindow(string key, string deviceId, string unit)
+    private DeviceServiceLogsWindow(string key, DeviceSubject subject, string unit)
     {
-        _deviceId = deviceId;
+        _subject = subject;
         _unit = unit;
         Title = DeviceServices.LogsTitle(unit);
         SystemBackdrop = new MicaBackdrop();
@@ -635,7 +632,7 @@ public sealed class DeviceServiceLogsWindow : Window
         _refresh.IsEnabled = false;
         try
         {
-            var logs = await c.Gateway.DeviceServiceLogsAsync(c.Token, _deviceId, _unit, SinceMinutes, Level);
+            var logs = await c.Gateway.ServiceLogsAsync(c.Token, _subject, _unit, SinceMinutes, Level);
             if (_closed || seq != _seq) return;
             _logs = logs;
             _error.Visibility = Visibility.Collapsed;
@@ -647,11 +644,12 @@ public sealed class DeviceServiceLogsWindow : Window
             if (e is not GatewayException) App.LogCrash(e);
             if (!_closed && seq == _seq)
             {
-                // A refusal (system logs off on the agent) is the device's own sentence.
+                // A refusal (system logs off on the agent) is the device's own sentence;
+                // an SSH server not found / its computer offline is mapped to the SSH sentences.
                 _logs = null;
                 _notes.Children.Clear();
                 _text.Inlines.Clear();
-                ShowError(DeviceServices.LogsError(e));
+                ShowError(DeviceServices.LogsError(e, _subject.IsSsh));
             }
         }
         finally

@@ -342,7 +342,7 @@
  {
   "name": "service_list",
   "title": "List systemd services",
-  "description": "Linux systemd services, read-only and without root: every system service, loaded or not (disabled and not-loaded ones included, at most 1000; truncated says when more exist), each with unit, description, loadState, activeState, subState, unitFileState (enabled, disabled, static, masked...), mainPid, memoryBytes, since (Unix seconds in the current state), restarts and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo when service_action can run). Read a service's journal with log_query (source journal, unit). Works on agent devices and SSH targets.",
+  "description": "Linux systemd services, read-only and without root: every system service, loaded or not (disabled and not-loaded ones included, at most 1000; truncated says when more exist), each with unit, description, loadState, activeState, subState, unitFileState (enabled, disabled, static, masked...), mainPid, memoryBytes, since (Unix seconds in the current state), restarts and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo when service_action can run). Read a service's journal with service_logs (on agent devices also log_query with source journal and unit). Works on agent devices and SSH targets.",
   "inputSchema": {
    "type": "object",
    "properties": {},

@@ -30,9 +30,6 @@ data class HostSubject(val ref: PermissionRef, val readonly: Boolean = false) {
     /** "/api/devices/{id}" or "/api/ssh-targets/{target_id}"; null for an id the server would refuse. */
     val basePath: String? get() = ref.basePath
 
-    /** A service's journal is not readable over SSH yet: no Loglar button there. */
-    val showsServiceLogs: Boolean get() = !isSsh
-
     /** Start, stop and the rest: hidden up front on a read-only shared server. */
     val allowsActions: Boolean get() = !readonly
 

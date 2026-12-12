@@ -64,7 +64,7 @@ import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
 import { containerRole, containerStep, matchContainerRoute, withContainerHealth } from "./device-containers.js";
 import { maskJournal, matchServiceRoute, serviceRole, serviceStep } from "./device-services.js";
-import { matchSshAppRoute, sshAppRole, sshAppStep, SSH_SERVICE_LOGS_UNSUPPORTED } from "./ssh-app-routes.js";
+import { matchSshAppRoute, sshAppRole, sshAppStep } from "./ssh-app-routes.js";
 import { matchWorkspaceRoute, plainRoot, withContentSha256, withPlainPaths, workspaceHasBody, workspaceRisk, workspaceRole, workspaceStep } from "./device-workspace.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { connectionsRoute } from "./connections.js";
@@ -4740,7 +4740,6 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         if (error instanceof z.ZodError || error instanceof SyntaxError) return void json(res, 400, { error: "invalid_request" });
         throw error;
       }
-      if (!step) return void json(res, 422, { ok: false, error: SSH_SERVICE_LOGS_UNSUPPORTED });
       const audited = step.audit;
       const out = await sshTargetCall(principal!, step.tool, step.args, targetId,
         audited ? (_tool, risk, outcome, detail) =>
@@ -4758,6 +4757,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       }
       if (route.op === "services_list") return void json(res, 200, { ...(out.data as object), observedAt: new Date().toISOString() });
       if (route.op === "containers_logs") return void json(res, 200, redactDockerLogs(out.data));
+      if (route.op === "services_logs") return void json(res, 200, maskJournal(out.data, redactSecrets));
       return void json(res, 200, { ok: true, data: out.data });
     }
 

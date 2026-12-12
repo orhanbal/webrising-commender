@@ -25,6 +25,11 @@ pub use containers::{
     DaemonContainers, Exec, ExecOutput, CONTAINER_ACTIONS, DEFAULT_LOG_LINES, MAX_CONTAINERS,
     MAX_LOG_BYTES, MAX_LOG_LINES,
 };
+mod journal;
+pub use journal::{
+    is_journal_unit, service_journal, JOURNAL_DEFAULT_LIMIT, JOURNAL_DEFAULT_MINUTES,
+    JOURNAL_MAX_LIMIT, JOURNAL_MAX_MINUTES, JOURNAL_SCAN_ENTRIES,
+};
 mod services;
 pub use services::{
     is_valid_service_unit, service_action, service_list, Service, ServiceActionResult, ServiceList,

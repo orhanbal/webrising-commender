@@ -7,6 +7,7 @@
 
 import { containerStep, type ContainerRoute } from "./device-containers.js";
 import { serviceStep, type ServiceRoute } from "./device-services.js";
+import type { AgentAction } from "./protocol.js";
 
 export type SshAppRoute = ContainerRoute | ServiceRoute;
 
@@ -47,13 +48,18 @@ export interface SshAppStep {
   label: string;
 }
 
-export const SSH_SERVICE_LOGS_UNSUPPORTED =
-  "Servis logları SSH sunucularında henüz okunamıyor. Sunucuya WECOMMANDER ajanını kurarsan buradan görebilirsin.";
-
-/** The SSH tool call for a route; throws a ZodError on bad input. Service
- *  logs return null: the journal is not readable over SSH yet. */
-export function sshAppStep(route: SshAppRoute, query: URLSearchParams, body: unknown): SshAppStep | null {
-  if (route.op === "services_logs") return null;
+/** The SSH tool call for a route; throws a ZodError on bad input. A
+ *  service's journal is service_logs (wc_server's service_journal), with the
+ *  device route's query, defaults and limits, in log_query's shape. */
+export function sshAppStep(route: SshAppRoute, query: URLSearchParams, body: unknown): SshAppStep {
+  if (route.op === "services_logs") {
+    const q = serviceStep(route, query, body).action as Extract<AgentAction, { kind: "log_query" }>;
+    return {
+      tool: "service_logs",
+      args: { unit: q.unit, since_minutes: q.sinceMinutes, limit: q.limit, ...(q.level ? { level: q.level } : {}) },
+      label: "",
+    };
+  }
   const step = route.op.startsWith("containers")
     ? containerStep(route as ContainerRoute, query, body)
     : serviceStep(route as ServiceRoute, query, body);

@@ -10,8 +10,8 @@ import CenterCore
 // ask first (admin or owner, and an agent with root or passwordless sudo). Same
 // calls and wording as the Mac app (DeviceServices in CenterCore). The same
 // screen serves a shared SSH server (İzleme's SSH cards): routes under
-// /api/ssh-targets/{target_id}, no "Loglar" (the journal is not readable over
-// SSH yet) and no actions when it is shared read-only.
+// /api/ssh-targets/{target_id} ("Loglar" included) and no actions when it is
+// shared read-only.
 
 /// The device or shared SSH server whose services are shown (pushed onto İzleme's or Cihazlar's navigation).
 struct ServicesTarget: Hashable, Identifiable {
@@ -270,8 +270,6 @@ struct DeviceServicesView: View {
 
     private func row(_ s: DeviceService) -> some View {
         let actions = model.actions(for: s)
-        // SSH servers: the journal is not readable over SSH yet, so no "Loglar".
-        let hasLogs = model.subject.hasServiceLogs
         return ServiceRow(service: s, busy: model.actingId == s.id)
             .brandRow()
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -281,15 +279,11 @@ struct DeviceServicesView: View {
                         .tint(tint(a))
                         .disabled(model.actingId != nil)
                 }
-                if hasLogs {
-                    Button(L.t("Loglar")) { logsFor = s }
-                        .tint(Brand.surfaceHigh)
-                }
+                Button(L.t("Loglar")) { logsFor = s }
+                    .tint(Brand.surfaceHigh)
             }
             .contextMenu {
-                if hasLogs {
-                    Button { logsFor = s } label: { Label(L.t("Loglar"), systemImage: "doc.plaintext") }
-                }
+                Button { logsFor = s } label: { Label(L.t("Loglar"), systemImage: "doc.plaintext") }
                 ForEach(actions, id: \.self) { a in
                     Button(role: !a.isDestructive ? ButtonRole?.none : ButtonRole.destructive) { model.ask(s, a) } label: {
                         Label(a.title, systemImage: icon(a))

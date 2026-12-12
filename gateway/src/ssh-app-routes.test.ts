@@ -32,16 +32,22 @@ test("roles and tool calls", () => {
   assert.deepEqual(sshAppStep({ op: "containers_list" }, q(), undefined), { tool: "docker_containers_list", args: {}, label: "" });
   assert.deepEqual(sshAppStep({ op: "containers_logs" }, q("container=web&tail=50"), undefined),
     { tool: "docker_container_logs", args: { daemon: "system", container: "web", tail: 50 }, label: "" });
-  const act = sshAppStep({ op: "containers_action" }, q(), { container: "web", action: "stop", name: "web" })!;
+  const act = sshAppStep({ op: "containers_action" }, q(), { container: "web", action: "stop", name: "web" });
   assert.equal(act.tool, "docker_container_action");
   assert.deepEqual(act.args, { daemon: "system", container: "web", action: "stop" });
   assert.equal(act.audit, "app.docker_action");
-  const svc = sshAppStep({ op: "services_action" }, q(), { unit: "nginx.service", action: "restart" })!;
+  const svc = sshAppStep({ op: "services_action" }, q(), { unit: "nginx.service", action: "restart" });
   assert.deepEqual([svc.tool, svc.args, svc.audit], ["service_action", { unit: "nginx.service", action: "restart" }, "app.service_action"]);
-  assert.equal(sshAppStep({ op: "services_logs" }, q("unit=nginx.service"), undefined), null);
+  // A service's journal: service_logs with the device route's defaults and limits.
+  const logs = sshAppStep({ op: "services_logs" }, q("unit=nginx.service"), undefined);
+  assert.deepEqual(logs, { tool: "service_logs", args: { unit: "nginx.service", since_minutes: 60, limit: 200 }, label: "" });
+  assert.deepEqual(sshAppStep({ op: "services_logs" }, q("unit=dev-x%5Cx2dy.service&sinceMinutes=15&limit=20&level=warning"), undefined).args,
+    { unit: "dev-x\\x2dy.service", since_minutes: 15, limit: 20, level: "warning" });
+  for (const bad of ["", "unit=nginx", "unit=nginx.service&sinceMinutes=0", "unit=nginx.service&limit=1001", "unit=nginx.service&level=loud", "unit=-x.service"])
+    assert.throws(() => sshAppStep({ op: "services_logs" }, q(bad), undefined), bad);
   assert.throws(() => sshAppStep({ op: "containers_action" }, q(), { container: "web", action: "rm" }));
   // The normalized SSH arguments accept what the routes build.
-  for (const step of [act, svc]) assert.ok(!("error" in normalize(step.tool, step.args as any, t)), step.tool);
+  for (const step of [act, svc, logs]) assert.ok(!("error" in normalize(step.tool, step.args as any, t)), step.tool);
 });
 
 test("protected services are refused on SSH targets too", () => {

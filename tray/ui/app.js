@@ -1280,9 +1280,9 @@ const SVC_ACTION_LABELS = {
   start: "Başlat", stop: "Durdur", restart: "Yeniden başlat", enable: "Açılışta başlat", disable: "Açılışta başlatma",
 };
 
-function svcRow(r, admin, logs) {
-  // An SSH server's journal cannot be read yet: no Loglar there.
-  const buttons = logs ? [el("button", { class: "ghost mini", title: "Servisin günlük kayıtları", onclick: () => openSvcLog(r) }, "Loglar")] : [];
+function svcRow(r, admin) {
+  // Loglar for a device and a shared SSH server alike (services.rs picks the route).
+  const buttons = [el("button", { class: "ghost mini", title: "Servisin günlük kayıtları", onclick: () => openSvcLog(r) }, "Loglar")];
   // Admins only (the server refuses the others with 403 anyway); services.rs
   // already left out protected services and agents without root/sudo.
   if (admin) {
@@ -1343,8 +1343,7 @@ function renderSvcs() {
   const rows = (v && !v.error && v.rows) || [];
   $("svcEmpty").hidden = loading || !!v.error || rows.length > 0;
   $("svcEmpty").textContent = (v && v.emptyText) || "Bu cihazda servis yok.";
-  const logs = svcs.device.kind !== "ssh" && !(v && v.logs === false);
-  $("svcRows").replaceChildren(...rows.map((r) => svcRow(r, admin, logs)));
+  $("svcRows").replaceChildren(...rows.map((r) => svcRow(r, admin)));
 }
 
 async function askSvcAction(r, action) {

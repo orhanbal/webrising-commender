@@ -34,9 +34,10 @@ import { roleAtLeast, type Principal } from "./auth.js";
 import { db } from "./db.js";
 import { pushNewApproval } from "./push.js";
 import { redactSecrets } from "./security.js";
+import { maskJournal } from "./device-services.js";
 import { safetyNetCheck } from "./safety-net.js";
 import { sshAllowlistMatch } from "./command-allowlist.js";
-import { DOCKER_LOG_LINES_MAX, dockerContainerSchema, dockerDaemonSchema, dockerSinceSchema, isProtectedService, SERVICE_ACTIONS, serviceUnitSchema } from "./protocol.js";
+import { DOCKER_LOG_LINES_MAX, dockerContainerSchema, dockerDaemonSchema, dockerSinceSchema, isProtectedService, journalUnitSchema, SERVICE_ACTIONS, serviceUnitSchema } from "./protocol.js";
 
 /** Tools an SSH target supports (the rest answer unsupported_for_target). */
 export const SSH_TARGET_TOOLS = [
@@ -46,7 +47,7 @@ export const SSH_TARGET_TOOLS = [
   // over SSH from the person's computer.
   "server_cleanup_scan", "server_cleanup_run", "server_process_signal",
   "server_timers_list", "docker_containers_list", "docker_container_logs", "docker_container_action",
-  "service_list", "service_action",
+  "service_list", "service_logs", "service_action",
 ] as const;
 const SSH_TOOLS = new Set<string>(SSH_TARGET_TOOLS);
 /** Commands, file and server changes: refused on readonly; approval unless the target's trust says otherwise. */
@@ -68,6 +69,7 @@ const TOOL_TIMEOUT_MS: Record<string, number> = {
   docker_container_logs: 120_000,
   docker_container_action: 120_000,
   service_list: 180_000,
+  service_logs: 120_000,
   service_action: 240_000,
 };
 
@@ -97,6 +99,18 @@ function dockerTarget(a: Record<string, any>): { daemon: string; container: stri
   const daemon = suffix ?? given ?? "system";
   if (!DOCKER_DAEMON.test(daemon) || !CONTAINER_REF.test(ref)) return null;
   return { daemon, container: ref };
+}
+
+export const SERVICE_LOGS_MAX_MINUTES = 10080;
+export const SERVICE_LOGS_MAX_LIMIT = 1000;
+export const SERVICE_LOG_LEVELS = ["error", "warning", "info", "debug"] as const;
+
+/** A service whose journal may be read: a unit as systemd lists it (\x2d
+ *  escapes allowed), ending in .service, never a template or an option
+ *  (wc_server::is_journal_unit). */
+export function isJournalServiceUnit(unit: string): boolean {
+  return journalUnitSchema.safeParse(unit).success && unit.length <= 255 && unit.length > ".service".length &&
+    unit.endsWith(".service") && !unit.endsWith("@.service") && !unit.startsWith("-");
 }
 
 /** A computer that polled within this many seconds is online. */
@@ -502,6 +516,24 @@ export function normalize(tool: string, a: Record<string, any>, targetId: string
       if (action !== "start" && action !== "stop" && action !== "restart") return bad("action must be start, stop or restart");
       return { args: { ...t, action }, action: { kind: "docker_container_action", target: targetId, ...t, action } };
     }
+    case "service_logs": {
+      // The same unit, window, limit and levels as log_query's journal on
+      // agent devices (and the app route, device-services.ts).
+      const unit = str(a.unit).trim();
+      if (!isJournalServiceUnit(unit)) return bad("unit must be a service from service_list ending in .service");
+      const args: Record<string, unknown> = { unit };
+      for (const [key, max] of [["since_minutes", SERVICE_LOGS_MAX_MINUTES], ["limit", SERVICE_LOGS_MAX_LIMIT]] as const) {
+        const v = a[key];
+        if (v === undefined || v === null) continue;
+        if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > max) return bad(`${key} must be 1-${max}`);
+        args[key] = v;
+      }
+      if (a.level !== undefined && a.level !== null) {
+        if (!(SERVICE_LOG_LEVELS as readonly unknown[]).includes(a.level)) return bad("level must be error, warning, info or debug");
+        args.level = a.level;
+      }
+      return { args, action: null };
+    }
     case "service_action": {
       const unit = str(a.unit).trim();
       if (!serviceUnitSchema.safeParse(unit).success) return bad("unit must be a service from service_list ending in .service");
@@ -643,7 +675,7 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
       const r = s.result;
       if (r.ok) {
         await audit(tool, risk, "success", { ...where, ...(approvalId ? { approvalRequestId: approvalId } : {}) });
-        return { data: maskOutput(r.result), isError: false };
+        return { data: tool === "service_logs" ? maskJournal(r.result, redactSecrets) : maskOutput(r.result), isError: false };
       }
       await audit(tool, risk, "error", { ...where, reason: r.error });
       return err(r.error, r.message);

@@ -10,8 +10,9 @@
 //! the server reachable or WECOMMANDER's own ([`crate::is_protected_service`])
 //! and returns the exact command it ran.
 //!
-//! A service's journal is read with the agent's `log_query` (source
-//! `journal`, `unit`), not here.
+//! A service's journal is read with [`crate::service_journal`] on SSH
+//! servers (the same shape as the agent's `log_query`, which agent devices
+//! use: source `journal`, `unit`).
 
 use std::collections::{BTreeSet, HashMap};
 

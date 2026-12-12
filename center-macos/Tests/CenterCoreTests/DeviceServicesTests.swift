@@ -320,10 +320,11 @@ final class DeviceServicesTests: XCTestCase {
 
     func testSshServerUsesItsOwnRoutes() async throws {
         let json = listJSON
+        let logsJSON = #"{"order":"newest_first","matched":2,"returned":2,"truncated":false,"entries":[{"time":"2026-12-11T10:00:02Z","level":"error","unit":"nginx.service","message":"b"},{"time":"2026-12-11T10:00:01Z","level":"info","unit":"nginx.service","message":"a"}],"repeated":[],"limitations":[]}"#
         let fake = FakeTransport { request in
             request.url!.path.hasSuffix("/action")
                 ? (200, #"{"ok":true,"data":{"ok":true,"unit":"nginx.service","action":"restart","activeState":"active"}}"#)
-                : (200, json)
+                : request.url!.path.hasSuffix("/logs") ? (200, logsJSON) : (200, json)
         }
         let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
         let subject = ServerSubject.ssh(targetId: targetId, name: "db")
@@ -332,9 +333,13 @@ final class DeviceServicesTests: XCTestCase {
         let s = DeviceService(unit: "nginx.service", activeState: "active", subState: "running")
         let done = try await client.serviceAction(token: "tok", subject: subject, service: s, action: .restart)
         XCTAssertEqual(done.activeState, "active")
+        let logs = try await client.serviceLogs(token: "tok", subject: subject, unit: "nginx.service",
+                                                sinceMinutes: 60, limit: 200, level: .error)
+        XCTAssertEqual(logs.entries.map { $0.message }, ["a", "b"], "oldest first, like a device")
         XCTAssertEqual(fake.calls.map { $0.path }, [
             "/api/ssh-targets/\(targetId)/services",
             "/api/ssh-targets/\(targetId)/services/action",
+            "/api/ssh-targets/\(targetId)/services/logs?unit=nginx.service&sinceMinutes=60&limit=200&level=error",
         ])
         XCTAssertEqual(fake.calls[1].body?["unit"] as? String, "nginx.service")
         XCTAssertEqual(DeviceServices.logsPath(base: "/api/ssh-targets/" + targetId, unit: "a b.service", sinceMinutes: 0, limit: 5000),
@@ -346,7 +351,7 @@ final class DeviceServicesTests: XCTestCase {
         XCTAssertEqual(fake.calls.last?.path, path)
     }
 
-    func testReadOnlyServerOffersNoActionsAndNoLogs() {
+    func testReadOnlyServerOffersNoActions() {
         let nginx = DeviceService(unit: "nginx.service", activeState: "active", subState: "running", unitFileState: "enabled")
         let shared = ServerSubject.ssh(targetId: targetId, name: "db")
         let readonly = shared.withReadonly(true)
@@ -355,8 +360,6 @@ final class DeviceServicesTests: XCTestCase {
         XCTAssertEqual(DeviceServices.actions(for: nginx, privilege: "sudo", role: "viewer", subject: shared), [])
         XCTAssertEqual(DeviceServices.actions(for: nginx, privilege: "sudo", role: nil,
                                               subject: .device(id: deviceId, name: "web")), [.stop, .restart, .disable])
-        XCTAssertFalse(shared.hasServiceLogs)
-        XCTAssertTrue(ServerSubject.device(id: deviceId, name: "web").hasServiceLogs)
         XCTAssertEqual(DeviceServices.subjectEmptyText(shared), "Bu sunucuda servis yok.")
         XCTAssertEqual(DeviceServices.subjectEmptyText(.device(id: deviceId, name: "web")), DeviceServices.emptyText)
         XCTAssertEqual(DeviceServices.subjectNoPrivilegeText(shared),
@@ -365,12 +368,16 @@ final class DeviceServicesTests: XCTestCase {
     }
 
     func testSshServerErrorsInWords() async {
-        func failure(_ status: Int, _ body: String, ssh: Bool = true) async -> String {
+        func failure(_ status: Int, _ body: String, ssh: Bool = true, logs: Bool = false) async -> String {
             let fake = FakeTransport { _ in (status, body) }
             let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
             let subject: ServerSubject = ssh ? .ssh(targetId: targetId, name: "db") : .device(id: deviceId, name: "web")
             do {
-                _ = try await client.services(token: "tok", subject: subject)
+                if logs {
+                    _ = try await client.serviceLogs(token: "tok", subject: subject, unit: "a.service")
+                } else {
+                    _ = try await client.services(token: "tok", subject: subject)
+                }
                 return "no error"
             } catch {
                 return DeviceServices.error(error, subject: subject)
@@ -382,6 +389,11 @@ final class DeviceServicesTests: XCTestCase {
         XCTAssertEqual(offline, "Bu sunucuya bağlanan bilgisayar çevrimdışı.")
         let readonly = await failure(422, #"{"ok":false,"error":"This server is read-only for AI.","code":"readonly_preset"}"#)
         XCTAssertEqual(readonly, "This server is read-only for AI.")
+        // The journal over SSH: the same sentences.
+        let logsGone = await failure(404, #"{"ok":false,"error":"Target not found."}"#, logs: true)
+        XCTAssertEqual(logsGone, "Bu sunucu bulunamadı ya da paylaşılmıyor.")
+        let logsOffline = await failure(409, #"{"ok":false,"error":"The computer is offline.","code":"connector_offline"}"#, logs: true)
+        XCTAssertEqual(logsOffline, "Bu sunucuya bağlanan bilgisayar çevrimdışı.")
         let device404 = await failure(404, "", ssh: false)
         XCTAssertEqual(device404, "Bu sunucu servis listesini henüz desteklemiyor.")
     }

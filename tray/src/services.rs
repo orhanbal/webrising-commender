@@ -8,9 +8,8 @@
 //! action} changes one (admin; the gateway logs it). The window gets ready
 //! rows with their texts in Turkish.
 //!
-//! A shared SSH server has the same list and actions under
-//! /api/ssh-targets/{target_id} (containers::Target), but no journal yet:
-//! its "Loglar" button is left out (`logs` false in the view).
+//! A shared SSH server has the same list, journal and actions under
+//! /api/ssh-targets/{target_id} (containers::Target).
 use crate::api::{Api, ApiError};
 use crate::containers::{
     read_readonly, ssh_error, text_of, Target, BAD_REQUEST, NOT_ADMIN, OFFLINE, READONLY,
@@ -363,8 +362,6 @@ pub fn summary_texts(s: &Summary) -> (String, Option<String>) {
 pub const NO_PRIVILEGE: &str = "Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.";
 pub const NO_PRIVILEGE_SSH: &str =
     "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.";
-/// The gateway cannot read an SSH server's journal yet (its 422 there).
-pub const NO_SSH_LOGS: &str = "Servis logları SSH üzerinden henüz okunamıyor.";
 pub const TRUNCATED: &str = "İlk 1000 servis gösteriliyor.";
 pub const NO_SERVICES: &str = "Bu cihazda servis yok.";
 pub const NO_MATCH: &str = "Bu filtreyle eşleşen servis yok.";
@@ -376,8 +373,6 @@ pub struct ServiceView {
     pub device_name: String,
     /// A shared SSH server (not an agent device).
     pub ssh: bool,
-    /// The rows have a "Loglar" button (not for an SSH server yet).
-    pub logs: bool,
     /// "Bu sunucu salt okunur paylaşılıyor; değişiklik yapılamaz." for a
     /// read-only SSH share (its rows then have no actions).
     pub readonly_text: Option<String>,
@@ -756,7 +751,6 @@ fn build_view(
         device_id: id.to_owned(),
         device_name: device.to_owned(),
         ssh: target.is_ssh(),
-        logs: !target.is_ssh(),
         title: format!("Servisler — {device}"),
         refresh_secs: REFRESH_SECS,
         ..ServiceView::default()
@@ -974,15 +968,6 @@ pub async fn service_logs(
     }
     let minutes = clamp_minutes(Some(minutes));
     let level = parse_level(&level);
-    if target.is_ssh() {
-        return Ok(LogView {
-            title: format!("Loglar — {unit}"),
-            error: Some(NO_SSH_LOGS.into()),
-            minutes,
-            level: level.unwrap_or("").into(),
-            ..LogView::default()
-        });
-    }
     let today = Local::now().date_naive();
     let key = (
         id.clone(),
@@ -1415,7 +1400,7 @@ mod tests {
         assert!(error_for(&dev, 404, &json!({})).contains("Servisler"));
         assert_eq!(error_for(&dev, 409, &json!({})), OFFLINE);
 
-        // SSH: no Loglar; the privilege note speaks of the SSH user.
+        // SSH: the privilege note speaks of the SSH user.
         let mut plain = sample();
         plain.privilege = String::new();
         let open = Cached {
@@ -1425,7 +1410,7 @@ mod tests {
             ..Cached::default()
         };
         let v = build_view(Some(&open), &ssh, "db", Filter::All, "", NOW);
-        assert!(v.ssh && !v.logs);
+        assert!(v.ssh);
         assert_eq!(v.title, "Servisler — db");
         assert_eq!(v.privilege_note.as_deref(), Some(NO_PRIVILEGE_SSH));
         assert!(v.readonly_text.is_none());
@@ -1447,13 +1432,13 @@ mod tests {
         };
         let v = build_view(Some(&ok), &ssh, "db", Filter::All, "", NOW);
         assert!(v.rows.iter().any(|r| !r.actions.is_empty()));
-        // A device keeps its Loglar.
+        // A device.
         let d = Cached {
             device_id: id.into(),
             list: Some(sample()),
             ..Cached::default()
         };
         let v = build_view(Some(&d), &dev, "Web", Filter::All, "", NOW);
-        assert!(!v.ssh && v.logs && v.readonly_text.is_none());
+        assert!(!v.ssh && v.readonly_text.is_none());
     }
 }

@@ -911,9 +911,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Not for a shared SSH server: its journal is not readable yet (the screen has no Loglar there). */
+    /** A device's or a shared SSH server's journal (the same route under its base path). */
     fun openServiceLogs(ref: PermissionRef, unit: ServiceUnit) {
-        if (ref.kind == PermissionKind.Ssh) return
         _serviceLogs.value = ServiceLogsState(ref = ref, unit = unit)
         loadServiceLogs()
     }
@@ -948,7 +947,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 fail(error)
                 return@launch
             }
-            // 422: the agent's system logs are turned off; its message is shown.
+            // 422: the agent's system logs are turned off; its message is shown. SSH: not found / computer offline in words.
             val errorText = error?.let { containerErrorText(it, ref) }
             _serviceLogs.update { now ->
                 when {

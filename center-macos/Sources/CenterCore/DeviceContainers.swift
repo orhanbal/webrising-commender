@@ -58,8 +58,6 @@ public struct ServerSubject: Hashable, Identifiable, Sendable {
     public var key: String { kind.rawValue + ":" + id }
     /// Start, stop and the rest are offered (the role is checked apart).
     public var canChange: Bool { !readonly }
-    /// "Loglar" of a service: the journal is not readable over SSH yet.
-    public var hasServiceLogs: Bool { !isSsh }
 
     /// The same subject, read-only or not.
     public func withReadonly(_ on: Bool) -> ServerSubject {

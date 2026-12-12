@@ -9,9 +9,8 @@ import SwiftUI
 // journal, and "Başlat" / "Durdur" / "Yeniden başlat" / "Açılışta başlat(ma)" ask
 // first (admin or owner, and an agent with root or passwordless sudo).
 // The same window serves a shared SSH server (İzleme's SSH cards, a saved host
-// shared with remote AI): its routes are under /api/ssh-targets/{target_id}; its
-// journal is not readable over SSH yet ("Loglar" is hidden), and a server shared
-// read-only shows no actions.
+// shared with remote AI): its routes, "Loglar" included, are under
+// /api/ssh-targets/{target_id}, and a server shared read-only shows no actions.
 // Logic and texts: DeviceServices in CenterCore. The look of DeviceContainersWindow.
 
 @MainActor
@@ -246,7 +245,7 @@ struct DeviceServicesView: View {
             Text(r.text)
         }
         .sheet(item: $model.logsFor) { s in
-            if let app = model.app, model.subject.hasServiceLogs {
+            if let app = model.app {
                 DeviceServiceLogsView(model: DeviceServiceLogsModel(app: app, subject: model.subject, service: s),
                                       close: { model.logsFor = nil })
             }
@@ -342,11 +341,9 @@ private struct DeviceServiceMenuItems: View {
     let service: DeviceService
 
     var body: some View {
-        if model.subject.hasServiceLogs {
-            Button(L.t("Loglar…")) { model.logsFor = service }
-        }
+        Button(L.t("Loglar…")) { model.logsFor = service }
         let actions = model.actions(for: service)
-        if !actions.isEmpty && model.subject.hasServiceLogs { Divider() }
+        if !actions.isEmpty { Divider() }
         ForEach(actions, id: \.self) { a in
             Button(a.title + "…") { model.ask(service, a) }
                 .disabled(model.actingId != nil)
@@ -384,11 +381,8 @@ private struct DeviceServiceRow: View {
             .textSelection(.enabled)
             Spacer(minLength: 8)
             if model.actingId == service.id { ProgressView().controlSize(.small) }
-            // SSH servers: the journal is not readable over SSH yet.
-            if model.subject.hasServiceLogs {
-                Button(L.t("Loglar")) { model.logsFor = service }
-                    .controlSize(.small)
-            }
+            Button(L.t("Loglar")) { model.logsFor = service }
+                .controlSize(.small)
             ForEach(model.actions(for: service), id: \.self) { a in
                 Button(a.title) { model.ask(service, a) }
                     .controlSize(.small)

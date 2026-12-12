@@ -21,7 +21,8 @@ import {
 import { recordMcpCall } from "./growth.js";
 import { SCHEDULED_TASK_TOOL_NAMES, SCHEDULED_TASK_TOOLS, scheduledTaskTool } from "./mcp-scheduled-tasks.js";
 import type { ScheduledTasksContext } from "./scheduled-tasks-api.js";
-import { isSshTargetId, listSshTargets, SSH_TARGET_TOOLS, sshTargetCall, targetView } from "./ssh-connector.js";
+import { isJournalServiceUnit, isSshTargetId, listSshTargets, SSH_TARGET_TOOLS, sshTargetCall, targetView } from "./ssh-connector.js";
+import { maskJournal } from "./device-services.js";
 
 const SSH_CAPABLE = new Set<string>(SSH_TARGET_TOOLS);
 const TARGET_HELP = "Where to run: a target_id from targets_list, either an agent device (same as device_id) or a saved SSH server shared through the person's own computer (runs over SSH/SFTP from there; commands and file changes need the person's approval unless that server's trust is full or the command is on its allowlist; targets_list shows its trust, run_as and safety_net).";
@@ -88,7 +89,13 @@ export const tools = [
     daemon: DOCKER_DAEMON_ARG,
     action: { type: "string", enum: ["start", "stop", "restart"] },
   }, ["container", "action"]),
-  tool("service_list", "Linux systemd services, read-only and without root: every system service, loaded or not (disabled and not-loaded ones included, at most 1000; truncated says when more exist), each with unit, description, loadState, activeState, subState, unitFileState (enabled, disabled, static, masked...), mainPid, memoryBytes, since (Unix seconds in the current state), restarts and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo when service_action can run). Read a service's journal with log_query (source journal, unit). Works on agent devices and SSH targets.", {}),
+  tool("service_list", "Linux systemd services, read-only and without root: every system service, loaded or not (disabled and not-loaded ones included, at most 1000; truncated says when more exist), each with unit, description, loadState, activeState, subState, unitFileState (enabled, disabled, static, masked...), mainPid, memoryBytes, since (Unix seconds in the current state), restarts and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo when service_action can run). Read a service's journal with service_logs (on agent devices also log_query with source journal and unit). Works on agent devices and SSH targets.", {}),
+  tool("service_logs", "Read-only: the newest entries of one systemd service's journal (journalctl -u), newest first, in the log_query shape: entries [{time, level, unit, message}], repeated messages grouped, scanned, matched, returned, truncated and limitations. since_minutes 1-10080 (default 60), limit 1-1000 (default 100), level error, warning, info (default) or debug. On agent devices this is log_query (source journal, unit); on SSH targets it is read as root when the server allows it (root or sudo without a password), else as the SSH user, and limitations says when that user cannot see every entry. Secrets are masked. Works on agent devices and SSH targets.", {
+    unit: { type: "string", description: "Service unit from service_list, e.g. nginx.service." },
+    since_minutes: { type: "integer", minimum: 1, maximum: 10080, description: "Time window in minutes (default 60)." },
+    limit: { type: "integer", minimum: 1, maximum: 1000, description: "Entries returned at most (default 100)." },
+    level: { type: "string", enum: ["error", "warning", "info", "debug"], description: "Lowest level shown (default info)." },
+  }, ["unit"]),
   tool("service_action", "Starts, stops, restarts, enables or disables one systemd service (enable and disable change only whether it starts at boot) and returns the exact command run and the new activeState and unitFileState. unit must be a service name from service_list ending in .service; SSH, Docker, containerd, D-Bus, journald, logind and WECOMMANDER's own services are refused. Needs root or passwordless sudo on the server. Needs a human approval for every call unless the device's or SSH target's trust is full; never allowlisted; refused on read-only SSH targets.", {
     unit: { type: "string", description: "Service unit from service_list, e.g. nginx.service." },
     action: { type: "string", enum: ["start", "stop", "restart", "enable", "disable"] },
@@ -475,6 +482,14 @@ export function actionFromTool(name: string, a: any): AgentAction {
       action: String(a.action) as "start" | "stop" | "restart",
     };
     case "service_list": return { kind: "service_list" };
+    // A service's journal: log_query on agent devices (wc_server's
+    // service_journal on SSH targets, the same shape).
+    case "service_logs": return {
+      kind: "log_query", source: "journal", unit: String(a.unit ?? "").trim(),
+      ...(a.since_minutes !== undefined ? { sinceMinutes: Number(a.since_minutes) } : {}),
+      ...(a.level !== undefined ? { level: String(a.level) as "error" | "warning" | "info" | "debug" } : {}),
+      ...(a.limit !== undefined ? { limit: Number(a.limit) } : {}),
+    };
     case "service_action": return {
       kind: "service_action", unit: String(a.unit), action: String(a.action) as ServiceAction,
     };
@@ -858,7 +873,9 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
   }
 
   // Docker and service tools: strict ids and names before anything reaches a device (after the role check).
-  if ((action.kind.startsWith("docker_") || action.kind.startsWith("service_")) && !agentActionSchema.safeParse(action).success) {
+  if (((action.kind.startsWith("docker_") || action.kind.startsWith("service_") || name === "service_logs") &&
+       !agentActionSchema.safeParse(action).success) ||
+      (name === "service_logs" && !isJournalServiceUnit((action as { unit?: string }).unit ?? ""))) {
     return ok(request.id, toolResult({ error: "invalid_arguments", tool: name }, true));
   }
 
@@ -1002,7 +1019,8 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
       undefined, undefined, undefined, undefined,
       { organizationId: orgId, actor: principal.actor });
     await audit(orgId, principal.actor, deviceId, name, risk, "success", redact({ kind: action.kind, runAs }), live);
-    return ok(request.id, toolResult(action.kind === "docker_container_logs" ? redactDockerLogs(data) : data));
+    return ok(request.id, toolResult(action.kind === "docker_container_logs" ? redactDockerLogs(data)
+      : name === "service_logs" ? maskJournal(data, redactSecrets) : data));
   } catch (error) {
     await audit(orgId, principal.actor, deviceId, name, risk, "error", redact(error instanceof Error ? error.message : error), live);
     const message = error instanceof Error ? error.message : "request_failed";
