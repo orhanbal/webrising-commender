@@ -39,6 +39,10 @@ public sealed class Device
     /// <summary>The machine owner allowed root when installing the agent.</summary>
     [JsonPropertyName("root_capable")] public bool? RootCapable { get; set; }
     [JsonPropertyName("safety_net")] public bool? SafetyNet { get; set; }
+    /// <summary>The safety net lets shutdown and reboot through.</summary>
+    [JsonPropertyName("safety_net_allow_power")] public bool? SafetyNetAllowPower { get; set; }
+    /// <summary>The agent itself runs as root (its service user is root).</summary>
+    [JsonPropertyName("agent_root")] public bool? AgentRoot { get; set; }
     /// <summary>The machine's own host name, reported by the agent.</summary>
     [JsonPropertyName("hostname")] public string? Hostname { get; set; }
     [JsonPropertyName("last_seen_at")] public DateTimeOffset? LastSeenAt { get; set; }

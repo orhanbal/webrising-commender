@@ -529,6 +529,12 @@ public sealed partial class ServersWindow : Window
         else Show(L.T("Dosya yöneticisi açık bir terminalin bağlantısını kullanır: önce bir sunucuya bağlan."), InfoBarSeverity.Informational);
     }
 
+    /// <summary>"Yapay zekâya root izni ver" on saved host <paramref name="hostId"/> (from the AI permissions window).</summary>
+    public void StartRootSetup(string hostId)
+    {
+        if (_c.Hosts.FirstOrDefault(h => h.Id == hostId) is { } host) _ = RunRootSetup(host, allow: true);
+    }
+
     /// <summary>Opens a terminal to saved host <paramref name="hostId"/> (from the taskbar panel).</summary>
     public void ConnectHost(string hostId)
     {
@@ -835,7 +841,6 @@ public sealed partial class ServersWindow : Window
 
     private UIElement AgentCard(Device device)
     {
-        var server = App.Current.Settings.Server;
         var saved = AgentDevices.HasSavedHost(device, _c.Hosts);
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -889,7 +894,7 @@ public sealed partial class ServersWindow : Window
             flyout.Items.Add(Item(L.T("Süreçler"), () => OpenDeviceWindow(() => DeviceProcessesWindow.OpenFor(device.Id, device.Name))));
         }
         else ToolTipService.SetToolTip(card, L.T("Cihaz çevrimdışı."));
-        flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => App.OpenUrl(AgentDevices.PermissionsUrl(server, device.Id))));
+        flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => OpenDeviceWindow(() => AiPermissionsWindow.OpenForDevice(device.Id, device.Name))));
         flyout.Items.Add(Item(L.T("İzleme'de göster"), () => Navigate("monitor")));
         if (FleetUpdateUi.Button(device) is var button && UpdateProgress.Clickable(button))
             flyout.Items.Add(Item(button == UpdateButton.Retry ? L.T("Güncellemeyi tekrar dene…") : L.T("Ajanı güncelle…"), () => _ = UpdateOneDevice(device.Id, device.Name)));
@@ -952,6 +957,9 @@ public sealed partial class ServersWindow : Window
                 RenderHosts();
             }));
         }
+        // Shared with remote AI: its permissions on wecommander.app (trust, run as, safety net, allowed commands), edited here.
+        if (AiPermissions.TargetIdFor(host, App.Current.Me?.CenterId) is { } targetId && App.Current.Token is not null)
+            flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => OpenDeviceWindow(() => AiPermissionsWindow.OpenForSshTarget(targetId, host.Label))));
         AddRootSetupItems(flyout, host);
         flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(Item(L.T("Sil"), () => _ = ConfirmDelete(host)));

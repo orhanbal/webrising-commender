@@ -23,7 +23,8 @@ namespace Wecommander.Center;
 /// (DeviceProcessesWindow, DeviceTerminalWindow, DeviceFilesWindow). Saved
 /// SSH servers shared through one of the person's computers get the same card
 /// with an "SSH" badge and "(computer) üzerinden", and without those buttons,
-/// update, agent version, latency or network speed. The second tab,
+/// update, agent version, latency or network speed. Every card's "…" menu
+/// (and right click) opens its "Yapay zekâ yetkileri" (AiPermissionsWindow). The second tab,
 /// "Canlı Akış", is in ServersWindow.Live.cs.
 /// </summary>
 public sealed partial class ServersWindow
@@ -368,8 +369,10 @@ public sealed partial class ServersWindow
         // Terminal and Dosyalar: the same gating as Süreçler, in the app's own windows.
         private readonly Button _terminal = new() { Padding = new Thickness(8, 2, 8, 3), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         private readonly Button _files = new() { Padding = new Thickness(8, 2, 8, 3), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        // "…": the card's menu (Yapay zekâ yetkileri, for devices and SSH servers alike); also on right click.
+        private readonly Button _more = new() { Padding = new Thickness(6, 2, 6, 3), VerticalAlignment = VerticalAlignment.Center };
         private string _id = "", _deviceName = "";
-        private bool _clickable, _canEnd;
+        private bool _clickable, _canEnd, _isSsh;
 
         public Border Root { get; }
 
@@ -430,10 +433,28 @@ public sealed partial class ServersWindow
                 try { if (_id.Length > 0) DeviceFilesWindow.OpenFor(_id, _deviceName); }
                 catch (Exception e) { App.LogCrash(e); }
             };
+            var menu = new MenuFlyout();
+            var permissions = new MenuFlyoutItem { Text = L.T("Yapay zekâ yetkileri…") };
+            permissions.Click += (_, _) =>
+            {
+                try
+                {
+                    if (_id.Length == 0) return;
+                    // An SSH server's fleet id is its gateway target id.
+                    if (_isSsh) AiPermissionsWindow.OpenForSshTarget(_id, _deviceName);
+                    else AiPermissionsWindow.OpenForDevice(_id, _deviceName);
+                }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            menu.Items.Add(permissions);
+            _more.Content = Icons.Make(IconName.More, size: 12);
+            _more.Flyout = menu;
+            ToolTipService.SetToolTip(_more, L.T("Diğer işlemler"));
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
             actions.Children.Add(_processes);
             actions.Children.Add(_terminal);
             actions.Children.Add(_files);
+            actions.Children.Add(_more);
             var head = new Grid { ColumnSpacing = 8 };
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -478,6 +499,7 @@ public sealed partial class ServersWindow
                 Padding = new Thickness(14, 12, 14, 12),
                 Margin = new Thickness(0, 0, 10, 10),
                 Child = content,
+                ContextFlyout = menu,
             };
         }
 
@@ -496,6 +518,7 @@ public sealed partial class ServersWindow
             _name.Text = item.Name;
             var status = FleetView.StatusOf(item);
             var ssh = item.IsSsh;
+            _isSsh = ssh;
             _ssh.Visibility = ssh ? Visibility.Visible : Visibility.Collapsed;
             _canEnd = FleetView.CanEndProcesses(item);
             _processes.Visibility = FleetView.ShowsProcesses(item) ? Visibility.Visible : Visibility.Collapsed;

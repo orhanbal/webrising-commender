@@ -5,7 +5,7 @@ namespace Wecommander.Center.Core;
 /// app: a new terminal to a saved Linux host runs one fixed command, and the
 /// person types their own sudo password there. Nothing of the host or the
 /// person is put into the command, and the app never sees the password. The
-/// web panel's switch (the admin's password) stays the second key.
+/// "Yapay zekâ yetkileri" switch (the admin's password) stays the second key.
 /// </summary>
 public static class RootSetup
 {
@@ -49,7 +49,10 @@ public static class RootSetup
         return found.Count == 1 ? found[0] : null;
     }
 
-    /// <summary>The web page where an admin turns root on: the device's permissions, else the device list.</summary>
-    public static string PermissionsUrl(string server, string? deviceId) =>
-        server.TrimEnd('/') + (deviceId is null ? "/devices" : "/devices?permissions=" + Uri.EscapeDataString(deviceId));
+    /// <summary>
+    /// The saved host the root command can be run on for this device: the
+    /// first SSH/Mosh host that <see cref="MatchDevice"/> maps to it; null when none.
+    /// </summary>
+    public static CoreHost? HostFor(Device device, IEnumerable<CoreHost> hosts) =>
+        hosts.FirstOrDefault(h => Applies(h) && MatchDevice(h, [device]) == device.Id);
 }

@@ -11,7 +11,7 @@ namespace Wecommander.Center;
 /// confirmation that shows the exact command, a new terminal to the host runs
 /// <see cref="RootSetup"/>'s fixed command and the person types their own sudo
 /// password there; the app never handles it. Root stays off until an admin
-/// turns it on in the web panel with their password.
+/// turns it on in "Yapay zekâ yetkileri" (AiPermissionsWindow) with their password.
 /// </summary>
 public sealed partial class ServersWindow
 {
@@ -41,7 +41,7 @@ public sealed partial class ServersWindow
         body.Children.Add(HelpText(L.T("sudo parolanı terminalde kendin yazarsın; WECOMMANDER parolayı görmez ve saklamaz.")));
         if (allow)
         {
-            body.Children.Add(HelpText(L.T("Bu yalnız ilk anahtardır: root, bir yönetici web panelinde parolasıyla açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.")));
+            body.Children.Add(HelpText(L.T("Bu yalnız ilk anahtardır: root, bir yönetici Yapay zekâ yetkileri ekranında şifresiyle açana kadar kapalı kalır. Geri almak için: sunucuya sağ tıkla → Root iznini kaldır.")));
         }
         body.Children.Add(StrongText(L.T("Çalışacak komut")));
         body.Children.Add(new TextBlock
@@ -65,9 +65,16 @@ public sealed partial class ServersWindow
 
         if (allow)
         {
-            var url = RootSetup.PermissionsUrl(App.Current.Settings.Server, RootSetup.MatchDevice(host, App.Current.Devices));
-            ShowWithLink(L.T("Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici web panelinde root'u açar."),
-                L.T("Web'de yetkileri aç"), url);
+            // The second key: the device's AI permissions, in the app.
+            var deviceId = RootSetup.MatchDevice(host, App.Current.Devices);
+            var device = deviceId is null ? null : App.Current.Devices.FirstOrDefault(d => d.Id == deviceId);
+            Show(L.T("Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: Yapay zekâ yetkileri ekranında root'u aç."), InfoBarSeverity.Success);
+            if (device is not null)
+            {
+                var open = new Button { Content = L.T("Yapay zekâ yetkileri") };
+                open.Click += (_, _) => OpenDeviceWindow(() => AiPermissionsWindow.OpenForDevice(device.Id, device.Name));
+                _info.ActionButton = open;
+            }
         }
         else Show(L.T("Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner."), InfoBarSeverity.Informational);
     }
@@ -77,13 +84,5 @@ public sealed partial class ServersWindow
     {
         if (!_pendingCommands.Remove(host.Id, out var command)) return;
         _c.Write(tab, command + "\r");
-    }
-
-    private void ShowWithLink(string text, string button, string url)
-    {
-        Show(text, InfoBarSeverity.Success);
-        var open = new Button { Content = button };
-        open.Click += (_, _) => App.OpenUrl(url);
-        _info.ActionButton = open;
     }
 }
