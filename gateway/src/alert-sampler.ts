@@ -22,7 +22,7 @@ import { healthFromStatus } from "./device-containers.js";
 import { servicePlatform } from "./device-services.js";
 import type { AgentAction } from "./protocol.js";
 import {
-  AlertEvaluator, effectiveRules, exitCodeFromStatus, openKey, type AlertRule, type AlertSeverity, type ContainerState,
+  AlertEvaluator, effectiveRules, exitCodeFromStatus, openKey, type AlertEventRule, type AlertRule, type AlertSeverity, type ContainerState,
   type DeepSample, type RuleOverride, type Transition,
 } from "./alerts.js";
 
@@ -58,7 +58,7 @@ export type AlertTarget = { organizationId: string; deviceId: string | null; ssh
 /** An event that opened or resolved in this round (what the notifier sends). */
 export type AlertChange = AlertTarget & {
   id: string;
-  rule: AlertRule;
+  rule: AlertEventRule;
   subject: string;
   severity: AlertSeverity;
   state: "open" | "resolved";
@@ -93,6 +93,8 @@ export type SamplerDeps = {
   agentRequest(deviceId: string, action: AgentAction, signal: AbortSignal): Promise<unknown>;
   sshCall(target: SamplerSshTarget, tool: string): Promise<{ ok: true; data: unknown } | { ok: false; error: string }>;
   store: AlertStore;
+  /** Devices with a planned restart or shutdown under way (machine-power.ts): their offline rule waits. */
+  poweredDown?(): Promise<Set<string>>;
   /** Delivers the round's changes (and flushes waiting digests); never throws into the round. */
   notify?(changes: AlertChange[]): Promise<void>;
   now(): number;
@@ -256,8 +258,9 @@ export async function sampleRound(deps: SamplerDeps, state: SamplerState, option
     let deepChecked = 0;
     const limit = limiter(Math.max(1, deps.concurrency ?? 16));
     const deepTimeout = deps.deepTimeoutMs ?? 30_000;
-    const [devices, sshTargets, overrides, openRows] = await Promise.all([
+    const [devices, sshTargets, overrides, openRows, poweredDown] = await Promise.all([
       deps.devices(), deps.sshTargets(), deps.store.overrides(), deps.store.openEvents(),
+      deps.poweredDown ? deps.poweredDown().catch(() => new Set<string>()) : Promise.resolve(new Set<string>()),
     ]);
     const online = await deps.online(devices.map((d) => d.id));
 
@@ -376,7 +379,12 @@ export async function sampleRound(deps: SamplerDeps, state: SamplerState, option
       const transitions = state.evaluator.observe(key, {
         online: sample.online,
         cpu: sample.cpu, mem: sample.mem, disk: sample.disk, diskMount: sample.diskMount,
-      }, rules, openByKey.get(key) ?? new Set(), { deep: deepByKey.get(key), offlineRule: kind === "agent" });
+      }, rules, openByKey.get(key) ?? new Set(), {
+        deep: deepByKey.get(key),
+        // SSH servers: "online" is the person's computer. A device being
+        // restarted or shut down from WECOMMANDER is not "offline" either.
+        offlineRule: kind === "agent" && !poweredDown.has(item.id),
+      });
       const target: AlertTarget = { organizationId: org, deviceId: sample.deviceId, sshTargetId: sample.sshTargetId, name: item.name };
       for (const t of transitions) {
         try {
@@ -416,7 +424,7 @@ export async function sampleRound(deps: SamplerDeps, state: SamplerState, option
 // ---------------------------------------------------------------------------
 
 export function pgAlertStore(query: Query): AlertStore {
-  const changeOf = (target: AlertTarget, row: any, state: "open" | "resolved", rule: AlertRule, subject: string, severity: AlertSeverity,
+  const changeOf = (target: AlertTarget, row: any, state: "open" | "resolved", rule: AlertEventRule, subject: string, severity: AlertSeverity,
     message: string, value: number | null): AlertChange => ({ ...target, id: row.id, rule, subject, severity, state, message, value });
   return {
     async lastOnline() {

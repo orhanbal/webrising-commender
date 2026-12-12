@@ -66,6 +66,10 @@ public sealed class FleetItem
     [JsonPropertyName("via")] public string? Via { get; set; }
     /// <summary>The agent refuses a reused PID when ending a process. Missing (older gateway) and every SSH server: false.</summary>
     [JsonPropertyName("canEndProcesses")] public bool? CanEndProcesses { get; set; }
+    /// <summary>Yeniden başlat / Kapat may be offered: an agent that can do it, or an SSH server not shared read-only. Missing (older gateway): false.</summary>
+    [JsonPropertyName("canPower")] public bool? CanPower { get; set; }
+    /// <summary>The restart or shutdown the gateway follows for this card (null: none to show).</summary>
+    [JsonPropertyName("powerOperation")] public PowerOperation? PowerOperation { get; set; }
 
     /// <summary>A saved SSH server (no agent: no processes, update, version, ping or network speed).</summary>
     [JsonIgnore] public bool IsSsh => string.Equals(Kind, "ssh", StringComparison.OrdinalIgnoreCase);

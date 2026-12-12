@@ -233,6 +233,10 @@ class Api(base: String, private val token: String? = null) {
         return parseServiceActionResult(json)
     }
 
+    /** Yeniden başlat / Kapat (admin): the typed name and the tap are the approval. */
+    fun power(ref: PermissionRef, action: PowerAction, confirmName: String, delaySeconds: Int): PowerOperation? =
+        parsePowerReply(request("POST", host(ref, "/power"), powerBody(action, confirmName, delaySeconds), readTimeoutMs = 90_000))
+
     // ---- Dosyalar and Terminal of an agent device (gateway/src/device-workspace.ts) ----
     // 404 device_not_found, 409 device_offline, 403 forbidden and 422 {error} (the agent refused) come as [Error.Http].
 

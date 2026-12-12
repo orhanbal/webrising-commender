@@ -86,6 +86,12 @@ import { ScheduledTaskRunner } from "./scheduled-task-runner.js";
 import { handleScheduledTasks, type ScheduledTasksContext } from "./scheduled-tasks-api.js";
 import { pgAlertStore, pgSamplerLock, startAlertSampler } from "./alert-sampler.js";
 import { notifyAlertChanges, notifyMax } from "./alert-notify.js";
+import {
+  bootFrom, cardPower, checkPowerRequest, latestPowerByTarget, latestPowerOperation, matchPowerRoute, pendingPowerOperation,
+  pgPowerStore, powerAction, poweredDownDevices, powerRole, powerView, recordPowerOperation, startPowerWatch,
+  type PowerObservation,
+} from "./machine-power.js";
+import type { AlertChange } from "./alert-sampler.js";
 import { handleAlerts } from "./alerts-api.js";
 import { NotifyLimiter } from "./alerts.js";
 import { principalUserId } from "./ssh-connector.js";
@@ -251,6 +257,17 @@ if (process.env.SCHEDULED_TASKS_DISABLED !== "true") {
 const alertQuery = (text: string, values?: unknown[]) => db.query(text, values as unknown[]);
 const alertPushLimiter = new NotifyLimiter(notifyMax());
 const alertMailLimiter = new NotifyLimiter(notifyMax());
+const notifyAlerts = (changes: AlertChange[]) => notifyAlertChanges(changes, {
+  query: alertQuery,
+  push: (targets, message) => pushToTargets(targets, message),
+  mail: (payload) => enqueueMail(payload),
+  mailConfigured,
+  now: () => Date.now(),
+  pushLimiter: alertPushLimiter,
+  mailLimiter: alertMailLimiter,
+}).then(() => undefined, (error) => {
+  process.stderr.write(`alerts: notify failed: ${redact(error instanceof Error ? error.message : error)}\n`);
+});
 const alertSampler = startAlertSampler({
   lock: pgSamplerLock,
   devices: async () => (await db.query(
@@ -282,20 +299,52 @@ const alertSampler = startAlertSampler({
     return { ok: false, error: String(data?.error ?? data?.message ?? "error") };
   },
   store: pgAlertStore(alertQuery),
-  notify: (changes) => notifyAlertChanges(changes, {
-    query: alertQuery,
-    push: (targets, message) => pushToTargets(targets, message),
-    mail: (payload) => enqueueMail(payload),
-    mailConfigured,
-    now: () => Date.now(),
-    pushLimiter: alertPushLimiter,
-    mailLimiter: alertMailLimiter,
-  }).then(() => undefined, (error) => {
-    process.stderr.write(`alerts: notify failed: ${redact(error instanceof Error ? error.message : error)}\n`);
-  }),
+  poweredDown: () => poweredDownDevices(alertQuery),
+  notify: (changes) => notifyAlerts(changes),
   now: () => Date.now(),
   log: (line) => process.stderr.write(line + "\n"),
 }, process.env.ALERT_SAMPLER_DISABLED === "true" ? null : undefined);
+
+// Machine restart / shutdown (P4, machine-power.ts): every 30 s, follow each
+// planned restart or shutdown until the machine went down and came back with
+// a new boot; a restart not back within 15 minutes opens restart_failed.
+const powerStore = pgPowerStore(alertQuery);
+const powerWatch = startPowerWatch({
+  ...powerStore,
+  observeDevice: async (deviceId): Promise<PowerObservation> => {
+    if (!(await deviceRouter.isOnline(deviceId))) return { reachable: false, bootId: null, bootTime: null };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const data = await deviceRouter.request(deviceId, { kind: "health_snapshot", top: 1 }, undefined, controller.signal);
+      return { reachable: true, ...bootFrom(data) };
+    } catch {
+      return { reachable: null, bootId: null, bootTime: null };
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+  // Through the computer of the person who asked (the server is shared by
+  // that person only); the computer being off tells nothing about the server.
+  observeSsh: async (op): Promise<PowerObservation> => {
+    if (!op.ssh_target_id || !op.ssh_user_id) return { reachable: null, bootId: null, bootTime: null };
+    const principal: Principal = {
+      organizationId: op.organization_id, actor: "system:power", role: "viewer", global: false,
+      authKind: "session", userId: op.ssh_user_id,
+    };
+    const out = await sshTargetCall(principal, "server_overview", {}, op.ssh_target_id, async () => {});
+    if (!out.isError) return { reachable: true, ...bootFrom(out.data) };
+    const code = String((out.data as { error?: string })?.error ?? "");
+    if (code === "connector_offline" || code === "target_not_found" || code === "forbidden") {
+      return { reachable: null, bootId: null, bootTime: null };
+    }
+    return { reachable: false, bootId: null, bootTime: null };
+  },
+  alerts: pgAlertStore(alertQuery),
+  notify: (changes) => notifyAlerts(changes),
+  now: () => Date.now(),
+  log: (line) => process.stderr.write(line + "\n"),
+}, process.env.POWER_WATCH_DISABLED === "true" ? null : undefined);
 
 // Autonomous mode / time-limited full trust: when it expires, record it,
 // return the device to standard and tell the admins (instead of only
@@ -4560,7 +4609,14 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         },
         now: () => Date.now(),
       }).catch(() => []);
-      return void json(res, 200, { items: [...items, ...ssh], observedAt: new Date().toISOString() });
+      // The latest restart or shutdown from WECOMMANDER, while it matters
+      // (Yeniden başlatılıyor… / Geri geldi / Dönmedi / Kapatıldı).
+      const power = await latestPowerByTarget(alertQuery, principal!.organizationId).catch(() => new Map());
+      const now = Date.now();
+      return void json(res, 200, {
+        items: [...items, ...ssh].map((item) => ({ ...item, powerOperation: cardPower(power.get(item.id), now) })),
+        observedAt: new Date().toISOString(),
+      });
     }
 
     // Server-side alerts (alerts-api.ts): list, acknowledge, rules, mutes, preferences.
@@ -4828,6 +4884,91 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       if (route.op === "containers_logs") return void json(res, 200, redactDockerLogs(out.data));
       if (route.op === "services_logs") return void json(res, 200, maskJournal(out.data, redactSecrets));
       return void json(res, 200, { ok: true, data: out.data });
+    }
+
+    // Restart / shut down (P4, machine-power.ts). GET: the latest operation
+    // (viewer). POST: the admin's click in the app, after typing the
+    // machine's exact name, is the approval of that one action.
+    if (req.method === "POST" && url.pathname === "/api/power/watch-round") {
+      if (principal!.authKind !== "control") return void json(res, 403, { error: "forbidden", requiredRole: "control" });
+      return void json(res, 200, await powerWatch.runNow());
+    }
+    const power = matchPowerRoute(req.method ?? "", url.pathname);
+    if (power) {
+      if (!requireRole(principal!, powerRole(power), res)) return;
+      const orgId = principal!.organizationId;
+      const { deviceId, targetId } = power;
+      let name = "";
+      let device: { name: string; capabilities: unknown } | undefined;
+      let target: Awaited<ReturnType<typeof listSshTargets>>[number] | undefined;
+      if (deviceId) {
+        device = (await db.query<{ name: string; capabilities: unknown }>(
+          "select name,capabilities from devices where id=$1 and organization_id=$2 and revoked_at is null",
+          [deviceId, orgId])).rows[0];
+        if (!device) return void json(res, 404, { error: "device_not_found" });
+        name = device.name;
+      } else {
+        target = (await listSshTargets(principal!)).find((t) => t.target_id === targetId);
+        if (!target) return void json(res, 404, { error: "target_not_found" });
+        name = target.name;
+      }
+      const scope = deviceId ? { organizationId: orgId, deviceId } : { organizationId: orgId, sshTargetId: targetId };
+      if (!power.posting) {
+        const latest = await latestPowerOperation(alertQuery, scope);
+        return void json(res, 200, { operation: latest ? powerView(latest) : null });
+      }
+      let raw: unknown;
+      try {
+        raw = await readJson(req);
+      } catch (error) {
+        if (error instanceof SyntaxError) return void json(res, 400, { error: "invalid_request" });
+        throw error;
+      }
+      const checked = checkPowerRequest({ body: raw, recordName: name, agent: Boolean(deviceId),
+        preset: target?.preset ?? null, capabilities: device?.capabilities });
+      const label = checked.ok ? `${checked.body.action} ${name.slice(0, 80)} (${checked.body.delaySeconds} s)` : name.slice(0, 80);
+      const audited = (outcome: string, detail: Record<string, unknown> = {}) =>
+        auditControl(principal!, deviceId, "app.machine_power", "high", outcome,
+          JSON.stringify({ ...(targetId ? { target: targetId } : {}), label, ...detail }));
+      if (!checked.ok) {
+        if (checked.status !== 400) await audited("denied", { reason: checked.error });
+        return void json(res, checked.status, { ok: false, error: checked.error, ...(checked.message ? { message: checked.message } : {}) });
+      }
+      const body = checked.body;
+      if (await pendingPowerOperation(alertQuery, scope)) {
+        return void json(res, 409, { ok: false, error: "power_pending" });
+      }
+      if (deviceId) {
+        if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { ok: false, error: "device_offline" });
+        const action = powerAction(body, name);
+        try {
+          const data = await deviceRouter.request(deviceId, action, issueApproval(deviceId, action, 60).token,
+            undefined, undefined, undefined, undefined, { organizationId: orgId, actor: principal!.actor });
+          const op = await recordPowerOperation(alertQuery, scope, {
+            action: body.action, requestedBy: principal!.actor, delaySeconds: body.delaySeconds, result: data,
+          });
+          await audited("success", { operation: op.id, dryRun: (data as { dryRun?: unknown })?.dryRun === true });
+          return void json(res, 200, { ok: true, operation: powerView(op), data });
+        } catch (error) {
+          const detail = redact(error instanceof Error ? error.message : error);
+          await audited("error", { error: detail.slice(0, 200) });
+          return void json(res, 422, { ok: false, error: detail });
+        }
+      }
+      // SSH: through the computer that reaches the server; the call records the operation.
+      const out = await sshTargetCall(principal!, "machine_power",
+        { action: body.action, confirm_name: body.confirmName, delay_seconds: body.delaySeconds }, targetId!,
+        (_tool, _risk, outcome, detail) => audited(outcome, detail as Record<string, unknown>),
+        { appApproved: true });
+      if (out.isError) {
+        const data = (out.data ?? {}) as { error?: string; message?: string };
+        const code = String(data.error ?? "error");
+        const status = code === "target_not_found" ? 404 : code === "forbidden" || code === "readonly_preset" ? 403
+          : code === "connector_offline" || code === "power_pending" ? 409 : 422;
+        return void json(res, status, { ok: false, error: code, code, ...(data.message ? { message: data.message } : {}) });
+      }
+      const latest = await latestPowerOperation(alertQuery, scope);
+      return void json(res, 200, { ok: true, operation: latest ? powerView(latest) : null, data: out.data });
     }
 
     // The desktop app on that computer says how it was installed (Microsoft Store or
@@ -5788,6 +5929,7 @@ async function shutdown() {
   clearInterval(searchStopPollTimer);
   clearInterval(recoveryPollTimer);
   alertSampler.stop();
+  powerWatch.stop();
   scheduledTaskRunner.stop();
   stopGrowthTimers();
   await flushCounters().catch(() => undefined);

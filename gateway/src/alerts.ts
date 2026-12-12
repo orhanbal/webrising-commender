@@ -20,6 +20,11 @@ export const ALERT_RULES = [
   "disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies",
 ] as const;
 export type AlertRule = (typeof ALERT_RULES)[number];
+/** Events that no sampled rule raises: restart_failed (machine-power.ts: a
+ *  restart from WECOMMANDER not back within 15 minutes, critical). They have
+ *  no thresholds or overrides; mutes and notification preferences apply. */
+export const EVENT_RULES = ["restart_failed"] as const;
+export type AlertEventRule = AlertRule | (typeof EVENT_RULES)[number];
 export type AlertSeverity = "warning" | "critical";
 export const ALERT_SEVERITIES = ["warning", "critical"] as const;
 
@@ -147,8 +152,8 @@ export type DeepSample = {
 };
 
 export type Transition =
-  | { kind: "open"; rule: AlertRule; subject: string; severity: AlertSeverity; value: number | null; message: string }
-  | { kind: "resolve"; rule: AlertRule; subject: string; value: number | null };
+  | { kind: "open"; rule: AlertEventRule; subject: string; severity: AlertSeverity; value: number | null; message: string }
+  | { kind: "resolve"; rule: AlertEventRule; subject: string; value: number | null };
 
 type TargetState = {
   streak: Partial<Record<AlertRule, number>>;

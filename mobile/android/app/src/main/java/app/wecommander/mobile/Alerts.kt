@@ -178,6 +178,7 @@ data class AlertTexts(
     val serviceFailed: String,
     val containerDown: String,
     val zombies: String,
+    val restartFailed: String = "",
 )
 
 private fun number(value: Double, locale: Locale): String =
@@ -196,6 +197,7 @@ fun alertRuleText(item: AlertItem, texts: AlertTexts, locale: Locale = Locale.ge
         "service_failed" -> item.subject.takeIf { it.isNotEmpty() }?.let { fill(texts.serviceFailed, it) }
         "container_down" -> item.subject.takeIf { it.isNotEmpty() }?.let { fill(texts.containerDown, it) }
         "zombies" -> value?.let { fill(texts.zombies, number(it, locale)) }
+        "restart_failed" -> texts.restartFailed.takeIf { it.isNotEmpty() }
         else -> null
     } ?: item.message.replaceFirstChar { it.titlecase(locale) }.ifEmpty { item.rule.replace('_', ' ') }
 }

@@ -194,6 +194,7 @@ pub fn rule_text(item: &AlertItem) -> String {
         "service_failed" => format!("Servis durdu: {}", item.subject),
         "container_down" => format!("Konteyner durdu: {}", item.subject),
         "zombies" => format!("Zombi süreç: {}", percent(item.value)),
+        "restart_failed" => "Yeniden başlatma sonrası dönmedi".into(),
         _ if !item.message.is_empty() => item.message.clone(),
         other => other.to_owned(),
     }
@@ -209,6 +210,7 @@ pub fn rule_name(rule: &str) -> &str {
         "service_failed" => "Duran servis",
         "container_down" => "Duran konteyner",
         "zombies" => "Zombi süreçler",
+        "restart_failed" => "Dönmeyen yeniden başlatma",
         other => other,
     }
 }

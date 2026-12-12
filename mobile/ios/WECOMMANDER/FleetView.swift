@@ -159,6 +159,8 @@ struct FleetCardRow: View {
     var openFiles: (() -> Void)? = nil
     /// "Yapay zekâ yetkileri" of the device or SSH server (in the card's menu).
     var openPermissions: (() -> Void)? = nil
+    /// Yeniden başlat / Kapat waiting for the typed name.
+    @State private var powerAsk: PowerAction?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -181,6 +183,14 @@ struct FleetCardRow: View {
             }
             if let os = item.health?.osVersion {
                 Text(os).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            // "Yeniden başlatılıyor…", "Geri geldi (açılış 12:03)", "15 dk içinde dönmedi" (red), "Kapatıldı".
+            let power = MachinePower.stateText(item.powerOperation)
+            if !power.isEmpty {
+                Text(power)
+                    .font(.caption.weight(MachinePower.isCritical(item.powerOperation) ? .semibold : .regular))
+                    .foregroundStyle(MachinePower.isCritical(item.powerOperation) ? Brand.danger
+                        : item.powerOperation?.state == "back" ? Brand.success : Brand.warning)
             }
             // SSH servers have no agent: no update button or progress.
             if !item.isSSH {
@@ -248,6 +258,20 @@ struct FleetCardRow: View {
             if let openPermissions {
                 Button { openPermissions() } label: { Label(L.t("Yapay zekâ yetkileri"), systemImage: "lock.shield") }
             }
+            // Admins only; never for an SSH server shared read-only (canPower is false there).
+            if MachinePower.shows(item, role: model.me?.role) {
+                Divider()
+                Button(role: .destructive) { powerAsk = .restart } label: {
+                    Label(MachinePower.menuText(.restart), systemImage: "arrow.clockwise.circle")
+                }
+                Button(role: .destructive) { powerAsk = .shutdown } label: {
+                    Label(MachinePower.menuText(.shutdown), systemImage: "power")
+                }
+            }
+        }
+        .sheet(item: $powerAsk) { action in
+            MachinePowerView(subject: ServerSubject(fleetItem: item), action: action)
+                .environmentObject(model)
         }
     }
 

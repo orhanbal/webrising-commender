@@ -238,6 +238,7 @@ fun alertTexts(context: Context) = AlertTexts(
     serviceFailed = context.getString(R.string.alert_rule_service_failed),
     containerDown = context.getString(R.string.alert_rule_container_down),
     zombies = context.getString(R.string.alert_rule_zombies),
+    restartFailed = context.getString(R.string.alert_rule_restart_failed),
 )
 
 fun kindLabel(context: Context, kind: String): String {

@@ -150,6 +150,25 @@ pub async fn execute(action: AgentAction) -> Result<Value> {
                 .await
                 .map_err(|e| anyhow!(e))?,
         ),
+        AgentAction::MachinePower {
+            action,
+            confirm_name,
+            device_name,
+            delay_seconds,
+        } => {
+            let names: Vec<&str> = device_name.as_deref().into_iter().collect();
+            let result = wc_server::machine_power(
+                &sh,
+                &action,
+                &confirm_name,
+                &names,
+                delay_seconds,
+                crate::power_ops::dry_run(),
+            )
+            .await
+            .map_err(|e| anyhow!(e))?;
+            Ok(crate::power_ops::linux_value(result))
+        }
         other => Err(anyhow!("not a server action: {}", other.kind_name())),
     }
 }
@@ -195,6 +214,21 @@ pub async fn execute(action: AgentAction) -> Result<Value> {
                     .map_err(|e| anyhow!(e))?,
             )
         }
+        AgentAction::MachinePower {
+            action,
+            confirm_name,
+            device_name,
+            delay_seconds,
+        } => {
+            return crate::power_ops::windows(
+                action,
+                confirm_name,
+                device_name.as_deref(),
+                *delay_seconds,
+            )
+            .await
+            .map_err(|e| anyhow!(e))
+        }
         _ => {}
     }
     #[cfg(target_os = "macos")]
@@ -212,6 +246,21 @@ pub async fn execute(action: AgentAction) -> Result<Value> {
                     .await
                     .map_err(|e| anyhow!(e))?,
             )
+        }
+        AgentAction::MachinePower {
+            action,
+            confirm_name,
+            device_name,
+            delay_seconds,
+        } => {
+            return crate::power_ops::macos(
+                action,
+                confirm_name,
+                device_name.as_deref(),
+                *delay_seconds,
+            )
+            .await
+            .map_err(|e| anyhow!(e))
         }
         _ => {}
     }

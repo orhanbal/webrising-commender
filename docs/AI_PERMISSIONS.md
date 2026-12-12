@@ -63,7 +63,9 @@ than the device allows. Code: `gateway/src/mcp-call-context.ts`; plan:
   including `docker_container_action`, `service_action` and `scheduled_task_create/update/
   delete/run_now` for tasks that run on that device. WECOMMANDER's own
   containers are still never stopped or restarted, SSH scheduled tasks still
-  need an approval every time, and the safety net still applies. SSH targets
+  need an approval every time, `machine_power` (restart or shut down the
+  machine) still needs an approval every time, and the safety net still
+  applies. SSH targets
   have their own trust (below). `full` can be time-limited (`PUT /api/devices/:id/trust`
   with `minutes`, 5–10080) or left without a limit (omit `minutes`); an
   expired `full` returns to `standard` (audited, actor `system`).
@@ -170,7 +172,8 @@ commands; `safety_net_blocked` with the rule):
   `/dev/nvme0n1`, `/dev/vda`, …);
 - fork bombs (`:(){ :|:& };:` and renamed variants);
 - `shutdown`, `reboot`, `poweroff`, `halt`, `systemctl reboot|poweroff|…`,
-  `init 0|6`, unless "allow shutdown and reboot" is on;
+  `init 0|6`, unless "allow shutdown and reboot" is on (the typed
+  `machine_power` tool below is the supported way to restart or shut down);
 - stopping, disabling, masking or deleting the agent's own service, binary or
   sudoers rule.
 
@@ -196,6 +199,7 @@ their own fixed commands and have their own guards in place of it:
 | `server_restart_owner` | SSH, Docker, containerd, D-Bus, journald, logind and `wecommander*` services refused; containers looked up by name and `wecommander*` refused; approval every call |
 | `docker_container_action` | never removes anything; `wecommander*` containers never stopped or restarted; approval every call unless trust is full |
 | `service_action` | start/stop/restart/enable/disable of a listed `.service` only on Linux (SSH, Docker, containerd, D-Bus, journald, logind refused, an alias by the unit it resolves to), of a listed Windows service on Windows devices (RPC, DCOM, WMI, Event Log, sign-in, RDP, WinRM, OpenSSH, DNS client, DHCP, firewall, Task Scheduler, Defender and the other services that keep Windows reachable refused; stop/restart never forced past running dependents; needs the agent elevated or LocalSystem), of a listed launchd daemon on macOS devices (every `com.apple.*` daemon and OpenSSH refused; needs the agent as root or passwordless sudo); `wecommander*` and the agent's own service refused everywhere; never allowlisted; approval every call unless trust is full |
+| `machine_power` | restart or shut down the whole machine (an agent device or an SSH target): `confirm_name` must equal the device's or server's name exactly (case-sensitive), checked by the gateway and again on the machine (its hostname or the name the gateway signed into the approval); `delay_seconds` 0–300; fixed commands only (Linux `systemd-run --on-active` + `systemctl reboot|poweroff`, else `shutdown -r|-P +0`; Windows `shutdown.exe /r|/s /t N /c WECOMMANDER`; macOS `shutdown -r|-h now` after the delay); refused on read-only SSH targets and while another restart/shutdown of the same machine is under way; never allowlisted, not in local stdio mode; **approval every call, even under full trust or a connection's allowlist**. In the apps (Yeniden başlat / Kapat, admin), typing the name and the click are the approval; audited as `app.machine_power`. A restart not back within 15 minutes opens a critical `restart_failed` alert; the offline alert stays quiet while a planned restart or shutdown runs |
 
 Turning the safety net off does not loosen these guards, and turning it on
 does not add any.

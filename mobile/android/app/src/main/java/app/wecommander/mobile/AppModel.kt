@@ -531,6 +531,27 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Yeniden başlat / Kapat (machine-power.ts) ----
+
+    /** After the person typed the exact name: null when the server took it, else what went wrong. */
+    suspend fun power(ref: PermissionRef, action: PowerAction, confirmName: String, delaySeconds: Int): String? {
+        val api = store.api() ?: return app.getString(R.string.error_unauthorized)
+        return try {
+            io { api.power(ref, action, confirmName, delaySeconds) }
+            val done = if (action == PowerAction.Shutdown) R.string.power_shutdown_requested else R.string.power_restart_requested
+            _state.update { it.copy(message = app.getString(done)) }
+            pollMonitor()
+            null
+        } catch (e: Exception) {
+            if (e is Api.Error.Unauthorized) {
+                fail(e)
+                null
+            } else {
+                powerErrorRes(e)?.let(app::getString) ?: (e as? Api.Error.Http)?.code?.takeIf { it.contains(' ') } ?: errorText(app, e)
+            }
+        }
+    }
+
     // ---- remote agent update ----
 
     /** One device (after the person confirmed). */

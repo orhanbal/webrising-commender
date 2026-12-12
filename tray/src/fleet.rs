@@ -90,6 +90,11 @@ pub struct FleetItem {
     /// The agent refuses a reused PID when ending a process. False on
     /// older agents and gateways and on every SSH item.
     pub can_end_processes: bool,
+    /// Yeniden başlat / Kapat may be offered: an agent that can do it, or an
+    /// SSH server not shared read-only. False on older gateways.
+    pub can_power: bool,
+    /// The restart or shutdown the gateway follows for this card.
+    pub power_operation: Option<crate::power::PowerOperation>,
     pub platform: Option<String>,
     pub agent_version: Option<String>,
     pub online: bool,
@@ -160,6 +165,14 @@ pub struct Card {
     pub ssh: bool,
     /// SSH only: "Orhan's MacBook üzerinden".
     pub via_text: Option<String>,
+    /// "Yeniden başlatılıyor…", "Geri geldi (açılış 12:03)", "15 dk içinde
+    /// dönmedi", "Kapatıldı"; None when there is nothing to say.
+    pub power_text: Option<String>,
+    /// "warn", "ok" or "bad" (red: did not come back).
+    pub power_tone: &'static str,
+    /// The card may offer Yeniden başlat / Kapat (the window also checks
+    /// the role): canPower, online and nothing under way.
+    pub power_menu: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -660,6 +673,11 @@ pub fn card_for(item: &FleetItem, now: f64) -> Card {
         search_text: search_text(item),
         ssh: item.is_ssh(),
         via_text: via_text(item),
+        power_text: crate::power::state_text(item.power_operation.as_ref(), &chrono::Local),
+        power_tone: crate::power::tone(item.power_operation.as_ref()),
+        power_menu: item.can_power
+            && status(item) == "online"
+            && !crate::power::pending(item.power_operation.as_ref()),
         ..Card::default()
     }
 }

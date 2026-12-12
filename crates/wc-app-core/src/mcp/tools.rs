@@ -40,7 +40,7 @@ use crate::AppState;
 const TOOLS: &str = include_str!("tools.json");
 
 /// Tools an SSH target supports.
-pub const SSH_TOOLS: [&str; 22] = [
+pub const SSH_TOOLS: [&str; 23] = [
     "targets_list",
     "process_exec",
     "fs_list",
@@ -63,11 +63,12 @@ pub const SSH_TOOLS: [&str; 22] = [
     "service_list",
     "service_logs",
     "service_action",
+    "machine_power",
 ];
 
 /// Tools that change the server: refused on readonly targets, each needs a
 /// one-time approval (locally unless a timed period runs; remotely always).
-pub const CHANGE_TOOLS: [&str; 9] = [
+pub const CHANGE_TOOLS: [&str; 10] = [
     "process_exec",
     "fs_write",
     "fs_mkdir",
@@ -77,14 +78,16 @@ pub const CHANGE_TOOLS: [&str; 9] = [
     "server_process_signal",
     "docker_container_action",
     "service_action",
+    "machine_power",
 ];
 
 /// The changes that run `wc-server`'s fixed scripts (not SFTP).
-pub const SERVER_CHANGE_TOOLS: [&str; 4] = [
+pub const SERVER_CHANGE_TOOLS: [&str; 5] = [
     "server_cleanup_run",
     "server_process_signal",
     "docker_container_action",
     "service_action",
+    "machine_power",
 ];
 
 /// Gateway tools an SSH target does not support (yet).
@@ -749,10 +752,12 @@ pub fn check_change(
         "server_cleanup_run"
         | "server_process_signal"
         | "docker_container_action"
-        | "service_action" => server_change(tool, args)?,
+        | "service_action"
+        | "machine_power" => server_change(tool, args)?,
         other => return Err(Fail::new("unknown_tool", format!("unknown tool {other}"))),
     };
-    Ok((change, preset != "timed"))
+    // A restart or shutdown is asked every time, even in a timed period.
+    Ok((change, preset != "timed" || tool == "machine_power"))
 }
 
 fn invalid(message: impl Into<String>) -> Fail {
@@ -841,6 +846,36 @@ fn server_change(tool: &str, args: &Map<String, Value>) -> Result<Change, Fail> 
                 json!({ "pid": pid, "name": name, "action": action, "confirmDatabase": confirm_database }),
             ))
         }
+        "machine_power" => {
+            let action = arg_str(args, "action").unwrap_or("");
+            let confirm_name = arg_str(args, "confirm_name")
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+            let delay = match args.get("delay_seconds") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_u64().ok_or_else(|| {
+                    invalid(format!(
+                        "delay_seconds must be 0-{} seconds",
+                        wc_server::POWER_MAX_DELAY
+                    ))
+                })?),
+            };
+            let delay =
+                wc_server::check_power_request(action, &confirm_name, delay).map_err(invalid)?;
+            Ok(change(
+                "machine_power",
+                format!(
+                    "{} the server {confirm_name} in {delay} s",
+                    if action == "restart" {
+                        "restart"
+                    } else {
+                        "shut down"
+                    }
+                ),
+                json!({ "action": action, "confirmName": confirm_name, "delaySeconds": delay }),
+            ))
+        }
         "service_action" => {
             let unit = arg_str(args, "unit").unwrap_or("").trim().to_owned();
             if !wc_server::is_valid_service_unit(&unit) {
@@ -923,6 +958,8 @@ async fn approve(
     if new {
         let what = if ask.tool == "process_exec" {
             "run a command"
+        } else if ask.tool == "machine_power" {
+            "restart or shut down the server"
         } else if SERVER_CHANGE_TOOLS.contains(&ask.tool) {
             "change the server"
         } else {
@@ -1032,7 +1069,7 @@ async fn run(
             approve(state, caller, origin, host, ask).await?;
         }
         let (conn, _jump) = connect(state, host).await?;
-        return server_change_run(guarded(conn, ai), &change).await;
+        return server_change_run(guarded(conn, ai), &change, &host.profile.label).await;
     }
     if CHANGE_TOOLS.contains(&name) {
         let (change, needs_approval) = check_change(ai, name, args, now)?;
@@ -1648,8 +1685,9 @@ async fn server_read(sh: Guarded, name: &str, read: ServerRead) -> Result<Value,
     }
 }
 
-/// Runs a checked, approved server change.
-async fn server_change_run(sh: Guarded, change: &Change) -> Result<Value, Fail> {
+/// Runs a checked, approved server change. `label` is the saved host's
+/// name: a restart's typed name may be it or the server's hostname.
+async fn server_change_run(sh: Guarded, change: &Change, label: &str) -> Result<Value, Fail> {
     let b = &change.bound;
     let s = |k: &str| b[k].as_str().unwrap_or("").to_owned();
     match change.tool {
@@ -1692,6 +1730,22 @@ async fn server_change_run(sh: Guarded, change: &Change) -> Result<Value, Fail> 
                 .await
                 .map_err(server_fail)?,
         ),
+        "machine_power" => match wc_server::machine_power(
+            &sh,
+            &s("action"),
+            &s("confirmName"),
+            &[label],
+            b["delaySeconds"].as_u64(),
+            false,
+        )
+        .await
+        {
+            Ok(r) => to_json(r),
+            Err(e) if e.starts_with("confirm_name_mismatch") => {
+                Err(Fail::new("confirm_name_mismatch", e))
+            }
+            Err(e) => Err(server_fail(e)),
+        },
         _ => to_json(
             wc_server::container_action(&sh, &s("container"), Some(&s("daemon")), &s("action"))
                 .await
@@ -1968,6 +2022,59 @@ mod tests {
             "service_logs",
         ] {
             assert!(!CHANGE_TOOLS.contains(&name), "{name}");
+        }
+    }
+
+    #[test]
+    fn machine_power_is_checked_bound_and_always_asked() {
+        let now = 1_800_000_000;
+        let mut ai = AiAccess {
+            local: true,
+            preset: "readonly".into(),
+            ..Default::default()
+        };
+        let restart = args(json!({"action": "restart", "confirm_name": " web-1 "}));
+        assert_eq!(
+            check_change(&ai, "machine_power", &restart, now)
+                .unwrap_err()
+                .code,
+            "readonly_preset"
+        );
+        ai.preset = "timed".into();
+        ai.timed_until = Some(format_rfc3339(now + 60));
+        let (c, approval) = check_change(&ai, "machine_power", &restart, now).unwrap();
+        assert!(approval, "asked even in a timed period");
+        assert_eq!(
+            c.bound,
+            json!({"action": "restart", "confirmName": "web-1", "delaySeconds": 5})
+        );
+        assert_eq!(c.describe, "restart the server web-1 in 5 s");
+        let (c2, _) = check_change(
+            &ai,
+            "machine_power",
+            &args(json!({"action": "shutdown", "confirm_name": "web-1", "delay_seconds": 0})),
+            now,
+        )
+        .unwrap();
+        assert_ne!(
+            binding_call(c.tool, "c", "t", &c.bound),
+            binding_call(c2.tool, "c", "t", &c2.bound)
+        );
+        for bad in [
+            json!({"action": "reboot", "confirm_name": "web-1"}),
+            json!({"action": "restart"}),
+            json!({"action": "restart", "confirm_name": "  "}),
+            json!({"action": "restart", "confirm_name": "web-1", "delay_seconds": 301}),
+            json!({"action": "restart", "confirm_name": "web-1", "delay_seconds": -1}),
+            json!({"action": "restart", "confirm_name": "web-1", "delay_seconds": "5"}),
+        ] {
+            assert_eq!(
+                check_change(&ai, "machine_power", &args(bad.clone()), now)
+                    .unwrap_err()
+                    .code,
+                "invalid_arguments",
+                "{bad}"
+            );
         }
     }
 

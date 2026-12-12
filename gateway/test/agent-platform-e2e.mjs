@@ -61,6 +61,23 @@ async function waitFor(what, predicate, timeoutMs = 30_000) {
 
 let agent;
 let agentLog = "";
+// The agent ALWAYS runs with the power dry run: machine_power answers as if
+// it scheduled the restart, and nothing is ever restarted or shut down. The
+// fake boot id stands in for the machine's; a new one simulates a reboot.
+const BOOT_A = "0e2e0000-0000-4000-8000-00000000000a";
+const BOOT_B = "0e2e0000-0000-4000-8000-00000000000b";
+function startAgent(bootId) {
+  const child = spawn(agentBinary, ["--config", configPath, "run"], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env, RUST_LOG: "info", XDG_DATA_HOME: path.join(tempRoot, "xdg-data"),
+      WECOMMANDER_POWER_DRY_RUN: "1", WECOMMANDER_POWER_DRY_RUN_BOOT_ID: bootId,
+    },
+  });
+  child.stdout.on("data", (chunk) => { agentLog += chunk; });
+  child.stderr.on("data", (chunk) => { agentLog += chunk; });
+  return child;
+}
 try {
   const pairing = await jsonFetch("/api/pairing", { method: "POST", body: "{}" });
   const enroll = spawnSync(agentBinary, [
@@ -71,12 +88,7 @@ try {
   const deviceId = JSON.parse(fs.readFileSync(configPath, "utf8")).deviceId;
   assert.equal(typeof deviceId, "string");
 
-  agent = spawn(agentBinary, ["--config", configPath, "run"], {
-    stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, RUST_LOG: "info", XDG_DATA_HOME: path.join(tempRoot, "xdg-data") },
-  });
-  agent.stdout.on("data", (chunk) => { agentLog += chunk; });
-  agent.stderr.on("data", (chunk) => { agentLog += chunk; });
+  agent = startAgent(BOOT_A);
 
   await waitFor("agent online", async () =>
     (await jsonFetch("/api/devices")).items.some((item) => item.id === deviceId && item.online));
@@ -464,13 +476,75 @@ try {
     console.log("platform-e2e: Services screen over REST ok");
   }
 
-  // Offline: the fleet view says so once the agent stops.
+  // Yeniden başlat / Kapat (machine_power) from the apps, in the dry run.
+  const dev = `/api/devices/${deviceId}`;
+  const power = (body) => fetch(`${base}${dev}/power`, { method: "POST", headers, body: JSON.stringify(body) });
+  {
+    const name = (await jsonFetch("/api/devices")).items.find((item) => item.id === deviceId).name;
+    assert.ok(typeof name === "string" && name.length > 0);
+    assert.deepEqual(await jsonFetch(`${dev}/power`), { operation: null });
+    const wrong = await power({ action: "restart", confirmName: `${name}-x` });
+    const wrongBody = await wrong.json();
+    assert.equal(wrong.status, 422, JSON.stringify(wrongBody));
+    assert.equal(wrongBody.error, "confirm_name_mismatch");
+    assert.equal((await power({ action: "reboot", confirmName: name })).status, 400);
+    assert.equal((await power({ action: "restart", confirmName: name, delaySeconds: 301 })).status, 400);
+    const viaMcp = await tool("machine_power", { device_id: deviceId, action: "restart", confirm_name: `${name}-x` });
+    assert.match(JSON.stringify(viaMcp), /confirm_name_mismatch/);
+    const noApproval = await tool("machine_power", { device_id: deviceId, action: "restart", confirm_name: name });
+    assert.equal(noApproval.error, "approval_required", JSON.stringify(noApproval).slice(0, 300));
+
+    const res = await power({ action: "restart", confirmName: ` ${name} `, delaySeconds: 0 });
+    const done = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(done));
+    assert.equal(done.ok, true);
+    assert.equal(done.data.dryRun, true, "the e2e agent never restarts anything");
+    assert.equal(done.data.action, "restart");
+    assert.equal(done.data.bootId, BOOT_A);
+    assert.equal(done.operation.state, "scheduled");
+    assert.equal(done.operation.action, "restart");
+    assert.equal((await power({ action: "shutdown", confirmName: name })).status, 409, "one operation at a time");
+    assert.equal((await jsonFetch(`${dev}/power`)).operation.state, "scheduled");
+    const card = await waitFor("fleet card shows the restart", async () => {
+      const item = (await jsonFetch("/api/fleet/health")).items.find((i) => i.id === deviceId);
+      return item?.powerOperation?.state === "scheduled" ? item : null;
+    });
+    assert.equal(card.canPower, true);
+    const health = await tool("health_snapshot", { device_id: deviceId, top: 1 });
+    assert.equal(health.bootId, BOOT_A);
+    assert.match(String(health.bootTime), /^\d{4}-\d\d-\d\dT/);
+    const audit = await jsonFetch("/api/audit?limit=40");
+    assert.ok(audit.items.some((row) => row.tool === "app.machine_power" && row.outcome === "success"), "power audited");
+    assert.ok(audit.items.some((row) => row.tool === "app.machine_power" && row.outcome === "denied"), "mismatch audited");
+    console.log("platform-e2e: machine_power (dry run) scheduled; wrong name and second request refused");
+  }
+
+  // Offline: the fleet view says so once the agent stops (the "reboot").
   agent.kill();
   await waitFor("fleet item offline", async () => {
     const item = (await jsonFetch("/api/fleet/health")).items.find((i) => i.id === deviceId);
     return item?.status === "offline" && item.rttMs === null ? item : null;
   }, 60_000);
   console.log("platform-e2e: offline after the agent stopped");
+  await jsonFetch("/api/power/watch-round", { method: "POST", body: "{}" });
+  assert.equal((await jsonFetch(`${dev}/power`)).operation.state, "went_down");
+
+  // Back with a new boot id: the restart is done.
+  agent = startAgent(BOOT_B);
+  await waitFor("agent online again", async () =>
+    (await jsonFetch("/api/devices")).items.some((item) => item.id === deviceId && item.online));
+  const back = await waitFor("restart seen as back", async () => {
+    await jsonFetch("/api/power/watch-round", { method: "POST", body: "{}" });
+    const op = (await jsonFetch(`${dev}/power`)).operation;
+    return op?.state === "back" ? op : null;
+  });
+  assert.equal(back.bootId, BOOT_B);
+  const backCard = (await jsonFetch("/api/fleet/health")).items.find((i) => i.id === deviceId);
+  assert.equal(backCard.powerOperation?.state, "back");
+  const alerts = await jsonFetch("/api/alerts?state=open").catch(() => ({ items: [] }));
+  assert.ok(!(alerts.items ?? []).some((a) => a.deviceId === deviceId && a.rule === "restart_failed"), "no restart_failed");
+  console.log("platform-e2e: machine_power went_down then back on a new boot");
+  agent.kill();
   console.log(`platform-e2e (${process.platform}): all checks passed`);
 } catch (error) {
   console.error(agentLog.slice(-4000));

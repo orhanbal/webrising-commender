@@ -19,6 +19,7 @@ export type AgentAction =
   | { kind: "docker_container_action"; daemon: string; container: string; action: "start" | "stop" | "restart" }
   | { kind: "service_list" }
   | { kind: "service_action"; unit: string; action: ServiceAction }
+  | { kind: "machine_power"; action: "restart" | "shutdown"; confirmName: string; deviceName?: string; delaySeconds?: number }
   | { kind: "log_query"; source: "journal" | "eventlog" | "unifiedlog" | "file"; path?: string; unit?: string; sinceMinutes?: number; level?: "error" | "warning" | "info" | "debug"; pattern?: string; limit?: number }
   | { kind: "policy_info" }
   | { kind: "fs_list"; path: string }
@@ -148,6 +149,12 @@ export const agentActionSchema = z.discriminatedUnion("kind", [
   }).strict(),
   z.object({ kind: z.literal("service_list") }).strict(),
   z.object({ kind: z.literal("service_action"), unit: serviceUnitSchema, action: z.enum(SERVICE_ACTIONS) }).strict(),
+  z.object({
+    kind: z.literal("machine_power"), action: z.enum(["restart", "shutdown"]),
+    confirmName: z.string().min(1).max(255).regex(/^[^\n\r\0]+$/),
+    deviceName: z.string().min(1).max(255).regex(/^[^\n\r\0]+$/).optional(),
+    delaySeconds: z.number().int().min(0).max(300).optional(),
+  }).strict(),
   z.object({
     kind: z.literal("log_query"), source: z.enum(["journal", "eventlog", "unifiedlog", "file"]), path: pathSchema.optional(),
     unit: journalUnitSchema.optional(),
@@ -459,6 +466,9 @@ export function actionRisk(kind: AgentAction["kind"] | string): Risk {
     // Starting, stopping, restarting, enabling or disabling a systemd
     // service: the same, and never allowlisted.
     case "service_action":
+    // Restarting or shutting down the machine: a human approval on every
+    // call, never automatic (mcp.ts ALWAYS_APPROVE).
+    case "machine_power":
     case "fs_delete":
     case "process_exec":
     case "process_kill":

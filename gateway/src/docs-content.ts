@@ -860,6 +860,7 @@ const alerts = doc({
         ["service_failed", "A service that newly enters the failed state (one alert per service), checked every 5 minutes", "When it is no longer failed", "Warning"],
         ["container_down", "A running container that becomes unhealthy, restarts, or exits with a non-zero code, checked every 5 minutes", "When it runs healthy again, is stopped cleanly or is removed", "Warning"],
         ["zombies", "20 or more zombie processes, or 10 more than at the previous 5-minute check (Linux)", "Below 10", "Warning"],
+        ["restart_failed", "A restart started from WECOMMANDER that is not back with a new boot 15 minutes after its scheduled time (see Restart and shut down)", "When the machine comes back", "Critical"],
       ],
     } },
     { p: "Services are checked on Linux, Windows and macOS agent devices and on SSH servers; containers and zombies on Linux agent devices and SSH servers. The first check after the gateway starts is the baseline: a service or container that was already failed then does not alert." },
@@ -878,7 +879,43 @@ const alerts = doc({
     ] },
     { h2: "For AI" },
     { p: "alerts_list is read-only: an AI client sees the same alerts (state open or all, since, limit). No alert triggers any action: a fix the AI proposes, such as a disk cleanup or a service restart, is an ordinary tool call and needs the person's approval like every other change." },
-    { see: ["/docs/server-overview", "/docs/services", "/docs/docker", "/docs/mcp-tools"] },
+    { see: ["/docs/server-overview", "/docs/services", "/docs/docker", "/docs/machine-power", "/docs/mcp-tools"] },
+  ],
+});
+
+const machinePower = doc({
+  slug: "machine-power",
+  group: "Server management",
+  title: "Restart and shut down",
+  description: "Restart or shut down a Linux server, a Windows computer or a Mac from any WECOMMANDER app after typing its name, and see whether it came back with a new boot within 15 minutes.",
+  intro: "A restart from WECOMMANDER is a typed, checked operation, not a raw reboot command: you type the machine's exact name to confirm, the machine answers before it goes down, and WECOMMANDER follows it until it is back with a new boot.",
+  blocks: [
+    { h2: "In the apps" },
+    { ul: [
+      "Open a device's or shared SSH server's menu on the monitoring screen and choose Restart or Shut down (admins and owners; hidden for SSH servers shared read-only).",
+      "The dialog says what will happen and asks you to type the name exactly as WECOMMANDER shows it (capitals matter); the button stays off until it matches. You can choose a delay of 0 to 300 seconds (default 5).",
+      "Your click is the approval of that one operation. It is recorded in the audit log as app.machine_power with its outcome.",
+      "The card then shows Restarting… until the machine is back, Back (with the time the new boot started), Did not come back (critical, after 15 minutes) or Shut down.",
+    ] },
+    { h2: "How it runs" },
+    { table: {
+      head: ["Machine", "Command", "Needs"],
+      rows: [
+        ["Linux agent device or SSH server", "systemd-run --on-active=<delay> systemctl reboot or poweroff (without systemd: a detached shutdown -r or -P +0 after the delay)", "Root or sudo without a password"],
+        ["Windows agent device", "shutdown.exe /r or /s /t <delay> /c \"WECOMMANDER\"", "The agent running as administrator or LocalSystem"],
+        ["Mac agent device", "sleep <delay>; shutdown -r now or shutdown -h now, in its own process group", "Root or sudo without a password"],
+      ],
+    } },
+    { ul: [
+      "The gateway checks the typed name against its own record and signs the device's name into the operation; the agent checks it again against that name or its hostname before anything runs.",
+      "The answer carries the machine's current boot id (Linux) and boot time. WECOMMANDER marks the operation went down when the device disconnects (an SSH server stops answering) and back when it answers again with another boot.",
+      "A restart that is not back 15 minutes after its scheduled time opens a critical restart_failed alert, which resolves when it comes back. A shutdown opens no alert.",
+      "While a restart or shutdown from WECOMMANDER is under way (up to 24 hours), the offline alert stays quiet for that device.",
+      "Only one restart or shutdown at a time per machine.",
+    ] },
+    { h2: "For AI" },
+    { p: "machine_power (action restart or shutdown, confirm_name, delay_seconds) needs a human approval on every call: never automatic, not under full trust, never on an allowlist, not offered in local stdio mode, and refused on SSH servers shared read-only. With the safety net on, raw reboot and shutdown commands through process_exec stay refused; the typed tool is the way to restart." },
+    { see: ["/docs/alerts", "/docs/ai-permissions", "/docs/approvals", "/docs/mcp-tools"] },
   ],
 });
 
@@ -1266,7 +1303,7 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
     ["devices_list", "Enrolled agent devices with online state and each device's trust level, run as, root capability and safety net.", READ, "Workspace", "none"],
     ["targets_list", "Every place the AI can act on: agent devices and shared SSH servers, with target_id, kind, online, capabilities, preset, sudo, trust, run as and safety net. Pass target_id as target to other tools.", READ, "Workspace", "none"],
     ["app_errors", "Recent errors reported by the WECOMMANDER apps of this workspace, newest first, with platform, build, message and stack; user folder names removed.", READ, "Workspace", "limit (1\u2013100)"],
-    ["alerts_list", "The workspace's server-side alerts (disk, CPU, memory, offline, failed services, stopped containers, zombies) with target, rule, severity, state and times. Information only: an alert never runs anything.", READ, "Workspace", "state (open|all), since, limit (1\u2013500)"],
+    ["alerts_list", "The workspace's server-side alerts (disk, CPU, memory, offline, failed services, stopped containers, zombies, restarts that did not come back) with target, rule, severity, state and times. Information only: an alert never runs anything.", READ, "Workspace", "state (open|all), since, limit (1\u2013500)"],
     ["get_recent_tool_calls", "Paginated, sanitised history of your own recent tool calls on the selected device.", READ, ANY, "device_id, limit, offset"],
     ["get_usage_stats", "Your tool calls by name over the past 30 days on the selected device.", READ, ANY, "device_id"],
     ["policy_info", "The agent-enforced allowed folders, limits and switches (commands, file writes, output redaction, system logs).", READ, ANY, "device_id"],
@@ -1355,6 +1392,9 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
     ["service_list", "Every service with state, unit file state, main PID, memory, time in state, restarts and protected, plus a summary (at most 1000). On Windows and macOS memory, time in state and restarts are null.", READ, SERVICES, "target or device_id"],
     ["service_logs", "One service's journal (Linux), Event Log entries (Windows) or unified log messages (macOS), newest first, in the log_query shape (window, level, limit, repeated lines grouped), secrets masked.", READ, SERVICES, "unit, since_minutes, limit, level"],
     ["service_action", "start, stop, restart, enable or disable one service; returns the exact command and the new state.", "High risk: approval every call unless full trust; never allowlisted; refused on read-only SSH servers", SERVICES, "unit, action"],
+  ] },
+  { title: "Restart and shut down", intro: "The whole machine, after typing its exact name. WECOMMANDER follows it until it is back with a new boot; a restart not back within 15 minutes opens a critical alert.", rows: [
+    ["machine_power", "Restart or shut down the machine after delay_seconds (0\u2013300, default 5); confirm_name must equal the device's or SSH server's name exactly. Answers with the current boot id and boot time before it goes down.", "High risk: a human approval on every call, even under full trust; never allowlisted; not in local stdio mode; refused on read-only SSH servers", SERVICES, "action (restart|shutdown), confirm_name, delay_seconds"],
   ] },
   { title: "Scheduled tasks", intro: "WECOMMANDER's own scheduled tasks for the workspace. Changes need the admin role.", rows: [
     ["scheduled_tasks_list", "Tasks with target, command (secrets masked), schedule, time zone, enabled, next run and the last run's status.", READ, "Workspace", "none"],
@@ -1814,7 +1854,7 @@ export const docPages: PublicPage[] = [
   gettingStarted, install, webDashboard,
   desktopApp, hosts, terminals, sftp, tunnels, protocols, keys, syncBackup, teamLibrary,
   windowsDock, macosMenuBar, linuxCenter, androidApp,
-  serverOverview, diskCleanup, processes, serverTimers, docker, services, alerts, scheduledTasks,
+  serverOverview, diskCleanup, processes, serverTimers, docker, services, alerts, machinePower, scheduledTasks,
   mcp, connectClaude, connectChatgpt, connectOther, localMcp, agent, hybrid, mcpTools,
   aiPermissions, approvals, auditLog, secretMasking, securityModel,
   teams, billing,

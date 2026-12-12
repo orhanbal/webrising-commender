@@ -52,6 +52,7 @@ const KINDS: Record<string, [Kind, string]> = {
   service_list: ["read", "List services"],
   service_logs: ["read", "Read service logs"],
   service_action: ["destructive", "Start, stop, restart, enable or disable a service"],
+  machine_power: ["destructive", "Restart or shut down the machine"],
   log_query: ["read", "Search logs"],
   policy_info: ["read", "Agent policy"],
   get_recent_tool_calls: ["read", "Recent tool calls"],
