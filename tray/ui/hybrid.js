@@ -70,6 +70,10 @@
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri ekranında root'u açar.": "The command is running in the terminal; type your sudo password there. When it's done, the second key: an admin turns root on in AI permissions.",
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner.": "The command is running in the terminal; type your sudo password there. When it's done, the agent reconnects and the device goes back to running as the user.",
       "Yapay zekâ yetkileri": "AI permissions",
+      "Konteynerler": "Containers",
+      "Servisler": "Services",
+      "Bu sunucudaki Docker konteynerleri": "Docker containers on this server",
+      "Bu sunucudaki systemd servisleri": "systemd services on this server",
       "Cihaz bağlanınca İzleme ya da Cihazlar listesinde «Yapay zekâ yetkileri» ile root'u aç.": "Once the device connects, turn root on with «AI permissions» in Monitoring or the Devices list.",
       "Bitti. Kapatmak için Enter'a bas.": "Done. Press Enter to close.",
       "Terminal bulunamadı: gnome-terminal, konsole, xfce4-terminal ya da xterm kur.": "No terminal found: install gnome-terminal, konsole, xfce4-terminal or xterm.",
@@ -136,6 +140,10 @@
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri ekranında root'u açar.": "Der Befehl läuft im Terminal; gib dort dein sudo-Passwort ein. Danach der zweite Schlüssel: Ein Admin schaltet Root unter KI-Berechtigungen ein.",
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner.": "Der Befehl läuft im Terminal; gib dort dein sudo-Passwort ein. Danach verbindet sich der Agent neu und das Gerät arbeitet wieder als Benutzer.",
       "Yapay zekâ yetkileri": "KI-Berechtigungen",
+      "Konteynerler": "Container",
+      "Servisler": "Dienste",
+      "Bu sunucudaki Docker konteynerleri": "Docker-Container auf diesem Server",
+      "Bu sunucudaki systemd servisleri": "systemd-Dienste auf diesem Server",
       "Cihaz bağlanınca İzleme ya da Cihazlar listesinde «Yapay zekâ yetkileri» ile root'u aç.": "Sobald das Gerät verbunden ist, schalte Root mit «KI-Berechtigungen» in der Überwachung oder der Geräteliste ein.",
       "Bitti. Kapatmak için Enter'a bas.": "Fertig. Zum Schließen Enter drücken.",
       "Terminal bulunamadı: gnome-terminal, konsole, xfce4-terminal ya da xterm kur.": "Kein Terminal gefunden: Installiere gnome-terminal, konsole, xfce4-terminal oder xterm.",
@@ -202,6 +210,10 @@
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri ekranında root'u açar.": "O comando está rodando no terminal; digite sua senha do sudo lá. Quando terminar, a segunda chave: um administrador ativa o root em Permissões de IA.",
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner.": "O comando está rodando no terminal; digite sua senha do sudo lá. Quando terminar, o agente se reconecta e o dispositivo volta a rodar como usuário.",
       "Yapay zekâ yetkileri": "Permissões de IA",
+      "Konteynerler": "Contêineres",
+      "Servisler": "Serviços",
+      "Bu sunucudaki Docker konteynerleri": "Contêineres Docker neste servidor",
+      "Bu sunucudaki systemd servisleri": "Serviços systemd neste servidor",
       "Cihaz bağlanınca İzleme ya da Cihazlar listesinde «Yapay zekâ yetkileri» ile root'u aç.": "Quando o dispositivo se conectar, ative o root em «Permissões de IA» no Monitoramento ou na lista de Dispositivos.",
       "Bitti. Kapatmak için Enter'a bas.": "Pronto. Pressione Enter para fechar.",
       "Terminal bulunamadı: gnome-terminal, konsole, xfce4-terminal ya da xterm kur.": "Nenhum terminal encontrado: instale gnome-terminal, konsole, xfce4-terminal ou xterm.",
@@ -268,6 +280,10 @@
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri ekranında root'u açar.": "El comando se está ejecutando en el terminal; escribe allí tu contraseña de sudo. Cuando termine, la segunda llave: un administrador activa root en Permisos de IA.",
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner.": "El comando se está ejecutando en el terminal; escribe allí tu contraseña de sudo. Cuando termine, el agente se vuelve a conectar y el dispositivo vuelve a ejecutarse como usuario.",
       "Yapay zekâ yetkileri": "Permisos de IA",
+      "Konteynerler": "Contenedores",
+      "Servisler": "Servicios",
+      "Bu sunucudaki Docker konteynerleri": "Contenedores Docker en este servidor",
+      "Bu sunucudaki systemd servisleri": "Servicios systemd en este servidor",
       "Cihaz bağlanınca İzleme ya da Cihazlar listesinde «Yapay zekâ yetkileri» ile root'u aç.": "Cuando el dispositivo se conecte, activa root con «Permisos de IA» en Monitorización o en la lista de Dispositivos.",
       "Bitti. Kapatmak için Enter'a bas.": "Listo. Pulsa Enter para cerrar.",
       "Terminal bulunamadı: gnome-terminal, konsole, xfce4-terminal ya da xterm kur.": "No se encontró ningún terminal: instala gnome-terminal, konsole, xfce4-terminal o xterm.",
@@ -334,6 +350,10 @@
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ikinci anahtar: bir yönetici Yapay zekâ yetkileri ekranında root'u açar.": "La commande s'exécute dans le terminal ; tapez-y votre mot de passe sudo. Ensuite, la deuxième clé : un administrateur active root dans Autorisations IA.",
       "Komut terminalde çalışıyor; sudo parolanı orada yaz. Bitince ajan yeniden bağlanır ve cihaz kullanıcı olarak çalışmaya döner.": "La commande s'exécute dans le terminal ; tapez-y votre mot de passe sudo. Ensuite, l'agent se reconnecte et l'appareil repasse en utilisateur.",
       "Yapay zekâ yetkileri": "Autorisations IA",
+      "Konteynerler": "Conteneurs",
+      "Servisler": "Services",
+      "Bu sunucudaki Docker konteynerleri": "Conteneurs Docker sur ce serveur",
+      "Bu sunucudaki systemd servisleri": "Services systemd sur ce serveur",
       "Cihaz bağlanınca İzleme ya da Cihazlar listesinde «Yapay zekâ yetkileri» ile root'u aç.": "Une fois l'appareil connecté, activez root avec « Autorisations IA » dans Surveillance ou la liste des appareils.",
       "Bitti. Kapatmak için Enter'a bas.": "Terminé. Appuyez sur Entrée pour fermer.",
       "Terminal bulunamadı: gnome-terminal, konsole, xfce4-terminal ya da xterm kur.": "Aucun terminal trouvé : installez gnome-terminal, konsole, xfce4-terminal ou xterm.",
@@ -551,10 +571,19 @@
       sw.addEventListener("change", () => setAccess(host, { remote: sw.checked }));
       body.push(el("label", { class: "switch" }, sw, " " + T("Uzak yapay zekâlar (ChatGPT web ve mobil, Claude.ai)")));
       if (host.remote && !host.servedHere) body.push(el("p", { class: "small muted" }, T("Başka bir bilgisayar üzerinden paylaşılıyor.")));
-      // Shared through this computer: its AI permissions (the gateway's target).
-      if (host.targetId && window.openAiPermissions) {
-        body.push(el("div", { class: "row" }, el("button", { class: "mini",
-          onclick: () => window.openAiPermissions({ kind: "ssh", id: host.targetId, name: host.label }) }, T("Yapay zekâ yetkileri"))));
+      // Shared through this computer: its Konteynerler, Servisler and AI
+      // permissions (the gateway's target). A host that is not shared has none.
+      if (host.targetId) {
+        const subject = { kind: "ssh", id: host.targetId, name: host.label };
+        const buttons = [
+          window.openContainers ? el("button", { class: "mini", title: T("Bu sunucudaki Docker konteynerleri"),
+            onclick: () => window.openContainers(subject) }, T("Konteynerler")) : null,
+          window.openServices ? el("button", { class: "mini", title: T("Bu sunucudaki systemd servisleri"),
+            onclick: () => window.openServices(subject) }, T("Servisler")) : null,
+          window.openAiPermissions ? el("button", { class: "mini",
+            onclick: () => window.openAiPermissions(subject) }, T("Yapay zekâ yetkileri")) : null,
+        ].filter(Boolean);
+        if (buttons.length) body.push(el("div", { class: "row" }, ...buttons));
       }
       const preset = el("select", { "aria-label": T("Onaylı (önerilen)") },
         el("option", { value: "approval", selected: host.preset !== "readonly" }, T("Onaylı (önerilen)")),
