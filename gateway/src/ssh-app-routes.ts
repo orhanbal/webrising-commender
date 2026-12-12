@@ -53,7 +53,7 @@ export interface SshAppStep {
  *  device route's query, defaults and limits, in log_query's shape. */
 export function sshAppStep(route: SshAppRoute, query: URLSearchParams, body: unknown): SshAppStep {
   if (route.op === "services_logs") {
-    const q = serviceStep(route, query, body).action as Extract<AgentAction, { kind: "log_query" }>;
+    const q = serviceStep(route, query, body, { systemdOnly: true }).action as Extract<AgentAction, { kind: "log_query" }>;
     return {
       tool: "service_logs",
       args: { unit: q.unit, since_minutes: q.sinceMinutes, limit: q.limit, ...(q.level ? { level: q.level } : {}) },
@@ -62,7 +62,7 @@ export function sshAppStep(route: SshAppRoute, query: URLSearchParams, body: unk
   }
   const step = route.op.startsWith("containers")
     ? containerStep(route as ContainerRoute, query, body)
-    : serviceStep(route as ServiceRoute, query, body);
+    : serviceStep(route as ServiceRoute, query, body, { systemdOnly: true });
   const { kind, ...args } = step.action as { kind: string } & Record<string, unknown>;
   return {
     tool: kind,

@@ -19,7 +19,7 @@ export type AgentAction =
   | { kind: "docker_container_action"; daemon: string; container: string; action: "start" | "stop" | "restart" }
   | { kind: "service_list" }
   | { kind: "service_action"; unit: string; action: ServiceAction }
-  | { kind: "log_query"; source: "journal" | "file"; path?: string; unit?: string; sinceMinutes?: number; level?: "error" | "warning" | "info" | "debug"; pattern?: string; limit?: number }
+  | { kind: "log_query"; source: "journal" | "eventlog" | "file"; path?: string; unit?: string; sinceMinutes?: number; level?: "error" | "warning" | "info" | "debug"; pattern?: string; limit?: number }
   | { kind: "policy_info" }
   | { kind: "fs_list"; path: string }
   | { kind: "fs_stat"; path: string }
@@ -88,10 +88,23 @@ export const dockerSinceSchema = z.string().min(1).max(40).regex(
 export const DOCKER_LOG_LINES_MAX = 2000;
 // systemd services, as crates/wc-server/src/services.rs validates a unit a
 // change may name: letters, digits, @ . _ -, ending in .service, never a
-// template (x@.service) or an option (-x).
-export const serviceUnitSchema = z.string().min(9).max(255)
+// template (x@.service) or an option (-x). SSH targets are Linux: only these.
+export const systemdServiceUnitSchema = z.string().min(9).max(255)
   .regex(/^[A-Za-z0-9@._][A-Za-z0-9@._-]*\.service$/)
   .refine((unit) => !unit.endsWith("@.service"), "a template unit cannot be changed");
+// Windows services (the SCM), as crates/agent/src/windows_services.rs
+// validates a name: letters, digits, _ . @ -, never an option (-x); a name
+// ending in .service is a systemd unit and checked as one above.
+export const windowsServiceNameSchema = z.string().min(1).max(256)
+  .regex(/^[A-Za-z0-9_.@][A-Za-z0-9_.@-]*$/)
+  .refine((name) => !name.endsWith(".service"), "a .service name is a systemd unit");
+/** A Windows service name (not a systemd unit). */
+export function isWindowsServiceName(name: string): boolean {
+  return windowsServiceNameSchema.safeParse(name).success;
+}
+/** A service an agent device's service_action may name: a systemd unit
+ *  (Linux) or a Windows service name. The agent checks it again. */
+export const serviceUnitSchema = z.union([systemdServiceUnitSchema, windowsServiceNameSchema]);
 /** Services never started, stopped or changed from WECOMMANDER (the same
  *  list as wc_server::PROTECTED_SERVICES, plus WECOMMANDER's own). */
 export const PROTECTED_SERVICES: readonly string[] = [
@@ -133,7 +146,7 @@ export const agentActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("service_list") }).strict(),
   z.object({ kind: z.literal("service_action"), unit: serviceUnitSchema, action: z.enum(SERVICE_ACTIONS) }).strict(),
   z.object({
-    kind: z.literal("log_query"), source: z.enum(["journal", "file"]), path: pathSchema.optional(),
+    kind: z.literal("log_query"), source: z.enum(["journal", "eventlog", "file"]), path: pathSchema.optional(),
     unit: journalUnitSchema.optional(),
     sinceMinutes: z.number().int().min(1).max(10080).optional(),
     level: z.enum(["error", "warning", "info", "debug"]).optional(),

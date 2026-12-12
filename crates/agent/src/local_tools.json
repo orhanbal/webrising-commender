@@ -341,8 +341,8 @@
  },
  {
   "name": "service_list",
-  "title": "List systemd services",
-  "description": "Linux systemd services, read-only and without root: every system service, loaded or not (disabled and not-loaded ones included, at most 1000; truncated says when more exist), each with unit, description, loadState, activeState, subState, unitFileState (enabled, disabled, static, masked...), mainPid, memoryBytes, since (Unix seconds in the current state), restarts and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo when service_action can run). Read a service's journal with service_logs (on agent devices also log_query with source journal and unit). Works on agent devices and SSH targets.",
+  "title": "List services",
+  "description": "System services, read-only and without root or administrator: on Linux every systemd service, loaded or not (disabled and not-loaded ones included); on Windows devices every Windows service (Service Control Manager), in the same shape. At most 1000; truncated says when more exist. Each has unit (systemd unit like nginx.service, or the Windows service name like Spooler), description (the Windows display name), loadState, activeState (active, inactive, failed, activating, deactivating...), subState (running, exited, dead; on Windows running, stopped, paused, start-pending...), unitFileState (enabled, disabled, static, masked...; on Windows enabled for automatic start, manual, disabled, static for drivers), mainPid, memoryBytes, since (Unix seconds in the current state), restarts (memoryBytes, since and restarts are null on Windows) and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo on Linux, admin on Windows, when service_action can run; empty when only reading is possible). Read a service's logs with service_logs (on agent devices also log_query with source journal or eventlog and unit). Works on Linux and Windows agent devices and SSH targets; not on macOS yet.",
   "inputSchema": {
    "type": "object",
    "properties": {},
@@ -350,7 +350,7 @@
    "additionalProperties": false
   },
   "annotations": {
-   "title": "List systemd services",
+   "title": "List services",
    "readOnlyHint": true,
    "destructiveHint": false,
    "idempotentHint": true,
@@ -360,13 +360,13 @@
  {
   "name": "service_action",
   "title": "Start, stop, restart, enable or disable a service",
-  "description": "Starts, stops, restarts, enables or disables one systemd service (enable and disable change only whether it starts at boot) and returns the exact command run and the new activeState and unitFileState. unit must be a service name from service_list ending in .service; SSH, Docker, containerd, D-Bus, journald, logind and WECOMMANDER's own services are refused. Needs root or passwordless sudo on the server. Needs a human approval for every call unless the device's or SSH target's trust is full; never allowlisted; refused on read-only SSH targets.",
+  "description": "Starts, stops, restarts, enables or disables one service (enable and disable change only whether it starts at boot: on Windows the startup type Automatic or Disabled) and returns the exact command run and the new activeState and unitFileState. unit must be a service from service_list: a systemd unit ending in .service on Linux, the Windows service name on Windows devices (stop and restart are refused by Windows when other running services depend on it). Refused: on Linux SSH, Docker, containerd, D-Bus, journald and logind; on Windows the services that keep it running or reachable (RPC, DCOM, WMI, Event Log, sign-in, RDP, WinRM, SSH, DNS client, DHCP, firewall, Task Scheduler, Defender...); everywhere WECOMMANDER's own. Needs root or passwordless sudo on Linux, an agent running as administrator or LocalSystem on Windows. Needs a human approval for every call unless the device's or SSH target's trust is full; never allowlisted; refused on read-only SSH targets.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "unit": {
      "type": "string",
-     "description": "Service unit from service_list, e.g. nginx.service."
+     "description": "Service from service_list: a systemd unit such as nginx.service, or a Windows service name such as Spooler."
     },
     "action": {
      "type": "string",
@@ -396,7 +396,7 @@
  {
   "name": "log_query",
   "title": "Search logs",
-  "description": "Read-only, bounded log search on a device, newest first. source 'journal' (Linux systemd journal: since_minutes window, unit, level) or 'file' (tail of a log file inside the allowed roots). Filters: level (error|warning|info|debug, default info), pattern (case-insensitive regex), limit (1-1000, default 100). Repeated messages are grouped; secrets are masked.",
+  "description": "Read-only, bounded log search on a device, newest first. source 'journal' (Linux systemd journal: since_minutes window, unit, level), 'eventlog' (Windows Event Log, System and Application logs: since_minutes window, level, unit = a Windows service name for its own events and the Service Control Manager's messages about it) or 'file' (tail of a log file inside the allowed roots). Filters: level (error|warning|info|debug, default info), pattern (case-insensitive regex), limit (1-1000, default 100). Repeated messages are grouped; secrets are masked.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -404,6 +404,7 @@
      "type": "string",
      "enum": [
       "journal",
+      "eventlog",
       "file"
      ]
     },
@@ -413,13 +414,13 @@
     },
     "unit": {
      "type": "string",
-     "description": "systemd unit for source 'journal', e.g. ssh.service."
+     "description": "systemd unit for source 'journal', e.g. ssh.service; Windows service name for source 'eventlog', e.g. Spooler."
     },
     "since_minutes": {
      "type": "integer",
      "minimum": 1,
      "maximum": 10080,
-     "description": "Journal window (default 60)."
+     "description": "Journal or Event Log window (default 60)."
     },
     "level": {
      "type": "string",

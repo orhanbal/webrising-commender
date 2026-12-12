@@ -195,7 +195,7 @@ their own fixed commands and have their own guards in place of it:
 | `server_process_signal` | name must still match the PID; processes that keep the server reachable refused; databases need `confirm_database`; approval every call |
 | `server_restart_owner` | SSH, Docker, containerd, D-Bus, journald, logind and `wecommander*` services refused; containers looked up by name and `wecommander*` refused; approval every call |
 | `docker_container_action` | never removes anything; `wecommander*` containers never stopped or restarted; approval every call unless trust is full |
-| `service_action` | start/stop/restart/enable/disable of a listed `.service` only; SSH, Docker, containerd, D-Bus, journald, logind and `wecommander*` services refused (an alias by the unit it resolves to); never allowlisted; approval every call unless trust is full |
+| `service_action` | start/stop/restart/enable/disable of a listed `.service` only on Linux (SSH, Docker, containerd, D-Bus, journald, logind refused, an alias by the unit it resolves to), of a listed Windows service on Windows devices (RPC, DCOM, WMI, Event Log, sign-in, RDP, WinRM, OpenSSH, DNS client, DHCP, firewall, Task Scheduler, Defender and the other services that keep Windows reachable refused; stop/restart never forced past running dependents; needs the agent elevated or LocalSystem); `wecommander*` and the agent's own service refused everywhere; not on macOS yet; never allowlisted; approval every call unless trust is full |
 
 Turning the safety net off does not loosen these guards, and turning it on
 does not add any.

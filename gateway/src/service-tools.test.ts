@@ -20,14 +20,27 @@ test("service tools map to strictly validated agent actions", () => {
     assert.doesNotThrow(() => parseAgentAction({ kind: "service_action", unit: "getty@tty1.service", action }), action);
   for (const action of ["mask", "unmask", "kill", "reload", "daemon-reload", ""])
     assert.throws(() => parseAgentAction({ kind: "service_action", unit: "nginx.service", action }), action);
-  for (const unit of ["", "nginx", ".service", "nginx.timer", "-x.service", "getty@.service", "a b.service", "a;reboot.service",
-    "$(id).service", "dev-x\\x2dy.service", "../x.service", "x.service\n", "a".repeat(250) + ".service"])
+  for (const unit of ["", ".service", "-x.service", "getty@.service", "a b.service", "a;reboot.service",
+    "$(id).service", "dev-x\\x2dy.service", "../x.service", "x.service\n", "a".repeat(250) + ".service",
+    // Windows service names: never an option, a space, quotes, wildcards or shell characters.
+    "-Name", "Bonjour Service", "a'b", "a\"b", "a*", "a?", "a[b]", "a\\b", "$(id)", "a;b", "a\n", "a".repeat(257)])
     assert.throws(() => parseAgentAction({ kind: "service_action", unit, action: "stop" }), unit);
+  // Windows devices name a service as the Service Control Manager lists it.
+  for (const unit of ["Spooler", "wuauserv", "postgresql-x64-16", "MSSQL_SQLEXPRESS", "a.b@c", "nginx", "nginx.timer"])
+    assert.deepEqual(parseAgentAction(actionFromTool("service_action", { device_id: DEVICE, unit, action: "restart" })),
+      { kind: "service_action", unit, action: "restart" }, unit);
   assert.throws(() => parseAgentAction({ kind: "service_action", unit: "nginx.service", action: "stop", now: true }));
   assert.throws(() => parseAgentAction({ kind: "service_list", all: true }));
 });
 
-test("service_logs is log_query on agent devices (source journal, unit)", () => {
+test("service_logs is log_query on agent devices (source journal, or eventlog for a Windows service)", () => {
+  assert.deepEqual(parseAgentAction(actionFromTool("service_logs", { device_id: DEVICE, unit: " Spooler ", level: "warning" })),
+    { kind: "log_query", source: "eventlog", unit: "Spooler", level: "warning" });
+  assert.deepEqual(parseAgentAction({ kind: "log_query", source: "eventlog", sinceMinutes: 30 }),
+    { kind: "log_query", source: "eventlog", sinceMinutes: 30 });
+  assert.throws(() => parseAgentAction({ kind: "log_query", source: "oslog" }));
+  const logQuery = (listedTools() as any[]).find((t) => t.name === "log_query").inputSchema;
+  assert.deepEqual(logQuery.properties.source.enum, ["journal", "eventlog", "file"]);
   assert.deepEqual(actionFromTool("service_logs", { device_id: DEVICE, unit: "nginx.service" }),
     { kind: "log_query", source: "journal", unit: "nginx.service" });
   assert.deepEqual(parseAgentAction(actionFromTool("service_logs",
@@ -144,11 +157,16 @@ test("service_logs reads the journal through log_query, masked, and refuses bad 
     assert.deepEqual(sent, [{ kind: "log_query", source: "journal", unit: "nginx.service", level: "error" }]);
     const text = response.result.content[0].text;
     assert.ok(!text.includes("hunter2xyz") && !text.includes("abcdef123456"), text);
-    for (const args of [{ unit: "nginx" }, { unit: "-x.service" }, { unit: "a b.service" }, { unit: "nginx.service", limit: 5000 }, {}]) {
+    for (const args of [{ unit: "-x.service" }, { unit: "a b.service" }, { unit: "Bonjour Service" }, { unit: "-Name" }, { unit: "a;b" },
+      { unit: "nginx.service", limit: 5000 }, {}]) {
       const body = payload(await handleMcp(call("service_logs", args), router, principal));
       assert.equal(body.error, "invalid_arguments", JSON.stringify(args));
     }
     assert.equal(sent.length, 1);
+    // A Windows service name reads the Event Log.
+    const windows: any = await handleMcp(call("service_logs", { unit: "Spooler" }), router, principal);
+    assert.ok(!windows.result.isError, JSON.stringify(windows.result));
+    assert.deepEqual(sent[1], { kind: "log_query", source: "eventlog", unit: "Spooler" });
   } finally {
     database.restore();
   }

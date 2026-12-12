@@ -172,10 +172,30 @@ async fn timers_list<S: wc_server::Shell>(sh: &S) -> Result<Value> {
     Ok(value)
 }
 
-/// The scripts are written for Linux (procfs, systemd, GNU find).
+/// The scripts are written for Linux (procfs, systemd, GNU find). On
+/// Windows the services come from the Service Control Manager
+/// (windows_services.rs) in the same shapes; the rest, and macOS, refuse.
 #[cfg(not(target_os = "linux"))]
 pub async fn execute(action: AgentAction) -> Result<Value> {
     let _ = (MAX_OUTPUT, json::<()>);
+    #[cfg(windows)]
+    match &action {
+        AgentAction::ServiceList => {
+            return json(
+                crate::windows_services::service_list()
+                    .await
+                    .map_err(|e| anyhow!(e))?,
+            )
+        }
+        AgentAction::ServiceAction { unit, action } => {
+            return json(
+                crate::windows_services::service_action(unit, action)
+                    .await
+                    .map_err(|e| anyhow!(e))?,
+            )
+        }
+        _ => {}
+    }
     Err(anyhow!(
         "server_unsupported: {} works on Linux servers only",
         action.kind_name()
