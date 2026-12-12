@@ -17,6 +17,8 @@ export type AgentAction =
   | { kind: "docker_containers_list"; daemon?: string }
   | { kind: "docker_container_logs"; daemon: string; container: string; tail?: number; since?: string }
   | { kind: "docker_container_action"; daemon: string; container: string; action: "start" | "stop" | "restart" }
+  | { kind: "service_list" }
+  | { kind: "service_action"; unit: string; action: ServiceAction }
   | { kind: "log_query"; source: "journal" | "file"; path?: string; unit?: string; sinceMinutes?: number; level?: "error" | "warning" | "info" | "debug"; pattern?: string; limit?: number }
   | { kind: "policy_info" }
   | { kind: "fs_list"; path: string }
@@ -84,6 +86,16 @@ export const dockerSinceSchema = z.string().min(1).max(40).regex(
   /^(?:(?:[0-9]{1,6}(?:ns|us|ms|h|m|s)){1,4}|[0-9]{1,10}(?:\.[0-9]{1,9})?|[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?)$/,
 );
 export const DOCKER_LOG_LINES_MAX = 2000;
+// systemd services, as crates/wc-server/src/services.rs validates a unit a
+// change may name: letters, digits, @ . _ -, ending in .service, never a
+// template (x@.service) or an option (-x).
+export const serviceUnitSchema = z.string().min(9).max(255)
+  .regex(/^[A-Za-z0-9@._][A-Za-z0-9@._-]*\.service$/)
+  .refine((unit) => !unit.endsWith("@.service"), "a template unit cannot be changed");
+export const SERVICE_ACTIONS = ["start", "stop", "restart", "enable", "disable"] as const;
+export type ServiceAction = (typeof SERVICE_ACTIONS)[number];
+// A unit for the journal (log_query): systemd's escapes (\x2d) and : allowed.
+export const journalUnitSchema = z.string().min(1).max(256).regex(/^[A-Za-z0-9@._:\\-]+$/);
 const timeoutSchema = z.number().int().min(100).max(24 * 60 * 60 * 1000);
 
 export const agentActionSchema = z.discriminatedUnion("kind", [
@@ -109,9 +121,11 @@ export const agentActionSchema = z.discriminatedUnion("kind", [
     kind: z.literal("docker_container_action"), daemon: dockerDaemonSchema, container: dockerContainerSchema,
     action: z.enum(["start", "stop", "restart"]),
   }).strict(),
+  z.object({ kind: z.literal("service_list") }).strict(),
+  z.object({ kind: z.literal("service_action"), unit: serviceUnitSchema, action: z.enum(SERVICE_ACTIONS) }).strict(),
   z.object({
     kind: z.literal("log_query"), source: z.enum(["journal", "file"]), path: pathSchema.optional(),
-    unit: z.string().min(1).max(256).regex(/^[A-Za-z0-9@._:\\-]+$/).optional(),
+    unit: journalUnitSchema.optional(),
     sinceMinutes: z.number().int().min(1).max(10080).optional(),
     level: z.enum(["error", "warning", "info", "debug"]).optional(),
     pattern: z.string().max(512).optional(), limit: z.number().int().min(1).max(1000).optional(),
@@ -370,6 +384,7 @@ export function actionRisk(kind: AgentAction["kind"] | string): Risk {
     case "server_timers_list":
     case "docker_containers_list":
     case "docker_container_logs":
+    case "service_list":
     case "log_query":
     case "policy_info":
     case "fs_list":
@@ -416,6 +431,9 @@ export function actionRisk(kind: AgentAction["kind"] | string): Risk {
     // Starting, stopping or restarting a container: approval unless the
     // device is on full trust (docs/AI_PERMISSIONS.md).
     case "docker_container_action":
+    // Starting, stopping, restarting, enabling or disabling a systemd
+    // service: the same, and never allowlisted.
+    case "service_action":
     case "fs_delete":
     case "process_exec":
     case "process_kill":

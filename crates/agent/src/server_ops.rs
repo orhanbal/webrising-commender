@@ -142,6 +142,14 @@ pub async fn execute(action: AgentAction) -> Result<Value> {
                 .await
                 .map_err(|e| anyhow!(e))?,
         ),
+        AgentAction::ServiceList => {
+            json(wc_server::service_list(&sh).await.map_err(|e| anyhow!(e))?)
+        }
+        AgentAction::ServiceAction { unit, action } => json(
+            wc_server::service_action(&sh, &unit, &action)
+                .await
+                .map_err(|e| anyhow!(e))?,
+        ),
         other => Err(anyhow!("not a server action: {}", other.kind_name())),
     }
 }
@@ -296,6 +304,61 @@ mod tests {
         ] {
             let err = execute(action(json)).await.unwrap_err();
             assert!(err.to_string().contains(expected), "{err}");
+        }
+    }
+
+    #[test]
+    fn service_actions_carry_the_gateway_field_names_and_risk() {
+        let list = action(serde_json::json!({ "kind": "service_list" }));
+        assert_eq!(list.kind_name(), "service_list");
+        assert_eq!(list.risk(), crate::protocol::Risk::Low);
+        let act = action(
+            serde_json::json!({ "kind": "service_action", "unit": "nginx.service", "action": "restart" }),
+        );
+        assert_eq!(act.kind_name(), "service_action");
+        assert_eq!(act.risk(), crate::protocol::Risk::High);
+        assert!(
+            matches!(act, AgentAction::ServiceAction { ref unit, ref action } if unit == "nginx.service" && action == "restart")
+        );
+    }
+
+    #[tokio::test]
+    async fn bad_or_protected_service_actions_are_refused_before_anything_runs() {
+        for (json, expected) in [
+            (
+                serde_json::json!({ "kind": "service_action", "unit": "sshd.service", "action": "stop" }),
+                "korunan bir servis",
+            ),
+            (
+                serde_json::json!({ "kind": "service_action", "unit": "wecommander-agent.service", "action": "restart" }),
+                "korunan bir servis",
+            ),
+            (
+                serde_json::json!({ "kind": "service_action", "unit": "nginx.service;reboot", "action": "stop" }),
+                "Geçersiz servis adı",
+            ),
+            (
+                serde_json::json!({ "kind": "service_action", "unit": "nginx.service", "action": "mask" }),
+                "Geçersiz işlem",
+            ),
+        ] {
+            let err = execute(action(json)).await.unwrap_err();
+            assert!(err.to_string().contains(expected), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_service_list_runs_here_or_says_why_not() {
+        // CI containers may have no systemd as PID 1: then the error says so.
+        match execute(action(serde_json::json!({ "kind": "service_list" }))).await {
+            Ok(list) => {
+                assert!(list["items"].is_array(), "{list}");
+                assert!(list["summary"]["total"].is_u64(), "{list}");
+            }
+            Err(err) => assert!(
+                err.to_string().contains("systemd") || err.to_string().contains("systemctl"),
+                "{err}"
+            ),
         }
     }
 

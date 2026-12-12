@@ -66,13 +66,13 @@ test("target view shows no host id or address", () => {
 });
 
 const SERVER_TOOLS = ["server_cleanup_scan", "server_cleanup_run", "server_process_signal", "server_timers_list",
-  "docker_containers_list", "docker_container_logs", "docker_container_action"];
-const SERVER_CHANGES = ["server_cleanup_run", "server_process_signal", "docker_container_action"];
+  "docker_containers_list", "docker_container_logs", "docker_container_action", "service_list", "service_action"];
+const SERVER_CHANGES = ["server_cleanup_run", "server_process_signal", "docker_container_action", "service_action"];
 
 test("SSH targets have the agent's server tools; their changes need approval", () => {
   for (const name of SERVER_TOOLS) assert.ok((SSH_TARGET_TOOLS as readonly string[]).includes(name), name);
   for (const name of SERVER_CHANGES) assert.ok(SSH_CHANGE_TOOLS.has(name), name);
-  for (const name of ["server_cleanup_scan", "server_timers_list", "docker_containers_list", "docker_container_logs", "server_overview"]) {
+  for (const name of ["server_cleanup_scan", "server_timers_list", "docker_containers_list", "docker_container_logs", "server_overview", "service_list"]) {
     assert.ok(!SSH_CHANGE_TOOLS.has(name), name);
   }
   for (const name of SSH_CHANGE_TOOLS) assert.ok((SSH_TARGET_TOOLS as readonly string[]).includes(name), name);
@@ -92,7 +92,16 @@ test("server changes are bound to the exact operation and checked like the agent
   assert.deepEqual(docker.args, { daemon: "u1000", container: "web", action: "restart" });
   assert.deepEqual((normalize("docker_container_action", { container: "0123456789ab", daemon: "u7", action: "stop" }, "t") as any).args,
     { daemon: "u7", container: "0123456789ab", action: "stop" });
+  const service = normalize("service_action", { unit: " nginx.service ", action: "disable" }, "ssh-t") as any;
+  assert.deepEqual(service.action, { kind: "service_action", target: "ssh-t", unit: "nginx.service", action: "disable" });
+  assert.deepEqual(service.args, { unit: "nginx.service", action: "disable" });
+  assert.deepEqual(normalize("service_list", {}, "ssh-t"), { args: {}, action: null });
   for (const [tool, args] of [
+    ["service_action", { unit: "nginx.service", action: "mask" }],
+    ["service_action", { unit: "nginx", action: "stop" }],
+    ["service_action", { unit: "nginx.service;id", action: "stop" }],
+    ["service_action", { unit: "-x.service", action: "stop" }],
+    ["service_action", { unit: "getty@.service", action: "start" }],
     ["server_cleanup_run", { ids: [] }],
     ["server_cleanup_run", { ids: "apt-cache" }],
     ["server_cleanup_run", { ids: ["apt-cache; rm -rf /"] }],
@@ -219,7 +228,8 @@ test("a server change on a readonly SSH target is refused before anything else",
     const fake = fakeDb("readonly", {});
     try {
       const args = tool === "server_cleanup_run" ? { ids: ["journal"] }
-        : tool === "server_process_signal" ? { pid: 42, name: "nginx", action: "term" } : { container: "web", action: "start" };
+        : tool === "server_process_signal" ? { pid: 42, name: "nginx", action: "term" }
+        : tool === "service_action" ? { unit: "nginx.service", action: "restart" } : { container: "web", action: "start" };
       const out = await sshTargetCall(principal, tool, args, TARGET, async () => undefined);
       assert.equal((out.data as any).error, "readonly_preset", tool);
       assert.ok(!fake.seen.some((q) => q.sql.includes("approval_requests") || q.sql.includes("connector_calls")), tool);

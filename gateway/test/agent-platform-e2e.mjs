@@ -296,6 +296,59 @@ try {
     console.log("platform-e2e: Containers screen over REST ok");
   }
 
+  // Servisler screen in the apps, over REST. systemd services are Linux
+  // only; a sandbox or CI container may have no systemd as PID 1, and then
+  // the agent says so (422) instead of listing.
+  {
+    const dev = `/api/devices/${deviceId}`;
+    const list = await fetch(`${base}${dev}/services`, { headers });
+    const listed = await list.json();
+    if (process.platform === "linux") {
+      if (list.status === 200) {
+        assert.ok(Array.isArray(listed.items), JSON.stringify(listed).slice(0, 500));
+        assert.equal(typeof listed.summary?.total, "number");
+        assert.equal(typeof listed.summary?.running, "number");
+        assert.equal(typeof listed.summary?.failed, "number");
+        assert.equal(typeof listed.truncated, "boolean");
+        assert.equal(typeof listed.observedAt, "string");
+        for (const item of listed.items.slice(0, 20)) {
+          assert.match(item.unit, /\.service$/);
+          assert.equal(typeof item.activeState, "string");
+          assert.equal(typeof item.unitFileState, "string");
+          assert.equal(typeof item.protected, "boolean");
+        }
+      } else {
+        assert.equal(list.status, 422, JSON.stringify(listed));
+        assert.equal(listed.ok, false);
+        assert.match(String(listed.error), /systemd|systemctl/i);
+      }
+    } else {
+      assert.equal(list.status, 422, JSON.stringify(listed));
+      assert.equal(listed.ok, false);
+    }
+    const badUnit = await fetch(`${base}${dev}/services/logs?unit=-rm.service`, { headers });
+    assert.equal(badUnit.status, 400);
+    const notService = await fetch(`${base}${dev}/services/logs?unit=${encodeURIComponent("a;id")}`, { headers });
+    assert.equal(notService.status, 400);
+    // A protected service is refused by the agent itself (not by a missing
+    // approval: the click in the app is the approval).
+    const action = await fetch(`${base}${dev}/services/action`, {
+      method: "POST", headers, body: JSON.stringify({ unit: "sshd.service", action: "stop" }),
+    });
+    const acted = await action.json();
+    assert.equal(action.status, 422, JSON.stringify(acted));
+    assert.equal(acted.ok, false);
+    assert.doesNotMatch(String(acted.error), /approval/i);
+    if (process.platform === "linux") assert.match(String(acted.error), /korunan/);
+    const badAction = await fetch(`${base}${dev}/services/action`, {
+      method: "POST", headers, body: JSON.stringify({ unit: "sshd.service", action: "mask" }),
+    });
+    assert.equal(badAction.status, 400);
+    const audit = await jsonFetch("/api/audit?limit=40");
+    assert.ok(audit.items.some((row) => row.tool === "app.service_action" && row.outcome === "error"), "service action audited");
+    console.log("platform-e2e: Services screen over REST ok");
+  }
+
   // Offline: the fleet view says so once the agent stops.
   agent.kill();
   await waitFor("fleet item offline", async () => {

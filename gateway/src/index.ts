@@ -63,6 +63,7 @@ import { handleOAuthHttp, oauthChallenge } from "./oauth.js";
 import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
 import { containerRole, containerStep, matchContainerRoute, withContainerHealth } from "./device-containers.js";
+import { maskJournal, matchServiceRoute, serviceRole, serviceStep } from "./device-services.js";
 import { matchWorkspaceRoute, plainRoot, withContentSha256, withPlainPaths, workspaceHasBody, workspaceRisk, workspaceRole, workspaceStep } from "./device-workspace.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { connectionsRoute } from "./connections.js";
@@ -78,7 +79,7 @@ import {
   startRelayHeartbeat,
   verifyRelayRequest,
 } from "./relay-cluster.js";
-import { deviceApprovalKeyForAgent, issueApproval, randomToken, redact, sha256 } from "./security.js";
+import { deviceApprovalKeyForAgent, issueApproval, randomToken, redact, redactSecrets, sha256 } from "./security.js";
 import { runMail, ScheduledTaskStore } from "./scheduled-tasks.js";
 import { ScheduledTaskRunner } from "./scheduled-task-runner.js";
 import { handleScheduledTasks, type ScheduledTasksContext } from "./scheduled-tasks-api.js";
@@ -4681,6 +4682,42 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           return void json(res, 200, { ...(withContainerHealth(data) as object), observedAt: new Date().toISOString() });
         }
         return void json(res, 200, route.op === "containers_logs" ? redactDockerLogs(data) : { ok: true, data });
+      } catch (error) {
+        const detail = redact(error instanceof Error ? error.message : error);
+        if (step.audit) await auditControl(principal!, deviceId, step.audit, "high", "error", `${step.label}: ${detail}`);
+        return void json(res, 422, { ok: false, error: detail });
+      }
+    }
+
+    // Servisler screen in the apps (device-services.ts): the device's systemd
+    // services, one's journal (log_query, masked), and start/stop/restart/
+    // enable/disable, where the admin's click is the approval of that one
+    // exact action.
+    const services = matchServiceRoute(req.method ?? "", url.pathname);
+    if (services) {
+      if (!requireRole(principal!, serviceRole(services.route), res)) return;
+      const { deviceId, route } = services;
+      const found = await db.query("select 1 from devices where id=$1 and organization_id=$2 and revoked_at is null",
+        [deviceId, principal!.organizationId]);
+      if (!found.rowCount) return void json(res, 404, { error: "device_not_found" });
+      let step;
+      try {
+        step = serviceStep(route, url.searchParams, route.op === "services_action" ? await readJson(req) : undefined);
+      } catch (error) {
+        if (error instanceof z.ZodError || error instanceof SyntaxError) return void json(res, 400, { error: "invalid_request" });
+        throw error;
+      }
+      if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline" });
+      const context = { organizationId: principal!.organizationId, actor: principal!.actor };
+      try {
+        const data = await deviceRouter.request(deviceId, step.action,
+          step.approve ? issueApproval(deviceId, step.action, 60).token : undefined,
+          undefined, undefined, undefined, undefined, context);
+        if (step.audit) await auditControl(principal!, deviceId, step.audit, "high", "success", step.label);
+        if (route.op === "services_list") {
+          return void json(res, 200, { ...(data as object), observedAt: new Date().toISOString() });
+        }
+        return void json(res, 200, route.op === "services_logs" ? maskJournal(data, redactSecrets) : { ok: true, data });
       } catch (error) {
         const detail = redact(error instanceof Error ? error.message : error);
         if (step.audit) await auditControl(principal!, deviceId, step.audit, "high", "error", `${step.label}: ${detail}`);

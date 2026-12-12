@@ -7,7 +7,7 @@ import { consumeApproval } from "./approvals.js";
 import { roleAtLeast, type Principal } from "./auth.js";
 import { db } from "./db.js";
 import { toolCallQuota } from "./billing.js";
-import { actionRisk, agentActionSchema, ROOT_CAPABLE_ACTIONS, type AgentAction } from "./protocol.js";
+import { actionRisk, agentActionSchema, ROOT_CAPABLE_ACTIONS, type AgentAction, type ServiceAction } from "./protocol.js";
 import { safetyNetCheck } from "./safety-net.js";
 import type { DeviceRouter } from "./device-router.js";
 import { issueApproval, redact, redactSecrets } from "./security.js";
@@ -88,6 +88,11 @@ export const tools = [
     daemon: DOCKER_DAEMON_ARG,
     action: { type: "string", enum: ["start", "stop", "restart"] },
   }, ["container", "action"]),
+  tool("service_list", "Linux systemd services, read-only and without root: every system service, loaded or not (disabled and not-loaded ones included, at most 1000; truncated says when more exist), each with unit, description, loadState, activeState, subState, unitFileState (enabled, disabled, static, masked...), mainPid, memoryBytes, since (Unix seconds in the current state), restarts and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo when service_action can run). Read a service's journal with log_query (source journal, unit). Works on agent devices and SSH targets.", {}),
+  tool("service_action", "Starts, stops, restarts, enables or disables one systemd service (enable and disable change only whether it starts at boot) and returns the exact command run and the new activeState and unitFileState. unit must be a service name from service_list ending in .service; SSH, Docker, containerd, D-Bus, journald, logind and WECOMMANDER's own services are refused. Needs root or passwordless sudo on the server. Needs a human approval for every call unless the device's or SSH target's trust is full; never allowlisted; refused on read-only SSH targets.", {
+    unit: { type: "string", description: "Service unit from service_list, e.g. nginx.service." },
+    action: { type: "string", enum: ["start", "stop", "restart", "enable", "disable"] },
+  }, ["unit", "action"]),
   tool("log_query", "Read-only, bounded log search on a device, newest first. source 'journal' (Linux systemd journal: since_minutes window, unit, level) or 'file' (tail of a log file inside the allowed roots). Filters: level (error|warning|info|debug, default info), pattern (case-insensitive regex), limit (1-1000, default 100). Repeated messages are grouped; secrets are masked.", {
     source: { type: "string", enum: ["journal", "file"] },
     path: { type: "string", description: "Log file for source 'file'." },
@@ -341,7 +346,7 @@ function tool(name: string, description: string, properties: Record<string, unkn
  *  on every call below full trust. Full trust is the owner's explicit "no
  *  per-call approval" choice, so it covers these too (docs/AI_PERMISSIONS.md);
  *  the agent still refuses WECOMMANDER's own containers. */
-export const ALWAYS_APPROVE: ReadonlySet<string> = new Set(["docker_container_action"]);
+export const ALWAYS_APPROVE: ReadonlySet<string> = new Set(["docker_container_action", "service_action"]);
 
 /** Whether a device's full trust replaces the per-call human approval. */
 export function fullTrustSkipsApproval(_kind: string, trust: string): boolean {
@@ -468,6 +473,10 @@ export function actionFromTool(name: string, a: any): AgentAction {
     case "docker_container_action": return {
       kind: "docker_container_action", ...dockerTarget(a),
       action: String(a.action) as "start" | "stop" | "restart",
+    };
+    case "service_list": return { kind: "service_list" };
+    case "service_action": return {
+      kind: "service_action", unit: String(a.unit), action: String(a.action) as ServiceAction,
     };
     case "fs_list": return { kind: "fs_list", path: String(a.path) };
     case "fs_stat": return { kind: "fs_stat", path: String(a.path) };
@@ -848,8 +857,8 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
     return ok(request.id, toolResult({ error: "forbidden", required_role: requiredRole }, true));
   }
 
-  // Docker tools: strict ids and names before anything reaches a device (after the role check).
-  if (action.kind.startsWith("docker_") && !agentActionSchema.safeParse(action).success) {
+  // Docker and service tools: strict ids and names before anything reaches a device (after the role check).
+  if ((action.kind.startsWith("docker_") || action.kind.startsWith("service_")) && !agentActionSchema.safeParse(action).success) {
     return ok(request.id, toolResult({ error: "invalid_arguments", tool: name }, true));
   }
 

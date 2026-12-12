@@ -60,7 +60,7 @@ than the device allows. Code: `gateway/src/mcp-call-context.ts`; plan:
   approval (`command-allowlist-rules.ts`); every other high-risk call waits for
   an approval.
 - **full**: no per-call approval for any high-risk tool on the device,
-  including `docker_container_action` and `scheduled_task_create/update/
+  including `docker_container_action`, `service_action` and `scheduled_task_create/update/
   delete/run_now` for tasks that run on that device. WECOMMANDER's own
   containers are still never stopped or restarted, SSH scheduled tasks still
   need an approval every time, and the safety net still applies. SSH targets
@@ -195,6 +195,7 @@ their own fixed commands and have their own guards in place of it:
 | `server_process_signal` | name must still match the PID; processes that keep the server reachable refused; databases need `confirm_database`; approval every call |
 | `server_restart_owner` | SSH, Docker, containerd, D-Bus, journald, logind and `wecommander*` services refused; containers looked up by name and `wecommander*` refused; approval every call |
 | `docker_container_action` | never removes anything; `wecommander*` containers never stopped or restarted; approval every call unless trust is full |
+| `service_action` | start/stop/restart/enable/disable of a listed `.service` only; SSH, Docker, containerd, D-Bus, journald, logind and `wecommander*` services refused (an alias by the unit it resolves to); never allowlisted; approval every call unless trust is full |
 
 Turning the safety net off does not loosen these guards, and turning it on
 does not add any.
@@ -229,7 +230,7 @@ routine commands per server.
   `process_exec` commands on the server's allowlist run without approval, the
   rest needs an approval; full = no per-call approval for any SSH change
   (`process_exec`, `fs_write/mkdir/move/delete`, `server_cleanup_run`,
-  `server_process_signal`, `docker_container_action`).
+  `server_process_signal`, `docker_container_action`, `service_action`).
 - **Readonly wins:** a host shared read-only on the computer refuses every
   command and change, whatever its trust, run as or an approval says (checked
   by the gateway and again by the computer).
