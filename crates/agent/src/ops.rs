@@ -55,7 +55,7 @@ pub fn enforce_capabilities(capabilities: DeviceCapabilities, action: &AgentActi
             | AgentAction::FsUndo { .. }
             | AgentAction::XlsxWriteCells { .. }
     );
-    if (matches!(action, AgentAction::LogQuery { source, .. } if source == "journal" || source == "eventlog")
+    if (matches!(action, AgentAction::LogQuery { source, .. } if source == "journal" || source == "eventlog" || source == "unifiedlog")
         || matches!(action, AgentAction::DockerContainerLogs { .. }))
         && !capabilities.system_logs
     {

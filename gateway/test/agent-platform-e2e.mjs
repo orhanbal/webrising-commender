@@ -300,7 +300,8 @@ try {
   // sandbox or CI container may have no systemd as PID 1, and then the agent
   // says so with 422 instead of listing); Windows lists the Service Control
   // Manager's services in the same shape and reads a service's Event Log;
-  // macOS is not supported yet (422).
+  // macOS lists launchd's system-domain daemons in the same shape and reads
+  // a daemon's unified log.
   {
     const dev = `/api/devices/${deviceId}`;
     const list = await fetch(`${base}${dev}/services`, { headers });
@@ -385,6 +386,57 @@ try {
       const missed = await missing.json();
       assert.equal(missing.status, 422, JSON.stringify(missed));
       assert.match(String(missed.error), /bulunamadı/);
+    } else if (process.platform === "darwin") {
+      assert.equal(list.status, 200, JSON.stringify(listed).slice(0, 500));
+      assert.ok(Array.isArray(listed.items) && listed.items.length > 10, JSON.stringify(listed).slice(0, 500));
+      assert.equal(typeof listed.summary?.total, "number");
+      assert.ok(listed.summary.running > 0, JSON.stringify(listed.summary));
+      assert.equal(typeof listed.summary.failed, "number");
+      assert.equal(typeof listed.truncated, "boolean");
+      assert.equal(typeof listed.observedAt, "string");
+      assert.ok(["root", "sudo", ""].includes(listed.privilege), `privilege ${listed.privilege}`);
+      for (const item of listed.items.slice(0, 40)) {
+        assert.match(item.unit, /^[A-Za-z0-9_.@-]+$/);
+        assert.ok(["loaded", "not-loaded"].includes(item.loadState), JSON.stringify(item));
+        assert.ok(["active", "inactive", "failed"].includes(item.activeState), JSON.stringify(item));
+        assert.match(item.subState, /^(running|stopped|exited--?\d+)$/);
+        assert.ok(["enabled", "disabled", "static"].includes(item.unitFileState), JSON.stringify(item));
+        assert.equal(typeof item.protected, "boolean");
+        assert.equal(item.memoryBytes, null);
+        if (item.unit.toLowerCase().startsWith("com.apple.")) assert.equal(item.protected, true, item.unit);
+      }
+      // Apple's log daemon always runs and is protected.
+      const logd = listed.items.find((item) => item.unit === "com.apple.logd");
+      assert.ok(logd, "com.apple.logd listed");
+      assert.equal(logd.protected, true);
+      assert.equal(logd.loadState, "loaded");
+      assert.equal(logd.activeState, "active");
+      assert.equal(logd.subState, "running");
+      assert.equal(typeof logd.mainPid, "number");
+      // A daemon's logs: the unified log, in log_query's shape.
+      const logs = await fetch(`${base}${dev}/services/logs?unit=com.apple.logd&sinceMinutes=10&limit=20&level=debug`, { headers });
+      const read = await logs.json();
+      assert.equal(logs.status, 200, JSON.stringify(read).slice(0, 500));
+      assert.equal(read.source, "unifiedlog");
+      assert.equal(read.order, "newest_first");
+      assert.ok(Array.isArray(read.entries), JSON.stringify(read).slice(0, 500));
+      assert.ok(read.entries.length <= 20);
+      for (const entry of read.entries) {
+        assert.ok(["error", "warning", "info", "debug"].includes(entry.level), JSON.stringify(entry));
+        assert.equal(typeof entry.message, "string");
+        assert.ok(entry.time === null || /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(entry.time), entry.time);
+      }
+      assert.ok(Array.isArray(read.limitations));
+      // Stopping a protected daemon is refused by the agent; WECOMMANDER's own and a missing one too.
+      for (const [unit, error] of [["com.apple.logd", /protected/], ["com.webrising.wecommander.e2e", /protected/],
+        ["org.wce2e.missing", /bulunamadı/]]) {
+        const res = await fetch(`${base}${dev}/services/action`, {
+          method: "POST", headers, body: JSON.stringify({ unit, action: unit === "org.wce2e.missing" ? "start" : "stop" }),
+        });
+        const body = await res.json();
+        assert.equal(res.status, 422, `${unit}: ${JSON.stringify(body)}`);
+        assert.match(String(body.error), error, unit);
+      }
     } else {
       assert.equal(list.status, 422, JSON.stringify(listed));
       assert.equal(listed.ok, false);

@@ -555,4 +555,6 @@
     <string name="service_confirm_disable_windows">This service will be disabled; it can\'t be started manually either. This action is logged.</string>
     <string name="service_eventlog_title">Event Log — %1$s</string>
     <string name="service_eventlog_source">Entries from the Windows Event Log (System and Application).</string>
+    <string name="service_unifiedlog_title">Unified Log — %1$s</string>
+    <string name="service_unifiedlog_source">Entries from the macOS unified log.</string>
 </resources>

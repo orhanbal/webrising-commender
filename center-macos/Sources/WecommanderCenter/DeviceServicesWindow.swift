@@ -482,12 +482,12 @@ struct DeviceServiceLogsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(DeviceServices.logsTitle(model.service.unit)).font(.title2.weight(.semibold))
+                Text(DeviceServices.logsTitle(model.service.unit, platform: DeviceServices.logsPlatform(model.subject))).font(.title2.weight(.semibold))
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 if model.loading { ProgressView().controlSize(.small) }
             }
-            if let subtitle = DeviceServices.logsSubtitle(model.service.unit) {
+            if let subtitle = DeviceServices.logsSubtitle(model.service.unit, platform: DeviceServices.logsPlatform(model.subject)) {
                 Text(subtitle).font(.callout).foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {

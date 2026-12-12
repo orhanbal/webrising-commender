@@ -241,6 +241,65 @@ public class DeviceServicesTests
      ]}
     """;
 
+    private const string MacosListJson = """
+    {"privilege":"sudo","observedAt":"2026-12-12T12:00:00Z","truncated":false,
+     "summary":{"total":4,"running":2,"failed":1},
+     "items":[
+      {"unit":"com.apple.logd","description":"logd","loadState":"loaded","activeState":"active","subState":"running","unitFileState":"static","mainPid":345,"memoryBytes":null,"since":null,"restarts":null,"protected":true},
+      {"unit":"homebrew.mxcl.postgresql@16","description":"postgres","loadState":"loaded","activeState":"active","subState":"running","unitFileState":"enabled","mainPid":870,"protected":false},
+      {"unit":"org.nginx.nginx","description":"nginx","loadState":"loaded","activeState":"failed","subState":"exited-78","unitFileState":"enabled","mainPid":null,"protected":false},
+      {"unit":"com.example.off","description":"com.example.off","loadState":"not-loaded","activeState":"inactive","subState":"stopped","unitFileState":"disabled","mainPid":null,"protected":false}
+     ]}
+    """;
+
+    [Fact]
+    public void MacosDevices()
+    {
+        var list = DeviceServices.Parse(JsonNode.Parse(MacosListJson))!;
+        Assert.Equal("sudo", list.Privilege);
+        Assert.True(list.CanChange);
+        // A Mac's dotted labels never make it a Windows device.
+        Assert.False(list.IsWindows);
+        Assert.True(list.IsMacos);
+        Assert.False(DeviceServices.Parse(JsonNode.Parse(ListJson))!.IsMacos);
+        Assert.True(DeviceServices.IsMacosPlatform("macos"));
+        Assert.True(DeviceServices.IsMacosPlatform("darwin"));
+        Assert.False(DeviceServices.IsMacosPlatform("windows"));
+        Assert.True(DeviceSubject.Device(DeviceId, "mac", "macos").IsMacos);
+        Assert.False(DeviceSubject.Device(DeviceId, "mac", "macos").IsWindows);
+        Assert.False(DeviceSubject.Ssh("ssh-0123456789abcdef01234567", "web").IsMacos);
+
+        // Labels are shown as they are; Linux wording for privilege and boot actions.
+        var nginx = list.Items.Single(s => s.Unit == "org.nginx.nginx");
+        Assert.Equal("org.nginx.nginx", nginx.ShortName);
+        Assert.Equal("Hatalı", DeviceServices.StateText(nginx));
+        Assert.Equal("Açılışta başlar", DeviceServices.UnitFileText(nginx.UnitFileState));
+        Assert.Null(DeviceServices.UnitFileText("static"));
+        Assert.Equal("Açılışta başlat", DeviceServices.ActionLabel(ServiceAction.Enable));
+        Assert.Equal("Açılışta başlatma", DeviceServices.ActionLabel(ServiceAction.Disable));
+        Assert.Equal("Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.", DeviceServices.NoPrivilegeNoteFor(false, windows: list.IsWindows));
+        Assert.Empty(DeviceServices.ActionsFor(list.Items.Single(s => s.Unit == "com.apple.logd"), true, list.Privilege));
+
+        // Logs come from the unified log: by the platform, else by the dotted label.
+        Assert.Equal("Birleşik Günlük — org.nginx.nginx", DeviceServices.LogsTitle("org.nginx.nginx", "macos"));
+        Assert.Equal("Birleşik Günlük — org.nginx.nginx", DeviceServices.LogsTitle("org.nginx.nginx"));
+        Assert.Equal("macOS birleşik günlük kayıtları.", DeviceServices.LogsSubtitle("org.nginx.nginx", "darwin"));
+        Assert.Equal(ServiceLogSource.UnifiedLog, DeviceServices.LogSource("homebrew.mxcl.postgresql@16"));
+        Assert.Equal(ServiceLogSource.UnifiedLog, DeviceServices.LogSource("nginx", "macos"));
+        Assert.Equal(ServiceLogSource.EventLog, DeviceServices.LogSource("Spooler"));
+        Assert.Equal(ServiceLogSource.Journal, DeviceServices.LogSource("nginx.service"));
+        Assert.Equal(ServiceLogSource.Journal, DeviceServices.LogSource("cron", "linux"));
+        Assert.Equal("Loglar — nginx.service", DeviceServices.LogsTitle("nginx.service", "linux"));
+        Assert.Null(DeviceServices.LogsSubtitle("nginx.service", "linux"));
+        Assert.False(DeviceServices.IsWindowsServiceName("org.nginx.nginx"));
+        Assert.True(DeviceServices.IsWindowsServiceName("Spooler"));
+        Assert.Equal("?unit=org.nginx.nginx&sinceMinutes=60&limit=500", DeviceServices.LogsQuery("org.nginx.nginx", 60));
+        Assert.Equal("""{"unit":"org.nginx.nginx","action":"disable"}""", DeviceServices.ActionBody(nginx, ServiceAction.Disable).ToJsonString());
+        var logs = DeviceServices.ParseLogs(JsonNode.Parse("""{"source":"unifiedlog","entries":[{"time":"2026-12-12T09:15:42Z","level":"error","unit":"nginx","message":"bind() failed"}],"matched":1}"""))!;
+        Assert.Equal("nginx", logs.Entries[0].Unit);
+        Assert.Equal("error", logs.Entries[0].Level);
+    }
+
     [Fact]
     public void WindowsDevices()
     {
@@ -249,10 +308,11 @@ public class DeviceServicesTests
         Assert.True(list.CanChange);
         Assert.True(list.IsWindows);
         Assert.False(DeviceServices.Parse(JsonNode.Parse(ListJson))!.IsWindows);
-        // Without administrator rights the names still say Windows.
+        // Without administrator rights only the device's platform says Windows (names alone
+        // cannot tell: macOS labels have no ".service" either).
         var plain = DeviceServices.Parse(JsonNode.Parse("""{"privilege":"","items":[{"unit":"Spooler","activeState":"active","subState":"running"}]}"""))!;
         Assert.False(plain.CanChange);
-        Assert.True(plain.IsWindows);
+        Assert.False(plain.IsWindows);
         Assert.True(DeviceServices.IsWindowsPlatform("windows"));
         Assert.True(DeviceServices.IsWindowsPlatform("win32"));
         Assert.False(DeviceServices.IsWindowsPlatform("darwin"));
@@ -315,6 +375,7 @@ public class DeviceServicesTests
 
         // Logs come from the Event Log.
         Assert.Equal("Olay Günlüğü — Spooler", DeviceServices.LogsTitle("Spooler"));
+        Assert.Equal("Olay Günlüğü — Spooler", DeviceServices.LogsTitle("Spooler", "windows"));
         Assert.Equal("Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.", DeviceServices.LogsSubtitle("Spooler"));
         Assert.Null(DeviceServices.LogsSubtitle("nginx.service"));
         Assert.Equal("?unit=Spooler&sinceMinutes=60&limit=500", DeviceServices.LogsQuery("Spooler", 60));

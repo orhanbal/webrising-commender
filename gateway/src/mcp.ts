@@ -89,22 +89,22 @@ export const tools = [
     daemon: DOCKER_DAEMON_ARG,
     action: { type: "string", enum: ["start", "stop", "restart"] },
   }, ["container", "action"]),
-  tool("service_list", "System services, read-only and without root or administrator: on Linux every systemd service, loaded or not (disabled and not-loaded ones included); on Windows devices every Windows service (Service Control Manager), in the same shape. At most 1000; truncated says when more exist. Each has unit (systemd unit like nginx.service, or the Windows service name like Spooler), description (the Windows display name), loadState, activeState (active, inactive, failed, activating, deactivating...), subState (running, exited, dead; on Windows running, stopped, paused, start-pending...), unitFileState (enabled, disabled, static, masked...; on Windows enabled for automatic start, manual, disabled, static for drivers), mainPid, memoryBytes, since (Unix seconds in the current state), restarts (memoryBytes, since and restarts are null on Windows) and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo on Linux, admin on Windows, when service_action can run; empty when only reading is possible). Read a service's logs with service_logs (on agent devices also log_query with source journal or eventlog and unit). Works on Linux and Windows agent devices and SSH targets; not on macOS yet.", {}),
-  tool("service_logs", "Read-only: the newest log entries of one service, newest first, in the log_query shape: entries [{time, level, unit, message}], repeated messages grouped, scanned, matched, returned, truncated and limitations. For a systemd unit (name.service) this is its journal (journalctl -u); for a Windows service name it is the Windows Event Log (System and Application): the service's own events and the Service Control Manager's messages about it. since_minutes 1-10080 (default 60), limit 1-1000 (default 100), level error, warning, info (default) or debug. On agent devices this is log_query (source journal or eventlog, unit); on SSH targets (Linux) it is read as root when the server allows it (root or sudo without a password), else as the SSH user, and limitations says when that user cannot see every entry. Secrets are masked. Works on Linux and Windows agent devices and SSH targets; not on macOS yet.", {
-    unit: { type: "string", description: "Service from service_list: a systemd unit such as nginx.service, or a Windows service name such as Spooler." },
+  tool("service_list", "System services, read-only and without root or administrator: on Linux every systemd service, loaded or not (disabled and not-loaded ones included); on Windows devices every Windows service (Service Control Manager); on macOS devices every launchd daemon of the system domain (loaded ones and those installed in /Library/LaunchDaemons and /System/Library/LaunchDaemons; never per-user agents), in the same shape. At most 1000; truncated says when more exist. Each has unit (systemd unit like nginx.service, the Windows service name like Spooler, or the launchd label like org.nginx.nginx), description (the Windows display name; on macOS the program's name or the label), loadState, activeState (active, inactive, failed, activating, deactivating...), subState (running, exited, dead; on Windows running, stopped, paused, start-pending...; on macOS running, stopped, exited-<last exit status>), unitFileState (enabled, disabled, static, masked...; on Windows enabled for automatic start, manual, disabled, static for drivers; on macOS enabled, disabled, static for Apple's daemons), mainPid, memoryBytes, since (Unix seconds in the current state), restarts (memoryBytes, since and restarts are null on Windows and macOS) and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo on Linux and macOS, admin on Windows, when service_action can run; empty when only reading is possible). Read a service's logs with service_logs (on agent devices also log_query with source journal, eventlog or unifiedlog and unit). Works on Linux, Windows and macOS agent devices and SSH targets.", {}),
+  tool("service_logs", "Read-only: the newest log entries of one service, newest first, in the log_query shape: entries [{time, level, unit, message}], repeated messages grouped, scanned, matched, returned, truncated and limitations. For a systemd unit (name.service) this is its journal (journalctl -u); for a Windows service name it is the Windows Event Log (System and Application): the service's own events and the Service Control Manager's messages about it; for a launchd label on a macOS device it is the unified log (log show): the messages of its program, its subsystem or its image. The device's platform picks the log. since_minutes 1-10080 (default 60), limit 1-1000 (default 100), level error, warning, info (default) or debug. On agent devices this is log_query (source journal, eventlog or unifiedlog, unit); on SSH targets (Linux) it is read as root when the server allows it (root or sudo without a password), else as the SSH user, and limitations says when that user cannot see every entry. Secrets are masked. Works on Linux, Windows and macOS agent devices and SSH targets.", {
+    unit: { type: "string", description: "Service from service_list: a systemd unit such as nginx.service, a Windows service name such as Spooler, or a launchd label such as org.nginx.nginx." },
     since_minutes: { type: "integer", minimum: 1, maximum: 10080, description: "Time window in minutes (default 60)." },
     limit: { type: "integer", minimum: 1, maximum: 1000, description: "Entries returned at most (default 100)." },
     level: { type: "string", enum: ["error", "warning", "info", "debug"], description: "Lowest level shown (default info)." },
   }, ["unit"]),
-  tool("service_action", "Starts, stops, restarts, enables or disables one service (enable and disable change only whether it starts at boot: on Windows the startup type Automatic or Disabled) and returns the exact command run and the new activeState and unitFileState. unit must be a service from service_list: a systemd unit ending in .service on Linux, the Windows service name on Windows devices (stop and restart are refused by Windows when other running services depend on it). Refused: on Linux SSH, Docker, containerd, D-Bus, journald and logind; on Windows the services that keep it running or reachable (RPC, DCOM, WMI, Event Log, sign-in, RDP, WinRM, SSH, DNS client, DHCP, firewall, Task Scheduler, Defender...); everywhere WECOMMANDER's own. Needs root or passwordless sudo on Linux, an agent running as administrator or LocalSystem on Windows. Needs a human approval for every call unless the device's or SSH target's trust is full; never allowlisted; refused on read-only SSH targets.", {
-    unit: { type: "string", description: "Service from service_list: a systemd unit such as nginx.service, or a Windows service name such as Spooler." },
+  tool("service_action", "Starts, stops, restarts, enables or disables one service (enable and disable change only whether it starts at boot: on Windows the startup type Automatic or Disabled; on macOS launchctl enable or disable, which also loads or unloads it) and returns the exact command run and the new activeState and unitFileState. unit must be a service from service_list: a systemd unit ending in .service on Linux, the Windows service name on Windows devices (stop and restart are refused by Windows when other running services depend on it), the launchd label on macOS devices (stop sends SIGTERM; launchd starts a KeepAlive daemon again, disable stops it for good). Refused: on Linux SSH, Docker, containerd, D-Bus, journald and logind; on Windows the services that keep it running or reachable (RPC, DCOM, WMI, Event Log, sign-in, RDP, WinRM, SSH, DNS client, DHCP, firewall, Task Scheduler, Defender...); on macOS every Apple daemon (com.apple.*) and OpenSSH; everywhere WECOMMANDER's own. Needs root or passwordless sudo on Linux and macOS, an agent running as administrator or LocalSystem on Windows. Needs a human approval for every call unless the device's or SSH target's trust is full; never allowlisted; refused on read-only SSH targets.", {
+    unit: { type: "string", description: "Service from service_list: a systemd unit such as nginx.service, a Windows service name such as Spooler, or a launchd label such as org.nginx.nginx." },
     action: { type: "string", enum: ["start", "stop", "restart", "enable", "disable"] },
   }, ["unit", "action"]),
-  tool("log_query", "Read-only, bounded log search on a device, newest first. source 'journal' (Linux systemd journal: since_minutes window, unit, level), 'eventlog' (Windows Event Log, System and Application logs: since_minutes window, level, unit = a Windows service name for its own events and the Service Control Manager's messages about it) or 'file' (tail of a log file inside the allowed roots). Filters: level (error|warning|info|debug, default info), pattern (case-insensitive regex), limit (1-1000, default 100). Repeated messages are grouped; secrets are masked.", {
-    source: { type: "string", enum: ["journal", "eventlog", "file"] },
+  tool("log_query", "Read-only, bounded log search on a device, newest first. source 'journal' (Linux systemd journal: since_minutes window, unit, level), 'eventlog' (Windows Event Log, System and Application logs: since_minutes window, level, unit = a Windows service name for its own events and the Service Control Manager's messages about it) 'unifiedlog' (macOS unified log: since_minutes window, level, unit = a launchd label for the messages of its program, subsystem or image) or 'file' (tail of a log file inside the allowed roots). Filters: level (error|warning|info|debug, default info), pattern (case-insensitive regex), limit (1-1000, default 100). Repeated messages are grouped; secrets are masked.", {
+    source: { type: "string", enum: ["journal", "eventlog", "unifiedlog", "file"] },
     path: { type: "string", description: "Log file for source 'file'." },
-    unit: { type: "string", description: "systemd unit for source 'journal', e.g. ssh.service; Windows service name for source 'eventlog', e.g. Spooler." },
-    since_minutes: { type: "integer", minimum: 1, maximum: 10080, description: "Journal or Event Log window (default 60)." },
+    unit: { type: "string", description: "systemd unit for source 'journal', e.g. ssh.service; Windows service name for source 'eventlog', e.g. Spooler; launchd label for source 'unifiedlog', e.g. org.nginx.nginx." },
+    since_minutes: { type: "integer", minimum: 1, maximum: 10080, description: "Journal, Event Log or unified log window (default 60)." },
     level: { type: "string", enum: ["error", "warning", "info", "debug"] },
     pattern: { type: "string", maxLength: 512 },
     limit: { type: "integer", minimum: 1, maximum: 1000 },
@@ -367,6 +367,8 @@ export type DevicePermissions = {
   root_capable: boolean;
   safety_net: boolean;
   safety_net_allow_power: boolean;
+  /** The agent's OS (linux, windows, macos); picks service_logs' source. */
+  platform?: string | null;
 };
 
 /** A scheduled-task change on an agent device: refused by its safety net,
@@ -448,7 +450,7 @@ export function actionFromTool(name: string, a: any): AgentAction {
   switch (name) {
     case "system_info": return { kind: "system_info" };
     case "log_query": return {
-      kind: "log_query", source: String(a.source) as "journal" | "eventlog" | "file",
+      kind: "log_query", source: String(a.source) as "journal" | "eventlog" | "unifiedlog" | "file",
       ...(a.path !== undefined ? { path: String(a.path) } : {}),
       ...(a.unit !== undefined ? { unit: String(a.unit) } : {}),
       ...(a.since_minutes !== undefined ? { sinceMinutes: Number(a.since_minutes) } : {}),
@@ -484,7 +486,9 @@ export function actionFromTool(name: string, a: any): AgentAction {
     case "service_list": return { kind: "service_list" };
     // A service's logs: log_query on agent devices, the journal for a
     // systemd unit and the Windows Event Log for a Windows service name
-    // (wc_server's service_journal on SSH targets, the same shape).
+    // (callTool picks the source by the device's platform, so a macOS
+    // label reads the unified log; wc_server's service_journal on SSH
+    // targets, the same shape).
     case "service_logs": return {
       kind: "log_query", source: serviceLogSource(String(a.unit ?? "").trim()), unit: String(a.unit ?? "").trim(),
       ...(a.since_minutes !== undefined ? { sinceMinutes: Number(a.since_minutes) } : {}),
@@ -758,7 +762,7 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
   const device = await db.query<DevicePermissions>(
     `select case when trust_level='full' and trust_full_until is not null and trust_full_until<=now()
                  then 'standard' else trust_level end as trust,
-            run_as,root_capable,safety_net,safety_net_allow_power
+            run_as,root_capable,safety_net,safety_net_allow_power,platform
        from devices where id=$1 and organization_id=$2 and revoked_at is null`,
     [deviceId, orgId],
   );
@@ -862,6 +866,12 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
     action = actionFromTool(name, args);
   } catch {
     return ok(request.id, toolResult({ error: "unknown_tool" }, true));
+  }
+  // A service's logs come from the device's own log: the journal on Linux,
+  // the Event Log on Windows, the unified log on macOS (a launchd label
+  // looks like a Windows service name, so the name alone cannot tell).
+  if (name === "service_logs" && action.kind === "log_query") {
+    action = { ...action, source: serviceLogSource(action.unit ?? "", device.rows[0]!.platform) };
   }
 
   const risk = actionRisk(action.kind);

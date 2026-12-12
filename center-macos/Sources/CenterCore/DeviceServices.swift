@@ -85,11 +85,18 @@ public struct DeviceServiceList: Equatable, Sendable {
     /// The agent can change services (root or passwordless sudo; a Windows administrator).
     public var canChange: Bool { DeviceServices.canChange(privilege) }
 
-    /// The answer came from a Windows device: an administrator agent, or service
-    /// names without ".service" (systemd's all end in it).
-    public var isWindows: Bool {
-        privilege == "admin" || (!items.isEmpty && items.allSatisfy { DeviceServices.isWindowsServiceName($0.unit) })
-    }
+    /// The answer came from a Windows device: only a Windows agent says "admin" (names alone
+    /// cannot tell: a Mac's launchd labels have no ".service" either).
+    public var isWindows: Bool { privilege == "admin" }
+
+    /// The answer came from a Mac: launchd lists Apple's own daemons (com.apple.*).
+    public var isMacos: Bool { items.contains { $0.unit.lowercased().hasPrefix("com.apple.") } }
+}
+
+/// Where a service's logs come from: the systemd journal, the Windows Event Log or the macOS
+/// unified log.
+public enum ServiceLogSource: Sendable, Equatable {
+    case journal, eventLog, unifiedLog
 }
 
 /// The filter chips above the list.
@@ -318,10 +325,29 @@ public enum DeviceServices {
         ServerPrivilege.canChange(privilege) || privilege == "admin"
     }
 
-    /// A Windows service name (Spooler), not a systemd unit: its logs are the Windows Event Log's
-    /// (the gateway reads the journal only for names ending in ".service").
+    /// A launchd label (org.nginx.nginx): dotted, not a systemd unit.
+    public static func isLaunchdLabel(_ unit: String) -> Bool {
+        !unit.lowercased().hasSuffix(".service") && unit.contains(".")
+    }
+
+    /// A Windows service name (Spooler), not a systemd unit or a launchd label: no ".service"
+    /// and no dots. Only a fallback for when the device's platform is unknown.
     public static func isWindowsServiceName(_ unit: String) -> Bool {
-        !unit.lowercased().hasSuffix(".service")
+        !unit.lowercased().hasSuffix(".service") && !isLaunchdLabel(unit)
+    }
+
+    /// Where a service's logs come from, as the gateway picks it: by the device's platform when
+    /// known, else by the name (".service": journal, a dotted label: unified log, else Event Log).
+    public static func logSource(_ unit: String, platform: String? = nil) -> ServiceLogSource {
+        if FleetText.isMacos(platform) { return .unifiedLog }
+        if FleetText.isWindows(platform) { return .eventLog }
+        if (platform ?? "").lowercased() == "linux" || unit.lowercased().hasSuffix(".service") { return .journal }
+        return isLaunchdLabel(unit) ? .unifiedLog : .eventLog
+    }
+
+    /// The platform that picks a subject's log title: an SSH server is Linux.
+    public static func logsPlatform(_ subject: ServerSubject) -> String? {
+        subject.isSsh ? "linux" : subject.platform
     }
 
     // MARK: parsing (tolerant: a field missing or of another type is empty or nil)
@@ -533,14 +559,24 @@ public enum DeviceServices {
         return windows || subject.isWindows ? windowsNoPrivilegeText : noPrivilegeText
     }
 
-    /// "Loglar — <unit>"; "Olay Günlüğü — <service>" for a Windows service.
-    public static func logsTitle(_ unit: String) -> String {
-        (isWindowsServiceName(unit) ? L.t("Olay Günlüğü") : L.t("Loglar")) + " — " + unit
+    /// "Loglar — <unit>"; "Olay Günlüğü — <service>" for a Windows service; "Birleşik Günlük —
+    /// <label>" on a Mac.
+    public static func logsTitle(_ unit: String, platform: String? = nil) -> String {
+        switch logSource(unit, platform: platform) {
+        case .eventLog: return L.t("Olay Günlüğü") + " — " + unit
+        case .unifiedLog: return L.t("Birleşik Günlük") + " — " + unit
+        case .journal: return L.t("Loglar") + " — " + unit
+        }
     }
 
-    /// Where a Windows service's lines come from (under the title); nil for a systemd unit.
-    public static func logsSubtitle(_ unit: String) -> String? {
-        isWindowsServiceName(unit) ? L.t("Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.") : nil
+    /// Where a Windows service's or a Mac daemon's lines come from (under the title); nil for a
+    /// systemd unit.
+    public static func logsSubtitle(_ unit: String, platform: String? = nil) -> String? {
+        switch logSource(unit, platform: platform) {
+        case .eventLog: return L.t("Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.")
+        case .unifiedLog: return L.t("macOS birleşik günlük kayıtları.")
+        case .journal: return nil
+        }
     }
 
     /// The state badge: "Çalışıyor", "Etkin", "Hatalı", "Geçişte", "Durmuş".

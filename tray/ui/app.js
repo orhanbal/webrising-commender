@@ -1351,7 +1351,7 @@ async function askSvcAction(r, action) {
   if (svcs.busy) return;
   svcs.confirm = null;
   try {
-    const texts = await invoke("service_confirm", { action, unit: r.unit });
+    const texts = await invoke("service_confirm", { action, unit: r.unit, id: svcs.device.id, kind: svcs.device.kind });
     svcs.confirm = Object.assign({ row: r, action }, texts);
     showSvcNotice(null);
   } catch (error) {
@@ -1385,7 +1385,7 @@ async function runSvcAction() {
   await loadSvcs(false);
 }
 
-// ---- Servisler: one service's journal (a Windows service's Event Log lines) ----
+// ---- Servisler: one service's journal (a Windows service's Event Log lines, a Mac daemon's unified log) ----
 function openSvcLog(r) {
   svcs.log = { unit: r.unit };
   svcs.logView = null; svcs.confirm = null;
@@ -1415,9 +1415,11 @@ async function loadSvcLog(fresh) {
   renderSvcLog(true);
 }
 
-// A Windows service (no ".service") reads the Event Log, as services.rs words it.
+// Until services.rs answers (it knows the device's platform): ".service" is the journal,
+// a dotted launchd label (org.nginx.nginx) the unified log, a bare Windows name the Event Log.
 function svcLogTitle(unit) {
-  return (/\.service$/i.test(unit) ? "Loglar — " : "Olay Günlüğü — ") + unit;
+  if (/\.service$/i.test(unit)) return "Loglar — " + unit;
+  return (unit.includes(".") ? "Birleşik Günlük — " : "Olay Günlüğü — ") + unit;
 }
 
 function renderSvcLog(scroll) {

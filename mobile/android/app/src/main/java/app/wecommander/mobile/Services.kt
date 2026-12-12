@@ -70,15 +70,46 @@ data class ServiceList(
 ) {
     val canChange: Boolean get() = privilege.isNotBlank()
 
-    /** A Windows device's answer: an administrator agent, or names without ".service" (systemd's all have it). */
-    val isWindows: Boolean get() = privilege == "admin" || (items.isNotEmpty() && items.all { isWindowsServiceName(it.unit) })
+    /**
+     * A Windows device's answer: only a Windows agent says "admin". Names alone cannot tell (a Mac's
+     * launchd labels have no ".service" either); the device's platform says the rest.
+     */
+    val isWindows: Boolean get() = privilege == "admin"
+
+    /** A Mac's answer: launchd lists Apple's own daemons (com.apple.*). */
+    val isMacos: Boolean get() = items.any { it.unit.startsWith("com.apple.", ignoreCase = true) }
 }
 
-/** A Windows service name ("Spooler"), not a systemd unit: its logs come from the Windows Event Log. */
-fun isWindowsServiceName(unit: String): Boolean = !unit.trim().endsWith(".service", ignoreCase = true)
+/** A launchd label ("org.nginx.nginx"): dotted, not a systemd unit. */
+fun isLaunchdLabel(unit: String): Boolean = !unit.trim().endsWith(".service", ignoreCase = true) && '.' in unit
+
+/**
+ * A Windows service name ("Spooler"), not a systemd unit or a launchd label: no ".service" and no
+ * dots. Only a fallback for when the device's platform is unknown.
+ */
+fun isWindowsServiceName(unit: String): Boolean = !unit.trim().endsWith(".service", ignoreCase = true) && !isLaunchdLabel(unit)
 
 /** The device's platform names Windows ("windows", "win32"). */
 fun isWindowsPlatform(platform: String?): Boolean = platform?.trim()?.lowercase()?.startsWith("win") == true
+
+/** The device's platform names a Mac ("macos", "darwin"). */
+fun isMacosPlatform(platform: String?): Boolean =
+    platform?.trim()?.lowercase()?.let { it.startsWith("mac") || it == "darwin" || it == "osx" } == true
+
+/** Where a service's logs come from: the systemd journal, the Windows Event Log or the macOS unified log. */
+enum class ServiceLogSource { Journal, EventLog, UnifiedLog }
+
+/**
+ * The log source the gateway reads for a service: by the device's platform when known, else by the
+ * name (".service": journal, a dotted label: unified log, a bare name: Event Log).
+ */
+fun serviceLogSource(unit: String, platform: String? = null): ServiceLogSource = when {
+    isMacosPlatform(platform) -> ServiceLogSource.UnifiedLog
+    isWindowsPlatform(platform) -> ServiceLogSource.EventLog
+    platform?.trim()?.lowercase() == "linux" || unit.trim().endsWith(".service", ignoreCase = true) -> ServiceLogSource.Journal
+    isLaunchdLabel(unit) -> ServiceLogSource.UnifiedLog
+    else -> ServiceLogSource.EventLog
+}
 
 fun parseServiceList(json: JSONObject): ServiceList {
     val array = json.optJSONArray("items")

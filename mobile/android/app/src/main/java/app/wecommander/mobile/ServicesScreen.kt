@@ -111,10 +111,24 @@ fun serviceActionConfirmText(action: ServiceAction, windows: Boolean = false): I
 fun servicesNoPrivilegeLabel(windows: Boolean): Int =
     if (windows) R.string.services_no_privilege_windows else R.string.services_no_privilege
 
-/** The logs screen's title: "Olay Günlüğü — Spooler" for a Windows service, else "Loglar — nginx.service". */
+/**
+ * The logs screen's title: "Olay Günlüğü — Spooler" for a Windows service, "Birleşik Günlük — org.nginx.nginx"
+ * on a Mac, else "Loglar — nginx.service".
+ */
 @StringRes
-fun serviceLogsTitle(unit: String): Int =
-    if (isWindowsServiceName(unit)) R.string.service_eventlog_title else R.string.container_logs_title
+fun serviceLogsTitle(unit: String, platform: String? = null): Int = when (serviceLogSource(unit, platform)) {
+    ServiceLogSource.EventLog -> R.string.service_eventlog_title
+    ServiceLogSource.UnifiedLog -> R.string.service_unifiedlog_title
+    ServiceLogSource.Journal -> R.string.container_logs_title
+}
+
+/** Where a Windows service's or a Mac daemon's lines come from (under the title); null for a systemd unit. */
+@StringRes
+fun serviceLogsSource(unit: String, platform: String? = null): Int? = when (serviceLogSource(unit, platform)) {
+    ServiceLogSource.EventLog -> R.string.service_eventlog_source
+    ServiceLogSource.UnifiedLog -> R.string.service_unifiedlog_source
+    ServiceLogSource.Journal -> null
+}
 
 @StringRes
 private fun filterLabel(filter: ServiceFilter): Int = when (filter) {
@@ -399,7 +413,7 @@ private fun ServiceRow(
 /** Loglar of one service: oldest at the top, scrolled to the end, with a time window, a level and a line filter. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ServiceLogsScreen(logsState: ServiceLogsState, modifier: Modifier, model: AppModel) {
+fun ServiceLogsScreen(logsState: ServiceLogsState, modifier: Modifier, model: AppModel, platform: String? = null) {
     val context = LocalContext.current
     val copied = stringResource(R.string.logs_copied)
     var query by rememberSaveable { mutableStateOf("") }
@@ -415,10 +429,11 @@ fun ServiceLogsScreen(logsState: ServiceLogsState, modifier: Modifier, model: Ap
     val now = System.currentTimeMillis()
 
     Column(modifier.fillMaxSize().padding(horizontal = ServiceGap), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // A Windows service's lines come from the Event Log, not a journal.
-        if (logsState.unit?.unit?.let(::isWindowsServiceName) == true) {
+        // A Windows service's lines come from the Event Log, a Mac daemon's from the unified log, not a journal.
+        val source = logsState.unit?.unit?.let { serviceLogsSource(it, platform) }
+        if (source != null) {
             Text(
-                stringResource(R.string.service_eventlog_source), style = MaterialTheme.typography.bodySmall, color = muted,
+                stringResource(source), style = MaterialTheme.typography.bodySmall, color = muted,
                 modifier = Modifier.padding(top = 8.dp),
             )
         }

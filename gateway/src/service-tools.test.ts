@@ -40,7 +40,11 @@ test("service_logs is log_query on agent devices (source journal, or eventlog fo
     { kind: "log_query", source: "eventlog", sinceMinutes: 30 });
   assert.throws(() => parseAgentAction({ kind: "log_query", source: "oslog" }));
   const logQuery = (listedTools() as any[]).find((t) => t.name === "log_query").inputSchema;
-  assert.deepEqual(logQuery.properties.source.enum, ["journal", "eventlog", "file"]);
+  assert.deepEqual(logQuery.properties.source.enum, ["journal", "eventlog", "unifiedlog", "file"]);
+  assert.deepEqual(parseAgentAction({ kind: "log_query", source: "unifiedlog", unit: "org.nginx.nginx", level: "error" }),
+    { kind: "log_query", source: "unifiedlog", unit: "org.nginx.nginx", level: "error" });
+  assert.deepEqual(parseAgentAction(actionFromTool("service_action", { device_id: DEVICE, unit: "homebrew.mxcl.postgresql@16", action: "stop" })),
+    { kind: "service_action", unit: "homebrew.mxcl.postgresql@16", action: "stop" });
   assert.deepEqual(actionFromTool("service_logs", { device_id: DEVICE, unit: "nginx.service" }),
     { kind: "log_query", source: "journal", unit: "nginx.service" });
   assert.deepEqual(parseAgentAction(actionFromTool("service_logs",
@@ -74,12 +78,12 @@ test("the list is read-only; actions are high risk, always approved, never allow
   }
 });
 
-function fakeDb(trust: "strict" | "standard" | "full") {
+function fakeDb(trust: "strict" | "standard" | "full", platform?: string) {
   const queries: string[] = [];
   const original = db.query;
   (db as any).query = async (sql: string) => {
     queries.push(sql);
-    if (/from devices where id=\$1/.test(sql)) return { rows: [{ trust }], rowCount: 1 };
+    if (/from devices where id=\$1/.test(sql)) return { rows: [{ trust, platform }], rowCount: 1 };
     if (/insert into approval_requests/.test(sql))
       return { rows: [{ id: "req-1", expires_at: new Date(Date.now() + 600_000) }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
@@ -138,6 +142,24 @@ test("service tools refuse bad units and actions before anything reaches the dev
     assert.deepEqual(sent, []);
   } finally {
     database.restore();
+  }
+});
+
+test("service_logs on a macOS device reads the unified log for a launchd label", async () => {
+  for (const [platform, source] of [["macos", "unifiedlog"], ["windows", "eventlog"], ["linux", "journal"]] as const) {
+    const database = fakeDb("strict", platform);
+    const { sent, router } = fakeRouter({ source, order: "newest_first", scanned: 0, matched: 0, returned: 0, truncated: false,
+      entries: [], repeated: [], limitations: [] });
+    try {
+      const response: any = await handleMcp(call("service_logs", { unit: "org.nginx.nginx", level: "warning" }), router, principal);
+      assert.ok(!response.result.isError, JSON.stringify(response.result));
+      assert.deepEqual(sent, [{ kind: "log_query", source, unit: "org.nginx.nginx", level: "warning" }], platform);
+      const bad = payload(await handleMcp(call("service_logs", { unit: "org.x\" OR 1" }), router, principal));
+      assert.equal(bad.error, "invalid_arguments");
+      assert.equal(sent.length, 1);
+    } finally {
+      database.restore();
+    }
   }
 });
 

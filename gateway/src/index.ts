@@ -4690,20 +4690,22 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       }
     }
 
-    // Servisler screen in the apps (device-services.ts): the device's systemd
-    // services, one's journal (log_query, masked), and start/stop/restart/
-    // enable/disable, where the admin's click is the approval of that one
-    // exact action.
+    // Servisler screen in the apps (device-services.ts): the device's
+    // services (systemd, Windows SCM or launchd), one's logs (log_query by
+    // the device's platform, masked), and start/stop/restart/enable/disable,
+    // where the admin's click is the approval of that one exact action.
     const services = matchServiceRoute(req.method ?? "", url.pathname);
     if (services) {
       if (!requireRole(principal!, serviceRole(services.route), res)) return;
       const { deviceId, route } = services;
-      const found = await db.query("select 1 from devices where id=$1 and organization_id=$2 and revoked_at is null",
+      const found = await db.query<{ platform: string | null }>(
+        "select platform from devices where id=$1 and organization_id=$2 and revoked_at is null",
         [deviceId, principal!.organizationId]);
       if (!found.rowCount) return void json(res, 404, { error: "device_not_found" });
       let step;
       try {
-        step = serviceStep(route, url.searchParams, route.op === "services_action" ? await readJson(req) : undefined);
+        step = serviceStep(route, url.searchParams, route.op === "services_action" ? await readJson(req) : undefined,
+          { platform: found.rows[0]!.platform });
       } catch (error) {
         if (error instanceof z.ZodError || error instanceof SyntaxError) return void json(res, 400, { error: "invalid_request" });
         throw error;
