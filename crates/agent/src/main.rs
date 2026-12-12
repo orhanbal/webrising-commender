@@ -25,6 +25,7 @@ mod terminal_history;
 mod windows_job;
 #[cfg(windows)]
 mod windows_service_host;
+mod windows_services;
 
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};

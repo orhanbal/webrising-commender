@@ -45,6 +45,9 @@ test("roles and tool calls", () => {
     { unit: "dev-x\\x2dy.service", since_minutes: 15, limit: 20, level: "warning" });
   for (const bad of ["", "unit=nginx", "unit=nginx.service&sinceMinutes=0", "unit=nginx.service&limit=1001", "unit=nginx.service&level=loud", "unit=-x.service"])
     assert.throws(() => sshAppStep({ op: "services_logs" }, q(bad), undefined), bad);
+  // SSH servers are Linux: a Windows service name is refused before anything runs.
+  assert.throws(() => sshAppStep({ op: "services_action" }, q(), { unit: "Spooler", action: "stop" }));
+  assert.throws(() => sshAppStep({ op: "services_logs" }, q("unit=Spooler"), undefined));
   assert.throws(() => sshAppStep({ op: "containers_action" }, q(), { container: "web", action: "rm" }));
   // The normalized SSH arguments accept what the routes build.
   for (const step of [act, svc, logs]) assert.ok(!("error" in normalize(step.tool, step.args as any, t)), step.tool);

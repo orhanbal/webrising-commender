@@ -4,16 +4,21 @@ using System.Text.Json.Nodes;
 
 namespace Wecommander.Center.Core;
 
-// Servisler screen: an agent device's systemd services over the gateway
+// Servisler screen: an agent device's services over the gateway
 // (GET /api/devices/{id}/services), a unit's journal (GET …/services/logs) and
 // start / stop / restart / enable / disable (POST …/services/action {unit,
 // action}). The windows are App/DeviceServicesWindow.cs; reading, filters,
 // order, which actions apply, the request parts, the texts and the error
 // mapping are here and tested (the same way as Core/DeviceContainers.cs).
+// Linux devices answer with systemd units (name.service) and their journal;
+// Windows devices with Service Control Manager services (Spooler) in the same
+// shapes: privilege "admin", start types enabled (automatic) / manual /
+// disabled / static, and logs from the Windows Event Log.
 
-/// <summary>One systemd unit as the device listed it. Unknown values stay null or "".</summary>
+/// <summary>One systemd unit or Windows service as the device listed it. Unknown values stay null or "".</summary>
 /// <param name="ActiveState">active, inactive, failed, activating, deactivating or reloading (lower case).</param>
-/// <param name="UnitFileState">enabled, disabled, masked, static, … (lower case).</param>
+/// <param name="SubState">running, dead, exited, …; on Windows running, stopped, paused, start-pending, stop-pending, ….</param>
+/// <param name="UnitFileState">enabled, disabled, masked, static, … (lower case); on Windows enabled (automatic), manual, disabled or static.</param>
 /// <param name="Since">When the unit last changed state (from the reply's Unix seconds).</param>
 public sealed record SystemdService(
     string Unit, string Description, string LoadState, string ActiveState, string SubState, string UnitFileState,
@@ -22,17 +27,23 @@ public sealed record SystemdService(
     public bool IsRunning => ActiveState == "active" && SubState == "running";
     public bool IsFailed => ActiveState == "failed";
     public bool IsStopped => ActiveState == "inactive";
-    /// <summary>The unit without ".service" (the full name is kept for actions).</summary>
+    /// <summary>The unit without ".service" (the full name is kept for actions); a Windows service name stays as it is.</summary>
     public string ShortName => Unit.EndsWith(".service", StringComparison.Ordinal) && Unit.Length > 8 ? Unit[..^8] : Unit;
 }
 
 public sealed record ServiceSummary(int Total, int Running, int Failed);
 
 /// <summary>A device's services as the gateway answered.</summary>
-/// <param name="Privilege">"root", "sudo", or "" when the agent cannot change services.</param>
+/// <param name="Privilege">"root", "sudo", "admin" (Windows), or "" when the agent cannot change services.</param>
 public sealed record DeviceServiceList(string Privilege, IReadOnlyList<SystemdService> Items, ServiceSummary Summary, bool Truncated, DateTimeOffset? ObservedAt)
 {
     public bool CanChange => Privilege.Length > 0;
+
+    /// <summary>
+    /// The reply came from a Windows device: an administrator agent, or a list
+    /// whose names are Windows service names (systemd's all end in ".service").
+    /// </summary>
+    public bool IsWindows => Privilege == "admin" || (Items.Count > 0 && Items.All(s => DeviceServices.IsWindowsServiceName(s.Unit)));
 }
 
 /// <summary>One journal line.</summary>
@@ -65,6 +76,15 @@ public static class DeviceServices
     /// <summary>How many log lines are asked for.</summary>
     public const int DefaultLogLimit = 500;
 
+    /// <summary>A Windows device by its platform ("windows", "win32", …; never macOS's "darwin").</summary>
+    public static bool IsWindowsPlatform(string? platform) => AgentDevices.PlatformName(platform) == "Windows";
+
+    /// <summary>
+    /// A Windows service name (Spooler) rather than a systemd unit: its logs come
+    /// from the Windows Event Log, as the gateway decides (no ".service" suffix).
+    /// </summary>
+    public static bool IsWindowsServiceName(string unit) => !unit.EndsWith(".service", StringComparison.OrdinalIgnoreCase);
+
     // ---- reading ----
 
     /// <summary>
@@ -80,7 +100,7 @@ public static class DeviceServices
         foreach (var entry in items)
             if (entry is JsonObject o && ParseService(o) is { } parsed) list.Add(parsed);
         var privilege = (Text(root["privilege"]) ?? "").Trim().ToLowerInvariant();
-        if (privilege is not ("root" or "sudo")) privilege = "";
+        if (privilege is not ("root" or "sudo" or "admin")) privilege = "";
         var summary = root["summary"] is JsonObject s
             ? new ServiceSummary(Int(s["total"]), Int(s["running"]), Int(s["failed"]))
             : Summarize(list);
@@ -274,8 +294,14 @@ public static class DeviceServices
                 actions.Add(ServiceAction.Start);
                 break;
         }
+        // A Windows service started by hand can be set to start automatically or be disabled.
         if (s.UnitFileState == "enabled") actions.Add(ServiceAction.Disable);
         else if (s.UnitFileState == "disabled") actions.Add(ServiceAction.Enable);
+        else if (s.UnitFileState == "manual")
+        {
+            actions.Add(ServiceAction.Enable);
+            actions.Add(ServiceAction.Disable);
+        }
         return actions;
     }
 
@@ -369,8 +395,13 @@ public static class DeviceServices
     /// <summary>"Servisler — web-01".</summary>
     public static string Title(string deviceName) => L.F("Servisler — {0}", deviceName);
 
-    /// <summary>"Loglar — nginx.service".</summary>
-    public static string LogsTitle(string unit) => L.F("Loglar — {0}", unit);
+    /// <summary>"Loglar — nginx.service"; "Olay Günlüğü — Spooler" for a Windows service.</summary>
+    public static string LogsTitle(string unit) =>
+        IsWindowsServiceName(unit) ? L.F("Olay Günlüğü — {0}", unit) : L.F("Loglar — {0}", unit);
+
+    /// <summary>Where a Windows service's lines come from (shown under the title); null for a systemd unit.</summary>
+    public static string? LogsSubtitle(string unit) =>
+        IsWindowsServiceName(unit) ? L.T("Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.") : null;
 
     /// <summary>"12 çalışıyor · 80 servis".</summary>
     public static string SummaryText(ServiceSummary s) =>
@@ -387,7 +418,11 @@ public static class DeviceServices
     public static string NoServices => L.T("Bu cihazda servis yok.");
     public static string NoServicesFor(bool ssh) => ssh ? L.T("Bu sunucuda servis yok.") : NoServices;
     /// <summary>Why nothing can be changed: the agent's rights, or the SSH user's.</summary>
-    public static string NoPrivilegeNoteFor(bool ssh) => ssh ? L.T("Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.") : NoPrivilegeNote;
+    public static string NoPrivilegeNoteFor(bool ssh, bool windows = false) =>
+        ssh ? L.T("Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.")
+        : windows ? WindowsNoPrivilegeNote
+        : NoPrivilegeNote;
+    public static string WindowsNoPrivilegeNote => L.T("Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.");
     public static string NoMatches => L.T("Bu süzgece uyan servis yok.");
     public static string LogsTruncatedNote => L.T("Daha eski kayıtlar gösterilmiyor.");
     public static string NoLogLines => L.T("Bu aralıkta kayıt yok.");
@@ -400,6 +435,7 @@ public static class DeviceServices
         "active" when subState == "running" => L.T("Çalışıyor"),
         "active" => L.T("Etkin"),
         "failed" => L.T("Hatalı"),
+        "inactive" when subState == "paused" => L.T("Duraklatıldı"),
         "activating" or "deactivating" or "reloading" => L.T("Geçişte"),
         "inactive" => L.T("Durmuş"),
         "" => "—",
@@ -417,14 +453,23 @@ public static class DeviceServices
     /// <summary>A muted green for "Etkin" (active but not running, e.g. exited one-shots).</summary>
     public static bool IsActiveIdle(SystemdService s) => s.ActiveState == "active" && s.SubState != "running";
 
-    /// <summary>The boot badge's text; null for static and other states.</summary>
-    public static string? UnitFileText(string unitFileState) => unitFileState switch
-    {
-        "enabled" => L.T("Açılışta başlar"),
-        "disabled" => L.T("Açılışta başlamaz"),
-        "masked" => L.T("Maskeli"),
-        _ => null,
-    };
+    /// <summary>The boot badge's text; null for static and other states. Windows: the start type.</summary>
+    public static string? UnitFileText(string unitFileState, bool windows = false) => windows
+        ? unitFileState switch
+        {
+            "enabled" => L.T("Otomatik başlar"),
+            "manual" => L.T("Elle başlatılır"),
+            "disabled" => L.T("Devre dışı"),
+            _ => null,
+        }
+        : unitFileState switch
+        {
+            "enabled" => L.T("Açılışta başlar"),
+            "disabled" => L.T("Açılışta başlamaz"),
+            "manual" => L.T("Elle başlatılır"),
+            "masked" => L.T("Maskeli"),
+            _ => null,
+        };
 
     /// <summary>"5 sn", "3 dk", "2 sa", "4 gün".</summary>
     public static string Duration(TimeSpan d)
@@ -451,9 +496,11 @@ public static class DeviceServices
         return string.Join(" · ", parts);
     }
 
-    /// <summary>The button text of an action.</summary>
-    public static string ActionLabel(ServiceAction action) => action switch
+    /// <summary>The button text of an action. Windows: enable sets the start type to automatic, disable to disabled.</summary>
+    public static string ActionLabel(ServiceAction action, bool windows = false) => action switch
     {
+        ServiceAction.Enable when windows => L.T("Otomatik başlat"),
+        ServiceAction.Disable when windows => L.T("Devre dışı bırak"),
         ServiceAction.Stop => L.T("Durdur"),
         ServiceAction.Restart => L.T("Yeniden başlat"),
         ServiceAction.Enable => L.T("Açılışta başlat"),
@@ -462,8 +509,10 @@ public static class DeviceServices
     };
 
     /// <summary>"Durdur: nginx.service?".</summary>
-    public static string ConfirmTitle(ServiceAction action, string unit) => action switch
+    public static string ConfirmTitle(ServiceAction action, string unit, bool windows = false) => action switch
     {
+        ServiceAction.Enable when windows => L.F("Otomatik başlat: {0}?", unit),
+        ServiceAction.Disable when windows => L.F("Devre dışı bırak: {0}?", unit),
         ServiceAction.Stop => L.F("Durdur: {0}?", unit),
         ServiceAction.Restart => L.F("Yeniden başlat: {0}?", unit),
         ServiceAction.Enable => L.F("Açılışta başlat: {0}?", unit),
@@ -471,8 +520,10 @@ public static class DeviceServices
         _ => L.F("Başlat: {0}?", unit),
     };
 
-    public static string ConfirmText(ServiceAction action) => action switch
+    public static string ConfirmText(ServiceAction action, bool windows = false) => action switch
     {
+        ServiceAction.Enable when windows => L.T("Bu servis Windows açılışında otomatik başlayacak. Bu işlem kayda geçer."),
+        ServiceAction.Disable when windows => L.T("Bu servis devre dışı bırakılacak; elle de başlatılamayacak. Bu işlem kayda geçer."),
         ServiceAction.Stop => L.T("Bu servis durdurulacak. Bu işlem kayda geçer."),
         ServiceAction.Restart => L.T("Bu servis yeniden başlatılacak. Bu işlem kayda geçer."),
         ServiceAction.Enable => L.T("Bu servis açılışta başlayacak. Bu işlem kayda geçer."),
@@ -481,9 +532,9 @@ public static class DeviceServices
     };
 
     /// <summary>"nginx.service: Çalışıyor" after an action ("… : Açılışta başlar" after enable / disable).</summary>
-    public static string Done(ServiceActionResult r)
+    public static string Done(ServiceActionResult r, bool windows = false)
     {
-        var state = r.Action is ServiceAction.Enable or ServiceAction.Disable && UnitFileText(r.UnitFileState) is { } boot
+        var state = r.Action is ServiceAction.Enable or ServiceAction.Disable && UnitFileText(r.UnitFileState, windows) is { } boot
             ? boot
             : StateText(r.ActiveState, r.SubState);
         return $"{r.Unit}: {state}";

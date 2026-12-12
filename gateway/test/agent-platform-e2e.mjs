@@ -296,9 +296,11 @@ try {
     console.log("platform-e2e: Containers screen over REST ok");
   }
 
-  // Servisler screen in the apps, over REST. systemd services are Linux
-  // only; a sandbox or CI container may have no systemd as PID 1, and then
-  // the agent says so (422) instead of listing.
+  // Servisler screen in the apps, over REST. Linux lists systemd services (a
+  // sandbox or CI container may have no systemd as PID 1, and then the agent
+  // says so with 422 instead of listing); Windows lists the Service Control
+  // Manager's services in the same shape and reads a service's Event Log;
+  // macOS is not supported yet (422).
   {
     const dev = `/api/devices/${deviceId}`;
     const list = await fetch(`${base}${dev}/services`, { headers });
@@ -322,6 +324,67 @@ try {
         assert.equal(listed.ok, false);
         assert.match(String(listed.error), /systemd|systemctl/i);
       }
+    } else if (windows) {
+      assert.equal(list.status, 200, JSON.stringify(listed).slice(0, 500));
+      assert.ok(Array.isArray(listed.items) && listed.items.length > 10, JSON.stringify(listed).slice(0, 500));
+      assert.equal(typeof listed.summary?.total, "number");
+      assert.ok(listed.summary.running > 0, JSON.stringify(listed.summary));
+      assert.equal(listed.summary.failed, 0);
+      assert.equal(typeof listed.truncated, "boolean");
+      assert.equal(typeof listed.observedAt, "string");
+      assert.ok(listed.privilege === "admin" || listed.privilege === "", `privilege ${listed.privilege}`);
+      for (const item of listed.items.slice(0, 20)) {
+        assert.equal(typeof item.unit, "string");
+        assert.doesNotMatch(item.unit, /\.service$/);
+        assert.equal(item.loadState, "loaded");
+        assert.equal(typeof item.activeState, "string");
+        assert.equal(typeof item.subState, "string");
+        assert.equal(typeof item.unitFileState, "string");
+        assert.equal(typeof item.protected, "boolean");
+        assert.equal(item.memoryBytes, null);
+      }
+      for (const name of ["EventLog", "Winmgmt"]) {
+        const svc = listed.items.find((item) => item.unit.toLowerCase() === name.toLowerCase());
+        assert.ok(svc, `${name} listed`);
+        assert.equal(svc.protected, true, `${name} protected`);
+        assert.equal(svc.activeState, "active", `${name} running`);
+        assert.equal(svc.subState, "running");
+        assert.equal(typeof svc.mainPid, "number");
+      }
+      // A service's logs: the Windows Event Log, in log_query's shape.
+      const logs = await fetch(`${base}${dev}/services/logs?unit=EventLog&sinceMinutes=10080&limit=20`, { headers });
+      const read = await logs.json();
+      assert.equal(logs.status, 200, JSON.stringify(read).slice(0, 500));
+      assert.equal(read.source, "eventlog");
+      assert.equal(read.order, "newest_first");
+      assert.ok(Array.isArray(read.entries), JSON.stringify(read).slice(0, 500));
+      assert.ok(read.entries.length <= 20);
+      for (const entry of read.entries) {
+        assert.ok(["error", "warning", "info", "debug"].includes(entry.level), JSON.stringify(entry));
+        assert.equal(typeof entry.message, "string");
+        assert.ok(entry.time === null || /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(entry.time), entry.time);
+      }
+      assert.ok(Array.isArray(read.limitations));
+      // Stopping a protected service is refused by the agent; a missing one too.
+      const stop = await fetch(`${base}${dev}/services/action`, {
+        method: "POST", headers, body: JSON.stringify({ unit: "EventLog", action: "stop" }),
+      });
+      const stopped = await stop.json();
+      assert.equal(stop.status, 422, JSON.stringify(stopped));
+      assert.match(String(stopped.error), /protected/);
+      // WECOMMANDER's own services (any wecommander* name) are refused by name.
+      const own = await fetch(`${base}${dev}/services/action`, {
+        method: "POST", headers, body: JSON.stringify({ unit: "WecommanderE2e", action: "start" }),
+      });
+      const owned = await own.json();
+      assert.equal(own.status, 422, JSON.stringify(owned));
+      assert.match(String(owned.error), /protected/);
+      const missing = await fetch(`${base}${dev}/services/action`, {
+        method: "POST", headers, body: JSON.stringify({ unit: "WcE2eMissingService", action: "start" }),
+      });
+      const missed = await missing.json();
+      assert.equal(missing.status, 422, JSON.stringify(missed));
+      assert.match(String(missed.error), /bulunamadı/);
     } else {
       assert.equal(list.status, 422, JSON.stringify(listed));
       assert.equal(listed.ok, false);

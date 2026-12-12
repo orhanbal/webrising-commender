@@ -1,17 +1,23 @@
 // Servisler screen in the apps for an agent device, over REST.
 //
 // The apps never send people to the web panel (product rule), so every
-// desktop and phone app lists a device's systemd services, reads one's
-// journal and starts, stops, restarts, enables or disables one through these
-// routes. They map onto the agent actions the MCP tools already use: the
-// list is service_list, the journal is log_query (source journal, unit), so
-// it has the same window, level, limit and masking as that tool. Listing and
-// the journal are read-only (viewer). An action is the admin's click in the
-// app, so the gateway issues the approval for that one exact action, as for
-// the Konteynerler buttons; the agent still refuses the protected services.
+// desktop and phone app lists a device's services, reads one's logs and
+// starts, stops, restarts, enables or disables one through these routes.
+// Linux devices answer with systemd, Windows devices with the Service
+// Control Manager in the same shapes (crates/agent/src/windows_services.rs);
+// macOS devices say they are not supported yet. They map onto the agent
+// actions the MCP tools already use: the list is service_list, the logs are
+// log_query with the unit: source journal for a systemd unit (name.service),
+// source eventlog (System and Application event logs) for a Windows service
+// name, so they have the same window, level, limit and masking as that tool.
+// Listing and the logs are read-only (viewer). An action is the admin's
+// click in the app, so the gateway issues the approval for that one exact
+// action, as for the Konteynerler buttons; the agent still refuses the
+// protected services. SSH targets are Linux: they take systemd units only
+// (`systemdOnly`, ssh-app-routes.ts).
 
 import { z } from "zod";
-import { journalUnitSchema, SERVICE_ACTIONS, serviceUnitSchema, type AgentAction } from "./protocol.js";
+import { isWindowsServiceName, journalUnitSchema, SERVICE_ACTIONS, serviceUnitSchema, systemdServiceUnitSchema, type AgentAction } from "./protocol.js";
 
 export type ServiceRoute = { op: "services_list" } | { op: "services_logs" } | { op: "services_action" };
 
@@ -41,18 +47,31 @@ export function serviceRole(route: ServiceRoute): "viewer" | "admin" {
 export const SERVICE_LOG_DEFAULT_MINUTES = 60;
 export const SERVICE_LOG_DEFAULT_LIMIT = 200;
 
-const logsQuery = z.object({
-  // A service unit; systemd's escapes (\x2d) are allowed for reading.
-  unit: journalUnitSchema.refine((unit) => unit.endsWith(".service") && !unit.startsWith("-"), "a .service unit"),
+/** A systemd unit whose journal may be read; systemd's escapes (\x2d) are
+ *  allowed for reading. */
+function isJournalService(unit: string): boolean {
+  return journalUnitSchema.safeParse(unit).success && unit.endsWith(".service") && !unit.startsWith("-");
+}
+
+const logsQuery = (systemdOnly: boolean) => z.object({
+  // A systemd service unit, or (agent devices) a Windows service name.
+  unit: z.string().refine((unit) => isJournalService(unit) || (!systemdOnly && isWindowsServiceName(unit)),
+    systemdOnly ? "a .service unit" : "a .service unit or a Windows service name"),
   sinceMinutes: z.coerce.number().int().min(1).max(10080).default(SERVICE_LOG_DEFAULT_MINUTES),
   limit: z.coerce.number().int().min(1).max(1000).default(SERVICE_LOG_DEFAULT_LIMIT),
   level: z.enum(["error", "warning", "info", "debug"]).optional(),
 });
 
-const actionBody = z.object({
-  unit: z.string().trim().pipe(serviceUnitSchema),
+const actionBody = (systemdOnly: boolean) => z.object({
+  unit: z.string().trim().pipe(systemdOnly ? systemdServiceUnitSchema : serviceUnitSchema),
   action: z.enum(SERVICE_ACTIONS),
 });
+
+/** The log_query source for a service: journal for a systemd unit, eventlog
+ *  for a Windows service name. */
+export function serviceLogSource(unit: string): "journal" | "eventlog" {
+  return unit.endsWith(".service") ? "journal" : "eventlog";
+}
 
 export interface ServiceStep {
   action: AgentAction;
@@ -62,18 +81,20 @@ export interface ServiceStep {
   label: string;
 }
 
-/** The agent action for a route; throws a ZodError on bad input. */
-export function serviceStep(route: ServiceRoute, query: URLSearchParams, body: unknown): ServiceStep {
+/** The agent action for a route; throws a ZodError on bad input.
+ *  `systemdOnly` (SSH targets) accepts systemd units only. */
+export function serviceStep(route: ServiceRoute, query: URLSearchParams, body: unknown,
+  { systemdOnly = false }: { systemdOnly?: boolean } = {}): ServiceStep {
   if (route.op === "services_list") return { action: { kind: "service_list" }, approve: false, label: "" };
   if (route.op === "services_logs") {
-    const q = logsQuery.parse(Object.fromEntries(query));
+    const q = logsQuery(systemdOnly).parse(Object.fromEntries(query));
     return {
-      action: { kind: "log_query", source: "journal", unit: q.unit, sinceMinutes: q.sinceMinutes, limit: q.limit,
+      action: { kind: "log_query", source: serviceLogSource(q.unit), unit: q.unit, sinceMinutes: q.sinceMinutes, limit: q.limit,
         ...(q.level ? { level: q.level } : {}) },
       approve: false, label: "",
     };
   }
-  const b = actionBody.parse(body);
+  const b = actionBody(systemdOnly).parse(body);
   return {
     action: { kind: "service_action", unit: b.unit, action: b.action },
     approve: true,
@@ -82,7 +103,7 @@ export function serviceStep(route: ServiceRoute, query: URLSearchParams, body: u
   };
 }
 
-/** A journal read (log_query) with every message masked by `mask` (the
+/** A journal or Event Log read (log_query) with every message masked by `mask` (the
  *  gateway's secret patterns, security.ts), on top of the agent's own
  *  masking: the app shows these lines as they are. */
 export function maskJournal(data: unknown, mask: (text: string) => string): unknown {

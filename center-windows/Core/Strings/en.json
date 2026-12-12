@@ -1753,5 +1753,15 @@
  "Bu sunucuda Docker kurulu değil.": "Docker isn't installed on this server.",
  "Bu sunucuda konteyner yok.": "There are no containers on this server.",
  "Bu sunucuda servis yok.": "There are no services on this server.",
- "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.": "To make changes, the SSH user needs root or password-less sudo."
+ "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.": "To make changes, the SSH user needs root or password-less sudo.",
+ "Olay Günlüğü — {0}": "Event Log — {0}",
+ "Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.": "Entries from the Windows Event Log (System and Application).",
+ "Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.": "To make changes, the agent must run as a Windows administrator.",
+ "Otomatik başlar": "Starts automatically",
+ "Elle başlatılır": "Started manually",
+ "Otomatik başlat": "Start automatically",
+ "Otomatik başlat: {0}?": "Start automatically: {0}?",
+ "Devre dışı bırak: {0}?": "Disable: {0}?",
+ "Bu servis Windows açılışında otomatik başlayacak. Bu işlem kayda geçer.": "This service will start automatically when Windows starts. This action is logged.",
+ "Bu servis devre dışı bırakılacak; elle de başlatılamayacak. Bu işlem kayda geçer.": "This service will be disabled; it can't be started manually either. This action is logged."
 }

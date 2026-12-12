@@ -224,4 +224,94 @@ class ServicesTest {
         val numeric = parseServiceLogs(JSONObject("""{"entries":[{"time":1765530000,"level":"info","message":"x"}]}"""))
         assertEquals(1765530000000L, numeric.entries[0].timeMs)
     }
+
+    /** A Windows device's reply: Service Control Manager services in systemd's words. */
+    private val windowsReply = """{
+      "privilege": "admin",
+      "items": [
+        {"unit":"Spooler","description":"Print Spooler","loadState":"loaded","activeState":"active","subState":"running",
+         "unitFileState":"enabled","mainPid":2844,"memoryBytes":null,"since":null,"restarts":null,"protected":false},
+        {"unit":"wuauserv","description":"Windows Update","loadState":"loaded","activeState":"inactive","subState":"stopped",
+         "unitFileState":"manual","mainPid":null,"memoryBytes":null,"since":null,"restarts":null,"protected":false},
+        {"unit":"EventLog","description":"Windows Event Log","loadState":"loaded","activeState":"active","subState":"running",
+         "unitFileState":"enabled","mainPid":1520,"protected":true},
+        {"unit":"Fax","description":"Fax","loadState":"loaded","activeState":"inactive","subState":"paused",
+         "unitFileState":"disabled","protected":false},
+        {"unit":"BITS","description":"Background Intelligent Transfer Service","loadState":"loaded","activeState":"activating",
+         "subState":"start-pending","unitFileState":"enabled","mainPid":1200,"protected":false}
+      ],
+      "summary": {"total": 5, "running": 2, "failed": 0},
+      "truncated": false
+    }"""
+
+    @Test
+    fun windowsDevices() {
+        val list = parseServiceList(JSONObject(windowsReply))
+        assertEquals("admin", list.privilege)
+        assertTrue(list.canChange)
+        assertTrue(list.isWindows)
+        assertFalse(parseServiceList(JSONObject(reply)).isWindows)
+        val plain = parseServiceList(JSONObject("""{"privilege":"","items":[{"unit":"Spooler","activeState":"active"}]}"""))
+        assertFalse(plain.canChange)
+        assertTrue("the names say Windows without administrator rights", plain.isWindows)
+        assertTrue(isWindowsPlatform("windows"))
+        assertFalse(isWindowsPlatform("darwin"))
+        assertFalse(isWindowsPlatform(null))
+        assertTrue(isWindowsServiceName("Spooler"))
+        assertFalse(isWindowsServiceName("nginx.service"))
+
+        fun item(name: String) = list.items.first { it.unit == name }
+        val spooler = item("Spooler")
+        val manual = item("wuauserv")
+        val eventLog = item("EventLog")
+        val fax = item("Fax")
+        val bits = item("BITS")
+        assertEquals("Spooler", spooler.label)
+        assertEquals(listOf("Spooler"), visibleServices(list.items, ServiceFilter.All, "spool").map { it.unit })
+        assertEquals(listOf("wuauserv"), visibleServices(list.items, ServiceFilter.All, "windows update").map { it.unit })
+        assertEquals(listOf("EventLog", "Spooler"), visibleServices(list.items, ServiceFilter.Running, "").map { it.unit })
+        assertEquals(listOf("Fax", "wuauserv"), visibleServices(list.items, ServiceFilter.Stopped, "").map { it.unit })
+
+        assertEquals(ServiceStatus.Stopped, manual.status)
+        assertEquals(ServiceStatus.Paused, fax.status)
+        assertEquals(ServiceStatus.Transition, bits.status)
+        assertEquals(ServiceBoot.Manual, serviceBoot("manual", windows = true))
+        assertEquals(ServiceBoot.Enabled, serviceBoot("enabled", windows = true))
+        assertNull("never Maskeli on Windows", serviceBoot("masked", windows = true))
+        assertNull(serviceBoot("static", windows = true))
+
+        assertEquals(
+            listOf(ServiceAction.Stop, ServiceAction.Restart, ServiceAction.Disable),
+            serviceActions(spooler, isAdmin = true, privilege = "admin"),
+        )
+        assertEquals(
+            listOf(ServiceAction.Start, ServiceAction.Enable, ServiceAction.Disable),
+            serviceActions(manual, isAdmin = true, privilege = "admin"),
+        )
+        assertEquals(listOf(ServiceAction.Start, ServiceAction.Enable), serviceActions(fax, true, "admin"))
+        assertTrue(serviceActions(eventLog, true, "admin").isEmpty())
+        assertTrue(serviceActions(manual, true, "").isEmpty())
+        assertTrue(serviceActions(manual, false, "admin").isEmpty())
+
+        assertEquals(R.string.service_boot_manual, serviceBootLabel(ServiceBoot.Manual, windows = true))
+        assertEquals(R.string.service_boot_automatic, serviceBootLabel(ServiceBoot.Enabled, windows = true))
+        assertEquals(R.string.service_boot_disabled_windows, serviceBootLabel(ServiceBoot.Disabled, windows = true))
+        assertEquals(R.string.service_boot_enabled, serviceBootLabel(ServiceBoot.Enabled))
+        assertEquals(R.string.service_status_paused, serviceStatusLabel(ServiceStatus.Paused))
+        assertEquals(R.string.service_enable_windows, serviceActionLabel(ServiceAction.Enable, windows = true))
+        assertEquals(R.string.service_disable_windows, serviceActionLabel(ServiceAction.Disable, windows = true))
+        assertEquals(R.string.service_enable, serviceActionLabel(ServiceAction.Enable))
+        assertEquals(R.string.service_confirm_disable_windows, serviceActionConfirmText(ServiceAction.Disable, windows = true))
+        assertEquals(R.string.services_no_privilege_windows, servicesNoPrivilegeLabel(true))
+        assertEquals(R.string.services_no_privilege, servicesNoPrivilegeLabel(false))
+        assertEquals(R.string.service_eventlog_title, serviceLogsTitle("Spooler"))
+        assertEquals(R.string.container_logs_title, serviceLogsTitle("nginx.service"))
+        assertEquals(
+            R.string.service_boot_automatic,
+            serviceOutcomeLabel(serviceOutcome(ServiceAction.Enable, ServiceActionResult("inactive", "stopped", "enabled")), windows = true),
+        )
+
+        assertEquals("unit=Spooler&sinceMinutes=60&limit=200", serviceLogsQuery("Spooler", 60, ServiceLogLevel.All))
+        assertEquals("""{"unit":"Spooler","action":"enable"}""", serviceActionBody(spooler, ServiceAction.Enable).toString())
+    }
 }

@@ -544,4 +544,15 @@
     <string name="service_logs_level_warning">Warning and above</string>
     <string name="service_logs_repeated">Repeated: %1$d× %2$s</string>
     <string name="service_logs_truncated">Older entries are not shown.</string>
+    <string name="services_no_privilege_windows">Changes need the agent to run as a Windows administrator.</string>
+    <string name="service_status_paused">Paused</string>
+    <string name="service_boot_automatic">Starts automatically</string>
+    <string name="service_boot_manual">Started manually</string>
+    <string name="service_boot_disabled_windows">Disabled</string>
+    <string name="service_enable_windows">Start automatically</string>
+    <string name="service_disable_windows">Disable</string>
+    <string name="service_confirm_enable_windows">This service will start automatically when Windows starts. This action is logged.</string>
+    <string name="service_confirm_disable_windows">This service will be disabled; it can\'t be started manually either. This action is logged.</string>
+    <string name="service_eventlog_title">Event Log — %1$s</string>
+    <string name="service_eventlog_source">Entries from the Windows Event Log (System and Application).</string>
 </resources>

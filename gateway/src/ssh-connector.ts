@@ -37,7 +37,7 @@ import { redactSecrets } from "./security.js";
 import { maskJournal } from "./device-services.js";
 import { safetyNetCheck } from "./safety-net.js";
 import { sshAllowlistMatch } from "./command-allowlist.js";
-import { DOCKER_LOG_LINES_MAX, dockerContainerSchema, dockerDaemonSchema, dockerSinceSchema, isProtectedService, journalUnitSchema, SERVICE_ACTIONS, serviceUnitSchema } from "./protocol.js";
+import { DOCKER_LOG_LINES_MAX, dockerContainerSchema, dockerDaemonSchema, dockerSinceSchema, isProtectedService, journalUnitSchema, SERVICE_ACTIONS, systemdServiceUnitSchema } from "./protocol.js";
 
 /** Tools an SSH target supports (the rest answer unsupported_for_target). */
 export const SSH_TARGET_TOOLS = [
@@ -536,7 +536,7 @@ export function normalize(tool: string, a: Record<string, any>, targetId: string
     }
     case "service_action": {
       const unit = str(a.unit).trim();
-      if (!serviceUnitSchema.safeParse(unit).success) return bad("unit must be a service from service_list ending in .service");
+      if (!systemdServiceUnitSchema.safeParse(unit).success) return bad("unit must be a service from service_list ending in .service");
       const action = a.action;
       if (!(SERVICE_ACTIONS as readonly unknown[]).includes(action)) return bad("action must be start, stop, restart, enable or disable");
       if (isProtectedService(unit)) {

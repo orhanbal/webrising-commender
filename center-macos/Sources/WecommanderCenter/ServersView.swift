@@ -450,7 +450,7 @@ struct HostsPage: View {
                                             DeviceContainersWindows.show(app: app, deviceId: device.id, name: device.name)
                                         }
                                         Button(L.t("Servisler…")) {
-                                            DeviceServicesWindows.show(app: app, deviceId: device.id, name: device.name)
+                                            DeviceServicesWindows.show(app: app, subject: .device(id: device.id, name: device.name, platform: device.platform))
                                         }
                                     }
                                     Button(L.t("Yapay zekâ yetkileri…")) { app.openDevicePermissions(device) }

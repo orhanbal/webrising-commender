@@ -5,6 +5,11 @@
 //!   unit, newest first. Needs the agent account to read the journal
 //!   (`systemd-journal` or `adm` group); otherwise the result says so.
 //!   Governed by the `systemLogs` device capability.
+//! - `eventlog` (Windows): the System and Application event logs
+//!   (`Get-WinEvent`, windows_services.rs) with a time window, level and a
+//!   service name (`unit`: its own provider's events and the Service
+//!   Control Manager's messages naming it), newest first. Governed by the
+//!   `systemLogs` device capability, like `journal`.
 //! - `file`: the tail (last 8 MiB) of a log file inside the allowed roots.
 //!   Files have no structured time, so `since_minutes` does not apply.
 //!
@@ -57,6 +62,16 @@ impl Level {
             Self::Warning => "warning",
             Self::Info => "info",
             Self::Debug => "debug",
+        }
+    }
+    /// Windows event level -> level: 1 critical and 2 error, 3 warning,
+    /// 4 information and 0 (log always), 5 verbose.
+    fn from_event_level(level: u8) -> Self {
+        match level {
+            1 | 2 => Self::Error,
+            3 => Self::Warning,
+            0 | 4 => Self::Info,
+            _ => Self::Debug,
         }
     }
     /// syslog priority 0-7 -> level.
@@ -361,6 +376,104 @@ async fn journal(
     ))
 }
 
+/// Time out for one Event Log read (rendering messages is slow); under the
+/// gateway's 30 s device request time out.
+const EVENTLOG_TIMEOUT_SECS: u64 = 25;
+
+/// One Windows event -> entry (the provider is the unit).
+fn event_entry(event: &crate::windows_services::WinEvent) -> Entry {
+    Entry {
+        time: u64::try_from(event.t)
+            .ok()
+            .filter(|t| *t > 0)
+            .map(|ms| crate::system_ops::rfc3339(ms / 1000)),
+        level: Level::from_event_level(event.level),
+        unit: Some(event.provider.clone()).filter(|p| !p.is_empty()),
+        message: crate::windows_services::event_message(event),
+    }
+}
+
+/// The log_query result for what the event script read.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn eventlog_result(
+    read: crate::windows_services::EventRead,
+    unit: Option<&str>,
+    since: u64,
+    level: Level,
+    pattern: Option<Regex>,
+    limit: usize,
+) -> Value {
+    let mut limitations = vec![
+        format!("time window: last {since} minutes"),
+        "logs read: System and Application".to_string(),
+    ];
+    if let Some(unit) = unit {
+        limitations.push(format!(
+            "service {unit}: events of its own provider and Service Control Manager messages naming it"
+        ));
+    }
+    for error in &read.errors {
+        limitations.push(format!("could not read {}", truncate_chars(error, 300)));
+    }
+    let scanned = read.events.len();
+    let scan_truncated = !read.full.is_empty();
+    let entries = read
+        .events
+        .iter()
+        .filter(|event| {
+            unit.is_none_or(|unit| {
+                crate::windows_services::event_matches_service(event, unit, &read.display_name)
+            })
+        })
+        .map(event_entry)
+        .filter(|entry| entry.level <= level)
+        .filter(|entry| {
+            pattern
+                .as_ref()
+                .is_none_or(|re| re.is_match(&entry.message))
+        })
+        .collect();
+    finish(
+        "eventlog",
+        entries,
+        scanned,
+        scan_truncated,
+        limit,
+        limitations,
+    )
+}
+
+async fn eventlog(
+    query: &Query,
+    level: Level,
+    pattern: Option<Regex>,
+    limit: usize,
+) -> Result<Value> {
+    let unit = query.unit.as_deref().filter(|u| !u.is_empty());
+    if unit.is_some_and(|u| !crate::windows_services::is_valid_windows_service_name(u)) {
+        return Err(anyhow!("invalid unit name"));
+    }
+    let since = query
+        .since_minutes
+        .unwrap_or(60)
+        .clamp(1, MAX_SINCE_MINUTES);
+    #[cfg(windows)]
+    {
+        let read =
+            crate::windows_services::read_events(since, level.name(), unit, EVENTLOG_TIMEOUT_SECS)
+                .await
+                .map_err(|e| anyhow!(e))?;
+        Ok(eventlog_result(read, unit, since, level, pattern, limit))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (since, level, pattern, limit, EVENTLOG_TIMEOUT_SECS);
+        Err(anyhow!(
+            "unavailable: the eventlog source exists only on Windows"
+        ))
+    }
+}
+
 fn file(
     policy: &PathPolicy,
     query: &Query,
@@ -433,8 +546,9 @@ pub async fn query(policy: &PathPolicy, query: Query) -> Result<Value> {
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     match query.source.as_str() {
         "journal" => journal(&query, level, pattern, limit).await,
+        "eventlog" => eventlog(&query, level, pattern, limit).await,
         "file" => file(policy, &query, level, pattern, limit),
-        other => Err(anyhow!("unsupported log source {other}: use journal or file (Windows Event Log and macOS unified log are planned)")),
+        other => Err(anyhow!("unsupported log source {other}: use journal (Linux), eventlog (Windows) or file (macOS unified log is planned)")),
     }
 }
 
@@ -492,6 +606,86 @@ mod tests {
         assert_eq!(out["returned"], 2);
         assert_eq!(out["truncated"], true);
         assert_eq!(out["repeated"][0]["count"], 5);
+    }
+
+    #[test]
+    fn maps_windows_events_to_entries() {
+        let read = crate::windows_services::parse_events(r#"{"displayName":"Print Spooler","full":[],"errors":["Application: access denied"],"events":[
+            {"t":1793916000000,"id":7036,"level":4,"provider":"Service Control Manager","log":"System","message":"The Print Spooler service entered the stopped state."},
+            {"t":1793916060000,"id":372,"level":2,"provider":"Spooler","log":"Application","message":"Job failed"},
+            {"t":1793916030000,"id":7031,"level":1,"provider":"Service Control Manager","log":"System","message":"The Windows Update service terminated unexpectedly."},
+            {"t":1793916010000,"id":9,"level":5,"provider":"Spooler","log":"Application","message":"verbose"},
+            {"t":1793916020000,"id":10,"level":0,"provider":"Other","log":"Application","message":null}
+        ]}"#).unwrap();
+        let all = eventlog_result(read, None, 60, Level::Debug, None, 100);
+        assert_eq!(all["source"], "eventlog");
+        assert_eq!(all["order"], "newest_first");
+        assert_eq!(all["scanned"], 5);
+        assert_eq!(all["matched"], 5);
+        assert_eq!(all["truncated"], false);
+        let first = &all["entries"][0];
+        assert_eq!(first["time"], "2026-11-05T22:01:00Z");
+        assert_eq!(first["level"], "error");
+        assert_eq!(first["unit"], "Spooler");
+        assert_eq!(first["message"], "Job failed");
+        let levels: Vec<&str> = all["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["level"].as_str().unwrap())
+            .collect();
+        assert_eq!(levels, ["error", "error", "info", "debug", "info"]);
+        assert_eq!(
+            all["entries"][2]["message"],
+            "(no message) event 10 from Other (Application)"
+        );
+        assert!(all["limitations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l.as_str().unwrap().contains("access denied")));
+
+        let read = |full: &str| {
+            crate::windows_services::parse_events(&format!(r#"{{"displayName":"Print Spooler","full":[{full}],"events":[
+                {{"t":3,"id":7036,"level":4,"provider":"Service Control Manager","log":"System","message":"The Print Spooler service entered the stopped state."}},
+                {{"t":2,"id":372,"level":2,"provider":"spooler","log":"Application","message":"Job failed"}},
+                {{"t":1,"id":7031,"level":1,"provider":"Service Control Manager","log":"System","message":"The Windows Update service terminated unexpectedly."}}
+            ]}}"#)).unwrap()
+        };
+        let spooler = eventlog_result(read(""), Some("Spooler"), 60, Level::Info, None, 100);
+        assert_eq!(spooler["matched"], 2, "{spooler}");
+        let errors = eventlog_result(read(""), Some("Spooler"), 60, Level::Error, None, 100);
+        assert_eq!(errors["matched"], 1);
+        let pattern = eventlog_result(
+            read("\"System\""),
+            None,
+            60,
+            Level::Info,
+            compile(Some("UPDATE")).unwrap(),
+            100,
+        );
+        assert_eq!(pattern["matched"], 1);
+        assert_eq!(pattern["truncated"], true, "a log stopped at its bound");
+    }
+
+    #[tokio::test]
+    async fn eventlog_is_windows_only_and_checks_the_unit() {
+        let policy = PathPolicy::new(&[std::env::temp_dir()]).unwrap();
+        let q = |unit: Option<&str>| Query {
+            source: "eventlog".into(),
+            path: None,
+            unit: unit.map(str::to_owned),
+            since_minutes: Some(5),
+            level: Some("error".into()),
+            pattern: None,
+            limit: Some(5),
+        };
+        let bad = query(&policy, q(Some("a;b"))).await.unwrap_err();
+        assert!(bad.to_string().contains("invalid unit"), "{bad}");
+        if !cfg!(windows) {
+            let err = query(&policy, q(Some("EventLog"))).await.unwrap_err();
+            assert!(err.to_string().contains("only on Windows"), "{err}");
+        }
     }
 
     #[tokio::test]

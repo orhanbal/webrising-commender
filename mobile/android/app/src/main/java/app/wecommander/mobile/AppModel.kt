@@ -894,7 +894,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val result = io { api.serviceAction(ref, unit, action) }
-                val label = app.getString(serviceOutcomeLabel(serviceOutcome(action, result)))
+                val label = app.getString(serviceOutcomeLabel(serviceOutcome(action, result), windows = isWindowsServiceName(unit.unit)))
                 _state.update { it.copy(message = app.getString(R.string.container_action_done, unit.label, label)) }
             } catch (e: CancellationException) {
                 throw e

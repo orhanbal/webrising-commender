@@ -48,7 +48,7 @@ const KINDS: Record<string, [Kind, string]> = {
   docker_containers_list: ["read", "List Docker containers"],
   docker_container_logs: ["read", "Read container logs"],
   docker_container_action: ["destructive", "Start, stop or restart a container"],
-  service_list: ["read", "List systemd services"],
+  service_list: ["read", "List services"],
   service_logs: ["read", "Read service logs"],
   service_action: ["destructive", "Start, stop, restart, enable or disable a service"],
   log_query: ["read", "Search logs"],

@@ -9,9 +9,13 @@ namespace Wecommander.Center.Core;
 /// <summary>An agent device or a shared SSH server, as the Konteynerler and Servisler screens see it.</summary>
 /// <param name="Id">The device's id (a GUID), or the SSH server's gateway target id ("ssh-" + 24 hex).</param>
 /// <param name="ReadOnly">An SSH server shared read-only (preset "readonly"): reads work, changes are refused.</param>
-public sealed record DeviceSubject(bool IsSsh, string Id, string Name, bool ReadOnly = false)
+/// <param name="Platform">The device's platform ("linux", "windows", …) when known; SSH servers are Linux.</param>
+public sealed record DeviceSubject(bool IsSsh, string Id, string Name, bool ReadOnly = false, string? Platform = null)
 {
-    public static DeviceSubject Device(string deviceId, string name) => new(false, deviceId, name);
+    public static DeviceSubject Device(string deviceId, string name, string? platform = null) => new(false, deviceId, name, Platform: platform);
+
+    /// <summary>A Windows agent device (its services are the Service Control Manager's, its logs the Event Log).</summary>
+    public bool IsWindows => !IsSsh && DeviceServices.IsWindowsPlatform(Platform);
 
     /// <summary>An SSH server by its target id (an İzleme item's id of kind "ssh", or <see cref="AiPermissions.TargetIdFor"/>).</summary>
     public static DeviceSubject Ssh(string targetId, string name, string? preset = null) => new(true, targetId, name, IsReadOnlyPreset(preset));

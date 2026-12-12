@@ -8,8 +8,10 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * Servisler: the systemd services of one agent device (GET /api/devices/{id}/services),
- * their journal (…/services/logs) and start/stop/restart/enable/disable (POST …/services/action).
+ * Servisler: the services of one agent device (GET /api/devices/{id}/services): systemd units on
+ * Linux, Service Control Manager services on Windows (bare names like "Spooler", start types
+ * enabled = automatic / manual / disabled / static, privilege "admin"), their logs (…/services/logs:
+ * the journal, or the Windows Event Log) and start/stop/restart/enable/disable (POST …/services/action).
  * The models, the parsing (tolerant of missing fields), the filter and sort, the badges, which
  * actions a row allows, the request building, the duration text and the log line formatting.
  * Errors map as Konteynerler ([containerError]). Plain Kotlin (no Android types), covered by JVM unit tests.
@@ -30,7 +32,7 @@ data class ServiceUnit(
     val restarts: Int?,
     val protected: Boolean,
 ) {
-    /** The name shown: without the ".service" suffix. */
+    /** The name shown: without the ".service" suffix (a Windows service name stays as it is). */
     val label: String get() = unit.removeSuffix(".service").ifBlank { unit }
 
     val status: ServiceStatus get() = serviceStatus(activeState, subState)
@@ -59,7 +61,7 @@ data class ServiceUnit(
 data class ServiceSummary(val total: Int = 0, val running: Int = 0, val failed: Int = 0)
 
 data class ServiceList(
-    /** "root", "sudo", or "" when the agent cannot change services. */
+    /** "root", "sudo", "admin" (Windows), or "" when the agent cannot change services. */
     val privilege: String,
     val items: List<ServiceUnit>,
     val summary: ServiceSummary,
@@ -67,7 +69,16 @@ data class ServiceList(
     val observedAt: String?,
 ) {
     val canChange: Boolean get() = privilege.isNotBlank()
+
+    /** A Windows device's answer: an administrator agent, or names without ".service" (systemd's all have it). */
+    val isWindows: Boolean get() = privilege == "admin" || (items.isNotEmpty() && items.all { isWindowsServiceName(it.unit) })
 }
+
+/** A Windows service name ("Spooler"), not a systemd unit: its logs come from the Windows Event Log. */
+fun isWindowsServiceName(unit: String): Boolean = !unit.trim().endsWith(".service", ignoreCase = true)
+
+/** The device's platform names Windows ("windows", "win32"). */
+fun isWindowsPlatform(platform: String?): Boolean = platform?.trim()?.lowercase()?.startsWith("win") == true
 
 fun parseServiceList(json: JSONObject): ServiceList {
     val array = json.optJSONArray("items")
@@ -91,24 +102,28 @@ fun parseServiceList(json: JSONObject): ServiceList {
 
 // ---- badges ----
 
-/** The state badge: Çalışıyor, Etkin, Hatalı, Geçişte, Durmuş (or Bilinmiyor). */
-enum class ServiceStatus { Running, Active, Failed, Transition, Stopped, Unknown }
+/** The state badge: Çalışıyor, Etkin, Hatalı, Geçişte, Durmuş, Duraklatıldı (a paused Windows service; or Bilinmiyor). */
+enum class ServiceStatus { Running, Active, Failed, Transition, Stopped, Paused, Unknown }
 
 fun serviceStatus(activeState: String, subState: String): ServiceStatus = when (activeState.trim().lowercase()) {
     "active" -> if (subState.trim().lowercase() == "running") ServiceStatus.Running else ServiceStatus.Active
     "failed" -> ServiceStatus.Failed
     "activating", "deactivating", "reloading", "refreshing" -> ServiceStatus.Transition
-    "inactive" -> ServiceStatus.Stopped
+    "inactive" -> if (subState.trim().lowercase() == "paused") ServiceStatus.Paused else ServiceStatus.Stopped
     else -> ServiceStatus.Unknown
 }
 
-/** The boot badge: Açılışta başlar, Açılışta başlamaz, Maskeli; nothing for static and the rest. */
-enum class ServiceBoot { Enabled, Disabled, Masked }
+/**
+ * The boot badge: Açılışta başlar, Açılışta başlamaz, Maskeli, Elle başlatılır (a Windows service started by hand);
+ * nothing for static and the rest. On Windows enabled reads "Otomatik başlar", disabled "Devre dışı".
+ */
+enum class ServiceBoot { Enabled, Disabled, Masked, Manual }
 
-fun serviceBoot(unitFileState: String): ServiceBoot? = when (unitFileState.trim().lowercase()) {
+fun serviceBoot(unitFileState: String, windows: Boolean = false): ServiceBoot? = when (unitFileState.trim().lowercase()) {
     "enabled" -> ServiceBoot.Enabled
     "disabled" -> ServiceBoot.Disabled
-    "masked", "masked-runtime" -> ServiceBoot.Masked
+    "manual" -> ServiceBoot.Manual
+    "masked", "masked-runtime" -> if (windows) null else ServiceBoot.Masked
     else -> null
 }
 
@@ -206,18 +221,20 @@ enum class ServiceAction(val wire: String) {
 
 /**
  * Admin, an agent that may change services and an unprotected unit: Durdur and Yeniden başlat
- * when active, Başlat when inactive or failed; Açılışta başlatma when enabled, Açılışta başlat when disabled.
+ * when active, Başlat when inactive, paused or failed; Açılışta başlatma when enabled, Açılışta başlat when disabled,
+ * both when a Windows service starts by hand (manual).
  */
 fun serviceActions(unit: ServiceUnit, isAdmin: Boolean, privilege: String): List<ServiceAction> {
     if (!isAdmin || privilege.isBlank() || unit.protected) return emptyList()
     val run = when (unit.status) {
         ServiceStatus.Running, ServiceStatus.Active -> listOf(ServiceAction.Stop, ServiceAction.Restart)
-        ServiceStatus.Stopped, ServiceStatus.Failed -> listOf(ServiceAction.Start)
+        ServiceStatus.Stopped, ServiceStatus.Paused, ServiceStatus.Failed -> listOf(ServiceAction.Start)
         else -> emptyList()
     }
     val boot = when (serviceBoot(unit.unitFileState)) {
         ServiceBoot.Enabled -> listOf(ServiceAction.Disable)
         ServiceBoot.Disabled -> listOf(ServiceAction.Enable)
+        ServiceBoot.Manual -> listOf(ServiceAction.Enable, ServiceAction.Disable)
         else -> emptyList()
     }
     return run + boot
