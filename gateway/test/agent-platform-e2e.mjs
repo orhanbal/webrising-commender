@@ -177,6 +177,65 @@ try {
   assert.equal(unapproved.error, "approval_required", JSON.stringify(unapproved).slice(0, 300));
   console.log("platform-e2e: approved command ok, unapproved refused");
 
+  // Files and Terminal screens in the apps, over REST.
+  {
+    const dev = `/api/devices/${deviceId}`;
+    const roots = await jsonFetch(`${dev}/files`);
+    assert.ok(roots.roots.some((r) => tempRoot.startsWith(r) || r.startsWith(tempRoot)), JSON.stringify(roots));
+    const folder = path.join(tempRoot, "app-files");
+    const send = (route, method, body) => fetch(base + route, { method, headers, body: JSON.stringify(body) });
+    assert.equal((await send(`${dev}/files/mkdir`, "POST", { path: folder })).status, 200);
+    const note = path.join(folder, "note.txt");
+    const saved = await send(`${dev}/files/content`, "PUT", { path: note, contentBase64: Buffer.from("from-app").toString("base64") });
+    assert.equal(saved.status, 200, JSON.stringify(await saved.clone().json()));
+    const listed = await jsonFetch(`${dev}/files?path=${encodeURIComponent(folder)}`);
+    assert.deepEqual(listed.items.map((i) => i.name), ["note.txt"]);
+    const opened = await jsonFetch(`${dev}/files/content?path=${encodeURIComponent(note)}`);
+    assert.equal(opened.content, "from-app");
+    const edited = await send(`${dev}/files/content`, "PUT",
+      { path: note, contentBase64: Buffer.from("edited").toString("base64"), expectedSha256: opened.sha256 });
+    assert.equal(edited.status, 200, JSON.stringify(await edited.clone().json()));
+    const stale = await send(`${dev}/files/content`, "PUT",
+      { path: note, contentBase64: Buffer.from("stale").toString("base64"), expectedSha256: opened.sha256 });
+    assert.equal(stale.status, 422, "a file changed since it was opened is not overwritten");
+    assert.equal(fs.readFileSync(note, "utf8"), "edited");
+    const renamed = path.join(folder, "renamed.txt");
+    assert.equal((await send(`${dev}/files/move`, "POST", { source: note, destination: renamed })).status, 200);
+    assert.equal((await send(`${dev}/files/delete`, "POST", { path: renamed })).status, 200);
+    assert.equal(fs.existsSync(renamed), false, "deleted from the app");
+    const outsideApp = await fetch(`${base}${dev}/files/content?path=${encodeURIComponent(path.join(os.homedir(), "never-allowed.txt"))}`, { headers });
+    assert.equal(outsideApp.status, 422, "outside the allowed root is refused in the app too");
+
+    const started = await send(`${dev}/terminal`, "POST", { cols: 100, rows: 30, cwd: tempRoot });
+    const session = await started.json();
+    assert.equal(started.status, 200, JSON.stringify(session));
+    const sid = session.sessionId;
+    try {
+      const marker = "app-terminal-ok";
+      const typed = await send(`${dev}/terminal/${sid}/input`, "POST",
+        { dataBase64: Buffer.from(`echo ${marker}${windows ? "\r\n" : "\n"}`).toString("base64") });
+      assert.equal(typed.status, 200, JSON.stringify(await typed.clone().json()));
+      let output = "";
+      await waitFor("terminal output", async () => {
+        const chunk = await jsonFetch(`${dev}/terminal/${sid}`);
+        output += chunk.text ?? "";
+        // The echoed command line and its output: the marker twice.
+        return output.split(marker).length > 2;
+      });
+      assert.equal((await send(`${dev}/terminal/${sid}/resize`, "POST", { cols: 120, rows: 40 })).status, 200);
+      const sessions = await jsonFetch(`${dev}/terminal`);
+      assert.ok(sessions.items.some((s) => String(s.sessionId ?? s.id) === sid), JSON.stringify(sessions));
+    } finally {
+      const stopped = await fetch(`${base}${dev}/terminal/${sid}`, { method: "DELETE", headers });
+      assert.equal(stopped.status, 200);
+    }
+    const audit = await jsonFetch("/api/audit?limit=40");
+    for (const name of ["app.terminal_start", "app.terminal_stop", "app.fs_write", "app.fs_delete"]) {
+      assert.ok(audit.items.some((row) => row.tool === name && row.outcome === "success"), `${name} audited`);
+    }
+    console.log("platform-e2e: Files and Terminal screens over REST ok");
+  }
+
   // Offline: the fleet view says so once the agent stops.
   agent.kill();
   await waitFor("fleet item offline", async () => {

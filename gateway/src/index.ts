@@ -62,6 +62,7 @@ import { claimCalls, CONNECTOR_ONLINE_SECONDS, finishCall, listSshTargets, parse
 import { handleOAuthHttp, oauthChallenge } from "./oauth.js";
 import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
+import { matchWorkspaceRoute, withContentSha256, workspaceHasBody, workspaceRisk, workspaceRole, workspaceStep } from "./device-workspace.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { connectionsRoute } from "./connections.js";
 import { attributeSignup, consolePartnersRoute, handlePartnerLink, normalizeCode, partnerRoute, publicProgram, viaFromCookie, type RouteResult } from "./affiliates.js";
@@ -4597,6 +4598,45 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       } catch (error) {
         const detail = redact(error instanceof Error ? error.message : error);
         await auditControl(principal!, deviceId, "app.process_kill", "high", "error", `${label}: ${detail}`);
+        return void json(res, 422, { ok: false, error: detail });
+      }
+    }
+
+    // Terminal and Files screens in the apps (device-workspace.ts). The admin
+    // working in the app is the person approving each high-risk step.
+    const workspace = matchWorkspaceRoute(req.method ?? "", url.pathname);
+    if (workspace) {
+      if (!requireRole(principal!, workspaceRole(workspace.route), res)) return;
+      const { deviceId, route } = workspace;
+      const found = await db.query("select 1 from devices where id=$1 and organization_id=$2 and revoked_at is null",
+        [deviceId, principal!.organizationId]);
+      if (!found.rowCount) return void json(res, 404, { error: "device_not_found" });
+      let step;
+      try {
+        step = workspaceStep(route, url.searchParams, workspaceHasBody(route) ? await readJson(req) : undefined);
+      } catch (error) {
+        if (error instanceof z.ZodError || error instanceof SyntaxError) return void json(res, 400, { error: "invalid_request" });
+        throw error;
+      }
+      if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline" });
+      const context = { organizationId: principal!.organizationId, actor: principal!.actor };
+      const send = (action: AgentAction, token?: string) =>
+        deviceRouter.request(deviceId, action, token, undefined, undefined, undefined, undefined, context);
+      try {
+        if (!step) {
+          // Files with no folder chosen yet: the device's allowed folders.
+          const policy = await send({ kind: "policy_info" }) as { allowedRoots?: unknown; fileWrites?: unknown };
+          return void json(res, 200, {
+            path: null, roots: Array.isArray(policy.allowedRoots) ? policy.allowedRoots : [],
+            fileWrites: policy.fileWrites === "enabled",
+          });
+        }
+        const data = await send(step.action, step.approve ? issueApproval(deviceId, step.action, 60).token : undefined);
+        if (step.audit) await auditControl(principal!, deviceId, step.audit, workspaceRisk(step), "success", step.label);
+        return void json(res, 200, route.op === "files_read" ? withContentSha256(data) : data);
+      } catch (error) {
+        const detail = redact(error instanceof Error ? error.message : error);
+        if (step?.audit) await auditControl(principal!, deviceId, step.audit, workspaceRisk(step), "error", `${step.label}: ${detail}`);
         return void json(res, 422, { ok: false, error: detail });
       }
     }
