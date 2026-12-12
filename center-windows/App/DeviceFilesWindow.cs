@@ -10,28 +10,33 @@ using Wecommander.Center.Core;
 namespace Wecommander.Center;
 
 /// <summary>
-/// Dosyalar for an agent device, in the app (never the web panel): the
-/// device's allowed folders first, then a folder's entries (folders first),
+/// Dosyalar for an agent device or a shared SSH server, in the app (never the
+/// web panel): the device's allowed folders (an SSH server's home and "/")
+/// first, then a folder's entries (folders first),
 /// a path line and "Yukarı" that stops at the allowed folder it came from.
 /// A text file opens in the editor on the right (Kaydet sends its SHA-256 so
 /// a file changed since it was opened is not overwritten); any other file
 /// says it is not text and can be saved to this computer (İndir). Yeni
 /// klasör, Yeniden adlandır and Sil (after a question) change the device;
-/// when the device does not let files be changed they are hidden and one
-/// line says so. One window per device. Replies, order, paths and the texts
-/// are Core/DeviceFiles.cs.
+/// when the device does not let files be changed, or the SSH server is shared
+/// read-only, they are hidden and one line says so. An SSH server opens files
+/// up to 1 MiB (a device 2 MiB). One window per device or server. Replies,
+/// order, paths and the texts are Core/DeviceFiles.cs.
 /// </summary>
 public sealed class DeviceFilesWindow : Window
 {
     private static readonly Dictionary<string, DeviceFilesWindow> OpenWindows = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Opens the device's Dosyalar window (a second call brings it forward).</summary>
-    public static void OpenFor(string deviceId, string deviceName)
+    public static void OpenFor(string deviceId, string deviceName) => OpenFor(DeviceSubject.Device(deviceId, deviceName));
+
+    /// <summary>Opens the Dosyalar window of a device or an SSH server (a second call brings it forward).</summary>
+    public static void OpenFor(DeviceSubject subject)
     {
-        if (!OpenWindows.TryGetValue(deviceId, out var window))
+        if (!OpenWindows.TryGetValue(subject.Key, out var window))
         {
-            window = new DeviceFilesWindow(deviceId, deviceName);
-            OpenWindows[deviceId] = window;
+            window = new DeviceFilesWindow(subject);
+            OpenWindows[subject.Key] = window;
         }
         window.AppWindow.Show();
         window.Activate();
@@ -46,7 +51,7 @@ public sealed class DeviceFilesWindow : Window
         public required string Original { get; set; }
     }
 
-    private readonly string _deviceId;
+    private DeviceSubject _subject;
     private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _crumbs = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     private readonly InfoBar _info = new() { IsClosable = true, IsOpen = false };
@@ -77,11 +82,13 @@ public sealed class DeviceFilesWindow : Window
 
     private static Brush Secondary => (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
 
-    private bool CanWrite => _roots?.FileWrites ?? false;
+    /// <summary>Files may be changed: the device lets them, and an SSH server is not shared read-only.</summary>
+    private bool CanWrite => (_roots?.FileWrites ?? false) && !_subject.ReadOnly;
 
-    private DeviceFilesWindow(string deviceId, string deviceName)
+    private DeviceFilesWindow(DeviceSubject subject)
     {
-        _deviceId = deviceId;
+        _subject = subject;
+        var deviceName = subject.Name;
         Title = DeviceFiles.Title(deviceName);
         SystemBackdrop = new MicaBackdrop();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1200, 760));
@@ -106,7 +113,7 @@ public sealed class DeviceFilesWindow : Window
         head.Children.Add(_summary);
         root.Children.Add(head);
 
-        _writesOff.Message = DeviceFiles.WritesOff;
+        _writesOff.Message = DeviceFiles.WritesOffFor(subject);
         Grid.SetRow(_writesOff, 1);
         root.Children.Add(_writesOff);
         Grid.SetRow(_info, 2);
@@ -194,10 +201,29 @@ public sealed class DeviceFilesWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
-            OpenWindows.Remove(_deviceId);
+            OpenWindows.Remove(_subject.Key);
         };
         UpdateButtons();
+        if (subject.ReadOnly) TellWritesOff();
         _ = ShowRoots();
+    }
+
+    /// <summary>The one line that says files cannot be changed here (once per window).</summary>
+    private void TellWritesOff()
+    {
+        if (_toldWritesOff || _closed) return;
+        _toldWritesOff = true;
+        _writesOff.Message = DeviceFiles.WritesOffFor(_subject);
+        _writesOff.IsOpen = true;
+    }
+
+    /// <summary>The server refused a change because it is shared read-only: hide the change buttons from now on.</summary>
+    private void BecameReadOnly()
+    {
+        if (!_subject.IsSsh || _subject.ReadOnly) return;
+        _subject = _subject with { ReadOnly = true };
+        TellWritesOff();
+        UpdateButtons();
     }
 
     private static DeviceFileItem? Tagged(object? o) => (o as FrameworkElement)?.Tag as DeviceFileItem;
@@ -238,7 +264,8 @@ public sealed class DeviceFilesWindow : Window
     private void Fail(Exception e)
     {
         if (e is not GatewayException) App.LogCrash(e);
-        Show(DeviceFiles.Error(e), InfoBarSeverity.Error);
+        if (_subject.IsSsh && DeviceSubject.IsReadOnlyRefusal(e)) BecameReadOnly();
+        Show(DeviceFiles.Error(e, _subject), InfoBarSeverity.Error);
     }
 
     private bool Dirty => _open is { Content.IsText: true } o && DeviceFiles.Changed(_editor.Text, o.Original);
@@ -271,7 +298,7 @@ public sealed class DeviceFilesWindow : Window
 
     // ---- folders ----
 
-    /// <summary>The start screen: the device's allowed folders.</summary>
+    /// <summary>The start screen: the device's allowed folders (an SSH server's home and "/").</summary>
     private async Task ShowRoots()
     {
         if (Signed() is not { } c) return;
@@ -280,17 +307,15 @@ public sealed class DeviceFilesWindow : Window
         UpdateButtons();
         try
         {
-            var roots = await c.Gateway.DeviceFileRootsAsync(c.Token, _deviceId);
+            var roots = await c.Gateway.FileRootsAsync(c.Token, _subject);
             if (_closed || seq != _readSeq) return;
             _roots = roots;
             _root = null;
             _path = null;
             _info.IsOpen = false;
-            if (!roots.FileWrites && !_toldWritesOff)
-            {
-                _toldWritesOff = true;
-                _writesOff.IsOpen = true;
-            }
+            // An SSH server says fileWrites:false exactly when it is shared read-only.
+            if (_subject.IsSsh && !roots.FileWrites) _subject = _subject with { ReadOnly = true };
+            if (!CanWrite) TellWritesOff();
             _items = roots.Roots.Select(r => new DeviceFileItem(r, r, DeviceFileKind.Directory, null)).ToList();
             Render(roots.Roots.Count == 0 ? L.T("Bu cihazda izin verilen klasör yok.") : null);
         }
@@ -314,7 +339,7 @@ public sealed class DeviceFilesWindow : Window
         UpdateButtons();
         try
         {
-            var listing = await c.Gateway.DeviceFilesAsync(c.Token, _deviceId, path);
+            var listing = await c.Gateway.FilesAsync(c.Token, _subject, path);
             if (_closed || seq != _readSeq) return;
             _root = root;
             _path = path;
@@ -407,12 +432,17 @@ public sealed class DeviceFilesWindow : Window
         if (_open is { } current && Dirty && current.Item.Path != item.Path
             && !await Ask(L.T("Kaydedilmemiş değişiklikler var"), L.F("{0} dosyasındaki değişiklikler kaybolsun mu?", current.Item.Name), L.T("Kaydetmeden aç")))
             return;
+        if (DeviceFiles.TooLargeToOpen(item, _subject))
+        {
+            Show(DeviceFiles.TooLarge(_subject), InfoBarSeverity.Warning);
+            return;
+        }
         if (Signed() is not { } c) return;
         _busy = true;
         UpdateButtons();
         try
         {
-            var content = await c.Gateway.DeviceFileReadAsync(c.Token, _deviceId, item.Path);
+            var content = await c.Gateway.FileReadAsync(c.Token, _subject, item.Path);
             if (_closed) return;
             ShowFile(item, content);
             _info.IsOpen = false;
@@ -470,7 +500,7 @@ public sealed class DeviceFilesWindow : Window
         UpdateButtons();
         try
         {
-            var sha = await c.Gateway.DeviceFileWriteAsync(c.Token, _deviceId, o.Item.Path, bytes, o.Sha256);
+            var sha = await c.Gateway.FileWriteAsync(c.Token, _subject, o.Item.Path, bytes, o.Sha256);
             if (_closed) return;
             o.Sha256 = sha;
             o.Original = text;
@@ -495,7 +525,7 @@ public sealed class DeviceFilesWindow : Window
         if (_path is not { } folder || _root is not { } root || !CanWrite || _busy) return;
         if (await AskName(L.T("Yeni klasör"), "", L.T("Oluştur")) is not { } name) return;
         if (Signed() is not { } c) return;
-        await Change(() => c.Gateway.DeviceFileMkdirAsync(c.Token, _deviceId, DeviceFiles.Join(folder, name)),
+        await Change(() => c.Gateway.FileMkdirAsync(c.Token, _subject, DeviceFiles.Join(folder, name)),
             L.F("{0} klasörü oluşturuldu.", name));
         await ShowFolder(folder, root);
     }
@@ -505,7 +535,7 @@ public sealed class DeviceFilesWindow : Window
         if (_path is not { } folder || _root is not { } root || Selected is not { } item || !CanWrite || _busy) return;
         if (await AskName(L.T("Yeniden adlandır"), item.Name, L.T("Yeniden adlandır")) is not { } name || name == item.Name) return;
         if (Signed() is not { } c) return;
-        var ok = await Change(() => c.Gateway.DeviceFileMoveAsync(c.Token, _deviceId, item.Path, DeviceFiles.Join(folder, name)),
+        var ok = await Change(() => c.Gateway.FileMoveAsync(c.Token, _subject, item.Path, DeviceFiles.Join(folder, name)),
             L.F("{0} yeniden adlandırıldı.", item.Name));
         if (ok && _open is { } o && o.Item.Path == item.Path) CloseFile();
         await ShowFolder(folder, root);
@@ -516,7 +546,7 @@ public sealed class DeviceFilesWindow : Window
         if (_path is not { } folder || _root is not { } root || Selected is not { } item || !CanWrite || _busy) return;
         if (!await Ask(L.T("Sil"), DeviceFiles.ConfirmDelete(item), L.T("Sil"))) return;
         if (Signed() is not { } c) return;
-        var ok = await Change(() => c.Gateway.DeviceFileDeleteAsync(c.Token, _deviceId, item.Path, item.IsDirectory),
+        var ok = await Change(() => c.Gateway.FileDeleteAsync(c.Token, _subject, item.Path, item.IsDirectory),
             L.F("{0} silindi.", item.Name));
         if (ok && _open is { } o && DeviceFiles.IsWithin(o.Item.Path, item.Path)) CloseFile();
         await ShowFolder(folder, root);
@@ -556,10 +586,15 @@ public sealed class DeviceFilesWindow : Window
             if (_open is { } o && o.Item.Path == item.Path) bytes = o.Content.Bytes();
             else
             {
+                if (DeviceFiles.TooLargeToOpen(item, _subject))
+                {
+                    Show(DeviceFiles.TooLarge(_subject), InfoBarSeverity.Warning);
+                    return;
+                }
                 if (Signed() is not { } c) return;
                 _busy = true;
                 UpdateButtons();
-                try { bytes = (await c.Gateway.DeviceFileReadAsync(c.Token, _deviceId, item.Path)).Bytes(); }
+                try { bytes = (await c.Gateway.FileReadAsync(c.Token, _subject, item.Path)).Bytes(); }
                 finally
                 {
                     _busy = false;

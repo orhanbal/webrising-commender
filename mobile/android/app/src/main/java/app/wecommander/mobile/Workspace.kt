@@ -7,8 +7,8 @@ import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 
 /**
- * Dosyalar and Terminal of an agent device, inside the app (gateway/src/device-workspace.ts):
- * the models and parsing of the replies, path helpers, the small VT filter that turns the
+ * Dosyalar and Terminal of an agent device (gateway/src/device-workspace.ts) or of a shared SSH
+ * server (the same routes and shapes under /api/ssh-targets/{target_id}), inside the app: the models and parsing of the replies, path helpers, the small VT filter that turns the
  * terminal's bytes into plain lines, the poll timing and the input queue. Plain Kotlin (no
  * Android types), covered by JVM unit tests.
  */
@@ -133,17 +133,72 @@ fun fileWriteBody(path: String, contentBase64: String, expectedSha256: String?):
 fun fileChangedSinceRead(code: String, message: String?): Boolean =
     code.contains("file_changed_since_read") || message?.contains("file_changed_since_read") == true
 
+// ---- request paths: an agent device or a shared SSH server (the same routes under [hostPath]) ----
+
+private fun encodeQuery(value: String): String = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+/** GET …/files (the roots) or …/files?path= (one folder); null for an id the server would refuse. */
+fun filesPath(ref: PermissionRef, path: String? = null): String? =
+    hostPath(ref, if (path == null) "/files" else "/files?path=${encodeQuery(path)}")
+
+/** GET …/files/content?path= (read); [path] null: PUT …/files/content (write). */
+fun fileContentPath(ref: PermissionRef, path: String? = null): String? =
+    hostPath(ref, if (path == null) "/files/content" else "/files/content?path=${encodeQuery(path)}")
+
+/**
+ * …/terminal (start), …/terminal/{session} (read, stop) and …/terminal/{session}{suffix} ("/input",
+ * "/resize"); null for an id the server would refuse or a session id that is not a UUID.
+ */
+fun terminalPath(ref: PermissionRef, sessionId: String? = null, suffix: String = ""): String? {
+    if (sessionId == null) return hostPath(ref, "/terminal")
+    if (!Api.ID.matches(sessionId)) return null
+    return hostPath(ref, "/terminal/${sessionId.lowercase()}$suffix")
+}
+
 // ---- errors of both screens ----
 
-enum class WorkspaceError { Offline, NotFound, Forbidden, Device, Invalid, Other }
+enum class WorkspaceError {
+    Offline,
+    NotFound,
+    Forbidden,
+    Device,
+    Invalid,
 
-fun workspaceError(status: Int, code: String): WorkspaceError = when {
-    status == 409 || code == "device_offline" -> WorkspaceError.Offline
-    status == 404 && (code == "device_not_found" || code.isEmpty()) -> WorkspaceError.NotFound
-    status == 403 -> WorkspaceError.Forbidden
-    status == 422 -> WorkspaceError.Device
-    status == 400 -> WorkspaceError.Invalid
-    else -> WorkspaceError.Other
+    /** SSH 409 connector_offline: the computer that reaches the server is not connected. */
+    ConnectorOffline,
+
+    /** SSH 403 readonly_preset: the server is shared read-only. */
+    Readonly,
+
+    /** SSH 404: the server is unknown or not shared with this person. */
+    SshNotFound,
+
+    /** 413 file_too_large: bigger than the viewer takes (1 MiB on an SSH server). */
+    TooLarge,
+    Other,
+}
+
+/**
+ * [code] is the reply's `error`, [reason] its `code` when sent. A device keeps its mapping; an SSH
+ * server ([ssh]) adds connector_offline, readonly_preset and its own 404.
+ */
+fun workspaceError(status: Int, code: String, ssh: Boolean = false, reason: String = ""): WorkspaceError {
+    if (status == 413 || code == "file_too_large" || reason == "file_too_large") return WorkspaceError.TooLarge
+    if (ssh) {
+        when {
+            code == "readonly_preset" || reason == "readonly_preset" -> return WorkspaceError.Readonly
+            status == 409 || code == "connector_offline" || reason == "connector_offline" -> return WorkspaceError.ConnectorOffline
+            status == 404 && !terminalSessionClosed(status, code, null) -> return WorkspaceError.SshNotFound
+        }
+    }
+    return when {
+        status == 409 || code == "device_offline" -> WorkspaceError.Offline
+        status == 404 && (code == "device_not_found" || code.isEmpty()) -> WorkspaceError.NotFound
+        status == 403 -> WorkspaceError.Forbidden
+        status == 422 -> WorkspaceError.Device
+        status == 400 -> WorkspaceError.Invalid
+        else -> WorkspaceError.Other
+    }
 }
 
 /** The failure text: the reply's `message` when present, else its `error`. */
@@ -153,7 +208,7 @@ fun workspaceErrorDetail(code: String, message: String?): String = message?.trim
 fun terminalSessionClosed(status: Int, code: String, message: String?): Boolean {
     if (status != 422 && status != 404) return false
     val text = (code + " " + message.orEmpty()).lowercase()
-    if (status == 404 && code == "device_not_found") return false
+    if (status == 404 && (code == "device_not_found" || code == "target_not_found")) return false
     return listOf("not found", "not_found", "exited", "exit", "closed", "no such session", "unknown session").any { it in text }
 }
 

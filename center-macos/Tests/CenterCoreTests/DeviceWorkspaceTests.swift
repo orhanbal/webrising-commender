@@ -124,6 +124,136 @@ final class DeviceWorkspaceTests: XCTestCase {
         } catch { XCTAssertEqual((error as? GatewayError)?.status, 400) }
     }
 
+    // MARK: shared SSH servers (P1f)
+
+    private let targetId = "ssh-26efd902ceb5c86a54ec6b36"
+    private var ssh: String { "/api/ssh-targets/" + targetId }
+
+    func testSshFilesUseTheTargetsBasePath() async throws {
+        let subject = ServerSubject.ssh(targetId: targetId, name: "db")
+        var (c, fake) = client(200, #"{"path":null,"roots":["/home/deploy","/"],"fileWrites":true}"#)
+        let roots = try await c.deviceFileRoots(token: "tok", subject: subject)
+        XCTAssertEqual(fake.calls[0].path, ssh + "/files")
+        XCTAssertEqual(roots.roots, ["/home/deploy", "/"])
+        XCTAssertEqual(DeviceFiles.root(of: "/home/deploy/app", roots: roots.roots), "/home/deploy", "the longest root")
+        XCTAssertEqual(DeviceFiles.root(of: "/etc", roots: roots.roots), "/")
+
+        (c, fake) = client(200, #"{"path":"/etc","items":[{"name":"hosts","path":"/etc/hosts","type":"file","size":120},{"name":"ssh","path":"/etc/ssh","type":"directory"}]}"#)
+        let listing = try await c.deviceFiles(token: "tok", subject: subject, path: "/etc")
+        XCTAssertEqual(fake.calls[0].path, ssh + "/files?path=%2Fetc")
+        XCTAssertEqual(listing.items.map(\.name), ["ssh", "hosts"])
+
+        (c, fake) = client(200, #"{"encoding":"utf8","content":"127.0.0.1 localhost","size":19,"sha256":"h"}"#)
+        let opened = try await c.deviceFileContent(token: "tok", subject: subject, path: "/etc/hosts")
+        XCTAssertEqual(fake.calls[0].path, ssh + "/files/content?path=%2Fetc%2Fhosts")
+        XCTAssertEqual(opened.sha256, "h")
+
+        (c, fake) = client(200, #"{"ok":true}"#)
+        try await c.saveDeviceFile(token: "tok", subject: subject, path: "/etc/hosts", data: Data("x".utf8), expectedSha256: "h")
+        try await c.makeDeviceFolder(token: "tok", subject: subject, path: "/tmp/new")
+        try await c.moveDeviceFile(token: "tok", subject: subject, source: "/tmp/a", destination: "/tmp/b")
+        try await c.deleteDeviceFile(token: "tok", subject: subject, path: "/tmp/b", recursive: false)
+        XCTAssertEqual(fake.calls.map(\.method), ["PUT", "POST", "POST", "POST"])
+        XCTAssertEqual(fake.calls.map(\.path),
+                       [ssh + "/files/content", ssh + "/files/mkdir", ssh + "/files/move", ssh + "/files/delete"])
+        XCTAssertEqual(fake.calls[0].body?["expectedSha256"] as? String, "h")
+        XCTAssertEqual(fake.calls[3].body?["recursive"] as? Bool, false)
+
+        do {
+            _ = try await c.deviceFileRoots(token: "tok", subject: .ssh(targetId: "ssh-../../x", name: "x"))
+            XCTFail("bad target id")
+        } catch { XCTAssertEqual((error as? GatewayError)?.status, 400) }
+    }
+
+    func testSshTerminalUsesTheTargetsBasePath() async throws {
+        let subject = ServerSubject.ssh(targetId: targetId, name: "db")
+        var (c, fake) = client(200, #"{"sessionId":"\#(sessionId)"}"#)
+        let sid = try await c.startDeviceTerminal(token: "tok", subject: subject, cols: 100, rows: 30)
+        XCTAssertEqual(sid, sessionId)
+        XCTAssertEqual(fake.calls[0].method, "POST")
+        XCTAssertEqual(fake.calls[0].path, ssh + "/terminal")
+
+        (c, fake) = client(200, #"{"text":"$ ","remainingBytes":0,"promptDetected":false}"#)
+        let chunk = try await c.readDeviceTerminal(token: "tok", subject: subject, sessionId: sid)
+        XCTAssertEqual(chunk.bytes, Array("$ ".utf8))
+        try await c.sendDeviceTerminalInput(token: "tok", subject: subject, sessionId: sid, bytes: Array("ls\n".utf8))
+        try await c.resizeDeviceTerminal(token: "tok", subject: subject, sessionId: sid, cols: 90, rows: 20)
+        try await c.stopDeviceTerminal(token: "tok", subject: subject, sessionId: sid)
+        XCTAssertEqual(fake.calls.map(\.path), [ssh + "/terminal/" + sessionId, ssh + "/terminal/" + sessionId + "/input",
+                                                ssh + "/terminal/" + sessionId + "/resize", ssh + "/terminal/" + sessionId])
+        XCTAssertEqual(fake.calls[3].method, "DELETE")
+    }
+
+    func testDeviceIdCallsAndDeviceSubjectAgree() async throws {
+        let (c, fake) = client(200, #"{"ok":true}"#)
+        try await c.makeDeviceFolder(token: "tok", deviceId: deviceId, path: "/a")
+        try await c.makeDeviceFolder(token: "tok", subject: .device(id: deviceId, name: "web"), path: "/a")
+        XCTAssertEqual(fake.calls[0].path, fake.calls[1].path)
+        XCTAssertEqual(fake.calls[0].path, dev + "/files/mkdir")
+    }
+
+    func testSshErrorsInWords() async {
+        let subject = ServerSubject.ssh(targetId: targetId, name: "db")
+        func failure(_ status: Int, _ json: String) async -> String {
+            let (c, _) = client(status, json)
+            do { _ = try await c.deviceFileContent(token: "tok", subject: subject, path: "/x"); return "" }
+            catch { return DeviceWorkspace.error(error, subject: subject) }
+        }
+        let offline = await failure(409, #"{"error":"connector_offline"}"#)
+        XCTAssertEqual(offline, "Bu sunucuya bağlanan bilgisayar çevrimdışı.")
+        let readonly = await failure(403, #"{"ok":false,"error":"readonly_preset","message":"This server is read-only for AI"}"#)
+        XCTAssertEqual(readonly, ServerSubject.readonlyText)
+        let readonlyCode = await failure(403, #"{"ok":false,"error":"Salt okunur","code":"readonly_preset"}"#)
+        XCTAssertEqual(readonlyCode, ServerSubject.readonlyText)
+        let missing = await failure(404, #"{"error":"target_not_found"}"#)
+        XCTAssertEqual(missing, "Bu sunucu bulunamadı ya da paylaşılmıyor.")
+        let big = await failure(413, #"{"error":"file_too_large"}"#)
+        XCTAssertEqual(big, DeviceFiles.tooLargeText(ssh: true))
+        XCTAssertTrue(big.hasPrefix("Dosya çok büyük"))
+        XCTAssertTrue(big.contains("1"), "the SSH limit is 1 MiB")
+        XCTAssertNotEqual(DeviceFiles.tooLargeText(ssh: true), DeviceFiles.tooLargeText(ssh: false))
+        let forbidden = await failure(403, #"{"error":"forbidden","requiredRole":"admin"}"#)
+        XCTAssertEqual(forbidden, DeviceWorkspace.forbiddenText)
+        let agent = await failure(422, #"{"ok":false,"error":"No such file"}"#)
+        XCTAssertEqual(agent, "No such file")
+        // A device keeps its own words.
+        let deviceOffline = DeviceWorkspace.error(GatewayError(.http, 409, "device_offline", "x"), subject: .device(id: deviceId, name: "w"))
+        XCTAssertEqual(deviceOffline, "Cihaz çevrimdışı.")
+        // The session-gone detection works for the SSH answers too.
+        XCTAssertTrue(DeviceWorkspace.isSessionGone(GatewayError(.http, 422, "terminal session not found", "x")))
+        XCTAssertTrue(DeviceWorkspace.isSessionGone(GatewayError(.http, 404, "terminal session not found", "x")))
+        XCTAssertFalse(DeviceWorkspace.isSessionGone(GatewayError(.http, 404, "target_not_found", "x")))
+        XCTAssertTrue(DeviceWorkspace.isFinal(GatewayError(.http, 409, "connector_offline", "x")))
+    }
+
+    func testReadOnlyShareHidesChangesAndTheTerminal() {
+        let writable = DeviceFileRoots(roots: ["/home/u", "/"], fileWrites: true)
+        let ssh = ServerSubject.ssh(targetId: targetId, name: "db")
+        XCTAssertTrue(DeviceFiles.writesOn(writable, subject: ssh))
+        XCTAssertFalse(DeviceFiles.writesOn(writable, subject: ssh.withReadonly(true)))
+        XCTAssertFalse(DeviceFiles.writesOn(DeviceFileRoots(roots: ["/"], fileWrites: false), subject: ssh))
+        XCTAssertFalse(DeviceFiles.writesOn(nil, subject: ssh))
+        XCTAssertEqual(DeviceFiles.writesOffText(ssh.withReadonly(true)), ServerSubject.readonlyText)
+        XCTAssertEqual(DeviceFiles.writesOffText(.device(id: deviceId, name: "w")), DeviceFiles.writesOffText)
+
+        XCTAssertTrue(DeviceTerminal.canOpen(role: "admin", subject: ssh, online: true))
+        XCTAssertTrue(DeviceTerminal.canOpen(role: "owner", subject: ssh, online: true))
+        XCTAssertFalse(DeviceTerminal.canOpen(role: "operator", subject: ssh, online: true))
+        XCTAssertFalse(DeviceTerminal.canOpen(role: "admin", subject: ssh, online: false))
+        XCTAssertFalse(DeviceTerminal.canOpen(role: "admin", subject: ssh.withReadonly(true), online: true))
+
+        // An SSH card: canPower is the gateway's "shared and not read-only".
+        let shared = FleetItem(id: targetId, name: "db", online: true, status: .online, kind: .ssh, canPower: true)
+        let readonly = FleetItem(id: targetId, name: "db", online: true, status: .online, kind: .ssh, canPower: false)
+        let offline = FleetItem(id: targetId, name: "db", online: false, status: .offline, kind: .ssh, canPower: true)
+        XCTAssertTrue(DeviceTerminal.shows(shared, role: "admin"))
+        XCTAssertFalse(DeviceTerminal.shows(shared, role: "viewer"))
+        XCTAssertFalse(DeviceTerminal.shows(readonly, role: "owner"))
+        XCTAssertFalse(DeviceTerminal.shows(offline, role: "owner"))
+        XCTAssertTrue(DeviceTerminal.shows(FleetItem(id: deviceId, name: "web", online: true), role: "viewer"),
+                      "a device card keeps its button; the window says the role is not enough")
+    }
+
     // MARK: paths
 
     func testSeparatorAndJoin() {

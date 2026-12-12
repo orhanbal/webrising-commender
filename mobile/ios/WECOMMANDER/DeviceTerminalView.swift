@@ -7,16 +7,26 @@ import CenterCore
 // its output is shown as plain text (DeviceTerminalText drops the colours and
 // cursor moves). A line field sends what was typed with Return; the key row
 // sends Tab, Ctrl+C, Esc, ↑, ↓ and Ctrl+D. Admins and owners only; leaving
-// the screen stops the shell.
+// the screen stops the shell. A shared SSH server's İzleme card opens the same
+// screens (/api/ssh-targets/{target_id}); its Terminal not on a read-only share.
 
-/// A device whose Terminal or Dosyalar is open (pushed onto İzleme's or Cihazlar's navigation).
+/// A device or shared SSH server whose Terminal or Dosyalar is open (pushed onto İzleme's or Cihazlar's navigation).
 struct WorkspaceTarget: Hashable, Identifiable {
     enum Screen: Hashable { case terminal, files }
-    let deviceId: String
-    let name: String
+    let subject: ServerSubject
     let screen: Screen
 
-    var id: String { deviceId + (screen == .terminal ? "/terminal" : "/files") }
+    init(subject: ServerSubject, screen: Screen) {
+        self.subject = subject
+        self.screen = screen
+    }
+
+    init(deviceId: String, name: String, screen: Screen) {
+        self.init(subject: .device(id: deviceId, name: name), screen: screen)
+    }
+
+    var name: String { subject.name }
+    var id: String { subject.key + (screen == .terminal ? "/terminal" : "/files") }
 }
 
 /// The screen for a target.
@@ -25,16 +35,16 @@ struct WorkspaceDestination: View {
 
     var body: some View {
         switch target.screen {
-        case .terminal: DeviceShellView(deviceId: target.deviceId, name: target.name)
-        case .files: DeviceFilesView(deviceId: target.deviceId, name: target.name)
+        case .terminal: DeviceShellView(subject: target.subject)
+        case .files: DeviceFilesView(subject: target.subject)
         }
     }
 }
 
 @MainActor
 final class DeviceShellModel: ObservableObject {
-    let deviceId: String
-    let deviceName: String
+    let subject: ServerSubject
+    var deviceName: String { subject.name }
 
     @Published private(set) var screen = DeviceTerminalText()
     @Published private(set) var state = DeviceTerminalDriver.State.idle
@@ -45,9 +55,8 @@ final class DeviceShellModel: ObservableObject {
     private var cols = 80
     private var rows = 24
 
-    init(deviceId: String, deviceName: String) {
-        self.deviceId = deviceId
-        self.deviceName = deviceName
+    init(subject: ServerSubject) {
+        self.subject = subject
     }
 
     var endedText: String? {
@@ -67,8 +76,12 @@ final class DeviceShellModel: ObservableObject {
             state = .ended(DeviceWorkspace.forbiddenText)
             return
         }
+        guard subject.canChange else {
+            state = .ended(ServerSubject.readonlyText)
+            return
+        }
         driver?.stop()
-        let d = DeviceTerminalDriver(gateway: app.gateway, token: token, deviceId: deviceId)
+        let d = DeviceTerminalDriver(gateway: app.gateway, token: token, subject: subject)
         d.onOutput = { [weak self, weak d] bytes in
             guard let self else { return }
             self.screen.feed(bytes)
@@ -131,8 +144,8 @@ struct DeviceShellView: View {
     private static let charWidth: CGFloat = 7.2
     private static let lineHeight: CGFloat = 15
 
-    init(deviceId: String, name: String) {
-        _model = StateObject(wrappedValue: DeviceShellModel(deviceId: deviceId, deviceName: name))
+    init(subject: ServerSubject) {
+        _model = StateObject(wrappedValue: DeviceShellModel(subject: subject))
     }
 
     var body: some View {

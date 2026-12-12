@@ -468,5 +468,8 @@
  "Alarm bildirimleri": "Notificações de alertas",
  "Disk {0} dolu": "Disco {0} cheio",
  "İşlemci {0}": "CPU {0}",
- "Bellek {0} dolu": "Memória {0} cheia"
+ "Bellek {0} dolu": "Memória {0} cheia",
+ "Bu sunucuda bir terminal aç.": "Abrir um terminal neste servidor.",
+ "Bu sunucudaki dosyaları gör; salt okunur paylaşılmıyorsa düzenle.": "Ver os arquivos deste servidor; editá-los se ele não estiver compartilhado como somente leitura.",
+ "Dosya çok büyük (en fazla {0}).": "O arquivo é grande demais (no máximo {0})."
 }

@@ -10,6 +10,7 @@ namespace Wecommander.Center.Core.Tests;
 public class DeviceFilesTests
 {
     private const string DeviceId = "6f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
+    private const string TargetId = "ssh-0123456789abcdef01234567";
 
     [Fact]
     public void ReadsTheAllowedFolders()
@@ -196,5 +197,101 @@ public class DeviceFilesTests
         var soft = new GatewayClient(new HttpClient(new FakeHandler(_ => (HttpStatusCode.OK, """{"ok":false,"error":"denied"}"""))), "https://wecommander.app");
         var denied = await Assert.ThrowsAsync<GatewayException>(() => soft.DeviceFileMkdirAsync("tok", DeviceId, "/x"));
         Assert.Equal("denied", DeviceFiles.Error(denied));
+    }
+
+    [Fact]
+    public async Task AnSshServerUsesTheSameRoutesUnderItsTargetPath()
+    {
+        var handler = new FakeHandler(r => r.RequestUri!.AbsolutePath switch
+        {
+            var p when p.EndsWith("/files") && r.RequestUri.Query.Length == 0 => (HttpStatusCode.OK, """{"path":null,"roots":["/home/deploy","/"],"fileWrites":true}"""),
+            var p when p.EndsWith("/files") => (HttpStatusCode.OK, """{"path":"/home/deploy","items":[{"name":"app","path":"/home/deploy/app","type":"directory"},{"name":".env","path":"/home/deploy/.env","type":"file","size":12}]}"""),
+            var p when p.EndsWith("/content") && r.Method == HttpMethod.Get => (HttpStatusCode.OK, """{"encoding":"utf8","content":"A=1","size":3,"sha256":"BB"}"""),
+            _ => (HttpStatusCode.OK, """{"ok":true}"""),
+        });
+        var gateway = new GatewayClient(new HttpClient(handler), "https://wecommander.app");
+        var ssh = DeviceSubject.Ssh(TargetId, "db");
+        var roots = await gateway.FileRootsAsync("tok", ssh);
+        Assert.Equal(["/home/deploy", "/"], roots.Roots);
+        Assert.True(roots.FileWrites);
+        var listing = await gateway.FilesAsync("tok", ssh, "/home/deploy");
+        Assert.Equal(["app", ".env"], listing.Items.Select(i => i.Name));
+        Assert.True(listing.Items[0].IsDirectory);
+        Assert.Equal("bb", (await gateway.FileReadAsync("tok", ssh, "/home/deploy/.env")).Sha256);
+        await gateway.FileWriteAsync("tok", ssh, "/home/deploy/.env", "A=2"u8.ToArray(), "bb");
+        await gateway.FileMkdirAsync("tok", ssh, "/home/deploy/new");
+        await gateway.FileMoveAsync("tok", ssh, "/home/deploy/a", "/home/deploy/b");
+        await gateway.FileDeleteAsync("tok", ssh, "/home/deploy/b", recursive: false);
+
+        var b = $"https://wecommander.app/api/ssh-targets/{TargetId}";
+        Assert.Equal($"{b}/files", handler.Calls[0].Url);
+        Assert.Equal($"{b}/files?path=%2Fhome%2Fdeploy", handler.Calls[1].Url);
+        Assert.Equal($"{b}/files/content?path=%2Fhome%2Fdeploy%2F.env", handler.Calls[2].Url);
+        Assert.Equal((HttpMethod.Put, $"{b}/files/content", """{"path":"/home/deploy/.env","contentBase64":"QT0y","expectedSha256":"bb"}"""), handler.Calls[3]);
+        Assert.Equal((HttpMethod.Post, $"{b}/files/mkdir", """{"path":"/home/deploy/new"}"""), handler.Calls[4]);
+        Assert.Equal((HttpMethod.Post, $"{b}/files/move", """{"source":"/home/deploy/a","destination":"/home/deploy/b"}"""), handler.Calls[5]);
+        Assert.Equal((HttpMethod.Post, $"{b}/files/delete", """{"path":"/home/deploy/b","recursive":false}"""), handler.Calls[6]);
+
+        // Not an SSH target id: nothing is sent.
+        var count = handler.Calls.Count;
+        var bad = await Assert.ThrowsAsync<GatewayException>(() => gateway.FileRootsAsync("tok", DeviceSubject.Ssh("ssh-nope", "x")));
+        Assert.Equal(400, bad.Status);
+        Assert.Equal(count, handler.Calls.Count);
+    }
+
+    [Fact]
+    public async Task AnSshServerSaysItsOwnFailures()
+    {
+        var ssh = DeviceSubject.Ssh(TargetId, "db");
+        var gateway = new GatewayClient(new HttpClient(new FakeHandler(r => r.RequestUri!.AbsolutePath switch
+        {
+            var p when p.EndsWith("/content") && r.Method == HttpMethod.Get => (HttpStatusCode.RequestEntityTooLarge, """{"error":"file_too_large"}"""),
+            var p when p.EndsWith("/mkdir") => (HttpStatusCode.Forbidden, """{"error":"readonly_preset"}"""),
+            var p when p.EndsWith("/move") => (HttpStatusCode.NotFound, """{"error":"not_found"}"""),
+            _ => (HttpStatusCode.Conflict, """{"error":"connector_offline"}"""),
+        })), "https://wecommander.app");
+
+        var offline = await Assert.ThrowsAsync<GatewayException>(() => gateway.FileRootsAsync("tok", ssh));
+        Assert.Equal("Bu sunucuya bağlanan bilgisayar çevrimdışı.", DeviceFiles.Error(offline, ssh));
+
+        var big = await Assert.ThrowsAsync<GatewayException>(() => gateway.FileReadAsync("tok", ssh, "/var/log/big.log"));
+        Assert.Equal(413, big.Status);
+        Assert.Equal("Dosya çok büyük; en çok 1 MB açılabilir.", DeviceFiles.Error(big, ssh));
+
+        // A read-only share refuses with 403 readonly_preset: the read-only line, not "yönetici yetkisi".
+        var readOnly = await Assert.ThrowsAsync<GatewayException>(() => gateway.FileMkdirAsync("tok", ssh, "/home/x"));
+        Assert.True(DeviceSubject.IsReadOnlyRefusal(readOnly));
+        Assert.Equal(DeviceSubject.ReadOnlyNote, DeviceFiles.Error(readOnly, ssh));
+
+        var missing = await Assert.ThrowsAsync<GatewayException>(() => gateway.FileMoveAsync("tok", ssh, "/a", "/b"));
+        Assert.Equal("Bu sunucu bulunamadı ya da paylaşılmıyor.", DeviceFiles.Error(missing, ssh));
+        // The same 404 on a device keeps the device's mapping.
+        Assert.NotEqual("Bu sunucu bulunamadı ya da paylaşılmıyor.", DeviceFiles.Error(missing, DeviceSubject.Device(DeviceId, "web-01")));
+    }
+
+    [Fact]
+    public void AnSshServerOpensUpToOneMebibyte()
+    {
+        var ssh = DeviceSubject.Ssh(TargetId, "db");
+        var device = DeviceSubject.Device(DeviceId, "web-01");
+        Assert.Equal(1024UL * 1024, DeviceFiles.MaxBytesFor(ssh));
+        Assert.Equal(2UL * 1024 * 1024, DeviceFiles.MaxBytesFor(device));
+        Assert.Equal(DeviceFiles.MaxOpenBytes, DeviceFiles.MaxBytesFor(null));
+
+        var big = new DeviceFileItem("big.log", "/var/log/big.log", DeviceFileKind.File, 1536 * 1024);
+        Assert.True(DeviceFiles.TooLargeToOpen(big, ssh));
+        Assert.False(DeviceFiles.TooLargeToOpen(big, device));
+        Assert.False(DeviceFiles.TooLargeToOpen(big with { Size = 1024 * 1024 }, ssh));
+        Assert.False(DeviceFiles.TooLargeToOpen(big with { Size = null }, ssh));
+        Assert.False(DeviceFiles.TooLargeToOpen(new DeviceFileItem("logs", "/var/log", DeviceFileKind.Directory, 9_999_999), ssh));
+        Assert.Equal("Dosya çok büyük; en çok 2 MB açılabilir.", DeviceFiles.TooLarge(device));
+
+        // A device's own 422 text still wins; a bare file_too_large says the limit.
+        Assert.Equal("Too big", DeviceFiles.Error(new GatewayException(GatewayErrorKind.Http, 422, "file_too_large", "x", "Too big"), device));
+        Assert.Equal("Dosya çok büyük; en çok 1 MB açılabilir.", DeviceFiles.Error(new GatewayException(GatewayErrorKind.Http, 422, "file_too_large", "x"), ssh));
+
+        // The line when nothing may be changed.
+        Assert.Equal(DeviceSubject.ReadOnlyNote, DeviceFiles.WritesOffFor(DeviceSubject.Ssh(TargetId, "db", "readonly")));
+        Assert.Equal(DeviceFiles.WritesOff, DeviceFiles.WritesOffFor(device));
     }
 }

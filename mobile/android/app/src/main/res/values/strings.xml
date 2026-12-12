@@ -357,6 +357,7 @@
     <string name="files_button">Files</string>
     <string name="files_title">Files — %1$s</string>
     <string name="files_roots_help">The folders this device allows.</string>
+    <string name="files_roots_help_ssh">The home folder and the root folder of this server.</string>
     <string name="files_no_roots">This device allows no folders.</string>
     <string name="files_writes_off">File writing is turned off on this device.</string>
     <string name="files_working">Working…</string>
@@ -378,6 +379,8 @@
     <string name="files_save_failed">Could not save: %1$s</string>
     <string name="files_action_failed">Failed: %1$s</string>
     <string name="files_changed_since_read">The file changed after you opened it. Open it again and retry.</string>
+    <string name="files_too_large">The file is too large to open here.</string>
+    <string name="files_too_large_ssh">The file is larger than 1 MiB, the limit on an SSH server.</string>
     <string name="files_not_text">This file is not text.</string>
     <string name="files_download">Save as…</string>
     <string name="files_downloaded">%1$s saved to this phone.</string>

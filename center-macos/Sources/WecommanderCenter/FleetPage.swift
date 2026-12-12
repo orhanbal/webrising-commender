@@ -409,7 +409,8 @@ struct FleetCardView: View {
 
     /// "Süreçler", "Konteynerler", "Servisler", "Terminal" and "Dosyalar": the device's processes,
     /// Docker containers, systemd services, shell and allowed folders in their own windows (online agent
-    /// devices); an online shared SSH server has "Konteynerler" and "Servisler".
+    /// devices); an online shared SSH server has "Konteynerler", "Servisler", "Dosyalar" and, for
+    /// admins and owners when it is not shared read-only, "Terminal".
     @ViewBuilder
     private var processesButton: some View {
         if item.isSSH {
@@ -419,6 +420,14 @@ struct FleetCardView: View {
             Button(L.t("Servisler")) { openServices() }
                 .controlSize(.small)
                 .help(L.t("Bu sunucudaki systemd servislerini gör, başlat ya da durdur."))
+            if DeviceTerminal.shows(item, role: app.me?.role) {
+                Button(L.t("Terminal")) { openTerminal() }
+                    .controlSize(.small)
+                    .help(L.t("Bu sunucuda bir terminal aç."))
+            }
+            Button(L.t("Dosyalar")) { openFiles() }
+                .controlSize(.small)
+                .help(L.t("Bu sunucudaki dosyaları gör; salt okunur paylaşılmıyorsa düzenle."))
         } else {
             Button(L.t("Süreçler")) { openProcesses() }
                 .controlSize(.small)
@@ -438,14 +447,13 @@ struct FleetCardView: View {
         }
     }
 
+    /// An SSH item's id is its target_id; the Files window reads whether it is shared read-only.
     private func openTerminal() {
-        guard !item.isSSH else { return }
-        DeviceTerminalWindows.show(app: app, deviceId: item.id, name: item.name)
+        DeviceTerminalWindows.show(app: app, subject: ServerSubject(fleetItem: item))
     }
 
     private func openFiles() {
-        guard !item.isSSH else { return }
-        DeviceFilesWindows.show(app: app, deviceId: item.id, name: item.name)
+        DeviceFilesWindows.show(app: app, subject: ServerSubject(fleetItem: item))
     }
 
     /// An SSH item's id is its target_id; the window reads whether it is shared read-only.

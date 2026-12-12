@@ -223,7 +223,12 @@ try {
   const n = app.seen.length;
   assert.equal((await tool(owner, "process_exec", { target: ro, command: "uptime" })).data.error, "readonly_preset");
   assert.equal((await tool(owner, "fs_delete", { target: ro, path: "/tmp/x" })).data.error, "readonly_preset");
-  assert.equal((await tool(owner, "terminal_start", { target: web })).data.error, "unsupported_for_target");
+  // The app-only terminal (P1f) is never a tool of SSH targets for AI
+  // clients, whatever arguments they send (app/scope included).
+  for (const name of ["terminal_start", "terminal_read", "terminal_input", "terminal_resize", "terminal_stop", "terminal_list"]) {
+    const r = await tool(owner, name, { target: web, session_id: crypto.randomUUID(), data_base64: "bHMK", app: true, scope: "x" });
+    assert.equal(r.data.error, "unsupported_for_target", `${name}: ${JSON.stringify(r.data)}`);
+  }
   assert.equal(app.seen.length, n);
 
   // An error from the computer comes back as a tool error.

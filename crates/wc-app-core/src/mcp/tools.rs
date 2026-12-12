@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 use wc_ssh_core::client::Connection;
 use wc_ssh_core::sftp::{ReadLimit, Sftp};
 
-use super::{binding, binding_call, redact, AuditEntry};
+use super::{binding, binding_call, redact, ssh_terminal, AuditEntry};
 use crate::store::{AiAccess, SavedHost};
 use crate::targets::{effective_preset, local_targets, remote_preset, remote_targets, target_view};
 use crate::time::{format_rfc3339, now_unix};
@@ -313,6 +313,14 @@ pub async fn call_from(
     if name == "targets_list" {
         return targets_list(state, caller, origin, args);
     }
+    // The Terminal of a shared SSH server in the WECOMMANDER apps
+    // (ssh_terminal.rs): app calls only, never in the MCP tool list.
+    if ssh_terminal::is_terminal_tool(name) {
+        if let Err(fail) = ssh_terminal::app_call(origin, args) {
+            return (fail.value(), true);
+        }
+        return terminal_call(state, caller, origin, name, args).await;
+    }
     if !SSH_TOOLS.contains(&name) {
         let fail = if NOT_ON_SSH.contains(&name) {
             Fail::new(
@@ -351,6 +359,39 @@ pub async fn call_from(
     record(
         state, caller, origin, name, &target_id, &label, risk, &outcome,
     );
+    match result {
+        Ok(v) => (v, false),
+        Err(f) => (f.value(), true),
+    }
+}
+
+/// An app terminal call: resolved like every tool (the host is still shared
+/// remotely through this computer, its key trusted); only the shell's start
+/// and stop are recorded.
+async fn terminal_call(
+    state: &Arc<AppState>,
+    caller: &Caller,
+    origin: &Origin,
+    name: &str,
+    args: &Map<String, Value>,
+) -> (Value, bool) {
+    let (target_id, label, result) = match resolve(state, origin, args) {
+        Ok((host, ai)) => {
+            let r = ssh_terminal::run(state, origin, name, args, &host, &ai).await;
+            (host.id, host.profile.label, r)
+        }
+        Err(fail) => (String::new(), String::new(), Err(fail)),
+    };
+    if ssh_terminal::recorded(name) {
+        let outcome = match &result {
+            Ok(_) => "success".to_owned(),
+            Err(f) => f.code.clone(),
+        };
+        let tool = format!("app.{name}");
+        record(
+            state, caller, origin, &tool, &target_id, &label, "high", &outcome,
+        );
+    }
     match result {
         Ok(v) => (v, false),
         Err(f) => (f.value(), true),

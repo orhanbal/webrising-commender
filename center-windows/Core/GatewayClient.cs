@@ -305,7 +305,12 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
     public Task<ServiceActionResult> DeviceServiceActionAsync(string token, string deviceId, SystemdService service, ServiceAction action, CancellationToken ct = default) =>
         ServiceActionAsync(token, DeviceSubject.Device(deviceId, ""), service, action, ct);
 
-    // ---- Dosyalar and Terminal screens (agent devices) ----
+    // ---- Dosyalar and Terminal screens (agent devices and shared SSH servers) ----
+    // The gateway serves the same routes and replies under /api/devices/{id}
+    // and /api/ssh-targets/{target_id}. An SSH server adds 409 connector_offline
+    // (the computer that reaches it is not connected), 403 readonly_preset (a
+    // change or a shell on a server shared read-only) and 413 file_too_large
+    // (over 1 MiB); DeviceSubject.SshErrorText and DeviceFiles.Error say them.
 
     private static GatewayException Unexpected() =>
         new(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
@@ -322,61 +327,99 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
         return node;
     }
 
-    private static string Device(string deviceId) => $"/api/devices/{DeviceGuid(deviceId):D}";
+    private static DeviceSubject ForDevice(string deviceId) => DeviceSubject.Device(deviceId, "");
 
-    /// <summary>Dosyalar start screen: the device's allowed folders and whether it lets files be changed (viewer and up).</summary>
-    public async Task<DeviceFileRoots> DeviceFileRootsAsync(string token, string deviceId, CancellationToken ct = default) =>
-        DeviceFiles.ParseRoots(Ok(await SendAsync(HttpMethod.Get, Device(deviceId) + "/files", token, null, ct).ConfigureAwait(false))) ?? throw Unexpected();
+    /// <summary>Dosyalar start screen: the allowed folders (an SSH server: its home and "/") and whether files may be changed (viewer and up).</summary>
+    public async Task<DeviceFileRoots> FileRootsAsync(string token, DeviceSubject subject, CancellationToken ct = default) =>
+        DeviceFiles.ParseRoots(Ok(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/files", token, null, ct).ConfigureAwait(false))) ?? throw Unexpected();
 
     /// <summary>A folder's entries, folders first (viewer and up). Above an allowed folder the device refuses (422).</summary>
-    public async Task<DeviceFileListing> DeviceFilesAsync(string token, string deviceId, string path, CancellationToken ct = default) =>
-        DeviceFiles.ParseListing(Ok(await SendAsync(HttpMethod.Get, Device(deviceId) + "/files?path=" + Uri.EscapeDataString(path), token, null, ct).ConfigureAwait(false)), path) ?? throw Unexpected();
+    public async Task<DeviceFileListing> FilesAsync(string token, DeviceSubject subject, string path, CancellationToken ct = default) =>
+        DeviceFiles.ParseListing(Ok(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/files?path=" + Uri.EscapeDataString(path), token, null, ct).ConfigureAwait(false)), path) ?? throw Unexpected();
 
-    /// <summary>Opens a file (2 MiB at most) with its SHA-256 (viewer and up).</summary>
-    public async Task<DeviceFileContent> DeviceFileReadAsync(string token, string deviceId, string path, CancellationToken ct = default) =>
-        DeviceFiles.ParseContent(Ok(await SendAsync(HttpMethod.Get, Device(deviceId) + "/files/content?path=" + Uri.EscapeDataString(path), token, null, ct).ConfigureAwait(false))) ?? throw Unexpected();
+    /// <summary>Opens a file (2 MiB at most on a device, 1 MiB on an SSH server) with its SHA-256 (viewer and up).</summary>
+    public async Task<DeviceFileContent> FileReadAsync(string token, DeviceSubject subject, string path, CancellationToken ct = default) =>
+        DeviceFiles.ParseContent(Ok(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/files/content?path=" + Uri.EscapeDataString(path), token, null, ct).ConfigureAwait(false))) ?? throw Unexpected();
 
     /// <summary>
     /// Saves a file (operator and up). With <paramref name="expectedSha256"/> the
     /// device refuses a file changed since it was opened (422 file_changed_since_read).
     /// Returns the saved bytes' SHA-256 for the next save.
     /// </summary>
-    public async Task<string> DeviceFileWriteAsync(string token, string deviceId, string path, byte[] content, string? expectedSha256, CancellationToken ct = default)
+    public async Task<string> FileWriteAsync(string token, DeviceSubject subject, string path, byte[] content, string? expectedSha256, CancellationToken ct = default)
     {
-        Ok(await SendAsync(HttpMethod.Put, Device(deviceId) + "/files/content", token, DeviceFiles.WriteBody(path, content, expectedSha256), ct).ConfigureAwait(false));
+        Ok(await SendAsync(HttpMethod.Put, SubjectPath(subject) + "/files/content", token, DeviceFiles.WriteBody(path, content, expectedSha256), ct).ConfigureAwait(false));
         return DeviceFiles.Sha256(content);
     }
 
     /// <summary>Yeni klasör (operator and up).</summary>
-    public async Task DeviceFileMkdirAsync(string token, string deviceId, string path, CancellationToken ct = default) =>
-        Ok(await SendAsync(HttpMethod.Post, Device(deviceId) + "/files/mkdir", token, new JsonObject { ["path"] = path }, ct).ConfigureAwait(false));
+    public async Task FileMkdirAsync(string token, DeviceSubject subject, string path, CancellationToken ct = default) =>
+        Ok(await SendAsync(HttpMethod.Post, SubjectPath(subject) + "/files/mkdir", token, new JsonObject { ["path"] = path }, ct).ConfigureAwait(false));
 
     /// <summary>Yeniden adlandır (operator and up).</summary>
-    public async Task DeviceFileMoveAsync(string token, string deviceId, string source, string destination, CancellationToken ct = default) =>
-        Ok(await SendAsync(HttpMethod.Post, Device(deviceId) + "/files/move", token, new JsonObject { ["source"] = source, ["destination"] = destination }, ct).ConfigureAwait(false));
+    public async Task FileMoveAsync(string token, DeviceSubject subject, string source, string destination, CancellationToken ct = default) =>
+        Ok(await SendAsync(HttpMethod.Post, SubjectPath(subject) + "/files/move", token, new JsonObject { ["source"] = source, ["destination"] = destination }, ct).ConfigureAwait(false));
 
     /// <summary>Sil (admin and up); a folder goes with what is in it when <paramref name="recursive"/>.</summary>
-    public async Task DeviceFileDeleteAsync(string token, string deviceId, string path, bool recursive, CancellationToken ct = default) =>
-        Ok(await SendAsync(HttpMethod.Post, Device(deviceId) + "/files/delete", token, new JsonObject { ["path"] = path, ["recursive"] = recursive }, ct).ConfigureAwait(false));
+    public async Task FileDeleteAsync(string token, DeviceSubject subject, string path, bool recursive, CancellationToken ct = default) =>
+        Ok(await SendAsync(HttpMethod.Post, SubjectPath(subject) + "/files/delete", token, new JsonObject { ["path"] = path, ["recursive"] = recursive }, ct).ConfigureAwait(false));
 
-    /// <summary>Starts a shell on the device (admin and up); returns its session id.</summary>
-    public async Task<string> DeviceTerminalStartAsync(string token, string deviceId, int cols, int rows, CancellationToken ct = default) =>
-        DeviceTerminal.ParseStart(Ok(await SendAsync(HttpMethod.Post, Device(deviceId) + "/terminal", token, DeviceTerminal.SizeBody(cols, rows), ct).ConfigureAwait(false))) ?? throw Unexpected();
+    /// <summary>Starts a shell (admin and up; an SSH server's runs as its SSH user); returns its session id.</summary>
+    public async Task<string> TerminalStartAsync(string token, DeviceSubject subject, int cols, int rows, CancellationToken ct = default) =>
+        DeviceTerminal.ParseStart(Ok(await SendAsync(HttpMethod.Post, SubjectPath(subject) + "/terminal", token, DeviceTerminal.SizeBody(cols, rows), ct).ConfigureAwait(false))) ?? throw Unexpected();
 
     /// <summary>The shell's output since the last read (at most 64 KiB; <see cref="TerminalChunk.RemainingBytes"/> says more waits).</summary>
-    public async Task<TerminalChunk> DeviceTerminalReadAsync(string token, string deviceId, string sessionId, CancellationToken ct = default) =>
-        DeviceTerminal.ParseChunk(Ok(await SendAsync(HttpMethod.Get, $"{Device(deviceId)}/terminal/{Uuid(sessionId)}", token, null, ct).ConfigureAwait(false))) ?? throw Unexpected();
+    public async Task<TerminalChunk> TerminalReadAsync(string token, DeviceSubject subject, string sessionId, CancellationToken ct = default) =>
+        DeviceTerminal.ParseChunk(Ok(await SendAsync(HttpMethod.Get, $"{SubjectPath(subject)}/terminal/{Uuid(sessionId)}", token, null, ct).ConfigureAwait(false))) ?? throw Unexpected();
 
     /// <summary>Keystrokes for the shell (64 KiB of base64 at most).</summary>
-    public async Task DeviceTerminalInputAsync(string token, string deviceId, string sessionId, byte[] data, CancellationToken ct = default) =>
-        Ok(await SendAsync(HttpMethod.Post, $"{Device(deviceId)}/terminal/{Uuid(sessionId)}/input", token, new JsonObject { ["dataBase64"] = Convert.ToBase64String(data) }, ct).ConfigureAwait(false));
+    public async Task TerminalInputAsync(string token, DeviceSubject subject, string sessionId, byte[] data, CancellationToken ct = default) =>
+        Ok(await SendAsync(HttpMethod.Post, $"{SubjectPath(subject)}/terminal/{Uuid(sessionId)}/input", token, new JsonObject { ["dataBase64"] = Convert.ToBase64String(data) }, ct).ConfigureAwait(false));
 
-    public async Task DeviceTerminalResizeAsync(string token, string deviceId, string sessionId, int cols, int rows, CancellationToken ct = default) =>
-        Ok(await SendAsync(HttpMethod.Post, $"{Device(deviceId)}/terminal/{Uuid(sessionId)}/resize", token, DeviceTerminal.SizeBody(cols, rows), ct).ConfigureAwait(false));
+    public async Task TerminalResizeAsync(string token, DeviceSubject subject, string sessionId, int cols, int rows, CancellationToken ct = default) =>
+        Ok(await SendAsync(HttpMethod.Post, $"{SubjectPath(subject)}/terminal/{Uuid(sessionId)}/resize", token, DeviceTerminal.SizeBody(cols, rows), ct).ConfigureAwait(false));
 
     /// <summary>Ends the shell (the window closed).</summary>
-    public async Task DeviceTerminalStopAsync(string token, string deviceId, string sessionId, CancellationToken ct = default) =>
-        Ok(await SendAsync(HttpMethod.Delete, $"{Device(deviceId)}/terminal/{Uuid(sessionId)}", token, null, ct).ConfigureAwait(false));
+    public async Task TerminalStopAsync(string token, DeviceSubject subject, string sessionId, CancellationToken ct = default) =>
+        Ok(await SendAsync(HttpMethod.Delete, $"{SubjectPath(subject)}/terminal/{Uuid(sessionId)}", token, null, ct).ConfigureAwait(false));
+
+    // The agent-device forms (a device id).
+
+    public Task<DeviceFileRoots> DeviceFileRootsAsync(string token, string deviceId, CancellationToken ct = default) =>
+        FileRootsAsync(token, ForDevice(deviceId), ct);
+
+    public Task<DeviceFileListing> DeviceFilesAsync(string token, string deviceId, string path, CancellationToken ct = default) =>
+        FilesAsync(token, ForDevice(deviceId), path, ct);
+
+    public Task<DeviceFileContent> DeviceFileReadAsync(string token, string deviceId, string path, CancellationToken ct = default) =>
+        FileReadAsync(token, ForDevice(deviceId), path, ct);
+
+    public Task<string> DeviceFileWriteAsync(string token, string deviceId, string path, byte[] content, string? expectedSha256, CancellationToken ct = default) =>
+        FileWriteAsync(token, ForDevice(deviceId), path, content, expectedSha256, ct);
+
+    public Task DeviceFileMkdirAsync(string token, string deviceId, string path, CancellationToken ct = default) =>
+        FileMkdirAsync(token, ForDevice(deviceId), path, ct);
+
+    public Task DeviceFileMoveAsync(string token, string deviceId, string source, string destination, CancellationToken ct = default) =>
+        FileMoveAsync(token, ForDevice(deviceId), source, destination, ct);
+
+    public Task DeviceFileDeleteAsync(string token, string deviceId, string path, bool recursive, CancellationToken ct = default) =>
+        FileDeleteAsync(token, ForDevice(deviceId), path, recursive, ct);
+
+    public Task<string> DeviceTerminalStartAsync(string token, string deviceId, int cols, int rows, CancellationToken ct = default) =>
+        TerminalStartAsync(token, ForDevice(deviceId), cols, rows, ct);
+
+    public Task<TerminalChunk> DeviceTerminalReadAsync(string token, string deviceId, string sessionId, CancellationToken ct = default) =>
+        TerminalReadAsync(token, ForDevice(deviceId), sessionId, ct);
+
+    public Task DeviceTerminalInputAsync(string token, string deviceId, string sessionId, byte[] data, CancellationToken ct = default) =>
+        TerminalInputAsync(token, ForDevice(deviceId), sessionId, data, ct);
+
+    public Task DeviceTerminalResizeAsync(string token, string deviceId, string sessionId, int cols, int rows, CancellationToken ct = default) =>
+        TerminalResizeAsync(token, ForDevice(deviceId), sessionId, cols, rows, ct);
+
+    public Task DeviceTerminalStopAsync(string token, string deviceId, string sessionId, CancellationToken ct = default) =>
+        TerminalStopAsync(token, ForDevice(deviceId), sessionId, ct);
 
     /// <summary>This app's own update progress for its device (downloading, installing, restarting, failed). Callers ignore failures.</summary>
     public async Task ReportUpdateProgressAsync(string token, string deviceId, string stage, int? percent, string? message, CancellationToken ct = default)

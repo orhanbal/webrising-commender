@@ -29,9 +29,12 @@ data class OpenedFile(
     val dirty: Boolean get() = text != null && (isNew || draft != text)
 }
 
-/** Dosyalar of one device: the allowed folders ([path] null), or one folder under [root]; and the open file. */
+/**
+ * Dosyalar of one device or shared SSH server ([ref]): the allowed folders ([path] null; an SSH
+ * server's home folder and "/"), or one folder under [root]; and the open file.
+ */
 data class FilesState(
-    val deviceId: String? = null,
+    val ref: PermissionRef? = null,
     val roots: List<String> = emptyList(),
     val fileWrites: Boolean = false,
     val root: String? = null,
@@ -49,9 +52,9 @@ data class FilesState(
     val confirmDiscard: Boolean = false,
 )
 
-/** Terminal of one device: the session and the lines shown. */
+/** Terminal of one device or shared SSH server ([ref]): the session and the lines shown. */
 data class TerminalState(
-    val deviceId: String? = null,
+    val ref: PermissionRef? = null,
     val sessionId: String? = null,
     val lines: List<String> = emptyList(),
     val starting: Boolean = false,
@@ -61,7 +64,8 @@ data class TerminalState(
 )
 
 /**
- * Dosyalar and Terminal for agent devices (REST under /api/devices/{id}/files and /terminal).
+ * Dosyalar and Terminal for agent devices (REST under /api/devices/{id}/files and /terminal) and
+ * shared SSH servers (the same under /api/ssh-targets/{target_id}).
  * Lives in [AppModel] (its scope), so a rotation keeps the session and the open file.
  */
 class DeviceWorkspace(
@@ -94,11 +98,16 @@ class DeviceWorkspace(
         _terminal.value = TerminalState()
     }
 
-    /** The person's language; the agent's own reason (422) as it wrote it. */
-    fun errorText(e: Throwable): String {
+    /** The person's language; the agent's own reason (422) as it wrote it. [ref]: what the request was for. */
+    fun errorText(e: Throwable, ref: PermissionRef?): String {
         if (e !is Api.Error.Http) return errorText(app, e)
-        return when (workspaceError(e.status, e.code)) {
+        val ssh = ref?.kind == PermissionKind.Ssh
+        return when (workspaceError(e.status, e.code, ssh = ssh, reason = e.reason)) {
             WorkspaceError.Offline -> app.getString(R.string.workspace_offline)
+            WorkspaceError.ConnectorOffline -> app.getString(R.string.ssh_connector_offline)
+            WorkspaceError.Readonly -> app.getString(R.string.ssh_readonly_notice)
+            WorkspaceError.SshNotFound -> app.getString(R.string.ssh_target_not_found)
+            WorkspaceError.TooLarge -> app.getString(if (ssh) R.string.files_too_large_ssh else R.string.files_too_large)
             WorkspaceError.NotFound -> app.getString(R.string.processes_not_found)
             WorkspaceError.Forbidden -> app.getString(R.string.workspace_forbidden)
             WorkspaceError.Device -> if (fileChangedSinceRead(e.code, e.serverMessage)) app.getString(R.string.files_changed_since_read)
@@ -108,47 +117,54 @@ class DeviceWorkspace(
         }
     }
 
+    /** A failure of Dosyalar; a read-only share's refusal also hides the change buttons from now on. */
     private fun failed(e: Exception, prefix: Int? = null) {
         if (e is Api.Error.Unauthorized) {
             unauthorized(e)
             return
         }
-        val text = errorText(e)
+        val ref = _files.value.ref
+        if (e is Api.Error.Http && ref?.kind == PermissionKind.Ssh &&
+            workspaceError(e.status, e.code, ssh = true, reason = e.reason) == WorkspaceError.Readonly
+        ) {
+            _files.update { if (it.ref != ref) it else it.copy(fileWrites = false) }
+        }
+        val text = errorText(e, ref)
         showError(if (prefix == null) text else app.getString(prefix, text))
     }
 
     // ---- Dosyalar ----
 
-    /** The screen opened for [deviceId]: the allowed folders, unless it is already showing that device. */
-    fun openFiles(deviceId: String) {
-        if (_files.value.deviceId == deviceId && _files.value.loaded) return
-        _files.value = FilesState(deviceId = deviceId)
-        scope.launch { load(deviceId) }
+    /** The screen opened for [ref]: the allowed folders, unless it is already showing that device. */
+    fun openFiles(ref: PermissionRef) {
+        if (_files.value.ref == ref && _files.value.loaded) return
+        _files.value = FilesState(ref = ref)
+        scope.launch { load(ref) }
     }
 
     fun refreshFiles() {
-        val deviceId = _files.value.deviceId ?: return
+        val ref = _files.value.ref ?: return
         _files.update { it.copy(refreshing = true) }
         scope.launch {
-            load(deviceId)
+            load(ref)
             _files.update { it.copy(refreshing = false) }
         }
     }
 
     /** Lists what is shown now: the roots, or the current folder. */
-    private suspend fun load(deviceId: String) {
+    private suspend fun load(ref: PermissionRef) {
         val api = api() ?: return
         val path = _files.value.path
         try {
             if (path == null) {
-                val roots = io { api.fileRoots(deviceId) }
+                val roots = io { api.fileRoots(ref) }
                 _files.update {
-                    if (it.deviceId != deviceId || it.path != null) it
+                    if (it.ref != ref || it.path != null) it
                     else it.copy(roots = roots.roots, fileWrites = roots.fileWrites, items = emptyList(), loaded = true, error = null)
                 }
             } else {
-                val items = io { api.listFiles(deviceId, path) }
-                _files.update { if (it.deviceId != deviceId || it.path != path) it else it.copy(items = items, loaded = true, error = null) }
+                val items = io { api.listFiles(ref, path) }
+                _files.update { if (it.ref != ref || it.path != path) it else it.copy(items = items, loaded = true, error = null) }
             }
         } catch (e: CancellationException) {
             throw e
@@ -157,15 +173,15 @@ class DeviceWorkspace(
                 unauthorized(e)
                 return
             }
-            _files.update { if (it.deviceId != deviceId || it.path != path) it else it.copy(loaded = true, error = errorText(e)) }
+            _files.update { if (it.ref != ref || it.path != path) it else it.copy(loaded = true, error = errorText(e, ref)) }
         }
     }
 
     /** Into a folder: [root] is the allowed folder it is under ("up" stops there). */
     fun enterFolder(root: String, path: String) {
-        val deviceId = _files.value.deviceId ?: return
+        val ref = _files.value.ref ?: return
         _files.update { it.copy(root = root, path = path, items = emptyList(), loaded = false, error = null) }
-        scope.launch { load(deviceId) }
+        scope.launch { load(ref) }
     }
 
     /** Back inside the screen: closes the editor, then goes up a folder, then to the roots. false: already at the roots. */
@@ -182,7 +198,7 @@ class DeviceWorkspace(
         val parent = parentPath(path, root)
         if (parent == null) {
             _files.update { it.copy(root = null, path = null, items = emptyList(), error = null) }
-            s.deviceId?.let { id -> scope.launch { load(id) } }
+            s.ref?.let { id -> scope.launch { load(id) } }
         } else {
             enterFolder(root, parent)
         }
@@ -194,15 +210,15 @@ class DeviceWorkspace(
     fun keepEditing() = _files.update { it.copy(confirmDiscard = false) }
 
     fun openFile(item: FileItem) {
-        val deviceId = _files.value.deviceId ?: return
+        val ref = _files.value.ref ?: return
         val api = api() ?: return
         if (_files.value.opening) return
         _files.update { it.copy(opening = true) }
         scope.launch {
             try {
-                val content = io { api.readFile(deviceId, item.path) }
+                val content = io { api.readFile(ref, item.path) }
                 _files.update {
-                    if (it.deviceId != deviceId) it
+                    if (it.ref != ref) it
                     else it.copy(
                         opened = OpenedFile(
                             item.path, item.name, content.text, content.base64, content.sha256,
@@ -225,7 +241,7 @@ class DeviceWorkspace(
     /** Saves the open text file; refused by the agent when the file changed since it was opened. */
     fun saveFile() {
         val s = _files.value
-        val deviceId = s.deviceId ?: return
+        val ref = s.ref ?: return
         val opened = s.opened ?: return
         if (opened.text == null || s.saving) return
         val api = api() ?: return
@@ -234,7 +250,7 @@ class DeviceWorkspace(
         _files.update { it.copy(saving = true) }
         scope.launch {
             try {
-                io { api.writeFile(deviceId, opened.path, bytes, if (opened.isNew) null else opened.sha256) }
+                io { api.writeFile(ref, opened.path, bytes, if (opened.isNew) null else opened.sha256) }
                 val sha = sha256Hex(bytes)
                 _files.update { st ->
                     val now = st.opened
@@ -242,7 +258,7 @@ class DeviceWorkspace(
                     else st.copy(opened = now.copy(text = draft, sha256 = sha, size = bytes.size.toLong(), isNew = false))
                 }
                 showMessage(app.getString(R.string.files_saved, opened.name))
-                load(deviceId)
+                load(ref)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -283,14 +299,14 @@ class DeviceWorkspace(
     }
 
     /** One change, then the folder is listed again. */
-    private fun action(failedText: Int, block: (Api, String) -> Unit) {
-        val deviceId = _files.value.deviceId ?: return
+    private fun action(failedText: Int, block: (Api, PermissionRef) -> Unit) {
+        val ref = _files.value.ref ?: return
         val api = api() ?: return
         if (_files.value.busy) return
         _files.update { it.copy(busy = true) }
         scope.launch {
             try {
-                io { block(api, deviceId) }
+                io { block(api, ref) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -298,69 +314,69 @@ class DeviceWorkspace(
             } finally {
                 _files.update { it.copy(busy = false) }
             }
-            load(deviceId)
+            load(ref)
         }
     }
 
     // ---- Terminal ----
 
     /**
-     * The view knows its size: start a session for [deviceId] (or resize the one running). A session
+     * The view knows its size: start a session for [ref] (or resize the one running). A session
      * of another device is ended first.
      */
-    fun startTerminal(deviceId: String, cols: Int, rows: Int) {
+    fun startTerminal(ref: PermissionRef, cols: Int, rows: Int) {
         val s = _terminal.value
-        if (s.deviceId != null && s.deviceId != deviceId) stopSession()
-        if (s.deviceId == deviceId && s.sessionId != null && !s.closed) {
+        if (s.ref != null && s.ref != ref) stopSession()
+        if (s.ref == ref && s.sessionId != null && !s.closed) {
             resizeTerminal(cols, rows)
             return
         }
         lastSize = cols to rows
-        if (s.deviceId == deviceId && (s.starting || s.closed)) return
-        begin(deviceId, cols, rows)
+        if (s.ref == ref && (s.starting || s.closed)) return
+        begin(ref, cols, rows)
     }
 
     /** "Yeniden başlat" after the session closed. */
     fun restartTerminal() {
         val s = _terminal.value
-        val deviceId = s.deviceId ?: return
+        val ref = s.ref ?: return
         val (cols, rows) = lastSize ?: (80 to 24)
         stopSession()
-        begin(deviceId, cols, rows)
+        begin(ref, cols, rows)
     }
 
-    private fun begin(deviceId: String, cols: Int, rows: Int) {
+    private fun begin(ref: PermissionRef, cols: Int, rows: Int) {
         val api = api() ?: return
         buffer.clear()
         input.clear()
         lastSize = cols to rows
-        _terminal.value = TerminalState(deviceId = deviceId, starting = true)
+        _terminal.value = TerminalState(ref = ref, starting = true)
         startJob = scope.launch {
             try {
-                val id = io { api.terminalStart(deviceId, cols, rows) }
+                val id = io { api.terminalStart(ref, cols, rows) }
                 lastOutputAt = System.currentTimeMillis()
-                _terminal.update { if (it.deviceId != deviceId) it else it.copy(sessionId = id, starting = false, error = null) }
+                _terminal.update { if (it.ref != ref) it else it.copy(sessionId = id, starting = false, error = null) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (e is Api.Error.Unauthorized) unauthorized(e)
-                _terminal.update { if (it.deviceId != deviceId) it else it.copy(starting = false, closed = true, error = errorText(e)) }
+                _terminal.update { if (it.ref != ref) it else it.copy(starting = false, closed = true, error = errorText(e, ref)) }
             }
         }
     }
 
     /** While the screen is shown and the app is in front: reads the output (see [TerminalPoll]). */
-    suspend fun runTerminal(deviceId: String) {
+    suspend fun runTerminal(ref: PermissionRef) {
         while (true) {
             val s = _terminal.value
             val sessionId = s.sessionId
             val api = api()
-            if (s.deviceId != deviceId || sessionId == null || s.closed || api == null) {
+            if (s.ref != ref || sessionId == null || s.closed || api == null) {
                 delay(200)
                 continue
             }
             val wait = try {
-                val chunk = io { api.terminalRead(deviceId, sessionId) }
+                val chunk = io { api.terminalRead(ref, sessionId) }
                 val now = System.currentTimeMillis()
                 if (_terminal.value.sessionId == sessionId && chunk.data.isNotEmpty()) {
                     buffer.feed(chunk.data)
@@ -389,8 +405,8 @@ class DeviceWorkspace(
         val closed = e is Api.Error.Http && (terminalSessionClosed(e.status, e.code, e.serverMessage) || e.status == 409)
         _terminal.update {
             if (it.sessionId != sessionId) it
-            else if (closed) it.copy(closed = true, error = if (e is Api.Error.Http && e.status == 409) errorText(e) else null)
-            else it.copy(error = errorText(e))
+            else if (closed) it.copy(closed = true, error = if (e is Api.Error.Http && e.status == 409) errorText(e, it.ref) else null)
+            else it.copy(error = errorText(e, it.ref))
         }
         if (closed) {
             input.clear()
@@ -403,13 +419,13 @@ class DeviceWorkspace(
         if (lastSize == cols to rows) return
         lastSize = cols to rows
         val s = _terminal.value
-        val deviceId = s.deviceId ?: return
+        val ref = s.ref ?: return
         val sessionId = s.sessionId ?: return
         val api = api() ?: return
         resizeJob?.cancel()
         resizeJob = scope.launch {
             delay(300)
-            runCatching { io { api.terminalResize(deviceId, sessionId, cols, rows) } }
+            runCatching { io { api.terminalResize(ref, sessionId, cols, rows) } }
         }
     }
 
@@ -417,7 +433,7 @@ class DeviceWorkspace(
     fun sendTerminal(text: String) {
         if (text.isEmpty()) return
         val s = _terminal.value
-        val deviceId = s.deviceId ?: return
+        val ref = s.ref ?: return
         val sessionId = s.sessionId ?: return
         if (s.closed) return
         val api = api() ?: return
@@ -428,14 +444,16 @@ class DeviceWorkspace(
             while (true) {
                 val bytes = input.take() ?: break
                 try {
-                    io { api.terminalInput(deviceId, sessionId, bytes) }
+                    io { api.terminalInput(ref, sessionId, bytes) }
                     lastOutputAt = System.currentTimeMillis()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     input.clear()
                     sessionFailed(sessionId, e)
-                    if (!_terminal.value.closed && e !is Api.Error.Unauthorized) failed(e, R.string.terminal_send_failed)
+                    if (!_terminal.value.closed && e !is Api.Error.Unauthorized) {
+                        showError(app.getString(R.string.terminal_send_failed, errorText(e, ref)))
+                    }
                     break
                 }
             }
@@ -456,11 +474,11 @@ class DeviceWorkspace(
         input.clear()
         buffer.clear()
         lastSize = null
-        val deviceId = s.deviceId
+        val ref = s.ref
         val sessionId = s.sessionId
         val api = api()
-        if (deviceId != null && sessionId != null && !s.closed && api != null) {
-            scope.launch(NonCancellable) { runCatching { io { api.terminalStop(deviceId, sessionId) } } }
+        if (ref != null && sessionId != null && !s.closed && api != null) {
+            scope.launch(NonCancellable) { runCatching { io { api.terminalStop(ref, sessionId) } } }
         }
         _terminal.update { it.copy(sessionId = null) }
     }

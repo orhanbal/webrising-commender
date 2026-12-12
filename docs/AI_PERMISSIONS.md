@@ -251,3 +251,14 @@ routine commands per server.
   `process_exec` on every trust level and with an approval.
 - `targets_list` shows `trust`, `run_as`, `root_capable` and `safety_net` for
   SSH targets too.
+- **Terminal is app-only:** the WECOMMANDER apps open a shell and the Files
+  screen on a shared SSH server from its monitoring card (P1f,
+  `/api/ssh-targets/:id/terminal…` and `…/files…`, the agent devices' routes
+  and answers). The admin's click is the approval; a read-only share browses
+  and reads files only. These app calls always run as the SSH user, even on a
+  target set to run as root (the person may type `sudo` in the shell). For AI
+  clients nothing changes: `terminal_*` on an SSH target answers
+  `unsupported_for_target` and `capabilities.terminal` stays false; the
+  computer also refuses them unless the gateway marks the call as an app's.
+  Shell start/stop and file changes are audited (`app.terminal_start|stop`,
+  `app.fs_*`); reads, output polls and keystrokes are not.

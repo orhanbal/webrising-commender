@@ -468,5 +468,8 @@
  "Alarm bildirimleri": "Alert notifications",
  "Disk {0} dolu": "Disk {0} full",
  "İşlemci {0}": "CPU {0}",
- "Bellek {0} dolu": "Memory {0} full"
+ "Bellek {0} dolu": "Memory {0} full",
+ "Bu sunucuda bir terminal aç.": "Open a terminal on this server.",
+ "Bu sunucudaki dosyaları gör; salt okunur paylaşılmıyorsa düzenle.": "See the files on this server; edit them unless it is shared read-only.",
+ "Dosya çok büyük (en fazla {0}).": "The file is too large (at most {0})."
 }

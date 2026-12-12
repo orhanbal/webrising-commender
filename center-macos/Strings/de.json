@@ -468,5 +468,8 @@
  "Alarm bildirimleri": "Alarmbenachrichtigungen",
  "Disk {0} dolu": "Datenträger {0} voll",
  "İşlemci {0}": "CPU {0}",
- "Bellek {0} dolu": "Arbeitsspeicher {0} voll"
+ "Bellek {0} dolu": "Arbeitsspeicher {0} voll",
+ "Bu sunucuda bir terminal aç.": "Ein Terminal auf diesem Server öffnen.",
+ "Bu sunucudaki dosyaları gör; salt okunur paylaşılmıyorsa düzenle.": "Dateien auf diesem Server ansehen; bearbeiten, sofern er nicht schreibgeschützt geteilt ist.",
+ "Dosya çok büyük (en fazla {0}).": "Die Datei ist zu groß (höchstens {0})."
 }

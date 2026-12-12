@@ -4,10 +4,11 @@ using System.Text.Json.Nodes;
 
 namespace Wecommander.Center.Core;
 
-// Dosyalar screen: an agent device's allowed folders over the gateway
-// (GET /api/devices/{id}/files[?path=], GET|PUT …/files/content,
-// POST …/files/mkdir|move|delete). The window is App/DeviceFilesWindow.cs;
-// reading the replies, order, paths and the texts are here and tested.
+// Dosyalar screen: an agent device's allowed folders, or a shared SSH
+// server's home and "/", over the gateway (GET {base}/files[?path=],
+// GET|PUT …/files/content, POST …/files/mkdir|move|delete, where {base} is
+// DeviceSubject.BasePath). The window is App/DeviceFilesWindow.cs; reading
+// the replies, order, paths and the texts are here and tested.
 
 public enum DeviceFileKind { Directory, File, Other }
 
@@ -217,8 +218,18 @@ public static class DeviceFiles
         return body;
     }
 
-    /// <summary>Largest file the screen opens (the agent refuses bigger ones).</summary>
+    /// <summary>Largest file the screen opens on an agent device (the agent refuses bigger ones).</summary>
     public const ulong MaxOpenBytes = 2 * 1024 * 1024;
+
+    /// <summary>Largest file read or saved on an SSH server (the gateway answers 413 file_too_large above it).</summary>
+    public const ulong SshMaxOpenBytes = 1024 * 1024;
+
+    /// <summary>The subject's limit: 1 MiB on an SSH server, 2 MiB on a device.</summary>
+    public static ulong MaxBytesFor(DeviceSubject? subject) => subject is { IsSsh: true } ? SshMaxOpenBytes : MaxOpenBytes;
+
+    /// <summary>Whether a listed file is known to be over the subject's limit (opening it would be refused).</summary>
+    public static bool TooLargeToOpen(DeviceFileItem item, DeviceSubject? subject) =>
+        !item.IsDirectory && item.Size is { } size && size > MaxBytesFor(subject);
 
     // ---- texts ----
 
@@ -236,12 +247,25 @@ public static class DeviceFiles
         : L.F("{0} silinsin mi?", item.Name);
 
     public static string WritesOff => L.T("Bu cihazda dosya yazma kapalı.");
+
+    /// <summary>The line when files cannot be changed: a server shared read-only says so, a device that its file writes are off.</summary>
+    public static string WritesOffFor(DeviceSubject? subject) => subject is { IsSsh: true } ? DeviceSubject.ReadOnlyNote : WritesOff;
+
+    /// <summary>"Dosya çok büyük; en çok 1 MB açılabilir."</summary>
+    public static string TooLarge(DeviceSubject? subject) => L.F("Dosya çok büyük; en çok {0} açılabilir.", Sizes.Bytes(MaxBytesFor(subject)));
     public static string NotText => L.T("Bu dosya metin değil.");
     public static string ChangedSinceRead => L.T("Dosya siz açtıktan sonra değişti. Yeniden açıp tekrar deneyin.");
 
-    /// <summary>A failure as one line, never empty: the device's own text for a 422.</summary>
-    public static string Error(Exception e) => e switch
+    /// <summary>
+    /// A failure as one line, never empty: an SSH server's own failures first
+    /// (its computer offline, shared read-only, not found), a file over the
+    /// limit (413), then the device's own text for a 422.
+    /// </summary>
+    public static string Error(Exception e, DeviceSubject? subject = null) => e switch
     {
+        _ when DeviceSubject.SshErrorText(e, subject?.IsSsh ?? false) is { } ssh => ssh,
+        GatewayException { Status: 413 } => TooLarge(subject),
+        GatewayException { Code: "file_too_large" } g when string.IsNullOrWhiteSpace(g.ServerMessage) => TooLarge(subject),
         GatewayException g when Mentions(g, "file_changed_since_read") => ChangedSinceRead,
         _ => DeviceWorkspace.Error(e),
     };

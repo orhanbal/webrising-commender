@@ -134,9 +134,11 @@ fun Root(model: AppModel, activity: MainActivity) {
     // Servisler of one agent device or shared SSH server (PermissionRef.encode(); its Loglar open over it from the model).
     var servicesFor by rememberSaveable { mutableStateOf<String?>(null) }
     val servicesRef = PermissionRef.decode(servicesFor)
-    // Terminal and Dosyalar of one agent device, inside the app.
-    var terminalDevice by rememberSaveable { mutableStateOf<String?>(null) }
-    var filesDevice by rememberSaveable { mutableStateOf<String?>(null) }
+    // Terminal and Dosyalar of one agent device or shared SSH server, inside the app (PermissionRef.encode()).
+    var terminalFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val terminalRef = PermissionRef.decode(terminalFor)
+    var filesFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val filesRef = PermissionRef.decode(filesFor)
     // Yapay zekâ yetkileri of a device or a shared SSH server (PermissionRef.encode()).
     var permissionsFor by rememberSaveable { mutableStateOf<String?>(null) }
     val permissionsRef = PermissionRef.decode(permissionsFor)
@@ -147,8 +149,8 @@ fun Root(model: AppModel, activity: MainActivity) {
         model.closeContainerLogs()
         servicesFor = null
         model.closeServiceLogs()
-        terminalDevice = null
-        filesDevice = null
+        terminalFor = null
+        filesFor = null
         permissionsFor = null
         tasksOpen = false
     }
@@ -166,13 +168,13 @@ fun Root(model: AppModel, activity: MainActivity) {
         if (openRequest != null && signedIn) activity.openRequest.value = null
     }
     val subScreen = signedIn &&
-        (processesDevice != null || containersRef != null || servicesRef != null || terminalDevice != null || filesDevice != null || permissionsRef != null || tasksOpen)
+        (processesDevice != null || containersRef != null || servicesRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen)
     // Back inside Dosyalar first closes the editor and goes up a folder.
     val back: () -> Unit = {
         when {
             permissionsRef != null -> permissionsFor = null
-            filesDevice != null -> if (!model.workspace.filesBack()) filesDevice = null
-            terminalDevice != null -> terminalDevice = null
+            filesRef != null -> if (!model.workspace.filesBack()) filesFor = null
+            terminalRef != null -> terminalFor = null
             processesDevice != null -> processesDevice = null
             containersRef != null -> if (containerLogs.container != null) model.closeContainerLogs() else containersFor = null
             servicesRef != null -> if (serviceLogs.unit != null) model.closeServiceLogs() else servicesFor = null
@@ -180,15 +182,15 @@ fun Root(model: AppModel, activity: MainActivity) {
         }
     }
     BackHandler(enabled = subScreen) { back() }
-    val openDevice = filesDevice ?: terminalDevice ?: processesDevice ?: containersRef?.id ?: servicesRef?.id
+    val openDevice = filesRef?.id ?: terminalRef?.id ?: processesDevice ?: containersRef?.id ?: servicesRef?.id
     val deviceName = openDevice?.let { id ->
         monitor.items.firstOrNull { it.id == id }?.name ?: state.devices.firstOrNull { it.id == id }?.name ?: stringResource(R.string.unknown_device)
     }
-    val windowsDevice = terminalDevice?.let { id ->
+    val windowsDevice = terminalRef?.takeIf { it.kind == PermissionKind.Device }?.id?.let { id ->
         (monitor.items.firstOrNull { it.id == id }?.platform ?: state.devices.firstOrNull { it.id == id }?.platform) == "windows"
     } ?: false
-    val onTerminal: (String) -> Unit = { closeSubScreens(); terminalDevice = it }
-    val onFiles: (String) -> Unit = { closeSubScreens(); filesDevice = it }
+    val onTerminal: (PermissionRef) -> Unit = { closeSubScreens(); terminalFor = it.encode() }
+    val onFiles: (PermissionRef) -> Unit = { closeSubScreens(); filesFor = it.encode() }
     val onContainers: (PermissionRef) -> Unit = { closeSubScreens(); containersFor = it.encode() }
     val logsContainer = containerLogs.container?.takeIf { containersRef != null && containerLogs.ref == containersRef }
     val onServices: (PermissionRef) -> Unit = { closeSubScreens(); servicesFor = it.encode() }
@@ -226,10 +228,10 @@ fun Root(model: AppModel, activity: MainActivity) {
                         permissionsRef != null -> IconButton(onClick = { model.permissions.reload() }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
-                        filesDevice != null -> IconButton(onClick = { model.workspace.refreshFiles() }) {
+                        filesRef != null -> IconButton(onClick = { model.workspace.refreshFiles() }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
-                        terminalDevice != null -> {}
+                        terminalRef != null -> {}
                         device != null -> IconButton(onClick = { model.refreshProcesses(device) }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
@@ -265,8 +267,8 @@ fun Root(model: AppModel, activity: MainActivity) {
                     when {
                         state.phase != Phase.SignedIn -> stringResource(R.string.app_name)
                         permissionsName != null -> stringResource(R.string.permissions_title, permissionsName)
-                        deviceName != null && filesDevice != null -> stringResource(R.string.files_title, deviceName)
-                        deviceName != null && terminalDevice != null -> stringResource(R.string.terminal_title, deviceName)
+                        deviceName != null && filesRef != null -> stringResource(R.string.files_title, deviceName)
+                        deviceName != null && terminalRef != null -> stringResource(R.string.terminal_title, deviceName)
                         logsContainer != null -> stringResource(R.string.container_logs_title, logsContainer.label)
                         deviceName != null && containersRef != null -> stringResource(R.string.containers_title, deviceName)
                         logsService != null -> stringResource(serviceLogsTitle(logsService.unit, servicesPlatform), logsService.unit)
@@ -344,10 +346,10 @@ fun Root(model: AppModel, activity: MainActivity) {
             )
             Phase.SignedIn -> if (permissionsRef != null) {
                 AiPermissionsScreen(permissionsRef, permissions, modifier, model.permissions)
-            } else if (filesDevice != null) {
-                FilesScreen(filesDevice!!, state, files, modifier.consumeWindowInsets(padding), model.workspace)
-            } else if (terminalDevice != null) {
-                TerminalScreen(terminalDevice!!, windowsDevice, terminal, modifier.consumeWindowInsets(padding), model.workspace)
+            } else if (filesRef != null) {
+                FilesScreen(filesRef, state, files, modifier.consumeWindowInsets(padding), model.workspace)
+            } else if (terminalRef != null) {
+                TerminalScreen(terminalRef, windowsDevice, terminal, modifier.consumeWindowInsets(padding), model.workspace)
             } else if (processesDevice != null) {
                 ProcessesScreen(processesDevice!!, state, processes, modifier, model, killBlocked = processesKillBlocked)
             } else if (containersRef != null) {
@@ -401,7 +403,9 @@ fun Root(model: AppModel, activity: MainActivity) {
                 Tab.Devices -> DevicesScreen(
                     state, modifier, model, onRefresh = { model.refresh() },
                     onProcesses = { processesKillBlocked = false; processesDevice = it }, onTasks = { tasksOpen = true },
-                    onTerminal = onTerminal, onFiles = onFiles, onPermissions = onPermissions,
+                    onTerminal = { onTerminal(HostSubject.device(it).ref) },
+                    onFiles = { onFiles(HostSubject.device(it).ref) },
+                    onPermissions = onPermissions,
                     onContainers = { onContainers(HostSubject.device(it).ref) },
                     onServices = { onServices(HostSubject.device(it).ref) },
                 )

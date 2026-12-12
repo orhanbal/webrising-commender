@@ -52,7 +52,61 @@ async function tool(token, name, args) {
   return { isError: r.result?.isError === true, data };
 }
 
-const app = { running: false, seen: [], loop: null };
+const app = { running: false, seen: [], loop: null, files: new Map(), shells: new Map() };
+/** Like wecommander-core for the app's Files (SFTP) and Terminal on an SSH
+ *  server: null when the call is not one of those. */
+function fakeWorkspace(call) {
+  const a = call.args;
+  const fail = (error, message) => ({ fail: { ok: false, error, message } });
+  if (call.tool.startsWith("terminal_")) {
+    if (a.app !== true || typeof a.scope !== "string") return fail("unsupported_for_target", "app only");
+    if (call.tool === "terminal_start") {
+      if (!call.approved) return fail("approval_required", "needs approval");
+      const id = crypto.randomUUID();
+      app.shells.set(id, { scope: a.scope, host: a.target, out: "ayse@web-1:~$ " });
+      return { result: { sessionId: id } };
+    }
+    const shell = app.shells.get(a.session_id);
+    if (!shell || shell.scope !== a.scope || shell.host !== a.target) return fail("session_not_found", "terminal session not found");
+    if (call.tool === "terminal_read") {
+      const text = shell.out;
+      shell.out = "";
+      return { result: { bytes: text.length, dataBase64: Buffer.from(text).toString("base64"), text, remainingBytes: 0, promptDetected: false } };
+    }
+    if (call.tool === "terminal_input") {
+      if (!call.approved) return fail("approval_required", "needs approval");
+      shell.out += Buffer.from(a.data_base64, "base64").toString();
+      return { result: { ok: true } };
+    }
+    if (call.tool === "terminal_stop") app.shells.delete(a.session_id);
+    return { result: { ok: true } };
+  }
+  if (!call.tool.startsWith("fs_")) return null;
+  const home = "/home/ayse";
+  const path = a.path === "~" ? home : a.path;
+  switch (call.tool) {
+    case "fs_stat": return { result: { path, kind: "dir", isFile: false, isDirectory: true, size: 4096 } };
+    case "fs_list": {
+      const entries = [...app.files.keys()].filter((f) => f.startsWith(path + "/") && !f.slice(path.length + 1).includes("/"))
+        .map((f) => ({ name: f.slice(path.length + 1), path: f, kind: app.files.get(f) === null ? "dir" : "file", size: (app.files.get(f) ?? "").length }));
+      return { result: { path, entries: [...entries, { name: "link", path: path + "/link", kind: "link", size: 1 }], truncated: false } };
+    }
+    case "fs_read":
+      if (path.endsWith("/big.iso")) return fail("file_too_large", `file exceeds read limit of ${a.max_bytes} bytes`);
+      if (typeof app.files.get(path) !== "string") return fail("fs_error", "no such file");
+      return { result: { path, encoding: "utf8", size: app.files.get(path).length, content: app.files.get(path) } };
+    case "fs_write": {
+      const content = Buffer.from(a.content_base64, "base64").toString();
+      if (a.expected_sha256 && sha256(app.files.get(path) ?? "") !== a.expected_sha256) return fail("stale_content", "the file changed");
+      app.files.set(path, content);
+      return { result: { path, size: content.length, sha256: sha256(content) } };
+    }
+    case "fs_mkdir": app.files.set(path, null); return { result: { path, created: true } };
+    case "fs_move": app.files.set(a.destination, app.files.get(a.source)); app.files.delete(a.source); return { result: { ok: true } };
+    case "fs_delete": app.files.delete(path); return { result: { path, deleted: true } };
+  }
+  return null;
+}
 function startApp(centerToken) {
   app.running = true;
   app.loop = (async () => {
@@ -61,6 +115,11 @@ function startApp(centerToken) {
       assert.equal(claim.status, 200, JSON.stringify(claim.body));
       for (const call of claim.body.items) {
         app.seen.push(call);
+        const workspace = fakeWorkspace(call);
+        if (workspace) {
+          await http(centerToken, "POST", `/api/center/connector/calls/${call.id}/result`, workspace.fail ?? { ok: true, result: workspace.result });
+          continue;
+        }
         const result = call.tool === "docker_containers_list"
           ? { dockerInstalled: true, daemons: [{ daemon: "system", label: "Docker", containers: [
             { id: "a".repeat(64), name: "web", image: "nginx", state: "running", status: "Up 1 hour (unhealthy)" }] }] }
@@ -365,6 +424,105 @@ try {
     assert.ok(rows.some((a) => a.tool === "app.machine_power" && a.outcome === "denied"));
     assert.equal((await db.query("select count(*)::int as n from power_operations where organization_id=$1 and ssh_target_id=$2",
       [org, web])).rows[0].n, 1);
+  }
+
+  // Files and Terminal of the apps on an SSH server (P1f): the device
+  // routes' shapes; the admin's click is the approval; read-only browses
+  // only; another member sees nothing; an offline computer is 409; AI
+  // clients never get the terminal.
+  {
+    const r = (t, p) => `/api/ssh-targets/${t}/${p}`;
+    app.files.set("/home/ayse/notes.txt", "hello");
+    let res = await http(pc.token, "GET", r(web, "files"));
+    assert.deepEqual([res.status, res.body], [200, { path: null, roots: ["/home/ayse", "/"], fileWrites: true }], JSON.stringify(res.body));
+    res = await http(pc.token, "GET", r(ro, "files"));
+    assert.equal(res.body.fileWrites, false, "read-only share: browse and read only");
+    res = await http(pc.token, "GET", r(web, "files") + "?path=" + encodeURIComponent("/home/ayse"));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.items.map((i) => [i.name, i.type]), [["notes.txt", "file"], ["link", "other"]]);
+    assert.equal(res.body.entries, undefined);
+    res = await http(pc.token, "GET", r(web, "files/content") + "?path=" + encodeURIComponent("/home/ayse/notes.txt"));
+    assert.deepEqual([res.status, res.body.content, res.body.sha256], [200, "hello", sha256("hello")]);
+    assert.equal(app.seen.at(-1).args.max_bytes, 1024 * 1024, "SSH files are read up to 1 MiB");
+    res = await http(pc.token, "GET", r(web, "files/content") + "?path=/home/ayse/big.iso");
+    assert.deepEqual([res.status, res.body.error], [413, "file_too_large"]);
+    const big = Buffer.alloc(1024 * 1024 + 1, 97).toString("base64");
+    res = await http(pc.token, "PUT", r(web, "files/content"), { path: "/home/ayse/big.txt", contentBase64: big });
+    assert.deepEqual([res.status, res.body.error], [413, "file_too_large"], "over 1 MiB is not sent to the computer");
+    res = await http(pc.token, "PUT", r(web, "files/content"),
+      { path: "/home/ayse/notes.txt", contentBase64: Buffer.from("hello world").toString("base64"), expectedSha256: sha256("hello") });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(app.files.get("/home/ayse/notes.txt"), "hello world");
+    const save = app.seen.at(-1);
+    assert.deepEqual([save.tool, save.approved, save.args.expected_sha256], ["fs_write", true, sha256("hello")]);
+    assert.equal((await http(pc.token, "POST", r(web, "files/mkdir"), { path: "/home/ayse/new" })).status, 200);
+    assert.equal((await http(pc.token, "POST", r(web, "files/move"), { source: "/home/ayse/notes.txt", destination: "/home/ayse/new/notes.txt" })).status, 200);
+    assert.equal(app.files.get("/home/ayse/new/notes.txt"), "hello world");
+    assert.equal((await http(pc.token, "POST", r(web, "files/delete"), { path: "/home/ayse/new", recursive: true })).status, 200);
+    assert.equal(app.seen.at(-1).args.recursive, true);
+    assert.equal((await http(pc.token, "POST", r(web, "files/mkdir"), { path: "/x", extra: 1 })).status, 400);
+    // Read-only share: list and read work; save, delete and the terminal are refused before the computer.
+    assert.equal((await http(pc.token, "GET", r(ro, "files") + "?path=/home/ayse")).status, 200);
+    let n = app.seen.length;
+    for (const [method, p, body] of [["PUT", "files/content", { path: "/x", contentBase64: "eA==" }],
+      ["POST", "files/delete", { path: "/x" }], ["POST", "files/mkdir", { path: "/x" }], ["POST", "terminal", { cols: 80, rows: 24 }]]) {
+      const refused = await http(pc.token, method, r(ro, p), body);
+      assert.deepEqual([refused.status, refused.body.error], [403, "readonly_preset"], p);
+    }
+    assert.equal(app.seen.length, n);
+    // Terminal: start, type, read, resize, stop; the same "not found" as the agent afterwards.
+    res = await http(pc.token, "POST", r(web, "terminal"), { cols: 120, rows: 40 });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const sid = res.body.sessionId;
+    const started = app.seen.at(-1);
+    assert.deepEqual([started.tool, started.approved, started.args.cols, started.args.app, started.args.run_as], ["terminal_start", true, 120, true, undefined]);
+    assert.match(started.args.scope, /^[0-9a-f-]{36}:/, "scoped to the organization and actor");
+    res = await http(pc.token, "GET", r(web, `terminal/${sid}`));
+    assert.deepEqual([res.status, res.body.text, res.body.remainingBytes], [200, "ayse@web-1:~$ ", 0]);
+    assert.equal(app.seen.at(-1).args.wait_ms, 1500);
+    res = await http(pc.token, "POST", r(web, `terminal/${sid}/input`), { dataBase64: Buffer.from("ls\n").toString("base64") });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(app.seen.at(-1).approved, true);
+    assert.equal((await http(pc.token, "GET", r(web, `terminal/${sid}`))).body.text, "ls\n");
+    assert.equal((await http(pc.token, "POST", r(web, `terminal/${sid}/resize`), { cols: 80, rows: 24 })).status, 200);
+    assert.equal((await http(otherSession, "GET", r(web, `terminal/${sid}`))).status, 404, "another member: no such server");
+    assert.equal((await http(otherSession, "GET", r(web, "files"))).status, 404);
+    assert.equal((await http(pc.token, "DELETE", r(web, `terminal/${sid}`))).status, 200);
+    res = await http(pc.token, "GET", r(web, `terminal/${sid}`));
+    assert.deepEqual([res.status, res.body.error], [422, "terminal session not found"]);
+    // AI clients: the terminal is not a tool of SSH targets; capabilities say so.
+    n = app.seen.length;
+    for (const name of ["terminal_start", "terminal_read", "terminal_input"]) {
+      const ai = await tool(ownerMcp, name, { target: web, session_id: sid, data_base64: "bHMK" });
+      assert.equal(ai.data.error, "unsupported_for_target", `${name}: ${JSON.stringify(ai.data)}`);
+    }
+    assert.equal(app.seen.length, n);
+    const view = (await tool(ownerMcp, "targets_list", {})).data.targets.find((t) => t.target_id === web);
+    assert.equal(view.capabilities.terminal, false);
+    // App files never run as root, even on a server set to run_as root.
+    await publish(shared);
+    assert.equal((await http(ownerSession, "PUT", route(dbTarget, "run-as"), { runAs: "root", currentPassword: password })).status, 200);
+    res = await http(pc.token, "PUT", r(dbTarget, "files/content"), { path: "/etc/motd", contentBase64: "eA==" });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual([app.seen.at(-1).tool, app.seen.at(-1).args.run_as], ["fs_write", undefined]);
+    assert.equal((await http(ownerSession, "PUT", route(dbTarget, "run-as"), { runAs: "user" })).status, 200);
+    // The computer is off: 409 connector_offline.
+    app.running = false;
+    await app.loop;
+    await db.query("update management_centers set connector_seen_at=now()-interval '10 minutes' where id=$1", [pc.id]);
+    res = await http(ownerSession, "GET", r(web, "files") + "?path=/home/ayse");
+    assert.deepEqual([res.status, res.body.error], [409, "connector_offline"]);
+    assert.equal((await http(ownerSession, "POST", r(web, "terminal"), {})).status, 409);
+    startApp(pc.token);
+    // Audit: shell start/stop and file changes, never reads, polls or keys.
+    const rows = (await db.query("select actor,tool,outcome from audit_logs where organization_id=$1", [org])).rows;
+    for (const t of ["app.fs_write", "app.fs_mkdir", "app.fs_move", "app.fs_delete", "app.terminal_start", "app.terminal_stop"]) {
+      assert.ok(rows.some((a) => a.tool === t && a.outcome === "success"), t);
+    }
+    assert.ok(rows.some((a) => a.tool === "app.fs_write" && a.outcome === "denied"), "read-only refusal is audited");
+    // (The AI clients' refused terminal_* calls above are audited as theirs, by their token.)
+    assert.ok(!rows.some((a) => !a.actor.startsWith("token:") &&
+      /^(app\.)?(fs_list|fs_read|fs_stat|terminal_read|terminal_input|terminal_resize)$/.test(a.tool)));
   }
 
   // Audit: every change by the owner, the decisions of the calls.

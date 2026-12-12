@@ -39,7 +39,7 @@ struct FleetView: View {
     @State private var containers: ContainersTarget?
     /// The device or shared SSH server whose "Servisler" is open.
     @State private var services: ServicesTarget?
-    /// The device whose Terminal or Dosyalar is open.
+    /// The device or shared SSH server whose Terminal or Dosyalar is open.
     @State private var workspace: WorkspaceTarget?
     /// The device or SSH server whose "Yapay zekâ yetkileri" is open.
     @State private var permissions: AiPermissionsTarget?
@@ -118,8 +118,8 @@ struct FleetView: View {
                              // An SSH server's İzleme id is its target_id: the same screens over its computer.
                              openContainers: { containers = ContainersTarget(subject: ServerSubject(fleetItem: item)) },
                              openServices: { services = ServicesTarget(subject: ServerSubject(fleetItem: item)) },
-                             openTerminal: { workspace = WorkspaceTarget(deviceId: item.id, name: item.name, screen: .terminal) },
-                             openFiles: { workspace = WorkspaceTarget(deviceId: item.id, name: item.name, screen: .files) },
+                             openTerminal: { workspace = WorkspaceTarget(subject: ServerSubject(fleetItem: item), screen: .terminal) },
+                             openFiles: { workspace = WorkspaceTarget(subject: ServerSubject(fleetItem: item), screen: .files) },
                              // An SSH server's İzleme id is its target_id.
                              openPermissions: {
                                  permissions = AiPermissionsTarget(kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name)
@@ -154,7 +154,8 @@ struct FleetCardRow: View {
     var openContainers: (() -> Void)? = nil
     /// "Servisler" of an online device: its systemd services.
     var openServices: (() -> Void)? = nil
-    /// "Terminal" and "Dosyalar" of an online device.
+    /// "Terminal" and "Dosyalar" of an online device or shared SSH server (an SSH server's
+    /// Terminal: admins and owners, not on a read-only share).
     var openTerminal: (() -> Void)? = nil
     var openFiles: (() -> Void)? = nil
     /// "Yapay zekâ yetkileri" of the device or SSH server (in the card's menu).
@@ -246,13 +247,19 @@ struct FleetCardRow: View {
                     Button { openFiles() } label: { Label(L.t("Dosyalar"), systemImage: "folder") }
                 }
             }
-            // A shared SSH server: Konteynerler and Servisler over the computer that reaches it.
+            // A shared SSH server: Konteynerler, Servisler, Terminal and Dosyalar over the computer that reaches it.
             if item.status == .online, item.isSSH {
                 if let openContainers {
                     Button { openContainers() } label: { Label(L.t("Konteynerler"), systemImage: "shippingbox") }
                 }
                 if let openServices {
                     Button { openServices() } label: { Label(L.t("Servisler"), systemImage: "gearshape.2") }
+                }
+                if let openTerminal, sshTerminal {
+                    Button { openTerminal() } label: { Label(L.t("Terminal"), systemImage: "terminal") }
+                }
+                if let openFiles {
+                    Button { openFiles() } label: { Label(L.t("Dosyalar"), systemImage: "folder") }
                 }
             }
             if let openPermissions {
@@ -277,7 +284,8 @@ struct FleetCardRow: View {
 
     /// "Süreçler": the device's processes, listed and ended over the server.
     /// "Terminal" and "Dosyalar" next to it, the same rule: online agent devices.
-    /// An online shared SSH server has "Konteynerler" and "Servisler".
+    /// An online shared SSH server has "Konteynerler", "Servisler", "Dosyalar" and, for admins
+    /// and owners when it is not shared read-only, "Terminal".
     @ViewBuilder
     private var processesButton: some View {
         if item.isSSH {
@@ -300,6 +308,26 @@ struct FleetCardRow: View {
                 .controlSize(.small)
                 .tint(Brand.accent)
                 .accessibilityLabel(L.t("Servisler"))
+            }
+            if let openTerminal, sshTerminal {
+                Button { openTerminal() } label: {
+                    Label(L.t("Terminal"), systemImage: "terminal")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(Brand.accent)
+                .accessibilityLabel(L.t("Terminal"))
+            }
+            if let openFiles {
+                Button { openFiles() } label: {
+                    Label(L.t("Dosyalar"), systemImage: "folder")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(Brand.accent)
+                .accessibilityLabel(L.t("Dosyalar"))
             }
         } else {
             if let openProcesses {
@@ -352,6 +380,9 @@ struct FleetCardRow: View {
             }
         }
     }
+
+    /// An SSH server's Terminal: admins and owners, online, not shared read-only.
+    private var sshTerminal: Bool { DeviceTerminal.shows(item, role: model.me?.role) }
 
     private var statusColor: Color {
         switch item.status {

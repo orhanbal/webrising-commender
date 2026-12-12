@@ -4,8 +4,9 @@ using System.Text.Json.Nodes;
 
 namespace Wecommander.Center.Core;
 
-// Terminal screen for an agent device over the gateway: start
-// (POST /api/devices/{id}/terminal), read by polling (GET …/terminal/{sid}),
+// Terminal screen for an agent device or a shared SSH server over the gateway:
+// start (POST {base}/terminal, where {base} is DeviceSubject.BasePath), read
+// by polling (GET …/terminal/{sid}),
 // keystrokes (POST …/input), size (POST …/resize) and stop (DELETE …).
 // The window is App/DeviceTerminalWindow.cs (xterm.js in TerminalSurface);
 // reading the replies, the poll pace and the keystroke queue are here and tested.
@@ -54,15 +55,25 @@ public static class DeviceTerminal
     /// </summary>
     public static bool IsSessionGone(Exception e)
     {
-        if (e is not GatewayException { Status: 422 } g) return false;
+        if (e is not GatewayException { Status: 422 or 404 or 410 } g) return false;
         var text = (g.Code + " " + g.ServerMessage).ToLowerInvariant();
+        // A 404 is the device or the SSH server itself unless it names the session.
+        if (g.Status != 422 && !text.Contains("session")) return false;
         return text.Contains("not found") || text.Contains("exited") || text.Contains("has exit")
             || text.Contains("no such session") || text.Contains("session closed");
     }
 
     public static string SessionClosed => L.T("Oturum kapandı.");
 
-    public static string Error(Exception e) => DeviceWorkspace.Error(e);
+    /// <summary>
+    /// Terminal is offered to admins and owners, never on an SSH server shared
+    /// read-only (the gateway refuses a shell there).
+    /// </summary>
+    public static bool MayOpen(DeviceSubject subject, bool isAdmin) => subject.CanChange(isAdmin);
+
+    /// <summary>A failure as one line: an SSH server's own failures first (its computer offline, shared read-only, not found).</summary>
+    public static string Error(Exception e, DeviceSubject? subject = null) =>
+        DeviceSubject.SshErrorText(e, subject?.IsSsh ?? false) ?? DeviceWorkspace.Error(e);
 }
 
 /// <summary>

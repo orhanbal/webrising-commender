@@ -261,6 +261,27 @@ mod tests {
             let r = call(&state, remote_call(&format!("ro{i}"), tool, args, true)).await;
             assert_eq!(code(&r), "readonly_preset", "{tool}");
         }
+        // App terminal (ssh_terminal.rs): an AI call (no `app`) is unsupported;
+        // an app call on a readonly server is refused before connecting.
+        let r = call(
+            &state,
+            remote_call("t1", "terminal_start", json!({"target": web}), true),
+        )
+        .await;
+        assert_eq!(code(&r), "unsupported_for_target");
+        let app = |extra: Value| {
+            let mut a = json!({"target": web, "app": true, "scope": "org:user:1"});
+            a.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            a
+        };
+        let r = call(
+            &state,
+            remote_call("t2", "terminal_start", app(json!({})), true),
+        )
+        .await;
+        assert_eq!(code(&r), "readonly_preset");
         // Approval preset: without the gateway's approval, refused (also in a timed period).
         crate::targets::set_ai_access(
             &state,
@@ -296,6 +317,44 @@ mod tests {
         )
         .await;
         assert_eq!(code(&r), "approval_required");
+        // App terminal: start and keystrokes need the gateway's approval; an
+        // unknown session (or another requester's) is "not found", which the
+        // apps read as a closed session. Nothing of these is recorded.
+        let r = call(
+            &state,
+            remote_call("t3", "terminal_start", app(json!({})), false),
+        )
+        .await;
+        assert_eq!(code(&r), "approval_required");
+        let sid = uuid::Uuid::new_v4().to_string();
+        for (i, (tool, approved)) in [
+            ("terminal_read", false),
+            ("terminal_input", true),
+            ("terminal_resize", false),
+            ("terminal_stop", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = call(
+                &state,
+                remote_call(
+                    &format!("ts{i}"),
+                    tool,
+                    app(json!({"session_id": sid, "data_base64": "bHMK", "cols": 80, "rows": 24})),
+                    approved,
+                ),
+            )
+            .await;
+            assert_eq!(code(&r), "session_not_found", "{tool}");
+            assert_eq!(r["message"], "terminal session not found", "{tool}");
+        }
+        let r = call(
+            &state,
+            remote_call("ts9", "terminal_read", app(json!({"scope": ""})), false),
+        )
+        .await;
+        assert_eq!(code(&r), "invalid_arguments");
         // Sudo guard applies remotely too.
         let r = call(
             &state,
@@ -346,6 +405,8 @@ mod tests {
         let audit = std::fs::read_to_string(dir.join(crate::mcp::AUDIT_FILE)).unwrap();
         assert!(audit.contains("remote-mcp") && audit.contains("approval_required"));
         assert!(!audit.contains("uptime") && !audit.contains("sudo id"));
+        assert!(audit.contains("app.terminal_start") && audit.contains("app.terminal_stop"));
+        assert!(!audit.contains("terminal_read") && !audit.contains("terminal_input"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -11,6 +11,7 @@ public class DeviceTerminalTests
 {
     private const string DeviceId = "6f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
     private const string SessionId = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    private const string TargetId = "ssh-0123456789abcdef01234567";
     private static readonly DateTimeOffset T0 = new(2026, 12, 12, 9, 0, 0, TimeSpan.Zero);
 
     [Fact]
@@ -164,5 +165,69 @@ public class DeviceTerminalTests
             (HttpStatusCode.UnprocessableEntity, """{"ok":false,"error":"terminal session not found"}"""))), "https://wecommander.app");
         var e = await Assert.ThrowsAsync<GatewayException>(() => gone.DeviceTerminalReadAsync("tok", DeviceId, SessionId));
         Assert.True(DeviceTerminal.IsSessionGone(e));
+    }
+
+    [Fact]
+    public async Task AnSshServerUsesTheSameRoutesUnderItsTargetPath()
+    {
+        var handler = new FakeHandler(r => r.Method == HttpMethod.Post && r.RequestUri!.AbsolutePath.EndsWith("/terminal")
+            ? (HttpStatusCode.OK, $$"""{"sessionId":"{{SessionId}}"}""")
+            : r.Method == HttpMethod.Get
+                ? (HttpStatusCode.OK, """{"text":"deploy@db:~$ ","dataBase64":"","remainingBytes":0,"promptDetected":false}""")
+                : (HttpStatusCode.OK, """{"ok":true}"""));
+        var gateway = new GatewayClient(new HttpClient(handler), "https://wecommander.app");
+        var ssh = DeviceSubject.Ssh(TargetId, "db");
+        var sid = await gateway.TerminalStartAsync("tok", ssh, 80, 24);
+        var chunk = await gateway.TerminalReadAsync("tok", ssh, sid);
+        Assert.Equal("deploy@db:~$ ", chunk.Text);
+        Assert.NotNull(chunk.OutputBase64);
+        await gateway.TerminalInputAsync("tok", ssh, sid, "ls\r"u8.ToArray());
+        await gateway.TerminalResizeAsync("tok", ssh, sid, 1000, 1);
+        await gateway.TerminalStopAsync("tok", ssh, sid);
+        var t = $"https://wecommander.app/api/ssh-targets/{TargetId}/terminal";
+        Assert.Equal((HttpMethod.Post, t, """{"cols":80,"rows":24}"""), handler.Calls[0]);
+        Assert.Equal((HttpMethod.Get, $"{t}/{SessionId}", (string?)null), handler.Calls[1]);
+        Assert.Equal((HttpMethod.Post, $"{t}/{SessionId}/input", """{"dataBase64":"bHMN"}"""), handler.Calls[2]);
+        Assert.Equal((HttpMethod.Post, $"{t}/{SessionId}/resize", """{"cols":500,"rows":5}"""), handler.Calls[3]);
+        Assert.Equal((HttpMethod.Delete, $"{t}/{SessionId}", (string?)null), handler.Calls[4]);
+    }
+
+    [Fact]
+    public async Task AnSshServerSaysItsOwnFailures()
+    {
+        var ssh = DeviceSubject.Ssh(TargetId, "db");
+        var gateway = new GatewayClient(new HttpClient(new FakeHandler(r => r.Method == HttpMethod.Post && r.RequestUri!.AbsolutePath.EndsWith("/terminal")
+            ? (HttpStatusCode.Forbidden, """{"error":"readonly_preset"}""")
+            : r.Method == HttpMethod.Get
+                ? (HttpStatusCode.Conflict, """{"error":"connector_offline"}""")
+                : (HttpStatusCode.UnprocessableEntity, """{"ok":false,"error":"terminal session not found"}"""))), "https://wecommander.app");
+
+        var refused = await Assert.ThrowsAsync<GatewayException>(() => gateway.TerminalStartAsync("tok", ssh, 80, 24));
+        Assert.True(DeviceSubject.IsReadOnlyRefusal(refused));
+        Assert.Equal(DeviceSubject.ReadOnlyNote, DeviceTerminal.Error(refused, ssh));
+        Assert.False(DeviceTerminal.IsSessionGone(refused));
+
+        var offline = await Assert.ThrowsAsync<GatewayException>(() => gateway.TerminalReadAsync("tok", ssh, SessionId));
+        Assert.Equal("Bu sunucuya bağlanan bilgisayar çevrimdışı.", DeviceTerminal.Error(offline, ssh));
+        Assert.False(DeviceTerminal.IsSessionGone(offline));
+
+        // The connector lost the shell (the app restarted): "Oturum kapandı.", as on a device.
+        var gone = await Assert.ThrowsAsync<GatewayException>(() => gateway.TerminalInputAsync("tok", ssh, SessionId, [1]));
+        Assert.True(DeviceTerminal.IsSessionGone(gone));
+        Assert.True(DeviceTerminal.IsSessionGone(new GatewayException(GatewayErrorKind.Http, 404, "terminal session not found", "x")));
+        Assert.True(DeviceTerminal.IsSessionGone(new GatewayException(GatewayErrorKind.Http, 404, "not_found", "x", "terminal session exited")));
+        Assert.False(DeviceTerminal.IsSessionGone(new GatewayException(GatewayErrorKind.Http, 404, "not_found", "x")));
+        Assert.False(DeviceTerminal.IsSessionGone(new GatewayException(GatewayErrorKind.Http, 404, "target_not_found", "x")));
+        Assert.Equal("Bu sunucu bulunamadı ya da paylaşılmıyor.", DeviceTerminal.Error(new GatewayException(GatewayErrorKind.Http, 404, "not_found", "x"), ssh));
+    }
+
+    [Fact]
+    public void TerminalIsForAdminsAndNeverOnAReadOnlyServer()
+    {
+        Assert.True(DeviceTerminal.MayOpen(DeviceSubject.Device(DeviceId, "web-01"), isAdmin: true));
+        Assert.False(DeviceTerminal.MayOpen(DeviceSubject.Device(DeviceId, "web-01"), isAdmin: false));
+        Assert.True(DeviceTerminal.MayOpen(DeviceSubject.Ssh(TargetId, "db", "approval"), isAdmin: true));
+        Assert.False(DeviceTerminal.MayOpen(DeviceSubject.Ssh(TargetId, "db", "readonly"), isAdmin: true));
+        Assert.False(DeviceTerminal.MayOpen(DeviceSubject.Ssh(TargetId, "db"), isAdmin: false));
     }
 }

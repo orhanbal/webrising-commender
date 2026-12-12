@@ -181,4 +181,42 @@ public class DeviceSubjectTests
             Answering(HttpStatusCode.Conflict, """{"ok":false,"error":"The computer is offline.","code":"connector_offline"}""").ServiceLogsAsync("tok", subject, "a.service", 60, null));
         Assert.Equal("Bu sunucuya bağlanan bilgisayar çevrimdışı.", DeviceServices.LogsError(logsOffline, ssh: true));
     }
+
+    [Fact]
+    public void SshCardsOfferDosyalarAndTerminal()
+    {
+        static FleetItem Ssh(string status, bool? canPower) => new() { Id = TargetId, Kind = "ssh", Status = status, CanPower = canPower };
+
+        // Dosyalar: every SSH server the person sees (a read-only share browses and reads; an offline computer says so).
+        Assert.True(FleetView.ShowsFiles(Ssh("online", true)));
+        Assert.True(FleetView.ShowsFiles(Ssh("online", false)));
+        Assert.True(FleetView.ShowsFiles(Ssh("offline", true)));
+        // An agent device: online only, as before.
+        Assert.True(FleetView.ShowsFiles(new FleetItem { Id = DeviceId, Status = "online" }));
+        Assert.False(FleetView.ShowsFiles(new FleetItem { Id = DeviceId, Status = "offline" }));
+
+        // Terminal: admins and owners, online, and never on a read-only share (canPower false).
+        Assert.True(FleetView.ShowsTerminal(Ssh("online", true), isAdmin: true));
+        Assert.False(FleetView.ShowsTerminal(Ssh("online", true), isAdmin: false));
+        Assert.False(FleetView.ShowsTerminal(Ssh("online", false), isAdmin: true));
+        Assert.False(FleetView.ShowsTerminal(Ssh("online", null), isAdmin: true));
+        Assert.False(FleetView.ShowsTerminal(Ssh("offline", true), isAdmin: true));
+        Assert.False(FleetView.ShowsTerminal(Ssh("unresponsive", true), isAdmin: true));
+        Assert.True(FleetView.ShowsTerminal(new FleetItem { Id = DeviceId, Status = "online" }, isAdmin: true));
+        Assert.False(FleetView.ShowsTerminal(new FleetItem { Id = DeviceId, Status = "online" }, isAdmin: false));
+        Assert.False(FleetView.ShowsTerminal(new FleetItem { Id = DeviceId, Status = "offline" }, isAdmin: true));
+    }
+
+    [Fact]
+    public void DosyalarAndTerminalWindowsAreOnePerSubject()
+    {
+        // The windows key on the subject: a device and an SSH server with the same text never share one,
+        // and both screens' routes hang off the same base path.
+        var ssh = DeviceSubject.Ssh(TargetId, "db");
+        Assert.Equal("ssh:" + TargetId, ssh.Key);
+        Assert.Equal("device:" + DeviceId, DeviceSubject.Device(DeviceId, "web-01").Key);
+        Assert.Equal($"/api/ssh-targets/{TargetId}", ssh.BasePath);
+        Assert.Equal("db · Dosyalar", DeviceFiles.Title(ssh.Name));
+        Assert.Equal("Terminal — db", DeviceTerminal.Title(ssh.Name));
+    }
 }
