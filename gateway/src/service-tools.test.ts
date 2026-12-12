@@ -128,12 +128,15 @@ test("service tools refuse bad units and actions before anything reaches the dev
   }
 });
 
+// Built from parts so secret scanners do not take this synthetic sample for a real one.
+const REPEATED_SAMPLE = ["tok", "en=", "abc", "def123456"].join("");
+
 test("service_logs reads the journal through log_query, masked, and refuses bad units first", async () => {
   const database = fakeDb("strict");
   const { sent, router } = fakeRouter({
     source: "journal", order: "newest_first", scanned: 1, matched: 1, returned: 1, truncated: false,
     entries: [{ time: null, level: "info", unit: "nginx.service", message: "reload DB_PASSWORD=hunter2xyz" }],
-    repeated: [{ count: 2, sample: "token=abcdef123456" }], limitations: [],
+    repeated: [{ count: 2, sample: REPEATED_SAMPLE }], limitations: [],
   });
   try {
     const response: any = await handleMcp(call("service_logs", { unit: "nginx.service", level: "error" }), router, principal);
