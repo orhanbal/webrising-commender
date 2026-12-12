@@ -313,4 +313,76 @@ final class DeviceServicesTests: XCTestCase {
         XCTAssertEqual(DeviceServices.noPrivilegeText, "Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.")
         XCTAssertEqual(DeviceServices.logsTruncatedText, "Daha eski kayıtlar gösterilmiyor.")
     }
+
+    // MARK: a shared SSH server
+
+    private let targetId = "ssh-26efd902ceb5c86a54ec6b36"
+
+    func testSshServerUsesItsOwnRoutes() async throws {
+        let json = listJSON
+        let fake = FakeTransport { request in
+            request.url!.path.hasSuffix("/action")
+                ? (200, #"{"ok":true,"data":{"ok":true,"unit":"nginx.service","action":"restart","activeState":"active"}}"#)
+                : (200, json)
+        }
+        let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
+        let subject = ServerSubject.ssh(targetId: targetId, name: "db")
+        let list = try await client.services(token: "tok", subject: subject)
+        XCTAssertEqual(list.items.count, 7)
+        let s = DeviceService(unit: "nginx.service", activeState: "active", subState: "running")
+        let done = try await client.serviceAction(token: "tok", subject: subject, service: s, action: .restart)
+        XCTAssertEqual(done.activeState, "active")
+        XCTAssertEqual(fake.calls.map { $0.path }, [
+            "/api/ssh-targets/\(targetId)/services",
+            "/api/ssh-targets/\(targetId)/services/action",
+        ])
+        XCTAssertEqual(fake.calls[1].body?["unit"] as? String, "nginx.service")
+        XCTAssertEqual(DeviceServices.logsPath(base: "/api/ssh-targets/" + targetId, unit: "a b.service", sinceMinutes: 0, limit: 5000),
+                       "/api/ssh-targets/\(targetId)/services/logs?unit=a%20b.service&sinceMinutes=1&limit=1000")
+        XCTAssertEqual(DeviceServices.logsPath(deviceUUID: "d", unit: "u", sinceMinutes: 60),
+                       DeviceServices.logsPath(base: "/api/devices/d", unit: "u", sinceMinutes: 60))
+        // The device route keeps its path.
+        _ = try await client.deviceServices(token: "tok", deviceId: deviceId)
+        XCTAssertEqual(fake.calls.last?.path, path)
+    }
+
+    func testReadOnlyServerOffersNoActionsAndNoLogs() {
+        let nginx = DeviceService(unit: "nginx.service", activeState: "active", subState: "running", unitFileState: "enabled")
+        let shared = ServerSubject.ssh(targetId: targetId, name: "db")
+        let readonly = shared.withReadonly(true)
+        XCTAssertEqual(DeviceServices.actions(for: nginx, privilege: "sudo", role: "owner", subject: shared), [.stop, .restart, .disable])
+        XCTAssertEqual(DeviceServices.actions(for: nginx, privilege: "sudo", role: "owner", subject: readonly), [])
+        XCTAssertEqual(DeviceServices.actions(for: nginx, privilege: "sudo", role: "viewer", subject: shared), [])
+        XCTAssertEqual(DeviceServices.actions(for: nginx, privilege: "sudo", role: nil,
+                                              subject: .device(id: deviceId, name: "web")), [.stop, .restart, .disable])
+        XCTAssertFalse(shared.hasServiceLogs)
+        XCTAssertTrue(ServerSubject.device(id: deviceId, name: "web").hasServiceLogs)
+        XCTAssertEqual(DeviceServices.subjectEmptyText(shared), "Bu sunucuda servis yok.")
+        XCTAssertEqual(DeviceServices.subjectEmptyText(.device(id: deviceId, name: "web")), DeviceServices.emptyText)
+        XCTAssertEqual(DeviceServices.subjectNoPrivilegeText(shared),
+                       "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.")
+        XCTAssertEqual(DeviceServices.subjectNoPrivilegeText(.device(id: deviceId, name: "web")), DeviceServices.noPrivilegeText)
+    }
+
+    func testSshServerErrorsInWords() async {
+        func failure(_ status: Int, _ body: String, ssh: Bool = true) async -> String {
+            let fake = FakeTransport { _ in (status, body) }
+            let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
+            let subject: ServerSubject = ssh ? .ssh(targetId: targetId, name: "db") : .device(id: deviceId, name: "web")
+            do {
+                _ = try await client.services(token: "tok", subject: subject)
+                return "no error"
+            } catch {
+                return DeviceServices.error(error, subject: subject)
+            }
+        }
+        let gone = await failure(404, #"{"ok":false,"error":"Target not found.","code":"target_not_found"}"#)
+        XCTAssertEqual(gone, "Bu sunucu bulunamadı ya da paylaşılmıyor.")
+        let offline = await failure(409, #"{"ok":false,"error":"The computer is offline.","code":"connector_offline"}"#)
+        XCTAssertEqual(offline, "Bu sunucuya bağlanan bilgisayar çevrimdışı.")
+        let readonly = await failure(422, #"{"ok":false,"error":"This server is read-only for AI.","code":"readonly_preset"}"#)
+        XCTAssertEqual(readonly, "This server is read-only for AI.")
+        let device404 = await failure(404, "", ssh: false)
+        XCTAssertEqual(device404, "Bu sunucu servis listesini henüz desteklemiyor.")
+    }
 }

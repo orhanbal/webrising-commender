@@ -49,11 +49,20 @@ enum AiPermissionsWindows {
     /// computer that serves it; one not found says so in the window.
     static func show(app: AppModel, host: CoreHost) {
         Task {
-            var centerId = app.me?.centerId ?? ""
-            if centerId.isEmpty, let token = app.token, let me = try? await app.gateway.me(token: token) { centerId = me.centerId }
+            let centerId = await app.myCenterId()
             let id = AiPermissions.sshTargetId(host: host, myCenterId: centerId) ?? ""
             show(app: app, kind: .ssh, id: id, name: host.label)
         }
+    }
+}
+
+extension AppModel {
+    /// This computer's center id (asked from the server when not known yet): a saved
+    /// host's SSH target id is made from it (AI permissions, Konteynerler, Servisler).
+    func myCenterId() async -> String {
+        var centerId = me?.centerId ?? ""
+        if centerId.isEmpty, let token, let me = try? await gateway.me(token: token) { centerId = me.centerId }
+        return centerId
     }
 }
 

@@ -10,6 +10,87 @@ import Foundation
 // Listing and logs are open to every role; actions need admin or owner. On a
 // Windows or macOS device the list is a 422 with the agent's own words: the
 // screen shows them as its empty state.
+// The person's shared SSH servers have the same routes and answers under
+// /api/ssh-targets/{target_id} (gateway/src/ssh-app-routes.ts): the screens take a
+// ServerSubject (an agent device or an SSH server) and build their paths from it.
+
+/// Whose Konteynerler or Servisler a screen shows: an agent device or a shared SSH server.
+public struct ServerSubject: Hashable, Identifiable, Sendable {
+    public let kind: AiPermissionKind
+    /// The device id, or the SSH server's target_id ("ssh-" + 24 hex).
+    public let id: String
+    public let name: String
+    /// An SSH server shared read-only: the actions are hidden, reading still works.
+    public let readonly: Bool
+
+    public init(kind: AiPermissionKind, id: String, name: String, readonly: Bool = false) {
+        self.kind = kind; self.id = id; self.name = name
+        self.readonly = kind == .ssh && readonly
+    }
+
+    public static func device(id: String, name: String) -> ServerSubject {
+        ServerSubject(kind: .device, id: id, name: name)
+    }
+
+    public static func ssh(targetId: String, name: String, readonly: Bool = false) -> ServerSubject {
+        ServerSubject(kind: .ssh, id: targetId, name: name, readonly: readonly)
+    }
+
+    /// A server from GET /api/ssh-targets; its preset says whether it is read-only.
+    public init(target t: SshPermissionTarget) {
+        self.init(kind: .ssh, id: t.targetId, name: t.name.isEmpty ? t.targetId : t.name,
+                  readonly: Self.isReadonly(preset: t.preset))
+    }
+
+    /// An İzleme card: an SSH item's id is its target_id.
+    public init(fleetItem item: FleetItem) {
+        self.init(kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name)
+    }
+
+    /// A saved SSH host of this computer's list; nil when it is not shared (no target id).
+    public static func ssh(host: CoreHost, myCenterId: String?) -> ServerSubject? {
+        guard let id = AiPermissions.sshTargetId(host: host, myCenterId: myCenterId) else { return nil }
+        return .ssh(targetId: id, name: host.label)
+    }
+
+    public var isSsh: Bool { kind == .ssh }
+    /// The key of the subject's window: the same id on both kinds is two windows.
+    public var key: String { kind.rawValue + ":" + id }
+    /// Start, stop and the rest are offered (the role is checked apart).
+    public var canChange: Bool { !readonly }
+    /// "Loglar" of a service: the journal is not readable over SSH yet.
+    public var hasServiceLogs: Bool { !isSsh }
+
+    /// The same subject, read-only or not.
+    public func withReadonly(_ on: Bool) -> ServerSubject {
+        ServerSubject(kind: kind, id: id, name: name, readonly: on)
+    }
+
+    /// "/api/devices/{uuid}" or "/api/ssh-targets/{target_id}"; nil for an id the server would not accept.
+    public var basePath: String? {
+        switch kind {
+        case .device:
+            guard let uuid = UUID(uuidString: id) else { return nil }
+            return "/api/devices/" + uuid.uuidString.lowercased()
+        case .ssh:
+            guard AiPermissions.isSshTargetId(id) else { return nil }
+            return "/api/ssh-targets/" + id
+        }
+    }
+
+    /// The subject with the read-only flag GET /api/ssh-targets gives its server
+    /// (a device, or a server not in the list, stays as it is).
+    public func updated(from targets: [SshPermissionTarget]) -> ServerSubject {
+        guard isSsh, let t = targets.first(where: { $0.targetId == id }) else { return self }
+        return withReadonly(Self.isReadonly(preset: t.preset))
+    }
+
+    /// The preset of /api/ssh-targets that shares a server read-only.
+    public static func isReadonly(preset: String?) -> Bool { preset == "readonly" }
+
+    /// The line over a read-only server's list.
+    public static var readonlyText: String { L.t("Bu sunucu salt okunur paylaşılıyor; değişiklik yapılamaz.") }
+}
 
 /// One container as the agent lists it. Unknown values stay nil.
 public struct DeviceContainer: Equatable, Identifiable, Sendable {
@@ -356,12 +437,22 @@ public enum DeviceContainers {
 
     /// The path of GET …/containers/logs; `tail` kept to 1…2000.
     public static func logsPath(deviceUUID: String, daemon: String, container: String, tail: Int) -> String {
+        logsPath(base: "/api/devices/" + deviceUUID, daemon: daemon, container: container, tail: tail)
+    }
+
+    /// The same under a subject's base path ("/api/devices/{id}" or "/api/ssh-targets/{target_id}").
+    public static func logsPath(base: String, daemon: String, container: String, tail: Int) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         let d = daemon.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
         let c = container.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
         let t = min(2000, max(1, tail))
-        return "/api/devices/" + deviceUUID + "/containers/logs?daemon=" + d + "&container=" + c + "&tail=" + String(t)
+        return base + "/containers/logs?daemon=" + d + "&container=" + c + "&tail=" + String(t)
+    }
+
+    /// Whether the rows offer actions: the role allows them and the subject is not read-only.
+    public static func canAct(role: String?, subject: ServerSubject) -> Bool {
+        subject.canChange && canAct(role: role)
     }
 
     // MARK: logs
@@ -390,6 +481,15 @@ public enum DeviceContainers {
 
     /// "Konteynerler — <device>".
     public static func title(device: String) -> String { L.t("Konteynerler") + " — " + device }
+
+    /// "Bu cihazda …" or, for an SSH server, "Bu sunucuda …".
+    public static func subjectNotInstalledText(_ subject: ServerSubject) -> String {
+        subject.isSsh ? L.t("Bu sunucuda Docker kurulu değil.") : notInstalledText
+    }
+
+    public static func subjectEmptyText(_ subject: ServerSubject) -> String {
+        subject.isSsh ? L.t("Bu sunucuda konteyner yok.") : emptyText
+    }
 
     /// "Loglar — <container>".
     public static func logsTitle(_ name: String) -> String { L.t("Loglar") + " — " + name }
@@ -486,15 +586,47 @@ public enum DeviceContainers {
 
     /// Whether the error is the agent's own refusal of the whole list (Docker missing,
     /// not Linux): the screen shows it as its empty state, not as a failure.
+    /// A read-only refusal is never the empty state.
     public static func isEmptyState(_ e: Error) -> Bool {
         guard let g = e as? GatewayError else { return false }
-        return g.kind == .http && g.status == 422
+        return g.kind == .http && g.status == 422 && !isReadonlyRefusal(g)
     }
+
+    /// The gateway refused a change because the SSH server is shared read-only (422 `readonly_preset`).
+    public static func isReadonlyRefusal(_ e: Error) -> Bool {
+        guard let g = e as? GatewayError, g.kind == .http, g.status == 422 else { return false }
+        return g.serverCode == "readonly_preset" || g.code == "readonly_preset"
+    }
+
+    /// The computer that reaches the SSH server is off (409 `connector_offline`).
+    static func isConnectorOffline(_ g: GatewayError, ssh: Bool) -> Bool {
+        g.status == 409 && (ssh || g.serverCode == "connector_offline" || g.code == "connector_offline")
+    }
+
+    /// A failed request in words: the agent's own text when it refused. `ssh`: the
+    /// subject is a shared SSH server (404: not this person's or not shared; 409: its computer is off).
+    public static func error(_ e: Error, ssh: Bool) -> String {
+        guard let g = e as? GatewayError else { return e.localizedDescription }
+        if g.kind == .http {
+            if ssh && g.status == 404 { return L.t("Bu sunucu bulunamadı ya da paylaşılmıyor.") }
+            if isConnectorOffline(g, ssh: ssh) { return L.t("Bu sunucuya bağlanan bilgisayar çevrimdışı.") }
+            if isReadonlyRefusal(g) {
+                let words = (g.serverMessage ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !words.isEmpty { return words }
+                let said = g.code.trimmingCharacters(in: .whitespacesAndNewlines)
+                return said.isEmpty || said == "readonly_preset" ? ServerSubject.readonlyText : said
+            }
+        }
+        return error(e)
+    }
+
+    public static func error(_ e: Error, subject: ServerSubject) -> String { error(e, ssh: subject.isSsh) }
 
     /// A failed request in words: the agent's own text when it refused.
     public static func error(_ e: Error) -> String {
         guard let g = e as? GatewayError else { return e.localizedDescription }
         if g.kind != .http { return g.message }
+        if isConnectorOffline(g, ssh: false) { return L.t("Bu sunucuya bağlanan bilgisayar çevrimdışı.") }
         switch g.status {
         case 409: return L.t("Cihaz çevrimdışı.")
         case 403: return L.t("Bu işlem için yönetici yetkisi gerekir.")
@@ -512,22 +644,26 @@ public enum DeviceContainers {
 }
 
 extension GatewayClient {
-    public func deviceContainers(token: String, deviceId: String) async throws -> DeviceContainerList {
-        let uuid = try Self.uuid(deviceId)
-        let json = try await sendJSON("GET", "/api/devices/" + uuid + "/containers", token: token, body: nil)
+    /// The subject's base path, or the refusal of an id the server would not accept.
+    static func subjectBase(_ subject: ServerSubject) throws -> String {
+        guard let base = subject.basePath else { throw invalidRequest }
+        return base
+    }
+
+    public func containers(token: String, subject: ServerSubject) async throws -> DeviceContainerList {
+        let base = try Self.subjectBase(subject)
+        let json = try await sendJSON("GET", base + "/containers", token: token, body: nil)
         guard json is [String: Any] else {
             throw GatewayError(.network, 0, "bad_response", L.t("Sunucudan beklenmeyen yanıt."))
         }
         return DeviceContainers.parse(json)
     }
 
-    public func deviceContainerLogs(token: String, deviceId: String, daemon: String, container: String,
-                                    tail: Int = DeviceContainers.defaultTail) async throws -> DeviceContainerLogs {
-        let uuid = try Self.uuid(deviceId)
-        guard !daemon.isEmpty, !container.isEmpty else {
-            throw GatewayError(.http, 400, "invalid_request", Texts.forErrorCode("invalid_request", status: 400))
-        }
-        let path = DeviceContainers.logsPath(deviceUUID: uuid, daemon: daemon, container: container, tail: tail)
+    public func containerLogs(token: String, subject: ServerSubject, daemon: String, container: String,
+                              tail: Int = DeviceContainers.defaultTail) async throws -> DeviceContainerLogs {
+        let base = try Self.subjectBase(subject)
+        guard !daemon.isEmpty, !container.isEmpty else { throw Self.invalidRequest }
+        let path = DeviceContainers.logsPath(base: base, daemon: daemon, container: container, tail: tail)
         let json = try await sendJSON("GET", path, token: token, body: nil)
         guard json is [String: Any] else {
             throw GatewayError(.network, 0, "bad_response", L.t("Sunucudan beklenmeyen yanıt."))
@@ -535,13 +671,13 @@ extension GatewayClient {
         return DeviceContainers.parseLogs(json)
     }
 
-    /// Starts, stops or restarts the container (admin or owner).
-    public func deviceContainerAction(token: String, deviceId: String, container: DeviceContainer,
-                                      action: DeviceContainerAction) async throws -> DeviceContainerActionResult {
-        let uuid = try Self.uuid(deviceId)
+    /// Starts, stops or restarts the container (admin or owner; not on a read-only SSH server).
+    public func containerAction(token: String, subject: ServerSubject, container: DeviceContainer,
+                                action: DeviceContainerAction) async throws -> DeviceContainerActionResult {
+        let base = try Self.subjectBase(subject)
         let body = DeviceContainers.actionBody(daemon: container.daemon, container: container.containerId,
                                                action: action, name: container.name)
-        let json = try await sendJSON("POST", "/api/devices/" + uuid + "/containers/action", token: token, body: body) as? [String: Any]
+        let json = try await sendJSON("POST", base + "/containers/action", token: token, body: body) as? [String: Any]
         let data = json?["data"] as? [String: Any]
         let failed = (json?["ok"] as? Bool) == false || (data?["ok"] as? Bool) == false
         if failed {
@@ -553,5 +689,21 @@ extension GatewayClient {
             name: DeviceProcesses.text(data?["name"]) ?? container.name,
             action: DeviceProcesses.text(data?["action"]) ?? action.rawValue,
             state: (DeviceProcesses.text(data?["state"]) ?? "").lowercased())
+    }
+
+    public func deviceContainers(token: String, deviceId: String) async throws -> DeviceContainerList {
+        try await containers(token: token, subject: .device(id: deviceId, name: ""))
+    }
+
+    public func deviceContainerLogs(token: String, deviceId: String, daemon: String, container: String,
+                                    tail: Int = DeviceContainers.defaultTail) async throws -> DeviceContainerLogs {
+        try await containerLogs(token: token, subject: .device(id: deviceId, name: ""), daemon: daemon,
+                                container: container, tail: tail)
+    }
+
+    /// Starts, stops or restarts the container (admin or owner).
+    public func deviceContainerAction(token: String, deviceId: String, container: DeviceContainer,
+                                      action: DeviceContainerAction) async throws -> DeviceContainerActionResult {
+        try await containerAction(token: token, subject: .device(id: deviceId, name: ""), container: container, action: action)
     }
 }

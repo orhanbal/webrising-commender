@@ -435,15 +435,27 @@ public enum DeviceServices {
         ["unit": unit, "action": action.rawValue]
     }
 
+    /// Which actions the row offers on a subject: none on a read-only SSH server.
+    public static func actions(for s: DeviceService, privilege: String, role: String?, subject: ServerSubject) -> [DeviceServiceAction] {
+        actions(for: s, privilege: privilege, canAct: subject.canChange && canAct(role: role))
+    }
+
     /// The path of GET …/services/logs; `sinceMinutes` kept to 1…10080, `limit` to 1…1000.
     public static func logsPath(deviceUUID: String, unit: String, sinceMinutes: Int, limit: Int = defaultLimit,
+                                level: DeviceServiceLogLevel = .all) -> String {
+        logsPath(base: "/api/devices/" + deviceUUID, unit: unit, sinceMinutes: sinceMinutes, limit: limit, level: level)
+    }
+
+    /// The same under a subject's base path. SSH servers answer it with a 422 (the journal
+    /// is not readable over SSH yet): the screens hide "Loglar" there (ServerSubject.hasServiceLogs).
+    public static func logsPath(base: String, unit: String, sinceMinutes: Int, limit: Int = defaultLimit,
                                 level: DeviceServiceLogLevel = .all) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         let u = unit.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
         let m = min(10080, max(1, sinceMinutes))
         let l = min(1000, max(1, limit))
-        var path = "/api/devices/" + deviceUUID + "/services/logs?unit=" + u
+        var path = base + "/services/logs?unit=" + u
             + "&sinceMinutes=" + String(m) + "&limit=" + String(l)
         if let q = level.query { path += "&level=" + q }
         return path
@@ -453,6 +465,16 @@ public enum DeviceServices {
 
     /// "Servisler — <device>".
     public static func title(device: String) -> String { L.t("Servisler") + " — " + device }
+
+    /// "Bu cihazda servis yok." or, for an SSH server, "Bu sunucuda servis yok.".
+    public static func subjectEmptyText(_ subject: ServerSubject) -> String {
+        subject.isSsh ? L.t("Bu sunucuda servis yok.") : emptyText
+    }
+
+    /// Why the actions are missing when the list has no privilege to change services.
+    public static func subjectNoPrivilegeText(_ subject: ServerSubject) -> String {
+        subject.isSsh ? L.t("Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.") : noPrivilegeText
+    }
 
     /// "Loglar — <unit>".
     public static func logsTitle(_ unit: String) -> String { L.t("Loglar") + " — " + unit }
@@ -634,27 +656,31 @@ public enum DeviceServices {
         }
         return DeviceContainers.error(e)
     }
+
+    /// The same for a subject: an SSH server's own refusals (not found or not shared,
+    /// its computer offline, shared read-only) in words.
+    public static func error(_ e: Error, subject: ServerSubject) -> String {
+        subject.isSsh ? DeviceContainers.error(e, ssh: true) : error(e)
+    }
 }
 
 extension GatewayClient {
-    public func deviceServices(token: String, deviceId: String) async throws -> DeviceServiceList {
-        let uuid = try Self.uuid(deviceId)
-        let json = try await sendJSON("GET", "/api/devices/" + uuid + "/services", token: token, body: nil)
+    public func services(token: String, subject: ServerSubject) async throws -> DeviceServiceList {
+        let base = try Self.subjectBase(subject)
+        let json = try await sendJSON("GET", base + "/services", token: token, body: nil)
         guard json is [String: Any] else {
             throw GatewayError(.network, 0, "bad_response", L.t("Sunucudan beklenmeyen yanıt."))
         }
         return DeviceServices.parse(json)
     }
 
-    public func deviceServiceLogs(token: String, deviceId: String, unit: String,
-                                  sinceMinutes: Int = DeviceServices.defaultWindow,
-                                  limit: Int = DeviceServices.defaultLimit,
-                                  level: DeviceServiceLogLevel = .all) async throws -> DeviceServiceLogs {
-        let uuid = try Self.uuid(deviceId)
-        guard !unit.isEmpty else {
-            throw GatewayError(.http, 400, "invalid_request", Texts.forErrorCode("invalid_request", status: 400))
-        }
-        let path = DeviceServices.logsPath(deviceUUID: uuid, unit: unit, sinceMinutes: sinceMinutes, limit: limit, level: level)
+    public func serviceLogs(token: String, subject: ServerSubject, unit: String,
+                            sinceMinutes: Int = DeviceServices.defaultWindow,
+                            limit: Int = DeviceServices.defaultLimit,
+                            level: DeviceServiceLogLevel = .all) async throws -> DeviceServiceLogs {
+        let base = try Self.subjectBase(subject)
+        guard !unit.isEmpty else { throw Self.invalidRequest }
+        let path = DeviceServices.logsPath(base: base, unit: unit, sinceMinutes: sinceMinutes, limit: limit, level: level)
         let json = try await sendJSON("GET", path, token: token, body: nil)
         guard json is [String: Any] else {
             throw GatewayError(.network, 0, "bad_response", L.t("Sunucudan beklenmeyen yanıt."))
@@ -662,12 +688,12 @@ extension GatewayClient {
         return DeviceServices.parseLogs(json)
     }
 
-    /// Starts, stops, restarts, enables or disables the unit (admin or owner).
-    public func deviceServiceAction(token: String, deviceId: String, service: DeviceService,
-                                    action: DeviceServiceAction) async throws -> DeviceServiceActionResult {
-        let uuid = try Self.uuid(deviceId)
+    /// Starts, stops, restarts, enables or disables the unit (admin or owner; not on a read-only SSH server).
+    public func serviceAction(token: String, subject: ServerSubject, service: DeviceService,
+                              action: DeviceServiceAction) async throws -> DeviceServiceActionResult {
+        let base = try Self.subjectBase(subject)
         let body = DeviceServices.actionBody(unit: service.unit, action: action)
-        let json = try await sendJSON("POST", "/api/devices/" + uuid + "/services/action", token: token, body: body) as? [String: Any]
+        let json = try await sendJSON("POST", base + "/services/action", token: token, body: body) as? [String: Any]
         let data = json?["data"] as? [String: Any]
         let failed = (json?["ok"] as? Bool) == false || (data?["ok"] as? Bool) == false
         if failed {
@@ -682,5 +708,23 @@ extension GatewayClient {
             subState: (DeviceProcesses.text(data?["subState"]) ?? "").lowercased(),
             unitFileState: (DeviceProcesses.text(data?["unitFileState"]) ?? "").lowercased(),
             output: DeviceProcesses.text(data?["output"]) ?? "")
+    }
+
+    public func deviceServices(token: String, deviceId: String) async throws -> DeviceServiceList {
+        try await services(token: token, subject: .device(id: deviceId, name: ""))
+    }
+
+    public func deviceServiceLogs(token: String, deviceId: String, unit: String,
+                                  sinceMinutes: Int = DeviceServices.defaultWindow,
+                                  limit: Int = DeviceServices.defaultLimit,
+                                  level: DeviceServiceLogLevel = .all) async throws -> DeviceServiceLogs {
+        try await serviceLogs(token: token, subject: .device(id: deviceId, name: ""), unit: unit,
+                              sinceMinutes: sinceMinutes, limit: limit, level: level)
+    }
+
+    /// Starts, stops, restarts, enables or disables the unit (admin or owner).
+    public func deviceServiceAction(token: String, deviceId: String, service: DeviceService,
+                                    action: DeviceServiceAction) async throws -> DeviceServiceActionResult {
+        try await serviceAction(token: token, subject: .device(id: deviceId, name: ""), service: service, action: action)
     }
 }

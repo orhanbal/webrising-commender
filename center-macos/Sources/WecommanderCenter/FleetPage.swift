@@ -356,6 +356,11 @@ struct FleetCardView: View {
                 Button(L.t("Terminal…")) { openTerminal() }
                 Button(L.t("Dosyalar…")) { openFiles() }
             }
+            // A shared SSH server: the same Konteynerler and Servisler over its computer.
+            if item.status == .online && item.isSSH {
+                Button(L.t("Konteynerler…")) { openContainers() }
+                Button(L.t("Servisler…")) { openServices() }
+            }
             // SSH servers open their target's permissions: the İzleme id is the target_id.
             Button(L.t("Yapay zekâ yetkileri…")) {
                 AiPermissionsWindows.show(app: app, kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name)
@@ -374,10 +379,18 @@ struct FleetCardView: View {
     }
 
     /// "Süreçler", "Konteynerler", "Servisler", "Terminal" and "Dosyalar": the device's processes,
-    /// Docker containers, systemd services, shell and allowed folders in their own windows (online agent devices only).
+    /// Docker containers, systemd services, shell and allowed folders in their own windows (online agent
+    /// devices); an online shared SSH server has "Konteynerler" and "Servisler".
     @ViewBuilder
     private var processesButton: some View {
-        if !item.isSSH {
+        if item.isSSH {
+            Button(L.t("Konteynerler")) { openContainers() }
+                .controlSize(.small)
+                .help(L.t("Bu sunucudaki Docker konteynerlerini gör, loglarını oku, başlat ya da durdur."))
+            Button(L.t("Servisler")) { openServices() }
+                .controlSize(.small)
+                .help(L.t("Bu sunucudaki systemd servislerini gör, başlat ya da durdur."))
+        } else {
             Button(L.t("Süreçler")) { openProcesses() }
                 .controlSize(.small)
                 .help(L.t("Bu cihazdaki süreçleri gör ve gerekirse sonlandır."))
@@ -406,14 +419,13 @@ struct FleetCardView: View {
         DeviceFilesWindows.show(app: app, deviceId: item.id, name: item.name)
     }
 
+    /// An SSH item's id is its target_id; the window reads whether it is shared read-only.
     private func openContainers() {
-        guard !item.isSSH else { return }
-        DeviceContainersWindows.show(app: app, deviceId: item.id, name: item.name)
+        DeviceContainersWindows.show(app: app, subject: ServerSubject(fleetItem: item))
     }
 
     private func openServices() {
-        guard !item.isSSH else { return }
-        DeviceServicesWindows.show(app: app, deviceId: item.id, name: item.name)
+        DeviceServicesWindows.show(app: app, subject: ServerSubject(fleetItem: item))
     }
 
     private func openProcesses() {

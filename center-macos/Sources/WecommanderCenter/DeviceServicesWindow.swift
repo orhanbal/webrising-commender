@@ -8,6 +8,10 @@ import SwiftUI
 // every 5 seconds while the window is on screen; "Loglar" shows a service's
 // journal, and "Başlat" / "Durdur" / "Yeniden başlat" / "Açılışta başlat(ma)" ask
 // first (admin or owner, and an agent with root or passwordless sudo).
+// The same window serves a shared SSH server (İzleme's SSH cards, a saved host
+// shared with remote AI): its routes are under /api/ssh-targets/{target_id}; its
+// journal is not readable over SSH yet ("Loglar" is hidden), and a server shared
+// read-only shows no actions.
 // Logic and texts: DeviceServices in CenterCore. The look of DeviceContainersWindow.
 
 @MainActor
@@ -18,32 +22,47 @@ enum DeviceServicesWindows {
 
     @discardableResult
     static func show(app: AppModel, deviceId: String, name: String) -> NSWindow {
-        if let window = windows[deviceId] {
-            models[deviceId]?.start()
+        show(app: app, subject: .device(id: deviceId, name: name))
+    }
+
+    /// A saved SSH host shared with remote AI: its target id comes from the computer that serves it.
+    static func show(app: AppModel, host: CoreHost) {
+        Task {
+            let centerId = await app.myCenterId()
+            guard let subject = ServerSubject.ssh(host: host, myCenterId: centerId) else { return }
+            show(app: app, subject: subject)
+        }
+    }
+
+    @discardableResult
+    static func show(app: AppModel, subject: ServerSubject) -> NSWindow {
+        let key = subject.key
+        if let window = windows[key] {
+            models[key]?.start()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return window
         }
-        let m = DeviceServicesModel(app: app, deviceId: deviceId, deviceName: name)
+        let m = DeviceServicesModel(app: app, subject: subject)
         let hosting = NSHostingController(rootView: DeviceServicesView(model: m))
         let w = NSWindow(contentViewController: hosting)
-        w.title = DeviceServices.title(device: name)
+        w.title = DeviceServices.title(device: subject.name)
         w.setContentSize(NSSize(width: 900, height: 640))
         w.contentMinSize = NSSize(width: 640, height: 420)
         WindowChrome.apply(w, hosting: hosting, id: "services")
         w.isReleasedWhenClosed = false
         w.setFrameAutosaveName("WecommanderDeviceServices")
         let d = ServerWindowDelegate {
-            DeviceServicesWindows.models[deviceId]?.stop()
-            DeviceServicesWindows.windows[deviceId] = nil
-            DeviceServicesWindows.models[deviceId] = nil
-            DeviceServicesWindows.delegates[deviceId] = nil
+            DeviceServicesWindows.models[key]?.stop()
+            DeviceServicesWindows.windows[key] = nil
+            DeviceServicesWindows.models[key] = nil
+            DeviceServicesWindows.delegates[key] = nil
         }
         w.delegate = d
         m.isOnScreen = { [weak w] in w.map { $0.isVisible && $0.occlusionState.contains(.visible) } ?? false }
-        windows[deviceId] = w
-        models[deviceId] = m
-        delegates[deviceId] = d
+        windows[key] = w
+        models[key] = m
+        delegates[key] = d
         w.center()
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -54,8 +73,9 @@ enum DeviceServicesWindows {
 
 @MainActor
 final class DeviceServicesModel: ObservableObject {
-    let deviceId: String
-    let deviceName: String
+    /// The agent device or shared SSH server; its read-only flag comes from /api/ssh-targets.
+    @Published private(set) var subject: ServerSubject
+    var deviceName: String { subject.name }
 
     @Published private(set) var list: DeviceServiceList?
     @Published private(set) var loading = false
@@ -77,15 +97,17 @@ final class DeviceServicesModel: ObservableObject {
     private(set) weak var app: AppModel?
     private var loop: Task<Void, Never>?
     private var lastLoad = Date.distantPast
+    /// An SSH server's preset was read (once per window).
+    private var presetChecked = false
 
-    init(app: AppModel, deviceId: String, deviceName: String) {
+    init(app: AppModel, subject: ServerSubject) {
         self.app = app
-        self.deviceId = deviceId
-        self.deviceName = deviceName
+        self.subject = subject
     }
 
-    /// The role allows actions; until it is known they show and the server decides.
-    var canAct: Bool { DeviceServices.canAct(role: app?.me?.role) }
+    /// The role allows actions and the server is not shared read-only; until the
+    /// role is known they show and the server decides.
+    var canAct: Bool { subject.canChange && DeviceServices.canAct(role: app?.me?.role) }
 
     /// The rows for the chip and the search, sorted.
     var visible: [DeviceService] {
@@ -131,18 +153,22 @@ final class DeviceServicesModel: ObservableObject {
         loading = true
         lastLoad = Date()
         defer { loading = false }
+        if subject.isSsh && !presetChecked, let targets = try? await app.gateway.sshTargets(token: token) {
+            presetChecked = true
+            subject = subject.updated(from: targets)
+        }
         do {
-            list = try await app.gateway.deviceServices(token: token, deviceId: deviceId)
+            list = try await app.gateway.services(token: token, subject: subject)
             loadError = nil
             unavailable = nil
         } catch {
             if DeviceServices.isEmptyState(error) {
-                unavailable = DeviceServices.error(error)
+                unavailable = DeviceServices.error(error, subject: subject)
                 loadError = nil
                 list = nil
                 return
             }
-            loadError = DeviceServices.error(error)
+            loadError = DeviceServices.error(error, subject: subject)
             // A refusal (offline, removed) makes the old list untrue; a network blip keeps it.
             if let g = error as? GatewayError, g.kind == .network {} else { list = nil }
         }
@@ -158,11 +184,11 @@ final class DeviceServicesModel: ObservableObject {
         let s = request.service
         actingId = s.id
         let gateway = app.gateway
-        let deviceId = self.deviceId
+        let subject = self.subject
         Task {
             do {
-                let result = try await gateway.deviceServiceAction(token: token, deviceId: deviceId,
-                                                                   service: s, action: request.action)
+                let result = try await gateway.serviceAction(token: token, subject: subject,
+                                                             service: s, action: request.action)
                 message = .init(text: DeviceServices.doneText(result), kind: .success)
                 let shown = message
                 Task { [weak self] in
@@ -170,7 +196,9 @@ final class DeviceServicesModel: ObservableObject {
                     if self?.message == shown { self?.message = nil }
                 }
             } catch {
-                message = .init(text: s.unit + ": " + DeviceServices.error(error), kind: .error)
+                message = .init(text: s.unit + ": " + DeviceServices.error(error, subject: subject), kind: .error)
+                // Shared read-only after all: the actions go away.
+                if DeviceContainers.isReadonlyRefusal(error) { self.subject = self.subject.withReadonly(true) }
             }
             actingId = nil
             await load()
@@ -192,9 +220,12 @@ struct DeviceServicesView: View {
             if let error = model.loadError {
                 ServerNotice(title: nil, text: error, kind: .error, actionTitle: L.t("Yenile"), action: { model.refresh() })
             }
+            if model.subject.readonly {
+                ServerNotice(title: nil, text: ServerSubject.readonlyText, kind: .info)
+            }
             if let list = model.list {
                 if list.privilege.isEmpty && model.canAct {
-                    ServerNotice(title: nil, text: DeviceServices.noPrivilegeText, kind: .info)
+                    ServerNotice(title: nil, text: DeviceServices.subjectNoPrivilegeText(model.subject), kind: .info)
                 }
                 if list.truncated {
                     ServerNotice(title: nil, text: DeviceServices.truncatedText, kind: .info)
@@ -215,8 +246,8 @@ struct DeviceServicesView: View {
             Text(r.text)
         }
         .sheet(item: $model.logsFor) { s in
-            if let app = model.app {
-                DeviceServiceLogsView(model: DeviceServiceLogsModel(app: app, deviceId: model.deviceId, service: s),
+            if let app = model.app, model.subject.hasServiceLogs {
+                DeviceServiceLogsView(model: DeviceServiceLogsModel(app: app, subject: model.subject, service: s),
                                       close: { model.logsFor = nil })
             }
         }
@@ -269,7 +300,7 @@ struct DeviceServicesView: View {
         } else if let list = model.list {
             let rows = model.visible
             if list.items.isEmpty {
-                emptyState(DeviceServices.emptyText)
+                emptyState(DeviceServices.subjectEmptyText(model.subject))
             } else if rows.isEmpty {
                 emptyState(DeviceServices.noMatchText)
             } else {
@@ -311,9 +342,11 @@ private struct DeviceServiceMenuItems: View {
     let service: DeviceService
 
     var body: some View {
-        Button(L.t("Loglar…")) { model.logsFor = service }
+        if model.subject.hasServiceLogs {
+            Button(L.t("Loglar…")) { model.logsFor = service }
+        }
         let actions = model.actions(for: service)
-        if !actions.isEmpty { Divider() }
+        if !actions.isEmpty && model.subject.hasServiceLogs { Divider() }
         ForEach(actions, id: \.self) { a in
             Button(a.title + "…") { model.ask(service, a) }
                 .disabled(model.actingId != nil)
@@ -351,8 +384,11 @@ private struct DeviceServiceRow: View {
             .textSelection(.enabled)
             Spacer(minLength: 8)
             if model.actingId == service.id { ProgressView().controlSize(.small) }
-            Button(L.t("Loglar")) { model.logsFor = service }
-                .controlSize(.small)
+            // SSH servers: the journal is not readable over SSH yet.
+            if model.subject.hasServiceLogs {
+                Button(L.t("Loglar")) { model.logsFor = service }
+                    .controlSize(.small)
+            }
             ForEach(model.actions(for: service), id: \.self) { a in
                 Button(a.title) { model.ask(service, a) }
                     .controlSize(.small)
@@ -394,7 +430,7 @@ private struct DeviceServiceBadge: View {
 
 @MainActor
 final class DeviceServiceLogsModel: ObservableObject {
-    let deviceId: String
+    let subject: ServerSubject
     let service: DeviceService
 
     @Published private(set) var logs: DeviceServiceLogs?
@@ -406,9 +442,9 @@ final class DeviceServiceLogsModel: ObservableObject {
 
     private weak var app: AppModel?
 
-    init(app: AppModel, deviceId: String, service: DeviceService) {
+    init(app: AppModel, subject: ServerSubject, service: DeviceService) {
         self.app = app
-        self.deviceId = deviceId
+        self.subject = subject
         self.service = service
     }
 
@@ -425,12 +461,12 @@ final class DeviceServiceLogsModel: ObservableObject {
         loading = true
         defer { loading = false }
         do {
-            logs = try await app.gateway.deviceServiceLogs(token: token, deviceId: deviceId, unit: service.unit,
-                                                           sinceMinutes: window, level: level)
+            logs = try await app.gateway.serviceLogs(token: token, subject: subject, unit: service.unit,
+                                                     sinceMinutes: window, level: level)
             loadError = nil
         } catch {
             // 422: the agent's own words (system logs turned off) shown as they are.
-            loadError = DeviceServices.error(error)
+            loadError = DeviceServices.error(error, subject: subject)
             logs = nil
         }
     }

@@ -258,4 +258,126 @@ final class DeviceContainersTests: XCTestCase {
         XCTAssertEqual(DeviceContainers.truncatedText, "İlk 500 konteyner gösteriliyor.")
         XCTAssertEqual(DeviceContainers.logsTruncatedText, "Daha eski satırlar kırpıldı.")
     }
+
+    // MARK: subjects: an agent device or a shared SSH server
+
+    private let targetId = "ssh-26efd902ceb5c86a54ec6b36"
+
+    func testSubjectBuildsTheBasePath() throws {
+        let device = ServerSubject.device(id: deviceId, name: "web-1")
+        XCTAssertEqual(device.basePath, "/api/devices/6f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f")
+        XCTAssertFalse(device.isSsh)
+        XCTAssertTrue(device.hasServiceLogs)
+        XCTAssertTrue(device.canChange)
+        XCTAssertEqual(device.key, "device:" + deviceId)
+        XCTAssertFalse(ServerSubject.device(id: deviceId, name: "x").withReadonly(true).readonly, "a device is never read-only")
+        let ssh = ServerSubject.ssh(targetId: targetId, name: "db")
+        XCTAssertEqual(ssh.basePath, "/api/ssh-targets/" + targetId)
+        XCTAssertTrue(ssh.isSsh)
+        XCTAssertFalse(ssh.hasServiceLogs, "the journal is not readable over SSH yet")
+        XCTAssertEqual(ssh.key, "ssh:" + targetId)
+        XCTAssertNotEqual(ssh.key, ServerSubject.device(id: targetId, name: "db").key)
+        XCTAssertNil(ServerSubject.device(id: "../../etc", name: "").basePath)
+        XCTAssertNil(ServerSubject.ssh(targetId: "ssh-26EFD902CEB5C86A54EC6B36", name: "").basePath)
+        XCTAssertNil(ServerSubject.ssh(targetId: "ssh-../../x", name: "").basePath)
+        XCTAssertEqual(DeviceContainers.logsPath(base: "/api/ssh-targets/" + targetId, daemon: "system", container: "a b", tail: 9000),
+                       "/api/ssh-targets/" + targetId + "/containers/logs?daemon=system&container=a%20b&tail=2000")
+        XCTAssertEqual(DeviceContainers.logsPath(deviceUUID: "d", daemon: "s", container: "c", tail: 5),
+                       DeviceContainers.logsPath(base: "/api/devices/d", daemon: "s", container: "c", tail: 5))
+    }
+
+    func testSubjectFromFleetItemsAndTargets() throws {
+        let card = ServerSubject(fleetItem: FleetItem(id: targetId, name: "db", online: true, kind: .ssh))
+        XCTAssertEqual(card, .ssh(targetId: targetId, name: "db"))
+        let agent = ServerSubject(fleetItem: FleetItem(id: deviceId, name: "web", online: true))
+        XCTAssertEqual(agent, .device(id: deviceId, name: "web"))
+        let json = #"[{"target_id":"\#(targetId)","name":"db","preset":"readonly"},{"target_id":"ssh-0123456789abcdef01234567","name":"","preset":"approval"}]"#
+        let targets = try JSONDecoder().decode([SshPermissionTarget].self, from: Data(json.utf8))
+        let readonly = ServerSubject(target: targets[0])
+        XCTAssertTrue(readonly.readonly)
+        XCTAssertFalse(readonly.canChange)
+        XCTAssertFalse(ServerSubject(target: targets[1]).readonly)
+        XCTAssertEqual(ServerSubject(target: targets[1]).name, "ssh-0123456789abcdef01234567", "no name: the id")
+        XCTAssertTrue(card.updated(from: targets).readonly, "the preset of /api/ssh-targets hides the actions")
+        XCTAssertTrue(card.withReadonly(true).updated(from: [targets[1]]).readonly, "a server not in the list stays as it is")
+        XCTAssertEqual(agent.updated(from: targets), agent)
+        XCTAssertTrue(ServerSubject.isReadonly(preset: "readonly"))
+        XCTAssertFalse(ServerSubject.isReadonly(preset: "approval"))
+        XCTAssertFalse(ServerSubject.isReadonly(preset: nil))
+        XCTAssertFalse(DeviceContainers.canAct(role: "owner", subject: readonly))
+        XCTAssertTrue(DeviceContainers.canAct(role: "owner", subject: card))
+        XCTAssertFalse(DeviceContainers.canAct(role: "viewer", subject: card))
+        XCTAssertEqual(ServerSubject.readonlyText, "Bu sunucu salt okunur paylaşılıyor; değişiklik yapılamaz.")
+        XCTAssertEqual(DeviceContainers.subjectNotInstalledText(card), "Bu sunucuda Docker kurulu değil.")
+        XCTAssertEqual(DeviceContainers.subjectNotInstalledText(agent), DeviceContainers.notInstalledText)
+        XCTAssertEqual(DeviceContainers.subjectEmptyText(card), "Bu sunucuda konteyner yok.")
+        XCTAssertEqual(DeviceContainers.subjectEmptyText(agent), DeviceContainers.emptyText)
+    }
+
+    func testSshServerUsesItsOwnRoutes() async throws {
+        let json = listJSON
+        let fake = FakeTransport { request in
+            request.url!.path.hasSuffix("/action") ? (200, #"{"ok":true,"data":{"name":"web","action":"restart","state":"running"}}"#)
+                : request.url!.path.hasSuffix("/logs") ? (200, #"{"name":"web","text":"a\nb\n","lines":2}"#) : (200, json)
+        }
+        let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
+        let subject = ServerSubject.ssh(targetId: targetId, name: "db")
+        let list = try await client.containers(token: "tok", subject: subject)
+        XCTAssertEqual(list.containers.count, 4)
+        let c = list.daemons[0].containers[0]
+        _ = try await client.containerLogs(token: "tok", subject: subject, daemon: c.daemon, container: c.containerId, tail: 100)
+        let done = try await client.containerAction(token: "tok", subject: subject, container: c, action: .restart)
+        XCTAssertEqual(done.state, "running")
+        XCTAssertEqual(fake.calls.map { $0.path }, [
+            "/api/ssh-targets/\(targetId)/containers",
+            "/api/ssh-targets/\(targetId)/containers/logs?daemon=system&container=aaa111&tail=100",
+            "/api/ssh-targets/\(targetId)/containers/action",
+        ])
+        XCTAssertEqual(fake.calls[2].method, "POST")
+        XCTAssertEqual(fake.calls[2].body?["action"] as? String, "restart")
+        do {
+            _ = try await client.containers(token: "tok", subject: .ssh(targetId: "ssh-bad", name: ""))
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(DeviceContainers.error(error, ssh: true), "Geçersiz istek.")
+        }
+        XCTAssertEqual(fake.calls.count, 3, "a bad target id never reaches the URL")
+    }
+
+    func testSshServerErrorsInWords() async {
+        func failure(_ status: Int, _ body: String, ssh: Bool = true) async -> (error: Error?, text: String) {
+            let fake = FakeTransport { _ in (status, body) }
+            let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
+            let subject: ServerSubject = ssh ? .ssh(targetId: targetId, name: "db") : .device(id: deviceId, name: "web")
+            do {
+                _ = try await client.containers(token: "tok", subject: subject)
+                return (nil, "no error")
+            } catch {
+                return (error, DeviceContainers.error(error, subject: subject))
+            }
+        }
+        let gone = await failure(404, #"{"ok":false,"error":"Target not found.","code":"target_not_found"}"#)
+        XCTAssertEqual(gone.text, "Bu sunucu bulunamadı ya da paylaşılmıyor.")
+        let offline = await failure(409, #"{"ok":false,"error":"The computer is offline.","code":"connector_offline"}"#)
+        XCTAssertEqual(offline.text, "Bu sunucuya bağlanan bilgisayar çevrimdışı.")
+        XCTAssertFalse(DeviceContainers.isEmptyState(offline.error!))
+        let words = "This server is read-only for AI: commands, file changes and server changes are off."
+        let readonly = await failure(422, #"{"ok":false,"error":"\#(words)","code":"readonly_preset"}"#)
+        XCTAssertEqual(readonly.text, words, "the gateway's own words")
+        XCTAssertTrue(DeviceContainers.isReadonlyRefusal(readonly.error!))
+        XCTAssertFalse(DeviceContainers.isEmptyState(readonly.error!), "read-only is never the empty state")
+        let bare = await failure(422, #"{"ok":false,"error":"readonly_preset"}"#)
+        XCTAssertEqual(bare.text, ServerSubject.readonlyText)
+        let refused = await failure(422, #"{"ok":false,"error":"Docker'a ulaşılamadı.","code":"error"}"#)
+        XCTAssertEqual(refused.text, "Docker'a ulaşılamadı.")
+        XCTAssertTrue(DeviceContainers.isEmptyState(refused.error!))
+        XCTAssertFalse(DeviceContainers.isReadonlyRefusal(refused.error!))
+        let forbidden = await failure(403, #"{"error":"forbidden"}"#)
+        XCTAssertEqual(forbidden.text, "Bu işlem için yönetici yetkisi gerekir.")
+        // A device keeps its own words.
+        let device404 = await failure(404, "", ssh: false)
+        XCTAssertEqual(device404.text, "Bu sunucu konteyner listesini henüz desteklemiyor.")
+        let device409 = await failure(409, #"{"error":"device_offline"}"#, ssh: false)
+        XCTAssertEqual(device409.text, "Cihaz çevrimdışı.")
+    }
 }
