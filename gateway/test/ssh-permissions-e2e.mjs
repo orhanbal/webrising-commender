@@ -61,8 +61,15 @@ function startApp(centerToken) {
       assert.equal(claim.status, 200, JSON.stringify(claim.body));
       for (const call of claim.body.items) {
         app.seen.push(call);
-        await http(centerToken, "POST", `/api/center/connector/calls/${call.id}/result`,
-          { ok: true, result: { exitCode: 0, output: "ok", runAs: call.args.run_as === "root" ? "root" : "user" } });
+        const result = call.tool === "docker_containers_list"
+          ? { dockerInstalled: true, daemons: [{ daemon: "system", label: "Docker", containers: [
+            { id: "a".repeat(64), name: "web", image: "nginx", state: "running", status: "Up 1 hour (unhealthy)" }] }] }
+          : call.tool === "docker_container_logs"
+            ? { daemon: "system", container: "a".repeat(64), name: "web", text: "2026-12-12T10:00:00Z password=hunter2\n", lines: 1, truncated: false }
+            : call.tool === "service_list"
+              ? { privilege: "sudo", items: [], summary: { total: 0, running: 0, failed: 0 }, truncated: false }
+              : { exitCode: 0, output: "ok", runAs: call.args.run_as === "root" ? "root" : "user" };
+        await http(centerToken, "POST", `/api/center/connector/calls/${call.id}/result`, { ok: true, result });
       }
     }
   })();
@@ -244,6 +251,44 @@ try {
     await sleep(250);
   }
   assert.equal((await db.query("select trust_level from connector_targets where target_id=$1", [web])).rows[0].trust_level, "standard");
+
+  // Konteynerler and Servisler screens of the apps on an SSH server: the
+  // app's (Center's) click is the approval; read-only still refuses changes.
+  {
+    const r = (t, p) => `/api/ssh-targets/${t}/${p}`;
+    const list = await http(pc.token, "GET", r(web, "containers"));
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    assert.equal(list.body.daemons[0].containers[0].health, "unhealthy");
+    assert.equal(list.body.summary.unhealthy, 1);
+    assert.equal(typeof list.body.observedAt, "string");
+    const logs = await http(pc.token, "GET", r(web, "containers/logs") + "?container=web&tail=50");
+    assert.equal(logs.status, 200, JSON.stringify(logs.body));
+    assert.doesNotMatch(logs.body.text, /hunter2/, "logs are masked");
+    assert.equal((await http(pc.token, "GET", r(web, "containers/logs") + "?container=-rm")).status, 400);
+    const before = app.seen.length;
+    const acted = await http(pc.token, "POST", r(web, "containers/action"), { container: "web", action: "restart", name: "web" });
+    assert.equal(acted.status, 200, JSON.stringify(acted.body));
+    const call = app.seen.slice(before).find((c) => c.tool === "docker_container_action");
+    assert.ok(call && call.approved === true, "sent to the computer as approved");
+    const readOnly = await http(pc.token, "POST", r(ro, "containers/action"), { container: "web", action: "stop" });
+    assert.equal(readOnly.status, 422);
+    assert.equal(readOnly.body.code, "readonly_preset");
+    assert.equal((await http(pc.token, "POST", r(web, "containers/action"), { container: "web", action: "rm" })).status, 400);
+    const services = await http(pc.token, "GET", r(web, "services"));
+    assert.equal(services.status, 200, JSON.stringify(services.body));
+    assert.equal(services.body.privilege, "sudo");
+    const svcAct = await http(pc.token, "POST", r(web, "services/action"), { unit: "nginx.service", action: "restart" });
+    assert.equal(svcAct.status, 200, JSON.stringify(svcAct.body));
+    assert.equal((await http(pc.token, "POST", r(web, "services/action"), { unit: "sshd.service", action: "stop" })).status, 422,
+      "protected services are refused");
+    const svcLogs = await http(pc.token, "GET", r(web, "services/logs") + "?unit=nginx.service");
+    assert.equal(svcLogs.status, 422);
+    assert.equal((await http(otherSession, "GET", r(web, "containers"))).status, 404, "another member does not see this person's server");
+    const rows = (await db.query("select tool,outcome from audit_logs where organization_id=$1", [org])).rows;
+    assert.ok(rows.some((a) => a.tool === "app.docker_action" && a.outcome === "app_approved"));
+    assert.ok(rows.some((a) => a.tool === "app.docker_action" && a.outcome === "success"));
+    assert.ok(rows.some((a) => a.tool === "app.service_action" && a.outcome === "success"));
+  }
 
   // Audit: every change by the owner, the decisions of the calls.
   const audit = (await db.query("select actor,tool,outcome,detail from audit_logs where organization_id=$1 order by id", [org])).rows;

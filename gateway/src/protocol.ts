@@ -92,6 +92,15 @@ export const DOCKER_LOG_LINES_MAX = 2000;
 export const serviceUnitSchema = z.string().min(9).max(255)
   .regex(/^[A-Za-z0-9@._][A-Za-z0-9@._-]*\.service$/)
   .refine((unit) => !unit.endsWith("@.service"), "a template unit cannot be changed");
+/** Services never started, stopped or changed from WECOMMANDER (the same
+ *  list as wc_server::PROTECTED_SERVICES, plus WECOMMANDER's own). */
+export const PROTECTED_SERVICES: readonly string[] = [
+  "ssh.service", "sshd.service", "docker.service", "containerd.service", "dbus.service", "dbus-broker.service",
+  "systemd-journald.service", "systemd-logind.service",
+];
+export function isProtectedService(unit: string): boolean {
+  return PROTECTED_SERVICES.includes(unit) || unit.startsWith("wecommander");
+}
 export const SERVICE_ACTIONS = ["start", "stop", "restart", "enable", "disable"] as const;
 export type ServiceAction = (typeof SERVICE_ACTIONS)[number];
 // A unit for the journal (log_query): systemd's escapes (\x2d) and : allowed.

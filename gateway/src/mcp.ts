@@ -879,7 +879,7 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
     return ok(request.id, toolResult({
       error: "safety_net_blocked",
       rule: blocked.rule,
-      message: `Refused by this device's safety net: ${blocked.reason}. An admin can switch the safety net off for this device in the WECOMMANDER web panel (Devices > AI permissions).`,
+      message: `Refused by this device's safety net: ${blocked.reason}. An admin can switch the safety net off for this device in any WECOMMANDER app (the device or server menu → AI permissions).`,
     }, true));
   }
   // run_as=root: the action carries runAs "root", so an approval binds it
