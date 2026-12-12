@@ -235,6 +235,15 @@ class Api(base: String, private val token: String? = null) {
         return parseServiceActionResult(json)
     }
 
+    // ---- Ağ ve güvenlik (read-only): listening ports + firewall, and the security summary, of an agent
+    // device or a shared SSH server. A part the machine could not read comes back as {error} inside the reply.
+
+    fun network(ref: PermissionRef): NetworkReport =
+        parseNetwork(request("GET", host(ref, "/network"), readTimeoutMs = 60_000))
+
+    fun security(ref: PermissionRef): SecuritySummary =
+        parseSecurity(request("GET", host(ref, "/security"), readTimeoutMs = 60_000)) ?: throw Error.Http(502, "bad_response")
+
     /** Yeniden başlat / Kapat (admin): the typed name and the tap are the approval. */
     fun power(ref: PermissionRef, action: PowerAction, confirmName: String, delaySeconds: Int): PowerOperation? =
         parsePowerReply(request("POST", host(ref, "/power"), powerBody(action, confirmName, delaySeconds), readTimeoutMs = 90_000))

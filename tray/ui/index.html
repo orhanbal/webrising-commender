@@ -339,6 +339,30 @@
     </div>
   </div>
 
+  <!-- Ağ ve güvenlik: read-only ports, firewall and security summary of a device or shared SSH server (netsec.rs); read on open and on "Yenile". -->
+  <div id="netScreen" hidden>
+    <div class="screenhead">
+      <button id="netBack" class="icon" title="Geri (Esc)" aria-label="Geri">←</button>
+      <h2 id="netTitle" class="screen-title ellipsis"></h2>
+      <button id="netRefresh" class="push">Yenile</button>
+    </div>
+    <p id="netStatus" class="small muted"></p>
+    <div class="ctrgroup">Güvenlik özeti <span id="netChecksWarn" class="warntext" hidden></span></div>
+    <p id="netSecError" class="error" role="alert" hidden></p>
+    <div id="netChecks"></div>
+    <div class="ctrgroup">Güvenlik duvarı</div>
+    <p id="netFwError" class="error" role="alert" hidden></p>
+    <div id="netFirewall"></div>
+    <div class="ctrgroup">Dinleyen portlar <span id="netPortsCount" class="muted"></span></div>
+    <p id="netPortsError" class="error" role="alert" hidden></p>
+    <div id="netPortsBody">
+      <label class="inline small"><input type="checkbox" id="netExposedOnly"> Yalnız dışa açık</label>
+      <p id="netPortsNote" class="small muted" hidden></p>
+      <div id="netPorts"></div>
+      <p id="netPortsEmpty" class="empty" hidden></p>
+    </div>
+  </div>
+
   <!-- Terminal: a shell on one online device (workspace.rs turns its output into plain text). -->
   <div id="termScreen" hidden>
     <div class="screenhead">

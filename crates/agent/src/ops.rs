@@ -87,6 +87,8 @@ fn output_is_redacted(action: &AgentAction) -> bool {
             | AgentAction::LogQuery { .. }
             | AgentAction::ServerProcesses
             | AgentAction::ServerTimersList
+            | AgentAction::SecuritySummary
+            | AgentAction::FirewallStatus
             | AgentAction::DockerContainerLogs { .. }
             | AgentAction::TaskStatus { .. }
             | AgentAction::TerminalRead { .. }
@@ -188,6 +190,9 @@ async fn execute_unredacted(context: ExecutionContext<'_>, action: AgentAction) 
         | AgentAction::DockerContainerLogs { .. }
         | AgentAction::DockerContainerAction { .. }
         | AgentAction::ServiceList
+        | AgentAction::ListeningPorts
+        | AgentAction::FirewallStatus
+        | AgentAction::SecuritySummary
         | AgentAction::ServiceAction { .. }
         | AgentAction::MachinePower { .. } => crate::server_ops::execute(action).await,
         AgentAction::EndpointCheck {

@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -474,6 +475,50 @@ try {
     const audit = await jsonFetch("/api/audit?limit=40");
     assert.ok(audit.items.some((row) => row.tool === "app.service_action" && row.outcome === "error"), "service action audited");
     console.log("platform-e2e: Services screen over REST ok");
+  }
+
+  // Ağ ve güvenlik (P5c): listening ports, the firewall and the security
+  // summary over REST and MCP, read on this platform by the agent. A TCP
+  // listener of this test process on all interfaces must show up as exposed.
+  {
+    const listener = net.createServer((socket) => socket.end());
+    const port = await new Promise((resolve) => listener.listen(0, "0.0.0.0", () => resolve(listener.address().port)));
+    try {
+      const statuses = ["ok", "warn", "critical", "unknown"];
+      const network = await jsonFetch(`/api/devices/${deviceId}/network`);
+      assert.ok(Array.isArray(network.ports?.ports), JSON.stringify(network).slice(0, 600));
+      assert.equal(typeof network.ports.partial, "boolean");
+      const mine = network.ports.ports.find((p) => p.proto === "tcp" && p.port === port);
+      assert.ok(mine, `listener ${port} not listed: ${JSON.stringify(network.ports).slice(0, 800)}`);
+      assert.equal(mine.exposed, true);
+      if (mine.pid !== null) assert.equal(mine.pid, process.pid);
+      const ports = network.ports.ports.map((p) => p.port);
+      assert.deepEqual(ports, [...ports].sort((a, b) => a - b), "sorted by port");
+      assert.ok(network.ports.ports.every((p) => typeof p.exposed === "boolean" && (p.proto === "tcp" || p.proto === "udp")));
+      const fw = network.firewall;
+      assert.ok(typeof fw.summary === "string" || typeof fw.error === "string", JSON.stringify(fw));
+      if (fw.summary !== undefined) assert.ok(fw.active === null || typeof fw.active === "boolean", JSON.stringify(fw));
+      if (windows && fw.profiles) assert.ok(fw.profiles.every((p) => typeof p.enabled === "boolean"), JSON.stringify(fw));
+
+      const summary = await jsonFetch(`/api/devices/${deviceId}/security`);
+      assert.match(summary.generatedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+      const ids = summary.checks.map((c) => c.id);
+      for (const id of ["local_admins", "firewall", "exposed_ports"]) assert.ok(ids.includes(id), `${id} in ${ids}`);
+      assert.ok(summary.checks.every((c) => statuses.includes(c.status) && typeof c.title === "string" && typeof c.detail === "string" && c.detail.length <= 301),
+        JSON.stringify(summary).slice(0, 800));
+      // At least this test's listener is exposed (the detail names up to 10).
+      assert.match(summary.checks.find((c) => c.id === "exposed_ports").detail, /\d+ exposed ports?: /);
+
+      const viaMcp = await tool("listening_ports", { device_id: deviceId });
+      assert.ok(viaMcp.ports.some((p) => p.port === port), JSON.stringify(viaMcp).slice(0, 400));
+      const fwMcp = await tool("firewall_status", { target: deviceId });
+      assert.equal(typeof fwMcp.summary, "string", JSON.stringify(fwMcp));
+      const sumMcp = await tool("security_summary", { device_id: deviceId });
+      assert.ok(sumMcp.checks.some((c) => c.id === "firewall"), JSON.stringify(sumMcp).slice(0, 400));
+      console.log(`platform-e2e: network and security ok (${network.ports.ports.length} ports, partial=${network.ports.partial}; firewall ${fw.product ?? "?"} active=${fw.active}; ${ids.join(",")})`);
+    } finally {
+      listener.close();
+    }
   }
 
   // Yeniden başlat / Kapat (machine_power) from the apps, in the dry run.

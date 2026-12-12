@@ -8,7 +8,8 @@
 //! `fs_delete`; then `server_cleanup_scan`, `server_cleanup_run`,
 //! `server_process_signal`, `server_timers_list`, `docker_containers_list`,
 //! `docker_container_logs`, `docker_container_action`, `service_list`,
-//! `service_logs`, `service_action`, the same
+//! `service_logs`, `service_action`, `machine_power`, `listening_ports`,
+//! `firewall_status`, `security_summary`, the same
 //! `wc-server` scripts as the server window) plus `targets_list`; each takes a `target` (a host the
 //! person exposed with `aiAccess.local`, or `aiAccess.remote` for remote
 //! calls). Order of checks for every call: target exposed → host key
@@ -40,7 +41,7 @@ use crate::AppState;
 const TOOLS: &str = include_str!("tools.json");
 
 /// Tools an SSH target supports.
-pub const SSH_TOOLS: [&str; 23] = [
+pub const SSH_TOOLS: [&str; 26] = [
     "targets_list",
     "process_exec",
     "fs_list",
@@ -64,6 +65,9 @@ pub const SSH_TOOLS: [&str; 23] = [
     "service_logs",
     "service_action",
     "machine_power",
+    "listening_ports",
+    "firewall_status",
+    "security_summary",
 ];
 
 /// Tools that change the server: refused on readonly targets, each needs a
@@ -1662,7 +1666,8 @@ fn to_json<T: serde::Serialize>(v: T) -> Result<Value, Fail> {
 }
 
 /// `server_cleanup_scan`, `server_timers_list`, `docker_containers_list`,
-/// `docker_container_logs`, `service_list`, `service_logs`.
+/// `docker_container_logs`, `service_list`, `service_logs`,
+/// `listening_ports`, `firewall_status`, `security_summary`.
 async fn server_read(sh: Guarded, name: &str, read: ServerRead) -> Result<Value, Fail> {
     match (name, read) {
         ("server_cleanup_scan", _) => {
@@ -1674,6 +1679,24 @@ async fn server_read(sh: Guarded, name: &str, read: ServerRead) -> Result<Value,
             Ok(v)
         }
         ("service_list", _) => to_json(wc_server::service_list(&sh).await.map_err(server_fail)?),
+        ("listening_ports", _) => {
+            to_json(wc_server::listening_ports(&sh).await.map_err(server_fail)?)
+        }
+        ("firewall_status", _) => {
+            let mut v = to_json(wc_server::firewall_status(&sh).await.map_err(server_fail)?)?;
+            redact::redact_value(&mut v);
+            Ok(v)
+        }
+        ("security_summary", _) => {
+            let mut v = to_json(
+                wc_server::security_summary(&sh)
+                    .await
+                    .map_err(server_fail)?,
+            )?;
+            // Details carry text from the server (package names, settings).
+            redact::redact_value(&mut v["checks"]);
+            Ok(v)
+        }
         (
             "service_logs",
             ServerRead::Journal {
@@ -2047,6 +2070,9 @@ mod tests {
             "service_list",
             "service_logs",
             "service_action",
+            "listening_ports",
+            "firewall_status",
+            "security_summary",
         ] {
             assert!(SSH_TOOLS.contains(&name), "{name}");
             assert!(!NOT_ON_SSH.contains(&name), "{name}");
@@ -2061,8 +2087,12 @@ mod tests {
             "docker_container_logs",
             "service_list",
             "service_logs",
+            "listening_ports",
+            "firewall_status",
+            "security_summary",
         ] {
             assert!(!CHANGE_TOOLS.contains(&name), "{name}");
+            assert!(!SERVER_CHANGE_TOOLS.contains(&name), "{name}");
         }
     }
 

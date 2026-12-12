@@ -41,6 +41,16 @@ pub use power::{
     name_mismatch, parse_btime, PowerResult, POWER_ACTIONS, POWER_DEFAULT_DELAY, POWER_MAX_DELAY,
     POWER_MAX_NAME,
 };
+mod security;
+pub use security::{
+    build_linux_summary, check as security_check, check_title, clip as clip_detail,
+    exposed_ports_check, failed_logins_check, finish_ports, firewall_check, firewall_status,
+    is_loopback_address, listening_ports, local_admins_check, parse_firewall,
+    parse_listening_ports, port_entry, reboot_check, security_summary, ssh_checks, ssh_listening,
+    summary as security_summary_of, FirewallProfile, FirewallStatus, ListeningPort, ListeningPorts,
+    SecurityCheck, SecuritySummary, CHECK_IDS, FAILED_LOGINS_CRITICAL, FAILED_LOGINS_WARN,
+    MAX_DETAIL, MAX_PORTS, ROOT_NOTE,
+};
 mod timers;
 pub use timers::{
     action_command, cron_unreadable, delete_command, timer_action, timer_create, timer_delete,

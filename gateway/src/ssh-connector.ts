@@ -35,6 +35,7 @@ import { db } from "./db.js";
 import { pushNewApproval } from "./push.js";
 import { redactSecrets } from "./security.js";
 import { maskJournal } from "./device-services.js";
+import { maskFirewall, maskSummary } from "./network-security.js";
 import { safetyNetCheck } from "./safety-net.js";
 import { sshAllowlistMatch } from "./command-allowlist.js";
 import { confirmNameMatches, NAME_MISMATCH_MESSAGE, NEVER_AUTO_APPROVED, pendingPowerOperation, powerToolSchema, recordPowerOperation } from "./machine-power.js";
@@ -51,6 +52,8 @@ export const SSH_TARGET_TOOLS = [
   "service_list", "service_logs", "service_action",
   // Restart or shut down the server (machine-power.ts): a human approval on every call.
   "machine_power",
+  // Network and security, read-only (network-security.ts).
+  "listening_ports", "firewall_status", "security_summary",
 ] as const;
 const SSH_TOOLS = new Set<string>(SSH_TARGET_TOOLS);
 /** The Terminal of the WECOMMANDER apps on an SSH server (ssh-app-routes.ts):
@@ -79,6 +82,10 @@ const TOOL_TIMEOUT_MS: Record<string, number> = {
   service_logs: 120_000,
   service_action: 240_000,
   machine_power: 90_000,
+  listening_ports: 90_000,
+  firewall_status: 90_000,
+  // Ports and firewall again, then the summary script (up to 60 s).
+  security_summary: 180_000,
   // App terminal: a read waits at most 2 s on the computer for new output.
   terminal_start: 60_000,
   terminal_read: 10_000,
@@ -766,7 +773,11 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
             { action: String(normalized.args.action) as "restart" | "shutdown", requestedBy: principal.actor,
               delaySeconds: Number(normalized.args.delay_seconds), result: r.result }).catch(() => undefined);
         }
-        return { data: tool === "service_logs" ? maskJournal(r.result, redactSecrets) : maskOutput(r.result), isError: false };
+        const data = tool === "service_logs" ? maskJournal(r.result, redactSecrets)
+          : tool === "security_summary" ? maskSummary(r.result, redactSecrets)
+          : tool === "firewall_status" ? maskFirewall(r.result, redactSecrets)
+          : maskOutput(r.result);
+        return { data, isError: false };
       }
       await audit(tool, risk, "error", { ...where, reason: r.error });
       return err(r.error, r.message);

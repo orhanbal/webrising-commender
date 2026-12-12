@@ -106,7 +106,7 @@ fn truncate_chars(text: &str, max: usize) -> String {
 }
 
 /// RFC 3339 UTC time of Unix seconds.
-fn rfc3339(secs: u64) -> String {
+pub(crate) fn rfc3339(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     let z = days + 719_468;

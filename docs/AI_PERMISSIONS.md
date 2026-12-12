@@ -303,3 +303,23 @@ can be checked from that machine. No response body is returned or stored:
 only whether `contains` matched (at most 1 MiB read), the status, latency and
 the TLS leaf certificate's expiry, issuer and subject. Their alerts
 (`endpoint_down`, `endpoint_slow`, `tls_expiry`) trigger nothing.
+
+## Network and security (P5c, INF-17 and INF-20)
+
+`listening_ports`, `firewall_status` and `security_summary` are read-only
+(low risk, viewer, no approval, never on an allowlist because nothing runs
+that changes anything). They run as typed agent actions on Linux, Windows and
+macOS devices (agents advertise the `network-security` capability; older ones
+answer `agent_update_required`) and as `wc-server` scripts over SSH on shared
+servers, where a read-only share allows them like the other read tools. The
+apps read them through `GET /api/devices/:id/network|security` and
+`GET /api/ssh-targets/:id/network|security` (`gateway/src/network-security.ts`,
+center tokens allowed, not written to the audit log); the security answer adds
+`tls_certificates` from the workspace's endpoint checks whose host is the
+machine's name. Root or sudo without a password (Linux, macOS) and
+administrator (Windows) widen what is read (other users' process owners,
+firewall rules, login logs); without them the port list is `partial` and some
+checks are `unknown`, never escalated. Details from the machine are masked on
+the agent or the person's computer and again on the gateway, at most 300
+characters. Acting on a finding is an ordinary tool call with its usual
+approval.

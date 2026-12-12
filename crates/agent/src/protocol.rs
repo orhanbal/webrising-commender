@@ -108,6 +108,13 @@ pub enum AgentAction {
     /// daemons (macOS, the system domain), in the same shape: every system
     /// service with its state.
     ServiceList,
+    /// Listening TCP and bound UDP sockets with their processes (read-only).
+    ListeningPorts,
+    /// The firewall's state (read-only).
+    FirewallStatus,
+    /// Reboot, updates, failed logins, SSH settings, administrators, the
+    /// firewall and exposed ports, each ok/warn/critical/unknown (read-only).
+    SecuritySummary,
     /// start, stop, restart, enable or disable one service; the services
     /// that keep the machine reachable and WECOMMANDER's own are refused.
     ServiceAction {
@@ -408,6 +415,9 @@ impl AgentAction {
             Self::DockerContainerLogs { .. } => "docker_container_logs",
             Self::DockerContainerAction { .. } => "docker_container_action",
             Self::ServiceList => "service_list",
+            Self::ListeningPorts => "listening_ports",
+            Self::FirewallStatus => "firewall_status",
+            Self::SecuritySummary => "security_summary",
             Self::ServiceAction { .. } => "service_action",
             Self::MachinePower { .. } => "machine_power",
             Self::EndpointCheck { .. } => "endpoint_check",
@@ -487,6 +497,9 @@ impl AgentAction {
             | Self::DockerContainersList { .. }
             | Self::DockerContainerLogs { .. }
             | Self::ServiceList
+            | Self::ListeningPorts
+            | Self::FirewallStatus
+            | Self::SecuritySummary
             | Self::LogQuery { .. }
             | Self::EndpointCheck { .. }
             | Self::PolicyInfo

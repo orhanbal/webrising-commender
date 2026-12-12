@@ -64,6 +64,7 @@ import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
 import { containerRole, containerStep, matchContainerRoute, withContainerHealth } from "./device-containers.js";
 import { maskJournal, matchServiceRoute, serviceRole, serviceStep } from "./device-services.js";
+import { deviceNetworkSecurity, loadTlsRows, matchNetworkSecurityRoute, sshNetworkSecurity } from "./network-security.js";
 import { matchSshAppRoute, matchSshWorkspaceRoute, sshAppRole, sshAppStep, sshRoots, sshWorkspaceError, sshWorkspaceStep, withSshListing } from "./ssh-app-routes.js";
 import { matchWorkspaceRoute, plainRoot, withContentSha256, withPlainPaths, workspaceHasBody, workspaceRisk, workspaceRole, workspaceStep } from "./device-workspace.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
@@ -4942,6 +4943,39 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       if (route.op === "containers_logs") return void json(res, 200, redactDockerLogs(out.data));
       if (route.op === "services_logs") return void json(res, 200, maskJournal(out.data, redactSecrets));
       return void json(res, 200, { ok: true, data: out.data });
+    }
+
+    // Ağ ve güvenlik in the apps (P5c, network-security.ts): listening ports
+    // and the firewall, and the security summary (with tls_certificates from
+    // the endpoint checks), of a device or a shared SSH server. Read-only.
+    const netSec = matchNetworkSecurityRoute(req.method ?? "", url.pathname);
+    if (netSec) {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const orgId = principal!.organizationId;
+      const tlsRows = () => loadTlsRows((t, v) => db.query(t, v as unknown[]), orgId);
+      let reply;
+      if (netSec.scope === "device") {
+        const context = { organizationId: orgId, actor: principal!.actor };
+        reply = await deviceNetworkSecurity(netSec.op, {
+          device: async () => (await db.query<{ name: string; hostname: string; capabilities: unknown }>(
+            "select name,hostname,capabilities from devices where id=$1 and organization_id=$2 and revoked_at is null",
+            [netSec.id, orgId])).rows[0] ?? null,
+          isOnline: () => deviceRouter.isOnline(netSec.id),
+          hasCapability,
+          request: (kind) => deviceRouter.request(netSec.id, { kind }, undefined, undefined, undefined, undefined, undefined, context),
+          tlsRows,
+          mask: redactSecrets,
+          redactError: (error) => redact(error instanceof Error ? error.message : error),
+        });
+      } else {
+        reply = await sshNetworkSecurity(netSec.op, {
+          targetName: async () => (await listSshTargets(principal!)).find((t) => t.target_id === netSec.id)?.name ?? null,
+          call: (tool) => sshTargetCall(principal!, tool, {}, netSec.id, async () => {}),
+          tlsRows,
+          mask: redactSecrets,
+        });
+      }
+      return void json(res, reply.status, reply.body);
     }
 
     // Terminal and Files screens for the person's shared SSH servers (P1f,

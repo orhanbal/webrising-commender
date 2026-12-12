@@ -394,6 +394,60 @@
   }
  },
  {
+  "name": "listening_ports",
+  "title": "List listening ports",
+  "description": "Read-only: the TCP ports listening and the UDP ports bound on the machine, sorted by port (at most 2000): ports [{proto tcp|udp, address (0.0.0.0, ::, 127.0.0.1...), port, exposed (true unless bound to loopback), pid, process, user}], partial and note. On Linux (agent devices and SSH targets) from /proc/net with each socket's process; without root or passwordless sudo other users' processes stay unknown (partial true, note \"run as root to see all processes\"). On Windows devices Get-NetTCPConnection and Get-NetUDPEndpoint (user is null); on macOS devices lsof. Works on Linux, Windows and macOS agent devices and SSH targets.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List listening ports",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "firewall_status",
+  "title": "Read firewall state",
+  "description": "Read-only: the machine's firewall, {active (null when it cannot be told), product (ufw, firewalld, nftables, iptables, windows, macos-alf or pf), summary, profiles? [{name, enabled, defaultInbound allow|block}], rules?, error?}. Linux checks ufw, then firewalld, then nftables, then iptables (rules need root or passwordless sudo, otherwise error \"needs root\"); Windows reads the Domain, Private and Public profiles and counts enabled inbound rules; macOS reads the application firewall (and pf as root). Works on Linux, Windows and macOS agent devices and SSH targets.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Read firewall state",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "security_summary",
+  "title": "Security summary",
+  "description": "Read-only: a short security review of the machine, {checks: [{id, status ok|warn|critical|unknown, title, detail}], generatedAt}. Check ids (each platform reports what applies): reboot_required (Linux /var/run/reboot-required, Windows pending-reboot keys), updates_pending (Linux update-notifier's cached count; unknown on Windows and macOS), failed_logins_24h (sshd failures in the journal or auth log, Windows Security event 4625 as administrator; warn from 20, critical from 200), ssh_root_login and ssh_password_auth (Linux and macOS sshd settings), local_admins (sudo/wheel/admin members, the Administrators group, the macOS admin group), firewall (as firewall_status: off is warn) and exposed_ports (ports not bound to loopback; warn above 20). Some checks need root or administrator and are unknown otherwise. Details are masked and at most 300 characters. Fix nothing from here: any change is an ordinary tool call with its usual approval. Works on Linux, Windows and macOS agent devices and SSH targets.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Security summary",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
   "name": "log_query",
   "title": "Search logs",
   "description": "Read-only, bounded log search on a device, newest first. source 'journal' (Linux systemd journal: since_minutes window, unit, level), 'eventlog' (Windows Event Log, System and Application logs: since_minutes window, level, unit = a Windows service name for its own events and the Service Control Manager's messages about it) 'unifiedlog' (macOS unified log: since_minutes window, level, unit = a launchd label for the messages of its program, subsystem or image) or 'file' (tail of a log file inside the allowed roots). Filters: level (error|warning|info|debug, default info), pattern (case-insensitive regex), limit (1-1000, default 100). Repeated messages are grouped; secrets are masked.",

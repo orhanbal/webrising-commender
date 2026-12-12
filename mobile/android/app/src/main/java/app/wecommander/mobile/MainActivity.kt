@@ -102,6 +102,7 @@ fun Root(model: AppModel, activity: MainActivity) {
     val permissions by model.permissions.state.collectAsStateWithLifecycle()
     val alerts by model.alerts.state.collectAsStateWithLifecycle()
     val endpoints by model.endpoints.state.collectAsStateWithLifecycle()
+    val network by model.network.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runWhileOpen() }
@@ -135,6 +136,9 @@ fun Root(model: AppModel, activity: MainActivity) {
     // Servisler of one agent device or shared SSH server (PermissionRef.encode(); its Loglar open over it from the model).
     var servicesFor by rememberSaveable { mutableStateOf<String?>(null) }
     val servicesRef = PermissionRef.decode(servicesFor)
+    // Ağ ve güvenlik (read-only) of one agent device or shared SSH server (PermissionRef.encode()).
+    var networkFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val networkRef = PermissionRef.decode(networkFor)
     // Terminal and Dosyalar of one agent device or shared SSH server, inside the app (PermissionRef.encode()).
     var terminalFor by rememberSaveable { mutableStateOf<String?>(null) }
     val terminalRef = PermissionRef.decode(terminalFor)
@@ -150,6 +154,7 @@ fun Root(model: AppModel, activity: MainActivity) {
         model.closeContainerLogs()
         servicesFor = null
         model.closeServiceLogs()
+        networkFor = null
         terminalFor = null
         filesFor = null
         permissionsFor = null
@@ -176,7 +181,7 @@ fun Root(model: AppModel, activity: MainActivity) {
     // Uç noktalar (a segment of Alarmlar): one check's details or the editor open over it.
     val endpointOverlay = tab == Tab.Alerts && alertDetails == null && endpoints.subScreen
     val subScreen = signedIn &&
-        (processesDevice != null || containersRef != null || servicesRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen ||
+        (processesDevice != null || containersRef != null || servicesRef != null || networkRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen ||
             alertDetails != null || endpointOverlay)
     // Back inside Dosyalar first closes the editor and goes up a folder.
     val back: () -> Unit = {
@@ -187,13 +192,14 @@ fun Root(model: AppModel, activity: MainActivity) {
             processesDevice != null -> processesDevice = null
             containersRef != null -> if (containerLogs.container != null) model.closeContainerLogs() else containersFor = null
             servicesRef != null -> if (serviceLogs.unit != null) model.closeServiceLogs() else servicesFor = null
+            networkRef != null -> networkFor = null
             tasksOpen -> tasksOpen = false
             endpointOverlay -> model.endpoints.back()
             else -> model.alerts.closeDetails()
         }
     }
     BackHandler(enabled = subScreen) { back() }
-    val openDevice = filesRef?.id ?: terminalRef?.id ?: processesDevice ?: containersRef?.id ?: servicesRef?.id
+    val openDevice = filesRef?.id ?: terminalRef?.id ?: processesDevice ?: containersRef?.id ?: servicesRef?.id ?: networkRef?.id
     val deviceName = openDevice?.let { id ->
         monitor.items.firstOrNull { it.id == id }?.name ?: state.devices.firstOrNull { it.id == id }?.name ?: stringResource(R.string.unknown_device)
     }
@@ -205,6 +211,7 @@ fun Root(model: AppModel, activity: MainActivity) {
     val onContainers: (PermissionRef) -> Unit = { closeSubScreens(); containersFor = it.encode() }
     val logsContainer = containerLogs.container?.takeIf { containersRef != null && containerLogs.ref == containersRef }
     val onServices: (PermissionRef) -> Unit = { closeSubScreens(); servicesFor = it.encode() }
+    val onNetwork: (PermissionRef) -> Unit = { closeSubScreens(); networkFor = it.encode() }
     val logsService = serviceLogs.unit?.takeIf { servicesRef != null && serviceLogs.ref == servicesRef }
     // The device's platform (an SSH server is Linux): Servisler words start types and rights the Windows way
     // on Windows, and a service's logs are the Event Log on Windows and the unified log on a Mac.
@@ -262,6 +269,9 @@ fun Root(model: AppModel, activity: MainActivity) {
                         ) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
+                        networkRef != null -> IconButton(onClick = { model.network.refresh() }, enabled = !network.loading) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                        }
                         tasksOpen -> IconButton(onClick = { model.refreshScheduled() }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
@@ -291,6 +301,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                         deviceName != null && containersRef != null -> stringResource(R.string.containers_title, deviceName)
                         logsService != null -> stringResource(serviceLogsTitle(logsService.unit, servicesPlatform), logsService.unit)
                         deviceName != null && servicesRef != null -> stringResource(R.string.services_title, deviceName)
+                        deviceName != null && networkRef != null -> stringResource(R.string.network_title, deviceName)
                         deviceName != null -> stringResource(R.string.processes_title, deviceName)
                         tasksOpen -> stringResource(R.string.tasks_title)
                         alertDetails != null -> stringResource(
@@ -390,6 +401,8 @@ fun Root(model: AppModel, activity: MainActivity) {
                 } else {
                     ServicesScreen(servicesRef, state, services, modifier, model, windowsDevice = servicesWindows)
                 }
+            } else if (networkRef != null) {
+                NetworkScreen(networkRef, network, modifier, model.network)
             } else if (tasksOpen) {
                 ScheduledTasksScreen(state, scheduled, modifier, model)
             } else when (tab) {
@@ -412,7 +425,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                         processesDevice = id
                     },
                     onTerminal = onTerminal, onFiles = onFiles, onPermissions = onPermissions,
-                    onContainers = onContainers, onServices = onServices,
+                    onContainers = onContainers, onServices = onServices, onNetwork = onNetwork,
                 )
                 Tab.Alerts -> AlertsScreen(
                     alerts, modifier, model.alerts, state, endpoints, model.endpoints,

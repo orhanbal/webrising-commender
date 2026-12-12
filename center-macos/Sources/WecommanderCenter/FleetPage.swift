@@ -373,6 +373,7 @@ struct FleetCardView: View {
                 Button(L.t("Süreçler…")) { openProcesses() }
                 Button(L.t("Konteynerler…")) { openContainers() }
                 Button(L.t("Servisler…")) { openServices() }
+                Button(L.t("Ağ ve güvenlik…")) { openNetwork() }
                 Button(L.t("Terminal…")) { openTerminal() }
                 Button(L.t("Dosyalar…")) { openFiles() }
             }
@@ -380,6 +381,7 @@ struct FleetCardView: View {
             if item.status == .online && item.isSSH {
                 Button(L.t("Konteynerler…")) { openContainers() }
                 Button(L.t("Servisler…")) { openServices() }
+                Button(L.t("Ağ ve güvenlik…")) { openNetwork() }
             }
             // SSH servers open their target's permissions: the İzleme id is the target_id.
             Button(L.t("Yapay zekâ yetkileri…")) {
@@ -407,9 +409,9 @@ struct FleetCardView: View {
         return [platform, version.map { L.f("Sürüm {0}", $0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// "Süreçler", "Konteynerler", "Servisler", "Terminal" and "Dosyalar": the device's processes,
-    /// Docker containers, systemd services, shell and allowed folders in their own windows (online agent
-    /// devices); an online shared SSH server has "Konteynerler", "Servisler", "Dosyalar" and, for
+    /// "Süreçler", "Konteynerler", "Servisler", "Ağ ve güvenlik", "Terminal" and "Dosyalar": the device's processes,
+    /// Docker containers, systemd services, ports and firewall, shell and allowed folders in their own windows (online agent
+    /// devices); an online shared SSH server has "Konteynerler", "Servisler", "Ağ ve güvenlik", "Dosyalar" and, for
     /// admins and owners when it is not shared read-only, "Terminal".
     @ViewBuilder
     private var processesButton: some View {
@@ -420,6 +422,9 @@ struct FleetCardView: View {
             Button(L.t("Servisler")) { openServices() }
                 .controlSize(.small)
                 .help(L.t("Bu sunucudaki systemd servislerini gör, başlat ya da durdur."))
+            Button(L.t("Ağ ve güvenlik")) { openNetwork() }
+                .controlSize(.small)
+                .help(L.t("Bu sunucudaki dinleyen portları, güvenlik duvarını ve güvenlik özetini gör."))
             if DeviceTerminal.shows(item, role: app.me?.role) {
                 Button(L.t("Terminal")) { openTerminal() }
                     .controlSize(.small)
@@ -438,6 +443,9 @@ struct FleetCardView: View {
             Button(L.t("Servisler")) { openServices() }
                 .controlSize(.small)
                 .help(L.t("Bu cihazdaki servisleri gör, loglarını oku, başlat ya da durdur."))
+            Button(L.t("Ağ ve güvenlik")) { openNetwork() }
+                .controlSize(.small)
+                .help(L.t("Bu cihazdaki dinleyen portları, güvenlik duvarını ve güvenlik özetini gör."))
             Button(L.t("Terminal")) { openTerminal() }
                 .controlSize(.small)
                 .help(L.t("Bu cihazda bir terminal aç."))
@@ -463,6 +471,11 @@ struct FleetCardView: View {
 
     private func openServices() {
         DeviceServicesWindows.show(app: app, subject: ServerSubject(fleetItem: item))
+    }
+
+    /// Ağ ve güvenlik: read-only, the same for agent devices and shared SSH servers.
+    private func openNetwork() {
+        DeviceNetworkWindows.show(app: app, subject: ServerSubject(fleetItem: item))
     }
 
     private func openProcesses() {
