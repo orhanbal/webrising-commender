@@ -72,6 +72,11 @@ private enum class AlertSegment { List, Settings }
 fun AlertsScreen(state: AlertsState, modifier: Modifier, model: AlertsModel, onOpen: (AlertItem) -> Unit) {
     var segment by rememberSaveable { mutableStateOf(AlertSegment.List) }
     LaunchedEffect(Unit) { if (state.settings == null) model.loadSettings() }
+    // "Ayrıntılar" opens over the list (back and the top bar's refresh are MainActivity's).
+    state.detailsFor?.let { item ->
+        AlertDetailsScreen(item, state, modifier)
+        return
+    }
     Column(modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = AlertGap, vertical = 8.dp)) {
             AlertSegment.entries.forEachIndexed { index, value ->
@@ -182,6 +187,7 @@ private fun AlertCard(
                     },
                 )
                 Spacer(Modifier.weight(1f))
+                TextButton(onClick = { model.openDetails(item) }) { Text(stringResource(R.string.alert_details)) }
                 if (item.state == "open") {
                     OutlinedButton(onClick = { model.acknowledge(item) }, enabled = !acknowledging) {
                         Text(stringResource(R.string.alert_acknowledge))

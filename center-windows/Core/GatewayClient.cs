@@ -483,6 +483,12 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
     public async Task<AlertItem> AlertAsync(string token, string id, CancellationToken ct = default) =>
         Read<AlertItem>(await SendAsync(HttpMethod.Get, "/api/alerts/" + Uuid(id), token, null, ct).ConfigureAwait(false));
 
+    /// <summary>"Ayrıntılar": the read-only evidence bundle of one alert (GET /api/alerts/{id}/context).</summary>
+    public async Task<IncidentContext> AlertContextAsync(string token, string id, int? minutes = null, CancellationToken ct = default) =>
+        (await SendAsync(HttpMethod.Get, IncidentContexts.Path(Uuid(id), minutes), token, null, ct).ConfigureAwait(false)) is JsonObject o
+            ? IncidentContexts.From(o)
+            : throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
     /// <summary>"Onayla": someone is on it (changes nothing on the machine). 409 already_resolved.</summary>
     public async Task<AlertItem> AcknowledgeAlertAsync(string token, string id, CancellationToken ct = default) =>
         Read<AlertItem>(await SendAsync(HttpMethod.Post, $"/api/alerts/{Uuid(id)}/acknowledge", token, new { }, ct).ConfigureAwait(false));

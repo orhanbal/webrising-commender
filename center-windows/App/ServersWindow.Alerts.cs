@@ -248,6 +248,14 @@ public sealed partial class ServersWindow
             };
             actions.Children.Add(ack);
         }
+        var details = new Button { Content = L.T("Ayrıntılar") };
+        ToolTipService.SetToolTip(details, L.T("Alarm anındaki ölçümler, olaylar ve log satırları; yalnız okunur."));
+        details.Click += (_, _) =>
+        {
+            try { AlertContextWindow.OpenFor(item); }
+            catch (Exception e) { App.LogCrash(e); }
+        };
+        actions.Children.Add(details);
         var openButton = new Button { Content = AlertDestinationText(item) };
         openButton.Click += (_, _) => OpenAlertDestination(item);
         actions.Children.Add(openButton);

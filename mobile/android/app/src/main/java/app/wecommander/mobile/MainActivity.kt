@@ -153,6 +153,7 @@ fun Root(model: AppModel, activity: MainActivity) {
         filesFor = null
         permissionsFor = null
         tasksOpen = false
+        model.alerts.closeDetails()
     }
     LaunchedEffect(signedIn) {
         if (!signedIn) closeSubScreens()
@@ -167,8 +168,11 @@ fun Root(model: AppModel, activity: MainActivity) {
         }
         if (openRequest != null && signedIn) activity.openRequest.value = null
     }
+    // Alarm "Ayrıntılar" opens over the Alarmlar list.
+    val alertDetails = alerts.detailsFor?.takeIf { tab == Tab.Alerts }
     val subScreen = signedIn &&
-        (processesDevice != null || containersRef != null || servicesRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen)
+        (processesDevice != null || containersRef != null || servicesRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen ||
+            alertDetails != null)
     // Back inside Dosyalar first closes the editor and goes up a folder.
     val back: () -> Unit = {
         when {
@@ -178,7 +182,8 @@ fun Root(model: AppModel, activity: MainActivity) {
             processesDevice != null -> processesDevice = null
             containersRef != null -> if (containerLogs.container != null) model.closeContainerLogs() else containersFor = null
             servicesRef != null -> if (serviceLogs.unit != null) model.closeServiceLogs() else servicesFor = null
-            else -> tasksOpen = false
+            tasksOpen -> tasksOpen = false
+            else -> model.alerts.closeDetails()
         }
     }
     BackHandler(enabled = subScreen) { back() }
@@ -254,6 +259,9 @@ fun Root(model: AppModel, activity: MainActivity) {
                         tasksOpen -> IconButton(onClick = { model.refreshScheduled() }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
+                        tab == Tab.Alerts && alertDetails != null -> IconButton(onClick = { model.alerts.loadDetails() }, enabled = !alerts.detailsLoading) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                        }
                         tab == Tab.Alerts -> IconButton(onClick = { model.alerts.refresh() }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
@@ -275,6 +283,10 @@ fun Root(model: AppModel, activity: MainActivity) {
                         deviceName != null && servicesRef != null -> stringResource(R.string.services_title, deviceName)
                         deviceName != null -> stringResource(R.string.processes_title, deviceName)
                         tasksOpen -> stringResource(R.string.tasks_title)
+                        alertDetails != null -> stringResource(
+                            R.string.alert_details_title,
+                            alertDetails.targetName.ifEmpty { stringResource(R.string.unknown_device) },
+                        )
                         tab == Tab.Approvals -> stringResource(R.string.tab_approvals)
                         tab == Tab.Autonomy -> stringResource(R.string.tab_autonomy)
                         tab == Tab.Monitor -> stringResource(R.string.tab_monitor)

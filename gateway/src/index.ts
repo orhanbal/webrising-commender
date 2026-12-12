@@ -93,6 +93,7 @@ import {
 } from "./machine-power.js";
 import type { AlertChange } from "./alert-sampler.js";
 import { handleAlerts } from "./alerts-api.js";
+import { incidentContextFor, incidentRouteArgs, matchIncidentRoute } from "./incident-context.js";
 import { NotifyLimiter } from "./alerts.js";
 import { principalUserId } from "./ssh-connector.js";
 
@@ -4617,6 +4618,20 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         items: [...items, ...ssh].map((item) => ({ ...item, powerOperation: cardPower(power.get(item.id), now) })),
         observedAt: new Date().toISOString(),
       });
+    }
+
+    // Ayrıntılar (incident-context.ts): the read-only evidence bundle of an
+    // alert, a device or a shared SSH server; the same JSON as incident_context.
+    const incident = matchIncidentRoute(req.method ?? "", url.pathname);
+    if (incident) {
+      const reply = await incidentContextFor(principal!, incidentRouteArgs(incident, url.searchParams), {
+        query: alertQuery,
+        router: deviceRouter,
+        userId: (p) => principalUserId(p),
+        sshTargets: (p) => listSshTargets(p),
+        sshCall: (p) => (tool, args, targetId) => sshTargetCall(p, tool, args, targetId, async () => {}),
+      });
+      return void json(res, reply.status, reply.body);
     }
 
     // Server-side alerts (alerts-api.ts): list, acknowledge, rules, mutes, preferences.

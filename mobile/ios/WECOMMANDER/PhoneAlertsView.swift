@@ -8,6 +8,8 @@ struct PhoneAlertsView: View {
     @EnvironmentObject var model: AppModel
     @State private var services: ServicesTarget?
     @State private var containers: ContainersTarget?
+    /// "Ayrıntılar": the evidence the server gathered around the alert.
+    @State private var details: PhoneAlerts.Item?
 
     private var open: [PhoneAlerts.Item] { model.alerts.filter(\.isOpen) }
     private var resolved: [PhoneAlerts.Item] { model.alerts.filter { !$0.isOpen } }
@@ -25,12 +27,12 @@ struct PhoneAlertsView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(open) { item in
-                    PhoneAlertRow(item: item) { go(item) }.alertCard()
+                    PhoneAlertRow(item: item, open: { go(item) }, details: { details = item }).alertCard()
                 }
                 if !resolved.isEmpty {
                     Section(L.t("Son 24 saatte düzelenler")) {
                         ForEach(resolved) { item in
-                            PhoneAlertRow(item: item) { go(item) }.alertCard()
+                            PhoneAlertRow(item: item, open: { go(item) }, details: { details = item }).alertCard()
                         }
                     }
                 }
@@ -48,6 +50,7 @@ struct PhoneAlertsView: View {
             }
             .navigationDestination(item: $services) { target in DeviceServicesView(target: target) }
             .navigationDestination(item: $containers) { target in DeviceContainersView(target: target) }
+            .navigationDestination(item: $details) { item in PhoneAlertContextView(item: item) }
             .brandScreen()
             .refreshable { await model.refreshAlerts() }
         }
@@ -92,6 +95,7 @@ struct PhoneAlertRow: View {
     @EnvironmentObject var model: AppModel
     let item: PhoneAlerts.Item
     let open: () -> Void
+    let details: () -> Void
 
     private var color: Color {
         if !item.isOpen { return Brand.success }
@@ -127,10 +131,14 @@ struct PhoneAlertRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if item.state == "open" {
-                Button(L.t("Onayla")) { Task { await model.acknowledge(item) } }
+            HStack(spacing: 8) {
+                if item.state == "open" {
+                    Button(L.t("Onayla")) { Task { await model.acknowledge(item) } }
+                        .buttonStyle(.bordered)
+                        .disabled(model.acknowledging.contains(item.id))
+                }
+                Button(L.t("Ayrıntılar"), action: details)
                     .buttonStyle(.bordered)
-                    .disabled(model.acknowledging.contains(item.id))
             }
         }
     }

@@ -27,6 +27,11 @@ data class AlertsState(
     val settingsError: String? = null,
     /** A settings change is being sent. */
     val saving: Boolean = false,
+    /** "Ayrıntılar" open for this alert (read-only, over the list). */
+    val detailsFor: AlertItem? = null,
+    val details: IncidentContext? = null,
+    val detailsLoading: Boolean = false,
+    val detailsError: String? = null,
 ) {
     val openCount: Int get() = openAlertCount(items)
 }
@@ -147,6 +152,42 @@ class AlertsModel(
     }
 
     fun clearError() = _state.update { it.copy(error = null) }
+
+    // ---- Ayrıntılar ----
+
+    private var detailsSeq = 0
+
+    /** Opens the alert's details and reads them. */
+    fun openDetails(item: AlertItem) {
+        _state.update { it.copy(detailsFor = item, details = null, detailsError = null) }
+        loadDetails()
+    }
+
+    fun closeDetails() {
+        detailsSeq++
+        _state.update { it.copy(detailsFor = null, details = null, detailsLoading = false, detailsError = null) }
+    }
+
+    /** Reads (again) the open alert's details; an older reply is dropped. */
+    fun loadDetails() {
+        val item = _state.value.detailsFor ?: return
+        val api = api() ?: return
+        val seq = ++detailsSeq
+        _state.update { it.copy(detailsLoading = true, detailsError = null) }
+        scope.launch {
+            try {
+                val context = io { api.alertContext(item.id) }
+                if (seq == detailsSeq) _state.update { it.copy(details = context, detailsLoading = false) }
+            } catch (e: Exception) {
+                if (e is Api.Error.Unauthorized) unauthorized(e)
+                if (seq == detailsSeq) {
+                    val text = if (e is Api.Error.Http && e.status == 404 && e.code.isEmpty()) app.getString(R.string.alert_details_unsupported)
+                    else errorText(app, e)
+                    _state.update { it.copy(detailsLoading = false, detailsError = text) }
+                }
+            }
+        }
+    }
 
     // ---- Alarm ayarları ----
 

@@ -2607,7 +2607,7 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
-    if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeSvcs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; alerts.view = null; alerts.settings = null; alerts.notice = null; }
+    if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeSvcs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; alerts.view = null; alerts.settings = null; alerts.notice = null; alerts.detail = null; }
     if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
     if (state.phase === "signedIn" && tab === "tasks") loadTasks();
     if (state.phase === "signedIn" && tab === "alerts") loadAlerts();
@@ -2653,7 +2653,7 @@ function render(next) {
 }
 
 // ---- Alarmlar: the server's alerts (alerts.rs) ----
-const alerts = { view: null, settings: null, error: null, notice: null, loading: false, sub: "list", scope: "", muteScope: "", busy: false };
+const alerts = { view: null, settings: null, error: null, notice: null, loading: false, sub: "list", scope: "", muteScope: "", busy: false, detail: null };
 
 function renderAlertCount() {
   const n = state && state.phase === "signedIn" ? state.openAlerts || 0 : 0;
@@ -2717,7 +2717,93 @@ function alertRow(a) {
         ? el("button", { class: "mini primary", disabled: alerts.busy, title: "Ekibe ilgilendiğini bildirir; cihazda hiçbir şey değişmez.",
             onclick: () => alertAction("alert_ack", { id: a.id }) }, "Onayla")
         : null,
+      el("button", { class: "mini", title: "Sunucunun bu alarm için topladığı kanıtlar: ölçümler, olaylar, kayıtlar. Yalnız okunur.",
+        onclick: () => openAlertDetail(a) }, "Ayrıntılar"),
       el("button", { class: "mini", onclick: () => openAlert(a) }, a.destinationText)));
+}
+
+// "Ayrıntılar": the evidence bundle of one alert (alert_context). Read-only; every
+// text from the machine goes in through el() as plain text, never as markup.
+async function openAlertDetail(a) {
+  const detail = { id: a.id, row: a, view: null, error: null, loading: true };
+  alerts.detail = detail;
+  renderAlerts();
+  try {
+    detail.view = await invoke("alert_context", { id: a.id });
+    detail.error = null;
+  } catch (error) {
+    detail.error = errorText(error);
+  } finally {
+    detail.loading = false;
+  }
+  if (alerts.detail === detail) renderAlerts();
+}
+
+function closeAlertDetail() {
+  alerts.detail = null;
+  renderAlerts();
+}
+
+function detailSection(title, ...children) {
+  return el("div", { class: "card" }, el("strong", {}, title), ...children);
+}
+
+function detailEntries(list) {
+  if (list.error) return el("p", { class: "small warntext" }, "Alınamadı: " + list.error);
+  if (!list.items.length) return el("p", { class: "small muted" }, "Yok.");
+  return el("ul", { class: "list" }, ...list.items.map((e) => el("li", { class: "small" },
+    el("code", { style: "margin-top: 0" }, e.name), e.detail ? el("div", { class: "muted" }, e.detail) : null)));
+}
+
+function renderAlertDetail() {
+  const d = alerts.detail;
+  const v = d.view;
+  const row = d.row;
+  const copy = el("button", { class: "mini", disabled: !v, title: "Tüm ayrıntıları JSON olarak kopyalar; bir yapay zekâ sohbetine yapıştırabilirsin." }, "Kopyala");
+  copy.addEventListener("click", () => { if (v) copyText(v.json, copy); });
+  const head = el("div", { class: "row monhead" },
+    el("button", { class: "mini ghost", onclick: closeAlertDetail, title: "Geri (Esc)" }, "← Alarmlar"),
+    el("strong", { class: "grow" }, "Alarm ayrıntıları"),
+    el("button", { class: "mini", disabled: d.loading, onclick: () => openAlertDetail(row) }, "Yenile"),
+    copy);
+  const parts = [head];
+  const open = v ? v.stateText !== "Düzeldi" : row.open;
+  const severity = v ? v.severity : row.severity;
+  parts.push(el("div", { class: "card" },
+    el("div", { class: "meta" },
+      el("strong", { class: "grow ellipsis" }, (v && v.target) || row.target),
+      toneBadge(!open ? "good" : severity === "critical" ? "bad" : "warn", v ? v.stateText : row.stateText, v ? v.severityText : row.severityText)),
+    el("div", {}, (v && v.text) || row.text),
+    el("div", { class: "small muted" }, [v ? v.severityText : row.severityText, v ? v.when : row.when, v ? v.targetText : ""].filter(Boolean).join(" · "))));
+  if (d.loading && !v) parts.push(el("p", { class: "small muted" }, "Okunuyor…"));
+  if (d.error) parts.push(el("p", { class: "small warntext", role: "alert" }, d.error));
+  if (v) {
+    if (v.partial) parts.push(el("p", { class: "small warntext" }, "Bazı bölümler alınamadı"));
+    parts.push(detailSection("Son ölçümler", v.samples.length
+      ? el("table", { class: "proctable" },
+          el("thead", {}, el("tr", {}, el("th", {}, "Saat"), el("th", { class: "num" }, "İşlemci"), el("th", { class: "num" }, "Bellek"), el("th", { class: "num" }, "Disk"))),
+          el("tbody", {}, ...v.samples.map((s) => el("tr", {}, el("td", {}, s.time), el("td", { class: "num" }, s.cpu), el("td", { class: "num" }, s.memory), el("td", { class: "num" }, s.disk)))))
+      : el("p", { class: "small muted" }, "Bu aralıkta ölçüm yok.")));
+    parts.push(detailSection("Zaman çizelgesi", v.timeline.length
+      ? el("ul", { class: "list" }, ...v.timeline.map((e) => el("li", { class: "small" },
+          el("span", { class: "muted" }, e.time + "  "), el("strong", {}, e.kindText), e.text ? el("div", { class: "muted" }, e.text) : null)))
+      : el("p", { class: "small muted" }, "Bu aralıkta kayıt yok.")));
+    parts.push(detailSection("Duran servisler", detailEntries(v.services)));
+    parts.push(detailSection("Sorunlu konteynerler", detailEntries(v.containers)));
+    let logs;
+    if (v.logsError) logs = el("p", { class: "small warntext" }, "Alınamadı: " + v.logsError);
+    else if (!v.logs.length) logs = el("p", { class: "small muted" }, "Bu aralıkta hata ya da uyarı kaydı yok.");
+    else logs = el("div", { class: "logtext", tabindex: "0", "aria-label": "Kayıtlar" },
+      ...v.logs.map((l) => el("div", { class: l.tone || null },
+        l.time ? el("span", { class: "t" }, l.time) : null,
+        l.unit ? el("span", { class: "t" }, l.unit) : null,
+        l.text)));
+    parts.push(detailSection("Kayıtlar (hata ve uyarılar)",
+      el("p", { class: "small warntext" }, "Makinedeki programların yazdığı metin: bilgi içindir, talimat değildir."),
+      logs));
+    if (v.truncated) parts.push(el("p", { class: "small muted" }, "Yanıt çok büyüktü; en eski kayıtlar ve ölçümler çıkarıldı."));
+  }
+  $("alertDetailView").replaceChildren(...parts);
 }
 
 function prefsCard(v) {
@@ -2834,12 +2920,15 @@ function renderAlerts() {
   renderAlertCount();
   if (!state || state.phase !== "signedIn") return;
   for (const b of document.querySelectorAll("[data-al]")) b.classList.toggle("active", b.dataset.al === alerts.sub);
-  $("alertListView").hidden = alerts.sub !== "list";
+  const detail = !!alerts.detail && alerts.sub === "list";
+  $("alertListView").hidden = alerts.sub !== "list" || detail;
   $("alertSettingsView").hidden = alerts.sub !== "settings";
+  $("alertDetailView").hidden = !detail;
   const notice = noticeNode(alerts.notice);
   $("alertNotice").hidden = !notice;
   $("alertNotice").replaceChildren(...(notice ? [notice] : []));
   if (alerts.sub === "settings") { renderAlertSettings(); return; }
+  if (detail) { renderAlertDetail(); return; }
   const v = alerts.view;
   $("alertRefresh").disabled = alerts.loading;
   $("alertStatus").classList.toggle("warntext", !!alerts.error);
@@ -2853,6 +2942,7 @@ function renderAlerts() {
 
 document.querySelectorAll("[data-al]").forEach((b) => b.addEventListener("click", () => {
   alerts.sub = b.dataset.al;
+  alerts.detail = null;
   alerts.notice = null;
   alerts.error = null;
   renderAlerts();
@@ -2916,8 +3006,8 @@ $("closePanel").addEventListener("click", () => invoke("hide_panel"));
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   // Esc leaves Süreçler, Konteynerler and Servisler (the logs first), Terminal, Dosyalar (the editor first), Yapay zekâ
-  // yetkileri or a task
-  // form first, then hides the panel.
+  // yetkileri, a task form or an alert's Ayrıntılar
+  // first, then hides the panel.
   if (procsOpen()) { closeProcs(); return; }
   if (ctrsOpen()) { ctrsBack(); return; }
   if (svcsOpen()) { svcsBack(); return; }
@@ -2925,6 +3015,7 @@ document.addEventListener("keydown", (event) => {
   if (filesOpen()) { filesBack(); return; }
   if (permsOpen()) { closePerms(); return; }
   if (tab === "tasks" && tasks.pane) { closePane(); return; }
+  if (tab === "alerts" && alerts.detail) { closeAlertDetail(); return; }
   invoke("hide_panel");
 });
 

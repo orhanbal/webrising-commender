@@ -477,6 +477,19 @@ enum PhoneAlerts {
             return (json as? [String: Any]).flatMap(Item.init(json:))
         }
 
+        /// "Ayrıntılar": GET /api/alerts/:id/context, parsed by CenterCore (the Mac app shares it).
+        func context(_ id: String, minutes: Int = ServerAlertContexts.defaultMinutes) async throws -> ServerAlertContext {
+            let clean = try checked(id)
+            guard let path = ServerAlertContexts.path(alertId: clean, minutes: minutes) else {
+                throw GatewayError(.http, 400, "invalid_request", Texts.forErrorCode("invalid_request", status: 400))
+            }
+            let json = try await send("GET", path)
+            guard json is [String: Any] else {
+                throw GatewayError(.network, 0, "bad_response", L.t("Sunucudan beklenmeyen yanıt."))
+            }
+            return ServerAlertContext(json: json)
+        }
+
         func settings() async throws -> Settings { Settings(json: try await send("GET", "/api/alert-settings")) }
 
         func putRule(_ body: [String: Any]) async throws { _ = try await send("PUT", "/api/alert-settings/rules", body: body) }
