@@ -241,6 +241,10 @@ class Api(base: String, private val token: String? = null) {
     fun network(ref: PermissionRef): NetworkReport =
         parseNetwork(request("GET", host(ref, "/network"), readTimeoutMs = 60_000))
 
+    /** Geçmiş (INF-15): the metric history over one of [METRIC_RANGES]. 400 invalid_range; 404 unknown/foreign id (or an older server). */
+    fun metricHistory(ref: PermissionRef, range: String): MetricHistory =
+        parseMetricHistory(request("GET", metricHistoryPath(ref, range) ?: throw Error.Http(400, "invalid_request"), readTimeoutMs = 45_000))
+
     fun security(ref: PermissionRef): SecuritySummary =
         parseSecurity(request("GET", host(ref, "/security"), readTimeoutMs = 60_000)) ?: throw Error.Http(502, "bad_response")
 

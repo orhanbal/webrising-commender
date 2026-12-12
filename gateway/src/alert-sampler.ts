@@ -11,7 +11,9 @@
 // SSH servers have it in every round) are read too, spread over the five
 // rounds so that no single round carries all of them. One row per target per round
 // goes to device_metric_samples (kept 7 days), then AlertEvaluator decides
-// which alert events open or resolve.
+// which alert events open or resolve. The same instance rolls the samples up
+// into hourly and daily buckets (metric-history.ts) at its first round and
+// then every 10 minutes.
 //
 // A failing device never fails the round; the round is bounded by a global
 // concurrency limit and per-call timeouts. Nothing here changes a machine.
@@ -90,6 +92,9 @@ export type AlertStore = {
   escalate(target: AlertTarget, t: Extract<Transition, { kind: "escalate" }>): Promise<AlertChange | null>;
 };
 
+/** Between two metric rollups (metric-history.ts rollupMetrics), in the sampler's round. */
+export const ROLLUP_INTERVAL_MS = 10 * 60_000;
+
 export type SamplerDeps = {
   /** The round's lock; null when another instance holds it (skip the round). */
   lock(): Promise<{ release(): Promise<void> } | null>;
@@ -110,12 +115,16 @@ export type SamplerDeps = {
   concurrency?: number;
   /** Per-call timeout of the 5-minute checks (default 30 s). */
   deepTimeoutMs?: number;
+  /** P5e (metric-history.ts): the metric rollup job, run inside the round's lock at the first round and then every 10 minutes. */
+  rollup?(): Promise<unknown>;
+  /** Between two rollups (default ROLLUP_INTERVAL_MS, 10 minutes). */
+  rollupIntervalMs?: number;
 };
 
-export type SamplerState = { evaluator: AlertEvaluator; round: number; seeded: boolean };
+export type SamplerState = { evaluator: AlertEvaluator; round: number; seeded: boolean; lastRollupAt: number | null };
 
 export function newSamplerState(): SamplerState {
-  return { evaluator: new AlertEvaluator(), round: 0, seeded: false };
+  return { evaluator: new AlertEvaluator(), round: 0, seeded: false, lastRollupAt: null };
 }
 
 export type RoundResult = {
@@ -412,6 +421,15 @@ export async function sampleRound(deps: SamplerDeps, state: SamplerState, option
     state.round++;
 
     if (deps.notify) await deps.notify(changes).catch(() => undefined);
+    // P5e: metric rollups, by the instance that holds the round's lock.
+    if (deps.rollup && (state.lastRollupAt === null || deps.now() - state.lastRollupAt >= (deps.rollupIntervalMs ?? ROLLUP_INTERVAL_MS))) {
+      state.lastRollupAt = deps.now();
+      try {
+        await deps.rollup();
+      } catch (error) {
+        deps.log(`alerts: metric rollup failed: ${error instanceof Error ? error.message.slice(0, 200) : "error"}`);
+      }
+    }
     const result: RoundResult = {
       skipped: false,
       devices: devices.length,

@@ -286,6 +286,15 @@ logs) within about 15 s, writes nothing but one read audit
 (`incident_context`, MCP only), and needs no approval. No permission changes
 because of it.
 
+`metric_history` (read-only, viewer, agent devices and SSH targets; REST for
+the apps: `GET /api/devices/:id/metrics?range=`, `/api/ssh-targets/:id/metrics`,
+Center tokens allowed) returns the stored metric history of one target
+(`gateway/src/metric-history.ts`): numbers only, from
+`device_metric_samples` and `device_metric_rollups`, never a live read on the
+machine. It is scoped like `incident_context` (the workspace's own devices,
+the person's own SSH servers; anything else is 404), writes one read audit
+(MCP only) and needs no approval.
+
 ## Endpoint checks (P5b, INF-16)
 
 Endpoint checks (HTTP, TCP, TLS; `gateway/src/endpoint-checks.ts`) are created,

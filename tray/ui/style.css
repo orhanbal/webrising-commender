@@ -278,3 +278,23 @@ div.logtext .warn { color: var(--warn); }
 .power-dialog label { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .power-dialog input.short { width: 80px; }
 .power-dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+/* Geçmiş: one chart per series (history.rs); offline stretches shaded, the pointer's value above. */
+#histRanges { margin: 6px 0 4px; }
+.hchart { margin-bottom: 12px; }
+.hchart .hhead { display: flex; gap: 8px; align-items: baseline; }
+.hchart .hhead .hval { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hplot { display: flex; gap: 4px; }
+.hplot svg { display: block; flex: 1; min-width: 0; height: 90px; background: var(--code); border-radius: 4px; touch-action: pan-y; }
+.hplot svg path { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.hplot svg path.avg { stroke: var(--accent); stroke-width: 1.5; }
+.hplot svg path.max { stroke: var(--accent); stroke-width: 1; opacity: .35; }
+.hplot svg path.grid { stroke: var(--line); stroke-width: 1; }
+.hplot svg path.cursor { stroke: var(--muted); stroke-width: 1; }
+.hplot svg rect.off { fill: var(--muted); opacity: .18; }
+.hplot svg path.dot { stroke: var(--accent); stroke-width: 4; stroke-linecap: round; }
+.hyaxis { position: relative; width: 38px; height: 90px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hyaxis span { position: absolute; left: 0; white-space: nowrap; }
+.hxaxis { position: relative; height: 14px; margin-right: 42px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hxaxis span { position: absolute; top: 0; white-space: nowrap; }
+.hlegend { display: flex; align-items: center; gap: 6px; }
+.hlegend i { display: inline-block; width: 14px; height: 10px; background: var(--muted); opacity: .3; border-radius: 2px; }

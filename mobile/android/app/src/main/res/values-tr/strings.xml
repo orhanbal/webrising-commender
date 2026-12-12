@@ -862,4 +862,30 @@
     <string name="network_agent_update">Cihazdaki ajan bunu desteklemiyor; ajanı güncelle.</string>
     <string name="network_needs_root">Bunun için root yetkisi gerekir.</string>
     <string name="network_forbidden">Bunu görme yetkin yok.</string>
+    <!-- Geçmiş (INF-15): ölçüm geçmişi grafikleri -->
+    <string name="history_button">Geçmiş</string>
+    <string name="history_title">Geçmiş · %1$s</string>
+    <string name="history_range_1h">1 sa</string>
+    <string name="history_range_6h">6 sa</string>
+    <string name="history_range_24h">24 sa</string>
+    <string name="history_range_7d">7 gün</string>
+    <string name="history_range_30d">30 gün</string>
+    <string name="history_range_90d">90 gün</string>
+    <string name="history_range_1y">1 yıl</string>
+    <string name="history_series_cpu">İşlemci %</string>
+    <string name="history_series_mem">Bellek %</string>
+    <string name="history_series_disk">Disk %</string>
+    <string name="history_series_load">Yük (1 dk)</string>
+    <string name="history_series_swap">Swap %</string>
+    <string name="history_series_gpu_temp">GPU sıcaklığı °C</string>
+    <string name="history_series_gpu_util">GPU kullanımı %</string>
+    <string name="history_series_gpu_mem">GPU belleği %</string>
+    <string name="history_series_cpu_temp">İşlemci sıcaklığı °C</string>
+    <string name="history_empty">Bu aralıkta ölçüm yok.</string>
+    <string name="history_unsupported">Bu sunucu ölçüm geçmişini henüz desteklemiyor.</string>
+    <string name="history_legend_offline">Gölgeli: çevrimdışı</string>
+    <string name="history_legend_max">Soluk çizgi: en yüksek</string>
+    <string name="history_latest">son: %1$s</string>
+    <string name="history_point_max">(en yüksek %1$s)</string>
+    <string name="history_point_offline">çevrimdışı</string>
 </resources>

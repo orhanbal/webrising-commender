@@ -1,6 +1,7 @@
 import { centerMayUseAlerts } from "./alerts-api.js";
 import { centerMayUseEndpointChecks } from "./endpoint-checks.js";
 import { matchIncidentRoute } from "./incident-context.js";
+import { matchMetricsRoute } from "./metric-history.js";
 import { matchSshAppRoute, matchSshWorkspaceRoute } from "./ssh-app-routes.js";
 import { matchContainerRoute } from "./device-containers.js";
 import { matchServiceRoute } from "./device-services.js";
@@ -185,6 +186,8 @@ export function centerMayAccess(method: string, pathname: string) {
   if (centerMayUseScheduledTasks(method, pathname)) return true;
   // Ayrıntılar: an alert's, device's or SSH server's incident context (read-only, viewer).
   if (matchIncidentRoute(method, pathname)) return true;
+  // Geçmiş: a device's or SSH server's metric history (read-only, viewer).
+  if (matchMetricsRoute(method, pathname)) return true;
   // Server-side alerts: the list (polled with ?since=), acknowledge, rules, mutes and preferences.
   if (centerMayUseAlerts(method, pathname)) return true;
   // Uç noktalar: endpoint checks (viewer reads; admins add, change, delete, run and try).

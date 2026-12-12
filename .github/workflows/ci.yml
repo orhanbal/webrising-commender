@@ -319,6 +319,8 @@ jobs:
         run: node test/ssh-connector-e2e.mjs
       - name: AI permissions of SSH targets (trust, run as root with the computer's sudo, safety net, allowlist)
         run: node test/ssh-permissions-e2e.mjs
+      - name: Metric history (rollups, every range, isolation, Center token, MCP metric_history, retention)
+        run: node test/metric-history-e2e.mjs
       - name: Verify backup restore in disposable CI database
         working-directory: .
         run: bash scripts/ci-postgres-restore.sh

@@ -24,6 +24,10 @@ struct AlertContextSheet: View {
                 if loading { ProgressView().controlSize(.small) }
                 Button { Task { await load() } } label: { Label(L.t("Yenile"), icon: .refresh) }
                     .disabled(loading)
+                if let subject = historySubject {
+                    Button(L.t("Geçmiş")) { MetricHistoryWindows.show(app: app, subject: subject) }
+                        .help(L.t("Sunucunun kaydettiği işlemci, bellek, disk ve sıcaklık geçmişi: 1 saatten 1 yıla."))
+                }
                 Button(copied ? L.t("Kopyalandı") : L.t("Kopyala")) { copy() }
                     .disabled(context == nil)
                     .help(L.t("Tüm ayrıntıları JSON olarak kopyalar; bir yapay zekâ sohbetine yapıştırabilirsin."))
@@ -57,6 +61,17 @@ struct AlertContextSheet: View {
     }
 
     private var shownAlert: ServerAlert { context?.alert ?? item }
+
+    /// "Geçmiş": the alert's device or SSH server, when it has one (not an endpoint check).
+    private var historySubject: ServerSubject? {
+        let a = shownAlert
+        let name = context?.target.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? a.name
+        if let id = a.deviceId {
+            return .device(id: id, name: name, platform: app.devices.first { $0.id.lowercased() == id.lowercased() }?.platform)
+        }
+        if let id = a.sshTargetId { return .ssh(targetId: id, name: name) }
+        return nil
+    }
 
     private var header: some View {
         let a = shownAlert

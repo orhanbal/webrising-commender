@@ -654,7 +654,7 @@ pub fn ago_text(seconds: f64) -> String {
 }
 
 /// A number the Turkish way: at most two decimals, ',' as the point.
-fn tr_number(value: f64) -> String {
+pub(crate) fn tr_number(value: f64) -> String {
     let text = format!("{:.2}", value);
     let text = text.trim_end_matches('0').trim_end_matches('.');
     let text = if text == "-0" { "0" } else { text };

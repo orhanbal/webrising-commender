@@ -363,6 +363,27 @@
     </div>
   </div>
 
+  <!-- Geçmiş: the server's metric history of a device or shared SSH server (history.rs shapes the charts). -->
+  <div id="histScreen" hidden>
+    <div class="screenhead">
+      <button id="histBack" class="icon" title="Geri (Esc)" aria-label="Geri">←</button>
+      <h2 id="histTitle" class="screen-title ellipsis"></h2>
+      <button id="histRefresh" class="push">Yenile</button>
+    </div>
+    <div id="histRanges" class="chips" role="radiogroup" aria-label="Aralık">
+      <button class="chip" data-range="1h" role="radio">1 sa</button>
+      <button class="chip" data-range="6h" role="radio">6 sa</button>
+      <button class="chip" data-range="24h" role="radio">24 sa</button>
+      <button class="chip" data-range="7d" role="radio">7 gün</button>
+      <button class="chip" data-range="30d" role="radio">30 gün</button>
+      <button class="chip" data-range="90d" role="radio">90 gün</button>
+      <button class="chip" data-range="1y" role="radio">1 yıl</button>
+    </div>
+    <p id="histStatus" class="small muted"></p>
+    <p id="histError" class="error" role="alert" hidden></p>
+    <div id="histCharts"></div>
+  </div>
+
   <!-- Terminal: a shell on one online device (workspace.rs turns its output into plain text). -->
   <div id="termScreen" hidden>
     <div class="screenhead">

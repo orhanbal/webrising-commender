@@ -12,6 +12,7 @@ mod containers;
 mod embedded;
 mod endpoints;
 mod fleet;
+mod history;
 #[cfg(target_os = "linux")]
 mod hybrid;
 #[cfg(not(target_os = "linux"))]
@@ -2537,6 +2538,7 @@ fn main() {
             services::service_action,
             power::machine_power,
             netsec::netsec_load,
+            history::metric_history,
             services::service_logs,
             perms::permissions_open,
             perms::permissions_check,

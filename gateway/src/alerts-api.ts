@@ -34,6 +34,8 @@ export type AlertsContext = {
   audit(principal: Principal, deviceId: string | null, tool: string, risk: string, outcome: string, detail: string): Promise<void>;
   /** One sampling round now (control API only). */
   sampleNow?(options: { deep?: boolean }): Promise<unknown>;
+  /** The metric rollup job now, over the last `hours` hours and `days` days (control API only; tests and backfills). */
+  rollupNow?(options: { hours?: number; days?: number }): Promise<unknown>;
 };
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -256,6 +258,14 @@ export async function handleAlerts(method: string, url: URL, principal: Principa
     let deep = false;
     try { deep = Boolean(((await readBody()) as { deep?: unknown } | null)?.deep); } catch { /* empty body */ }
     return { status: 200, body: await ctx.sampleNow({ deep }) };
+  }
+  if (method === "POST" && path === "/api/alerts/metric-rollup") {
+    if (principal.authKind !== "control" || !ctx.rollupNow) return forbidden("control");
+    const body = (await readBody().catch(() => null)) as { hours?: unknown; days?: unknown } | null;
+    const bounded = (v: unknown, max: number) => (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= max ? v : undefined);
+    const hours = bounded(body?.hours, 24 * 400);
+    const days = bounded(body?.days, 400);
+    return { status: 200, body: await ctx.rollupNow({ ...(hours ? { hours } : {}), ...(days ? { days } : {}) }) };
   }
 
   if (!roleAtLeast(principal, "viewer")) return forbidden("viewer");

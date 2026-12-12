@@ -360,6 +360,10 @@ struct FleetCardView: View {
                 if !item.isSSH, let latency = FleetText.latency(item.rttMs) {
                     Text(latency).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
+                HStack { Spacer(minLength: 0); historyButton }
+            } else if item.status == .offline {
+                // The server keeps the history: it is there while the machine is off too.
+                HStack { Spacer(minLength: 0); historyButton }
             } else if item.status == .online {
                 HStack(spacing: 8) {
                     Text(L.t("ölçülüyor")).font(.caption).foregroundStyle(.secondary)
@@ -385,6 +389,7 @@ struct FleetCardView: View {
                 Button(L.t("Servisler…")) { openServices() }
                 Button(L.t("Ağ ve güvenlik…")) { openNetwork() }
             }
+            Button(L.t("Geçmiş…")) { openHistory() }
             // SSH servers open their target's permissions: the İzleme id is the target_id.
             Button(L.t("Yapay zekâ yetkileri…")) {
                 AiPermissionsWindows.show(app: app, kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name)
@@ -415,8 +420,16 @@ struct FleetCardView: View {
     /// Docker containers, systemd services, ports and firewall, shell and allowed folders in their own windows (online agent
     /// devices); an online shared SSH server has "Konteynerler", "Servisler", "Ağ ve güvenlik", "Dosyalar" and, for
     /// admins and owners when it is not shared read-only, "Terminal".
+    /// "Geçmiş": the server's metric history (any state; read-only).
+    private var historyButton: some View {
+        Button(L.t("Geçmiş")) { openHistory() }
+            .controlSize(.small)
+            .help(L.t("Sunucunun kaydettiği işlemci, bellek, disk ve sıcaklık geçmişi: 1 saatten 1 yıla."))
+    }
+
     @ViewBuilder
     private var processesButton: some View {
+        historyButton
         if item.isSSH {
             Button(L.t("Konteynerler")) { openContainers() }
                 .controlSize(.small)
@@ -455,6 +468,11 @@ struct FleetCardView: View {
                 .controlSize(.small)
                 .help(L.t("Bu cihazın izin verilen klasörlerindeki dosyaları gör ve düzenle."))
         }
+    }
+
+    /// An SSH item's id is its target_id.
+    private func openHistory() {
+        MetricHistoryWindows.show(app: app, subject: ServerSubject(fleetItem: item))
     }
 
     /// An SSH item's id is its target_id; the Files window reads whether it is shared read-only.

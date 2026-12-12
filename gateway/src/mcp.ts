@@ -27,6 +27,7 @@ import { maskJournal, serviceLogSource } from "./device-services.js";
 import { confirmNameMatches, NAME_MISMATCH_MESSAGE, NEVER_AUTO_APPROVED, pendingPowerOperation, POWER_CAPABILITY, powerToolSchema, recordPowerOperation } from "./machine-power.js";
 import { hasCapability } from "./fleet.js";
 import { incidentContextFor } from "./incident-context.js";
+import { metricHistoryFor } from "./metric-history.js";
 import { listChecks } from "./endpoint-checks.js";
 import { NETWORK_SECURITY_CAPABILITY, NETWORK_SECURITY_KINDS } from "./network-security.js";
 
@@ -97,6 +98,21 @@ export const tools = [
         alert_id: { type: "string", description: "An alert id from alerts_list: the target and the window come from the alert." },
         minutes: { type: "integer", minimum: 5, maximum: 1440, description: "Window in minutes before now, or before the alert opened (default 60)." },
         log_lines: { type: "integer", minimum: 1, maximum: 300, description: "Log lines returned at most (default 100)." },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    ...(process.env.MCP_OAUTH_ENABLED === "true" ? { securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }] } : {}),
+  },
+  {
+    name: "metric_history",
+    description: "Read-only metric history of one agent device or SSH server, as the WECOMMANDER apps chart it (History): the gateway samples every target once a minute and keeps raw samples 7 days, hourly rollups 90 days and daily rollups 400 days. range is 1h, 6h (1-minute points), 24h (5-minute points, the default), 7d (hourly), 30d (6-hour), 90d or 1y (daily). Returns target {kind, id, name}, range, stepSeconds, from, to, points [{t (bucket start), online (fraction 0-1), cpu, cpuMax, mem, memMax (%), disk (% of the fullest disk, max), load1, swap (%, max), gpuTemp (°C, max), gpuUtil (%), gpuMem (%, max), cpuTemp (°C)}] (averages unless noted; null when not measured; 1 decimal) and series (the metrics that have values). Buckets without samples are left out: points more than 1.5 × stepSeconds apart mean the target was not sampled (gateway or target down). Give device_id or target (from targets_list). Nothing runs on the machine.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        device_id: str(),
+        target: { type: "string", description: TARGET_HELP },
+        range: { type: "string", enum: ["1h", "6h", "24h", "7d", "30d", "90d", "1y"], description: "Time range ending now (default 24h)." },
       },
       required: [],
       additionalProperties: false,
@@ -326,7 +342,7 @@ export const tools = [
   ...SCHEDULED_TASK_TOOLS,
 ].map((entry) => {
   if (entry.name === "devices_list" || entry.name === "app_errors" || entry.name === "targets_list" || entry.name === "alerts_list" ||
-      entry.name === "incident_context" || entry.name === "endpoint_checks_list" || SCHEDULED_TASK_TOOL_NAMES.has(entry.name)) return entry;
+      entry.name === "incident_context" || entry.name === "metric_history" || entry.name === "endpoint_checks_list" || SCHEDULED_TASK_TOOL_NAMES.has(entry.name)) return entry;
   if (SSH_CAPABLE.has(entry.name)) {
     // Agent devices and SSH targets: device_id or target (one of them).
     return {
@@ -751,6 +767,19 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
       JSON.stringify({ ...(reply.sshTargetId ? { target: reply.sshTargetId } : {}),
         ...(typeof args.alert_id === "string" && !isError ? { alert: args.alert_id.slice(0, 40) } : {}),
         ...(isError ? { error } : { partial: reply.partial === true }) }));
+    return ok(request.id, toolResult(reply.body, isError));
+  }
+  // Metric history (metric-history.ts): read-only, stored data only, one read audit.
+  if (name === "metric_history") {
+    const reply = await metricHistoryFor(principal, args, {
+      query: (text, values) => db.query(text, values as unknown[]),
+      sshTargets: (p) => listSshTargets(p),
+    });
+    const isError = reply.status !== 200;
+    const body = reply.body as { error?: unknown; range?: unknown; points?: unknown[] };
+    await audit(orgIdEarly, principal.actor, reply.deviceId, name, "low", isError ? (reply.status === 403 ? "denied" : "error") : "success",
+      JSON.stringify({ ...(reply.sshTargetId ? { target: reply.sshTargetId } : {}),
+        ...(isError ? { error: String(body?.error ?? "error") } : { range: body.range, points: body.points?.length ?? 0 }) }));
     return ok(request.id, toolResult(reply.body, isError));
   }
   if (DC_ALIAS_NAMES.has(name) && !args.device_id) {

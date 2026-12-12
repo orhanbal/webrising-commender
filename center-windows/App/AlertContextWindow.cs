@@ -76,6 +76,14 @@ public sealed class AlertContextWindow : Window
         });
         tools.Children.Add(_refresh);
         tools.Children.Add(_copy);
+        // Geçmiş (INF-15): the metric history of the alert's device or SSH server, when it has one.
+        if (MetricHistories.SubjectOf(item) is { } subject)
+        {
+            var history = new Button { Content = MetricHistories.MenuText };
+            ToolTipService.SetToolTip(history, MetricHistories.ButtonTip);
+            history.Click += (_, _) => Guard(() => MetricHistoryWindow.OpenFor(subject));
+            tools.Children.Add(history);
+        }
         Grid.SetRow(tools, 1);
         root.Children.Add(tools);
 
