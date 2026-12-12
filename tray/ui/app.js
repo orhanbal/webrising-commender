@@ -1204,7 +1204,7 @@ $("ctrLogTail").addEventListener("change", () => loadCtrLog(true));
 $("ctrLogSearch").addEventListener("input", () => loadCtrLog(false));
 $("ctrLogCopy").addEventListener("click", (e) => copyText($("ctrLogText").textContent, e.currentTarget));
 
-// ---- Servisler: one Linux device's systemd services (services.rs filters, sorts and words them) ----
+// ---- Servisler: one device's services, systemd or Windows (services.rs filters, sorts and words them) ----
 const svcs = {
   device: null, timer: null, view: null, loading: false, busy: false, confirm: null, notice: null, noticeTimer: null,
   filter: "all", log: null, logView: null, logLoading: false,
@@ -1284,14 +1284,15 @@ function svcRow(r, admin) {
   // Loglar for a device and a shared SSH server alike (services.rs picks the route).
   const buttons = [el("button", { class: "ghost mini", title: "Servisin günlük kayıtları", onclick: () => openSvcLog(r) }, "Loglar")];
   // Admins only (the server refuses the others with 403 anyway); services.rs
-  // already left out protected services and agents without root/sudo.
+  // already left out protected services and agents without root/sudo (or a
+  // Windows administrator), and words the buttons for the device's system.
   if (admin) {
-    for (const action of r.actions || []) {
+    (r.actions || []).forEach((action, i) => {
       buttons.push(el("button", {
         class: "ghost mini", disabled: svcs.busy,
         onclick: () => askSvcAction(r, action),
-      }, SVC_ACTION_LABELS[action] || action));
-    }
+      }, (r.actionLabels && r.actionLabels[i]) || SVC_ACTION_LABELS[action] || action));
+    });
   }
   return el("div", { class: "ctrrow" },
     el("div", { class: "grow" },
@@ -1384,7 +1385,7 @@ async function runSvcAction() {
   await loadSvcs(false);
 }
 
-// ---- Servisler: one service's journal ----
+// ---- Servisler: one service's journal (a Windows service's Event Log lines) ----
 function openSvcLog(r) {
   svcs.log = { unit: r.unit };
   svcs.logView = null; svcs.confirm = null;
@@ -1407,18 +1408,25 @@ async function loadSvcLog(fresh) {
     });
     if (svcs.log === log) svcs.logView = view;
   } catch (error) {
-    if (svcs.log === log) svcs.logView = { title: "Loglar — " + log.unit, error: errorText(error), lines: [], text: "" };
+    if (svcs.log === log) svcs.logView = { title: svcLogTitle(log.unit), error: errorText(error), lines: [], text: "" };
   } finally {
     if (fresh) svcs.logLoading = false;
   }
   renderSvcLog(true);
 }
 
+// A Windows service (no ".service") reads the Event Log, as services.rs words it.
+function svcLogTitle(unit) {
+  return (/\.service$/i.test(unit) ? "Loglar — " : "Olay Günlüğü — ") + unit;
+}
+
 function renderSvcLog(scroll) {
   if (!svcsOpen() || !svcs.log) return;
   const v = svcs.logView;
   const ok = v && !v.error;
-  $("svcTitle").textContent = (v && v.title) || "Loglar — " + svcs.log.unit;
+  $("svcTitle").textContent = (v && v.title) || svcLogTitle(svcs.log.unit);
+  $("svcLogSource").hidden = !(v && v.sourceText);
+  $("svcLogSource").textContent = (v && v.sourceText) || "";
   $("svcLogStatus").textContent = svcs.logLoading ? "Loglar okunuyor…"
     : !ok ? "" : v.empty ? "Bu aralıkta kayıt yok." : v.noMatch ? "Bu aramayla eşleşen kayıt yok." : v.countText;
   $("svcLogRepeated").replaceChildren(...((ok && v.repeated) || []).map((t) => el("p", { class: "small warntext ellipsis", title: t }, t)));
@@ -1680,7 +1688,7 @@ function deviceButtons(device) {
   return [
     procsButton(device),
     el("button", { class: "mini", title: "Bu cihazdaki Docker konteynerleri", onclick: () => openCtrs(device) }, "Konteynerler"),
-    el("button", { class: "mini", title: "Bu cihazdaki systemd servisleri", onclick: () => openSvcs(device) }, "Servisler"),
+    el("button", { class: "mini", title: "Bu cihazdaki servisler", onclick: () => openSvcs(device) }, "Servisler"),
     el("button", { class: "mini", title: "Bu cihazda bir kabuk aç", onclick: () => openTerm(device) }, "Terminal"),
     el("button", { class: "mini", title: "Bu cihazın izin verilen klasörleri", onclick: () => openFiles(device) }, "Dosyalar"),
   ];

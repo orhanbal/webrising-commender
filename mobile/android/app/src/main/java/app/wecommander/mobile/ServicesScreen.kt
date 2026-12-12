@@ -67,40 +67,54 @@ fun serviceStatusLabel(status: ServiceStatus): Int = when (status) {
     ServiceStatus.Failed -> R.string.service_status_failed
     ServiceStatus.Transition -> R.string.service_status_transition
     ServiceStatus.Stopped -> R.string.service_status_stopped
+    ServiceStatus.Paused -> R.string.service_status_paused
     ServiceStatus.Unknown -> R.string.container_state_unknown
 }
 
+/** The boot badge; on Windows the start type (Otomatik başlar, Elle başlatılır, Devre dışı). */
 @StringRes
-fun serviceBootLabel(boot: ServiceBoot): Int = when (boot) {
-    ServiceBoot.Enabled -> R.string.service_boot_enabled
-    ServiceBoot.Disabled -> R.string.service_boot_disabled
+fun serviceBootLabel(boot: ServiceBoot, windows: Boolean = false): Int = when (boot) {
+    ServiceBoot.Enabled -> if (windows) R.string.service_boot_automatic else R.string.service_boot_enabled
+    ServiceBoot.Disabled -> if (windows) R.string.service_boot_disabled_windows else R.string.service_boot_disabled
     ServiceBoot.Masked -> R.string.service_boot_masked
+    ServiceBoot.Manual -> R.string.service_boot_manual
 }
 
 /** The state named in "<unit>: <state>" after an action. */
 @StringRes
-fun serviceOutcomeLabel(outcome: ServiceOutcome): Int = when (outcome) {
+fun serviceOutcomeLabel(outcome: ServiceOutcome, windows: Boolean = false): Int = when (outcome) {
     is ServiceOutcome.Run -> serviceStatusLabel(outcome.status)
-    is ServiceOutcome.Boot -> serviceBootLabel(outcome.boot)
+    is ServiceOutcome.Boot -> serviceBootLabel(outcome.boot, windows)
 }
 
+/** The button; on Windows enable sets the start type to automatic, disable to disabled. */
 @StringRes
-private fun actionLabel(action: ServiceAction): Int = when (action) {
+fun serviceActionLabel(action: ServiceAction, windows: Boolean = false): Int = when (action) {
     ServiceAction.Start -> R.string.container_start
     ServiceAction.Stop -> R.string.container_stop
     ServiceAction.Restart -> R.string.container_restart
-    ServiceAction.Enable -> R.string.service_enable
-    ServiceAction.Disable -> R.string.service_disable
+    ServiceAction.Enable -> if (windows) R.string.service_enable_windows else R.string.service_enable
+    ServiceAction.Disable -> if (windows) R.string.service_disable_windows else R.string.service_disable
 }
 
 @StringRes
-private fun actionConfirmText(action: ServiceAction): Int = when (action) {
+fun serviceActionConfirmText(action: ServiceAction, windows: Boolean = false): Int = when (action) {
     ServiceAction.Start -> R.string.service_confirm_start
     ServiceAction.Stop -> R.string.service_confirm_stop
     ServiceAction.Restart -> R.string.service_confirm_restart
-    ServiceAction.Enable -> R.string.service_confirm_enable
-    ServiceAction.Disable -> R.string.service_confirm_disable
+    ServiceAction.Enable -> if (windows) R.string.service_confirm_enable_windows else R.string.service_confirm_enable
+    ServiceAction.Disable -> if (windows) R.string.service_confirm_disable_windows else R.string.service_confirm_disable
 }
+
+/** Why nothing can be changed: the agent's rights (Windows: administrator). */
+@StringRes
+fun servicesNoPrivilegeLabel(windows: Boolean): Int =
+    if (windows) R.string.services_no_privilege_windows else R.string.services_no_privilege
+
+/** The logs screen's title: "Olay Günlüğü — Spooler" for a Windows service, else "Loglar — nginx.service". */
+@StringRes
+fun serviceLogsTitle(unit: String): Int =
+    if (isWindowsServiceName(unit)) R.string.service_eventlog_title else R.string.container_logs_title
 
 @StringRes
 private fun filterLabel(filter: ServiceFilter): Int = when (filter) {
@@ -145,7 +159,8 @@ fun durationTexts() = DurationTexts(
 )
 
 /**
- * Servisler: one agent device's or shared SSH server's ([ref]) systemd services, refreshed every 10 s while shown (the poll
+ * Servisler: one agent device's (systemd or Windows; [windowsDevice] from its platform) or shared SSH server's ([ref])
+ * systemd services, refreshed every 10 s while shown (the poll
  * stops when the screen closes or the app goes to the background). Loglar for everyone; an
  * admin starts, stops, restarts or changes a service's boot start after a confirmation naming it. An SSH server reads Loglar
  * under its own base path like a device; one shared read-only has no actions (a line says so).
@@ -158,6 +173,7 @@ fun ServicesScreen(
     services: ServicesState,
     modifier: Modifier,
     model: AppModel,
+    windowsDevice: Boolean = false,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle, ref) {
@@ -171,6 +187,8 @@ fun ServicesScreen(
     val isAdmin = canUpdateRole(state.me?.role) && subject.allowsActions
     val list = if (current) services.list else null
     val visible = remember(list, filter, query) { list?.let { visibleServices(it.items, filter, query) }.orEmpty() }
+    // Windows: start types and the administrator note in Windows' words.
+    val windows = windowsDevice || list?.isWindows == true
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val texts = durationTexts()
     val now = System.currentTimeMillis()
@@ -205,7 +223,7 @@ fun ServicesScreen(
                     item(key = "summary") { ServicesSummary(list) }
                     if (!list.canChange && !subject.readonly) {
                         item(key = "no-privilege") {
-                            Text(stringResource(R.string.services_no_privilege), color = Brand.Warning, style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(servicesNoPrivilegeLabel(windows)), color = Brand.Warning, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     if (list.truncated) {
@@ -241,6 +259,7 @@ fun ServicesScreen(
                             unit,
                             details = serviceDetails(unit, now, texts),
                             actions = serviceActions(unit, isAdmin, list.privilege),
+                            windows = windows,
                             busy = unit.unit in services.busy,
                             onLogs = { model.openServiceLogs(ref, unit) },
                             onAction = { confirm = unit to it },
@@ -252,11 +271,11 @@ fun ServicesScreen(
     }
 
     confirm?.let { (unit, action) ->
-        val verb = stringResource(actionLabel(action))
+        val verb = stringResource(serviceActionLabel(action, windows))
         AlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text(stringResource(R.string.container_confirm_title, verb, unit.unit)) },
-            text = { Text(stringResource(actionConfirmText(action))) },
+            text = { Text(stringResource(serviceActionConfirmText(action, windows))) },
             confirmButton = {
                 TextButton(onClick = { confirm = null; model.serviceAction(ref, unit, action) }) {
                     Text(verb, color = if (isDanger(action)) Brand.Danger else Brand.Accent)
@@ -316,6 +335,7 @@ private fun ServiceRow(
     details: List<ServiceDetail>,
     actions: List<ServiceAction>,
     busy: Boolean,
+    windows: Boolean,
     onLogs: () -> Unit,
     onAction: (ServiceAction) -> Unit,
 ) {
@@ -339,8 +359,8 @@ private fun ServiceRow(
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ServiceBadge(stringResource(serviceStatusLabel(unit.status)), statusColor(unit.status, muted))
-                serviceBoot(unit.unitFileState)?.let { boot ->
-                    ServiceBadge(stringResource(serviceBootLabel(boot)), if (boot == ServiceBoot.Masked) Brand.Warning else muted)
+                serviceBoot(unit.unitFileState, windows)?.let { boot ->
+                    ServiceBadge(stringResource(serviceBootLabel(boot, windows)), if (boot == ServiceBoot.Masked) Brand.Warning else muted)
                 }
                 if (unit.protected) ServiceBadge(stringResource(R.string.service_protected), Brand.Accent)
             }
@@ -368,7 +388,7 @@ private fun ServiceRow(
                         modifier = Modifier.height(32.dp),
                     ) {
                         if (busy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        else Text(stringResource(actionLabel(action)), color = if (danger) Brand.Danger else Brand.Accent)
+                        else Text(stringResource(serviceActionLabel(action, windows)), color = if (danger) Brand.Danger else Brand.Accent)
                     }
                 }
             }
@@ -395,6 +415,13 @@ fun ServiceLogsScreen(logsState: ServiceLogsState, modifier: Modifier, model: Ap
     val now = System.currentTimeMillis()
 
     Column(modifier.fillMaxSize().padding(horizontal = ServiceGap), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // A Windows service's lines come from the Event Log, not a journal.
+        if (logsState.unit?.unit?.let(::isWindowsServiceName) == true) {
+            Text(
+                stringResource(R.string.service_eventlog_source), style = MaterialTheme.typography.bodySmall, color = muted,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

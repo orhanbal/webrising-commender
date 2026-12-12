@@ -420,7 +420,7 @@
  "Açılışta başlatma: {0}?": "No iniciar al arrancar: {0}?",
  "Bu aralıkta kayıt yok.": "No hay registros en este periodo.",
  "Bu cihazda servis yok.": "No hay servicios en este dispositivo.",
- "Bu cihazdaki systemd servislerini gör, loglarını oku, başlat ya da durdur.": "Ver los servicios systemd de este dispositivo, leer sus registros, iniciarlos o detenerlos.",
+ "Bu cihazdaki servisleri gör, loglarını oku, başlat ya da durdur.": "Ver los servicios de este dispositivo, leer sus registros, iniciarlos o detenerlos.",
  "Bu servis açılışta başlamayacak. Bu işlem kayda geçer.": "Este servicio ya no se iniciará al arrancar. Esta acción queda registrada.",
  "Bu servis açılışta başlayacak. Bu işlem kayda geçer.": "Este servicio se iniciará al arrancar. Esta acción queda registrada.",
  "Bu servis başlatılacak. Bu işlem kayda geçer.": "Este servicio se iniciará. Esta acción queda registrada.",
@@ -461,5 +461,6 @@
  "Bu sunucuda servis yok.": "No hay servicios en este servidor.",
  "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.": "Para hacer cambios, el usuario SSH necesita root o sudo sin contraseña.",
  "Bu sunucudaki Docker konteynerlerini gör, loglarını oku, başlat ya da durdur.": "Ver los contenedores Docker de este servidor, leer sus registros, iniciarlos o detenerlos.",
- "Bu sunucudaki systemd servislerini gör, başlat ya da durdur.": "Ver los servicios systemd de este servidor, iniciarlos o detenerlos."
+ "Bu sunucudaki systemd servislerini gör, başlat ya da durdur.": "Ver los servicios systemd de este servidor, iniciarlos o detenerlos.",
+ "Olay Günlüğü": "Registro de eventos"
 }

@@ -1,16 +1,20 @@
 import Foundation
 
 // "Servisler" of an agent device (İzleme → a device card → Servisler), on the
-// Mac and the iPhone: the Linux systemd services its agent lists, a service's
-// journal, and start / stop / restart / enable / disable. Server routes
+// Mac and the iPhone: the services its agent lists (systemd units on Linux,
+// Service Control Manager services on Windows), a service's logs (the journal,
+// or the Windows Event Log), and start / stop / restart / enable / disable. Server routes
 // (gateway/src/device-services.ts):
 //   GET  /api/devices/{id}/services                                          → { privilege, items, summary, truncated, observedAt }
 //   GET  /api/devices/{id}/services/logs?unit=&sinceMinutes=&limit=&level=   → { entries (newest first), repeated, limitations, … }
 //   POST /api/devices/{id}/services/action  { unit, action }                 → { ok, data: { …, activeState, subState, unitFileState } }
 // Listing and logs are open to every role; actions need admin or owner and an
-// agent running as root or with passwordless sudo. On a Windows or macOS device
-// (or one without systemd) the list is a 422 with the agent's own words: the
-// screen shows them as its empty state. The same shape as DeviceContainers.
+// agent running as root or with passwordless sudo (Windows: as an administrator,
+// privilege "admin"). A Windows service has a bare name (Spooler), its start type
+// in unitFileState (enabled = automatic, manual, disabled, static), paused and
+// pending states mapped onto systemd's words. On a macOS device (or one without
+// systemd) the list is a 422 with the agent's own words: the screen shows them
+// as its empty state. The same shape as DeviceContainers.
 
 /// One systemd unit as the agent lists it. Unknown values stay nil.
 public struct DeviceService: Equatable, Identifiable, Sendable {
@@ -23,7 +27,7 @@ public struct DeviceService: Equatable, Identifiable, Sendable {
     public let activeState: String
     /// running, exited, dead, … (lowercased).
     public let subState: String
-    /// enabled, disabled, static, masked, … (lowercased); "" when unknown.
+    /// enabled, disabled, static, masked, … (lowercased); "" when unknown. Windows: enabled (automatic), manual, disabled, static.
     public let unitFileState: String
     public let mainPid: Int?
     public let memoryBytes: UInt64?
@@ -35,7 +39,7 @@ public struct DeviceService: Equatable, Identifiable, Sendable {
 
     public var id: String { unit }
 
-    /// The unit without ".service", for the row's title.
+    /// The unit without ".service", for the row's title; a Windows service name stays as it is.
     public var shortName: String {
         unit.hasSuffix(".service") && unit.count > 8 ? String(unit.dropLast(8)) : unit
     }
@@ -64,7 +68,7 @@ public struct DeviceServiceSummary: Equatable, Sendable {
 
 /// What GET …/services answered.
 public struct DeviceServiceList: Equatable, Sendable {
-    /// "root", "sudo" or "" (changes impossible).
+    /// "root", "sudo", "admin" (Windows) or "" (changes impossible).
     public let privilege: String
     public let items: [DeviceService]
     public let summary: DeviceServiceSummary
@@ -78,8 +82,14 @@ public struct DeviceServiceList: Equatable, Sendable {
         self.truncated = truncated; self.observedAt = observedAt
     }
 
-    /// The agent can change services (root or passwordless sudo).
-    public var canChange: Bool { ServerPrivilege.canChange(privilege) }
+    /// The agent can change services (root or passwordless sudo; a Windows administrator).
+    public var canChange: Bool { DeviceServices.canChange(privilege) }
+
+    /// The answer came from a Windows device: an administrator agent, or service
+    /// names without ".service" (systemd's all end in it).
+    public var isWindows: Bool {
+        privilege == "admin" || (!items.isEmpty && items.allSatisfy { DeviceServices.isWindowsServiceName($0.unit) })
+    }
 }
 
 /// The filter chips above the list.
@@ -110,6 +120,36 @@ public enum DeviceServiceFilter: String, CaseIterable, Identifiable, Sendable {
 /// The actions on a service.
 public enum DeviceServiceAction: String, CaseIterable, Sendable {
     case start, stop, restart, enable, disable
+
+    /// The button on a Windows service: enable sets it to start automatically, disable disables it.
+    public func title(windows: Bool) -> String {
+        guard windows else { return title }
+        switch self {
+        case .enable: return L.t("Otomatik başlat")
+        case .disable: return L.t("Devre dışı bırak")
+        default: return title
+        }
+    }
+
+    /// The confirmation's title on a device that may be Windows.
+    public func confirmTitle(_ unit: String, windows: Bool) -> String {
+        guard windows else { return confirmTitle(unit) }
+        switch self {
+        case .enable: return L.f("Otomatik başlat: {0}?", unit)
+        case .disable: return L.f("Devre dışı bırak: {0}?", unit)
+        default: return confirmTitle(unit)
+        }
+    }
+
+    /// The confirmation's text on a device that may be Windows.
+    public func confirmText(windows: Bool) -> String {
+        guard windows else { return confirmText }
+        switch self {
+        case .enable: return L.t("Bu servis Windows açılışında otomatik başlayacak. Bu işlem kayda geçer.")
+        case .disable: return L.t("Bu servis devre dışı bırakılacak; elle de başlatılamayacak. Bu işlem kayda geçer.")
+        default: return confirmText
+        }
+    }
 
     /// The button: "Başlat", "Durdur", "Yeniden başlat", "Açılışta başlat", "Açılışta başlatma".
     public var title: String {
@@ -152,13 +192,17 @@ public enum DeviceServiceAction: String, CaseIterable, Sendable {
 public struct DeviceServiceActionRequest: Equatable, Identifiable, Sendable {
     public let service: DeviceService
     public let action: DeviceServiceAction
+    /// On a Windows device enable / disable read as the start type.
+    public let windows: Bool
 
     public var id: String { service.id + "#" + action.rawValue }
-    public var title: String { action.confirmTitle(service.unit) }
-    public var text: String { action.confirmText }
+    public var title: String { action.confirmTitle(service.unit, windows: windows) }
+    public var text: String { action.confirmText(windows: windows) }
+    /// The confirm button.
+    public var buttonTitle: String { action.title(windows: windows) }
 
-    public init(service: DeviceService, action: DeviceServiceAction) {
-        self.service = service; self.action = action
+    public init(service: DeviceService, action: DeviceServiceAction, windows: Bool = false) {
+        self.service = service; self.action = action; self.windows = windows
     }
 }
 
@@ -269,6 +313,17 @@ public enum DeviceServices {
     /// Lines asked for; the server takes 1…1000.
     public static let defaultLimit = 200
 
+    /// The agent can change services: root or passwordless sudo, or a Windows administrator.
+    public static func canChange(_ privilege: String) -> Bool {
+        ServerPrivilege.canChange(privilege) || privilege == "admin"
+    }
+
+    /// A Windows service name (Spooler), not a systemd unit: its logs are the Windows Event Log's
+    /// (the gateway reads the journal only for names ending in ".service").
+    public static func isWindowsServiceName(_ unit: String) -> Bool {
+        !unit.lowercased().hasSuffix(".service")
+    }
+
     // MARK: parsing (tolerant: a field missing or of another type is empty or nil)
 
     private static func text(_ value: Any?) -> String? { DeviceProcesses.text(value) }
@@ -326,7 +381,7 @@ public enum DeviceServices {
         }
         let privilege = lower(o["privilege"])
         let observed = (o["observedAt"] as? String).flatMap { GatewayDates.parse($0) }
-        return DeviceServiceList(privilege: ServerPrivilege.canChange(privilege) ? privilege : "",
+        return DeviceServiceList(privilege: canChange(privilege) ? privilege : "",
                                  items: items, summary: summary, truncated: bool(o["truncated"]), observedAt: observed)
     }
 
@@ -415,7 +470,7 @@ public enum DeviceServices {
     /// "Durdur", "Yeniden başlat"; stopped or failed: "Başlat"; then
     /// "Açılışta başlatma" when enabled, "Açılışta başlat" when disabled.
     public static func actions(for s: DeviceService, privilege: String, canAct: Bool = true) -> [DeviceServiceAction] {
-        guard canAct, ServerPrivilege.canChange(privilege), !s.isProtected, s.loadState != "not-found" else { return [] }
+        guard canAct, canChange(privilege), !s.isProtected, s.loadState != "not-found" else { return [] }
         var out: [DeviceServiceAction] = []
         switch s.activeState {
         case "active", "activating", "reloading", "deactivating": out += [.stop, .restart]
@@ -425,6 +480,8 @@ public enum DeviceServices {
         switch s.unitFileState {
         case "enabled": out.append(.disable)
         case "disabled": out.append(.enable)
+        // A Windows service started by hand: start automatically, or disable.
+        case "manual": out += [.enable, .disable]
         default: break
         }
         return out
@@ -471,12 +528,20 @@ public enum DeviceServices {
     }
 
     /// Why the actions are missing when the list has no privilege to change services.
-    public static func subjectNoPrivilegeText(_ subject: ServerSubject) -> String {
-        subject.isSsh ? L.t("Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.") : noPrivilegeText
+    public static func subjectNoPrivilegeText(_ subject: ServerSubject, windows: Bool = false) -> String {
+        if subject.isSsh { return L.t("Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.") }
+        return windows || subject.isWindows ? windowsNoPrivilegeText : noPrivilegeText
     }
 
-    /// "Loglar — <unit>".
-    public static func logsTitle(_ unit: String) -> String { L.t("Loglar") + " — " + unit }
+    /// "Loglar — <unit>"; "Olay Günlüğü — <service>" for a Windows service.
+    public static func logsTitle(_ unit: String) -> String {
+        (isWindowsServiceName(unit) ? L.t("Olay Günlüğü") : L.t("Loglar")) + " — " + unit
+    }
+
+    /// Where a Windows service's lines come from (under the title); nil for a systemd unit.
+    public static func logsSubtitle(_ unit: String) -> String? {
+        isWindowsServiceName(unit) ? L.t("Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.") : nil
+    }
 
     /// The state badge: "Çalışıyor", "Etkin", "Hatalı", "Geçişte", "Durmuş".
     public static func stateText(_ activeState: String, _ subState: String = "") -> String {
@@ -484,7 +549,7 @@ public enum DeviceServices {
         case "active": return subState == "running" ? L.t("Çalışıyor") : L.t("Etkin")
         case "failed": return L.t("Hatalı")
         case "activating", "deactivating", "reloading": return L.t("Geçişte")
-        case "inactive": return L.t("Durmuş")
+        case "inactive": return subState == "paused" ? L.t("Duraklatıldı") : L.t("Durmuş")
         default: return activeState.isEmpty ? "–" : activeState
         }
     }
@@ -501,18 +566,27 @@ public enum DeviceServices {
     public static func stateText(_ s: DeviceService) -> String { stateText(s.activeState, s.subState) }
     public static func stateTone(_ s: DeviceService) -> DeviceServiceTone { stateTone(s.activeState, s.subState) }
 
-    /// The start-at-boot badge; nil for static and other units.
-    public static func bootText(_ unitFileState: String) -> String? {
+    /// The start-at-boot badge; nil for static and other units. Windows: the start type.
+    public static func bootText(_ unitFileState: String, windows: Bool = false) -> String? {
+        if windows {
+            switch unitFileState {
+            case "enabled": return L.t("Otomatik başlar")
+            case "manual": return L.t("Elle başlatılır")
+            case "disabled": return L.t("Devre dışı")
+            default: return nil
+            }
+        }
         switch unitFileState {
         case "enabled": return L.t("Açılışta başlar")
         case "disabled": return L.t("Açılışta başlamaz")
+        case "manual": return L.t("Elle başlatılır")
         case "masked": return L.t("Maskeli")
         default: return nil
         }
     }
 
-    public static func bootTone(_ unitFileState: String) -> DeviceServiceTone {
-        unitFileState == "masked" ? .warning : .neutral
+    public static func bootTone(_ unitFileState: String, windows: Bool = false) -> DeviceServiceTone {
+        !windows && unitFileState == "masked" ? .warning : .neutral
     }
 
     public static var protectedText: String { L.t("Korunan") }
@@ -562,6 +636,7 @@ public enum DeviceServices {
 
     public static var truncatedText: String { L.t("İlk 1000 servis gösteriliyor.") }
     public static var noPrivilegeText: String { L.t("Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.") }
+    public static var windowsNoPrivilegeText: String { L.t("Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.") }
     public static var emptyText: String { L.t("Bu cihazda servis yok.") }
     public static var noMatchText: String { L.t("Eşleşen servis yok.") }
     public static var loadingText: String { L.t("Servisler okunuyor…") }
@@ -570,9 +645,9 @@ public enum DeviceServices {
     public static var logsEmptyText: String { L.t("Bu aralıkta kayıt yok.") }
 
     /// "<unit>: <state>" after an action; the boot badge too after enable or disable.
-    public static func doneText(_ r: DeviceServiceActionResult) -> String {
+    public static func doneText(_ r: DeviceServiceActionResult, windows: Bool = false) -> String {
         var text = r.unit + ": " + stateText(r.activeState, r.subState)
-        if r.action == "enable" || r.action == "disable", let boot = bootText(r.unitFileState) {
+        if r.action == "enable" || r.action == "disable", let boot = bootText(r.unitFileState, windows: windows) {
             text += " · " + boot
         }
         return text

@@ -379,6 +379,7 @@ public sealed partial class ServersWindow
         // "…": the card's menu (Yapay zekâ yetkileri, for devices and SSH servers alike); also on right click.
         private readonly Button _more = new() { Padding = new Thickness(6, 2, 6, 3), VerticalAlignment = VerticalAlignment.Center };
         private string _id = "", _deviceName = "";
+        private string? _platform;
         private bool _clickable, _canEnd, _isSsh;
 
         public Border Root { get; }
@@ -525,7 +526,7 @@ public sealed partial class ServersWindow
         }
 
         /// <summary>The card's device, or its SSH server (whose fleet id is its gateway target id).</summary>
-        private DeviceSubject Subject => _isSsh ? DeviceSubject.Ssh(_id, _deviceName) : DeviceSubject.Device(_id, _deviceName);
+        private DeviceSubject Subject => _isSsh ? DeviceSubject.Ssh(_id, _deviceName) : DeviceSubject.Device(_id, _deviceName, _platform);
 
         private static StackPanel CardButtonLabel(IconName icon, string text)
         {
@@ -539,6 +540,7 @@ public sealed partial class ServersWindow
         {
             _id = item.Id;
             _deviceName = item.Name;
+            _platform = item.Platform;
             _name.Text = item.Name;
             var status = FleetView.StatusOf(item);
             var ssh = item.IsSsh;

@@ -397,4 +397,99 @@ final class DeviceServicesTests: XCTestCase {
         let device404 = await failure(404, "", ssh: false)
         XCTAssertEqual(device404, "Bu sunucu servis listesini henüz desteklemiyor.")
     }
+
+    /// A Windows device's answer: Service Control Manager services in systemd's words.
+    private let windowsJSON = """
+    {"privilege":"admin",
+     "items":[
+      {"unit":"Spooler","description":"Print Spooler","loadState":"loaded","activeState":"active","subState":"running",
+       "unitFileState":"enabled","mainPid":2844,"memoryBytes":null,"since":null,"restarts":null,"protected":false},
+      {"unit":"wuauserv","description":"Windows Update","loadState":"loaded","activeState":"inactive","subState":"stopped",
+       "unitFileState":"manual","mainPid":null,"memoryBytes":null,"since":null,"restarts":null,"protected":false},
+      {"unit":"EventLog","description":"Windows Event Log","loadState":"loaded","activeState":"active","subState":"running",
+       "unitFileState":"enabled","mainPid":1520,"protected":true},
+      {"unit":"Fax","description":"Fax","loadState":"loaded","activeState":"inactive","subState":"paused",
+       "unitFileState":"disabled","protected":false},
+      {"unit":"BITS","description":"Background Intelligent Transfer Service","loadState":"loaded","activeState":"activating",
+       "subState":"start-pending","unitFileState":"enabled","mainPid":1200,"protected":false}
+     ],
+     "summary":{"total":5,"running":2,"failed":0},"truncated":false}
+    """
+
+    func testWindowsDevice() throws {
+        let list = DeviceServices.parse(try JSONSerialization.jsonObject(with: Data(windowsJSON.utf8)))
+        XCTAssertEqual(list.privilege, "admin")
+        XCTAssertTrue(list.canChange)
+        XCTAssertTrue(list.isWindows)
+        XCTAssertFalse(self.list().isWindows)
+        let plain = DeviceServices.parse(["privilege": "", "items": [["unit": "Spooler", "activeState": "active"]]] as [String: Any])
+        XCTAssertFalse(plain.canChange)
+        XCTAssertTrue(plain.isWindows, "the names say Windows without administrator rights")
+        XCTAssertTrue(ServerSubject.device(id: deviceId, name: "pc", platform: "windows").isWindows)
+        XCTAssertFalse(ServerSubject.device(id: deviceId, name: "mac", platform: "darwin").isWindows)
+        XCTAssertFalse(ServerSubject.device(id: deviceId, name: "web").isWindows)
+        XCTAssertTrue(ServerSubject(fleetItem: FleetItem(id: deviceId, name: "pc", platform: "windows", online: true)).isWindows)
+        XCTAssertTrue(ServerSubject.device(id: deviceId, name: "pc", platform: "windows").withReadonly(true).isWindows)
+
+        func item(_ unit: String) -> DeviceService { list.items.first { $0.unit == unit }! }
+        let spooler = item("Spooler"), manual = item("wuauserv"), eventLog = item("EventLog")
+        let fax = item("Fax"), bits = item("BITS")
+        XCTAssertEqual(spooler.shortName, "Spooler")
+        XCTAssertEqual(DeviceServices.visible(list.items, filter: .all, query: "spool").map(\.unit), ["Spooler"])
+        XCTAssertEqual(DeviceServices.visible(list.items, filter: .all, query: "windows update").map(\.unit), ["wuauserv"])
+        XCTAssertEqual(DeviceServices.visible(list.items, filter: .running, query: "").map(\.unit), ["EventLog", "Spooler"])
+        XCTAssertEqual(DeviceServices.visible(list.items, filter: .stopped, query: "").map(\.unit), ["Fax", "wuauserv"])
+
+        XCTAssertEqual(DeviceServices.actions(for: spooler, privilege: "admin"), [.stop, .restart, .disable])
+        XCTAssertEqual(DeviceServices.actions(for: manual, privilege: "admin"), [.start, .enable, .disable])
+        XCTAssertEqual(DeviceServices.actions(for: fax, privilege: "admin"), [.start, .enable])
+        XCTAssertEqual(DeviceServices.actions(for: bits, privilege: "admin"), [.stop, .restart, .disable])
+        XCTAssertEqual(DeviceServices.actions(for: eventLog, privilege: "admin"), [])
+        XCTAssertEqual(DeviceServices.actions(for: manual, privilege: ""), [])
+        XCTAssertEqual(DeviceServices.actions(for: manual, privilege: "admin", canAct: false), [])
+
+        XCTAssertEqual(DeviceServices.stateText(manual), "Durmuş")
+        XCTAssertEqual(DeviceServices.stateText(fax), "Duraklatıldı")
+        XCTAssertEqual(DeviceServices.stateTone(fax), .neutral)
+        XCTAssertEqual(DeviceServices.stateText(bits), "Geçişte")
+        XCTAssertEqual(DeviceServices.stateTone(bits), .warning)
+
+        XCTAssertEqual(DeviceServices.bootText("enabled", windows: true), "Otomatik başlar")
+        XCTAssertEqual(DeviceServices.bootText("manual", windows: true), "Elle başlatılır")
+        XCTAssertEqual(DeviceServices.bootText("disabled", windows: true), "Devre dışı")
+        XCTAssertNil(DeviceServices.bootText("masked", windows: true))
+        XCTAssertNil(DeviceServices.bootText("static", windows: true))
+        XCTAssertEqual(DeviceServices.bootTone("masked", windows: true), .neutral)
+
+        XCTAssertEqual(DeviceServiceAction.enable.title(windows: true), "Otomatik başlat")
+        XCTAssertEqual(DeviceServiceAction.disable.title(windows: true), "Devre dışı bırak")
+        XCTAssertEqual(DeviceServiceAction.enable.title(windows: false), "Açılışta başlat")
+        XCTAssertEqual(DeviceServiceAction.stop.title(windows: true), "Durdur")
+        let ask = DeviceServiceActionRequest(service: manual, action: .disable, windows: true)
+        XCTAssertEqual(ask.title, "Devre dışı bırak: wuauserv?")
+        XCTAssertEqual(ask.text, "Bu servis devre dışı bırakılacak; elle de başlatılamayacak. Bu işlem kayda geçer.")
+        XCTAssertEqual(ask.buttonTitle, "Devre dışı bırak")
+        let enable = DeviceServiceActionRequest(service: manual, action: .enable, windows: true)
+        XCTAssertEqual(enable.title, "Otomatik başlat: wuauserv?")
+        XCTAssertEqual(enable.text, "Bu servis Windows açılışında otomatik başlayacak. Bu işlem kayda geçer.")
+        XCTAssertEqual(DeviceServices.doneText(DeviceServiceActionResult(unit: "wuauserv", action: "enable", activeState: "inactive",
+                                                                         subState: "stopped", unitFileState: "enabled"), windows: true),
+                       "wuauserv: Durmuş · Otomatik başlar")
+
+        XCTAssertEqual(DeviceServices.subjectNoPrivilegeText(.device(id: deviceId, name: "pc"), windows: true),
+                       "Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.")
+        XCTAssertEqual(DeviceServices.subjectNoPrivilegeText(.device(id: deviceId, name: "pc", platform: "windows")),
+                       "Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.")
+        XCTAssertEqual(DeviceServices.subjectNoPrivilegeText(.device(id: deviceId, name: "web")),
+                       "Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.")
+
+        XCTAssertEqual(DeviceServices.logsTitle("Spooler"), "Olay Günlüğü — Spooler")
+        XCTAssertEqual(DeviceServices.logsTitle("nginx.service"), "Loglar — nginx.service")
+        XCTAssertEqual(DeviceServices.logsSubtitle("Spooler"), "Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.")
+        XCTAssertNil(DeviceServices.logsSubtitle("nginx.service"))
+        XCTAssertEqual(DeviceServices.logsPath(deviceUUID: "d", unit: "Spooler", sinceMinutes: 60),
+                       "/api/devices/d/services/logs?unit=Spooler&sinceMinutes=60&limit=200")
+        XCTAssertEqual(DeviceServices.actionBody(unit: "Spooler", action: .enable) as? [String: String],
+                       ["unit": "Spooler", "action": "enable"])
+    }
 }

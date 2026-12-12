@@ -438,7 +438,7 @@ public sealed partial class CenterPanel : UserControl
                 }
                 Link(L.T("Süreçler"), () => DeviceProcessesWindow.OpenFor(device.Id, device.Name));
                 Link(L.T("Konteynerler"), () => DeviceContainersWindow.OpenFor(device.Id, device.Name));
-                Link(L.T("Servisler"), () => DeviceServicesWindow.OpenFor(device.Id, device.Name));
+                Link(L.T("Servisler"), () => DeviceServicesWindow.OpenFor(device.Id, device.Name, device.Platform));
                 Link(L.T("Terminal"), () => DeviceTerminalWindow.OpenFor(device.Id, device.Name));
                 Link(L.T("Dosyalar"), () => DeviceFilesWindow.OpenFor(device.Id, device.Name));
             }

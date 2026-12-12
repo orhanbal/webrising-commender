@@ -893,7 +893,7 @@ public sealed partial class ServersWindow : Window
             flyout.Items.Add(Item(L.T("Dosyalar"), () => OpenDeviceWindow(() => DeviceFilesWindow.OpenFor(device.Id, device.Name))));
             flyout.Items.Add(Item(L.T("Süreçler"), () => OpenDeviceWindow(() => DeviceProcessesWindow.OpenFor(device.Id, device.Name))));
             flyout.Items.Add(Item(L.T("Konteynerler"), () => OpenDeviceWindow(() => DeviceContainersWindow.OpenFor(device.Id, device.Name))));
-            flyout.Items.Add(Item(L.T("Servisler"), () => OpenDeviceWindow(() => DeviceServicesWindow.OpenFor(device.Id, device.Name))));
+            flyout.Items.Add(Item(L.T("Servisler"), () => OpenDeviceWindow(() => DeviceServicesWindow.OpenFor(device.Id, device.Name, device.Platform))));
         }
         else ToolTipService.SetToolTip(card, L.T("Cihaz çevrimdışı."));
         flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => OpenDeviceWindow(() => AiPermissionsWindow.OpenForDevice(device.Id, device.Name))));

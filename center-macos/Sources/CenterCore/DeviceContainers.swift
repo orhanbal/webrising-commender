@@ -22,14 +22,17 @@ public struct ServerSubject: Hashable, Identifiable, Sendable {
     public let name: String
     /// An SSH server shared read-only: the actions are hidden, reading still works.
     public let readonly: Bool
+    /// The agent device's platform ("linux", "windows", …) when known; nil for SSH servers (Linux).
+    public let platform: String?
 
-    public init(kind: AiPermissionKind, id: String, name: String, readonly: Bool = false) {
+    public init(kind: AiPermissionKind, id: String, name: String, readonly: Bool = false, platform: String? = nil) {
         self.kind = kind; self.id = id; self.name = name
         self.readonly = kind == .ssh && readonly
+        self.platform = kind == .ssh ? nil : platform
     }
 
-    public static func device(id: String, name: String) -> ServerSubject {
-        ServerSubject(kind: .device, id: id, name: name)
+    public static func device(id: String, name: String, platform: String? = nil) -> ServerSubject {
+        ServerSubject(kind: .device, id: id, name: name, platform: platform)
     }
 
     public static func ssh(targetId: String, name: String, readonly: Bool = false) -> ServerSubject {
@@ -44,7 +47,7 @@ public struct ServerSubject: Hashable, Identifiable, Sendable {
 
     /// An İzleme card: an SSH item's id is its target_id.
     public init(fleetItem item: FleetItem) {
-        self.init(kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name)
+        self.init(kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name, platform: item.platform)
     }
 
     /// A saved SSH host of this computer's list; nil when it is not shared (no target id).
@@ -54,6 +57,8 @@ public struct ServerSubject: Hashable, Identifiable, Sendable {
     }
 
     public var isSsh: Bool { kind == .ssh }
+    /// A Windows agent device: its services are the Service Control Manager's, its logs the Event Log.
+    public var isWindows: Bool { !isSsh && FleetText.isWindows(platform) }
     /// The key of the subject's window: the same id on both kinds is two windows.
     public var key: String { kind.rawValue + ":" + id }
     /// Start, stop and the rest are offered (the role is checked apart).
@@ -61,7 +66,7 @@ public struct ServerSubject: Hashable, Identifiable, Sendable {
 
     /// The same subject, read-only or not.
     public func withReadonly(_ on: Bool) -> ServerSubject {
-        ServerSubject(kind: kind, id: id, name: name, readonly: on)
+        ServerSubject(kind: kind, id: id, name: name, readonly: on, platform: platform)
     }
 
     /// "/api/devices/{uuid}" or "/api/ssh-targets/{target_id}"; nil for an id the server would not accept.

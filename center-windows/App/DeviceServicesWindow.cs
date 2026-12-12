@@ -11,7 +11,7 @@ using Wecommander.Center.Core;
 namespace Wecommander.Center;
 
 /// <summary>
-/// Servisler: an agent device's or a shared SSH server's systemd services, read
+/// Servisler: an agent device's (systemd or Windows) or a shared SSH server's systemd services, read
 /// over the gateway (GET /api/devices/{id}/services, or
 /// /api/ssh-targets/{target_id}/services: Core/DeviceSubject.cs), failed ones first, with chips (Tümü /
 /// Çalışan / Hatalı / Durmuş) and a search box. Each row has "Loglar" (its
@@ -33,7 +33,7 @@ public sealed class DeviceServicesWindow : Window
     private static readonly Dictionary<string, DeviceServicesWindow> OpenWindows = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Opens the device's Servisler window (a second call brings it forward).</summary>
-    public static void OpenFor(string deviceId, string deviceName) => OpenFor(DeviceSubject.Device(deviceId, deviceName));
+    public static void OpenFor(string deviceId, string deviceName, string? platform = null) => OpenFor(DeviceSubject.Device(deviceId, deviceName, platform));
 
     /// <summary>Opens the device's or SSH server's Servisler window (a second call brings it forward).</summary>
     public static void OpenFor(DeviceSubject subject)
@@ -66,6 +66,9 @@ public sealed class DeviceServicesWindow : Window
     private string _shownKey = "";
     private bool _reading, _acting, _dialogOpen, _closed;
     private int _readSeq;
+
+    /// <summary>A Windows device: its platform says so, or its list does (start types and wording differ).</summary>
+    private bool IsWindows => _subject.IsWindows || _list?.IsWindows == true;
 
     private static Brush Secondary => (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
     private static readonly Windows.UI.Color Danger = ColorHelper.FromArgb(255, 0xFF, 0x6B, 0x7A);
@@ -302,7 +305,7 @@ public sealed class DeviceServicesWindow : Window
 
         _notes.Children.Clear();
         if (list.Truncated) _notes.Children.Add(Note(DeviceServices.TruncatedNote, Warning));
-        if (!list.CanChange && !_subject.ReadOnly) _notes.Children.Add(Note(DeviceServices.NoPrivilegeNoteFor(_subject.IsSsh), Warning));
+        if (!list.CanChange && !_subject.ReadOnly) _notes.Children.Add(Note(DeviceServices.NoPrivilegeNoteFor(_subject.IsSsh, IsWindows), Warning));
 
         var query = _search.Text ?? "";
         var items = DeviceServices.Visible(list.Items, _filter, query);
@@ -312,7 +315,7 @@ public sealed class DeviceServicesWindow : Window
         // Rebuilt only when what is shown changed (an open dialog or a press is never pulled from under the pointer).
         var key = string.Join("\n", items.Select(s =>
             $"{s.Unit}|{s.Description}|{s.ActiveState}|{s.SubState}|{s.UnitFileState}|{s.Protected}|{DeviceServices.Detail(s, now)}"))
-            + $"|{isAdmin}|{_acting}|{list.Privilege}|{_filter}|{query}";
+            + $"|{isAdmin}|{_acting}|{list.Privilege}|{IsWindows}|{_filter}|{query}";
         if (key == _shownKey) return;
         _shownKey = key;
 
@@ -390,7 +393,7 @@ public sealed class DeviceServicesWindow : Window
         var badges = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var stateBrush = DeviceServices.IsActiveIdle(s) ? new SolidColorBrush(MutedSuccess) : ToneBrush(DeviceServices.StateTone(s));
         badges.Children.Add(Badge(DeviceServices.StateText(s), stateBrush));
-        if (DeviceServices.UnitFileText(s.UnitFileState) is { } boot)
+        if (DeviceServices.UnitFileText(s.UnitFileState, IsWindows) is { } boot)
             badges.Children.Add(Badge(boot, Secondary));
         if (s.Protected)
             badges.Children.Add(Badge(DeviceServices.ProtectedText, new SolidColorBrush(Warning)));
@@ -403,7 +406,7 @@ public sealed class DeviceServicesWindow : Window
         actions.Children.Add(logs);
         foreach (var action in DeviceServices.ActionsFor(s, isAdmin, privilege))
         {
-            var button = SmallButton(DeviceServices.ActionLabel(action));
+            var button = SmallButton(DeviceServices.ActionLabel(action, IsWindows));
             button.IsEnabled = !_acting;
             button.Click += async (_, _) =>
             {
@@ -425,9 +428,9 @@ public sealed class DeviceServicesWindow : Window
         var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,
-            Title = DeviceServices.ConfirmTitle(action, s.Unit),
-            Content = new TextBlock { Text = DeviceServices.ConfirmText(action), TextWrapping = TextWrapping.Wrap, MaxWidth = 520 },
-            PrimaryButtonText = DeviceServices.ActionLabel(action),
+            Title = DeviceServices.ConfirmTitle(action, s.Unit, IsWindows),
+            Content = new TextBlock { Text = DeviceServices.ConfirmText(action, IsWindows), TextWrapping = TextWrapping.Wrap, MaxWidth = 520 },
+            PrimaryButtonText = DeviceServices.ActionLabel(action, IsWindows),
             CloseButtonText = L.T("Vazgeç"),
             DefaultButton = ContentDialogButton.Close,
         };
@@ -443,7 +446,7 @@ public sealed class DeviceServicesWindow : Window
         try
         {
             var result = await cred.Gateway.ServiceActionAsync(cred.Token, _subject, s, action);
-            Show(DeviceServices.Done(result), InfoBarSeverity.Success, brief: true);
+            Show(DeviceServices.Done(result, IsWindows), InfoBarSeverity.Success, brief: true);
         }
         catch (Exception e)
         {
@@ -475,7 +478,7 @@ public sealed class DeviceServicesWindow : Window
 }
 
 /// <summary>
-/// Loglar: one unit's journal (GET {device or SSH server}/services/logs), oldest at the top and
+/// Loglar: one unit's journal, or a Windows service's Event Log lines (GET {device or SSH server}/services/logs), oldest at the top and
 /// scrolled to the end, with the time window (15 dk / 1 saat / 24 saat /
 /// 7 gün), the level (Tümü / Hata / Uyarı ve üstü), a filter that hides lines
 /// without the text, Yenile and Kopyala. Errors red, warnings orange; folded
@@ -538,7 +541,11 @@ public sealed class DeviceServiceLogsWindow : Window
         for (var i = 0; i < 4; i++) root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        root.Children.Add(new TextBlock { Text = DeviceServices.LogsTitle(unit), Style = (Style)Application.Current.Resources["TitleTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+        var head = new StackPanel { Spacing = 2 };
+        head.Children.Add(new TextBlock { Text = DeviceServices.LogsTitle(unit), Style = (Style)Application.Current.Resources["TitleTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+        if (DeviceServices.LogsSubtitle(unit) is { } subtitle)
+            head.Children.Add(new TextBlock { Text = subtitle, Foreground = Secondary, TextWrapping = TextWrapping.Wrap });
+        root.Children.Add(head);
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         foreach (var minutes in DeviceServices.SinceChoices)

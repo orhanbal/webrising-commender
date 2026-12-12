@@ -542,4 +542,15 @@
     <string name="service_logs_level_warning">Uyarı ve üstü</string>
     <string name="service_logs_repeated">Tekrarlanan: %1$d× %2$s</string>
     <string name="service_logs_truncated">Daha eski kayıtlar gösterilmiyor.</string>
+    <string name="services_no_privilege_windows">Değişiklik için ajanın Windows\'ta yönetici olarak çalışması gerekir.</string>
+    <string name="service_status_paused">Duraklatıldı</string>
+    <string name="service_boot_automatic">Otomatik başlar</string>
+    <string name="service_boot_manual">Elle başlatılır</string>
+    <string name="service_boot_disabled_windows">Devre dışı</string>
+    <string name="service_enable_windows">Otomatik başlat</string>
+    <string name="service_disable_windows">Devre dışı bırak</string>
+    <string name="service_confirm_enable_windows">Bu servis Windows açılışında otomatik başlayacak. Bu işlem kayda geçer.</string>
+    <string name="service_confirm_disable_windows">Bu servis devre dışı bırakılacak; elle de başlatılamayacak. Bu işlem kayda geçer.</string>
+    <string name="service_eventlog_title">Olay Günlüğü — %1$s</string>
+    <string name="service_eventlog_source">Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.</string>
 </resources>

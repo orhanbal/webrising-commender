@@ -228,6 +228,102 @@ public class DeviceServicesTests
         Assert.Equal("nginx.service: Açılışta başlamaz", DeviceServices.Done(new ServiceActionResult("nginx.service", ServiceAction.Disable, "active", "running", "disabled", "")));
     }
 
+    // A Windows device's reply: Service Control Manager services in systemd's words (crates/agent/src/windows_services.rs).
+    private const string WindowsListJson = """
+    {"privilege":"admin","observedAt":"2026-12-10T12:00:00Z","truncated":false,
+     "summary":{"total":5,"running":2,"failed":0},
+     "items":[
+      {"unit":"Spooler","description":"Print Spooler","loadState":"loaded","activeState":"active","subState":"running","unitFileState":"enabled","mainPid":2844,"memoryBytes":null,"since":null,"restarts":null,"protected":false},
+      {"unit":"wuauserv","description":"Windows Update","loadState":"loaded","activeState":"inactive","subState":"stopped","unitFileState":"manual","mainPid":null,"memoryBytes":null,"since":null,"restarts":null,"protected":false},
+      {"unit":"EventLog","description":"Windows Event Log","loadState":"loaded","activeState":"active","subState":"running","unitFileState":"enabled","mainPid":1520,"memoryBytes":null,"since":null,"restarts":null,"protected":true},
+      {"unit":"Fax","description":"Fax","loadState":"loaded","activeState":"inactive","subState":"paused","unitFileState":"disabled","mainPid":null,"protected":false},
+      {"unit":"BITS","description":"Background Intelligent Transfer Service","loadState":"loaded","activeState":"activating","subState":"start-pending","unitFileState":"enabled","mainPid":1200,"protected":false}
+     ]}
+    """;
+
+    [Fact]
+    public void WindowsDevices()
+    {
+        var list = DeviceServices.Parse(JsonNode.Parse(WindowsListJson))!;
+        Assert.Equal("admin", list.Privilege);
+        Assert.True(list.CanChange);
+        Assert.True(list.IsWindows);
+        Assert.False(DeviceServices.Parse(JsonNode.Parse(ListJson))!.IsWindows);
+        // Without administrator rights the names still say Windows.
+        var plain = DeviceServices.Parse(JsonNode.Parse("""{"privilege":"","items":[{"unit":"Spooler","activeState":"active","subState":"running"}]}"""))!;
+        Assert.False(plain.CanChange);
+        Assert.True(plain.IsWindows);
+        Assert.True(DeviceServices.IsWindowsPlatform("windows"));
+        Assert.True(DeviceServices.IsWindowsPlatform("win32"));
+        Assert.False(DeviceServices.IsWindowsPlatform("darwin"));
+        Assert.False(DeviceServices.IsWindowsPlatform("linux"));
+        Assert.False(DeviceServices.IsWindowsPlatform(null));
+        Assert.True(DeviceSubject.Device(DeviceId, "pc", "windows").IsWindows);
+        Assert.False(DeviceSubject.Device(DeviceId, "web-01", "linux").IsWindows);
+        Assert.False(DeviceSubject.Ssh("ssh-0123456789abcdef01234567", "web").IsWindows);
+
+        var spooler = list.Items.Single(s => s.Unit == "Spooler");
+        var manual = list.Items.Single(s => s.Unit == "wuauserv");
+        var eventLog = list.Items.Single(s => s.Unit == "EventLog");
+        var fax = list.Items.Single(s => s.Unit == "Fax");
+        var bits = list.Items.Single(s => s.Unit == "BITS");
+        // Names stay as they are; search and filters work on them.
+        Assert.Equal("Spooler", spooler.ShortName);
+        Assert.Equal(["Spooler"], DeviceServices.Visible(list.Items, ServiceFilter.All, "spool").Select(s => s.Unit));
+        Assert.Equal(["wuauserv"], DeviceServices.Visible(list.Items, ServiceFilter.All, "windows update").Select(s => s.Unit));
+        Assert.Equal(["EventLog", "Spooler"], DeviceServices.Visible(list.Items, ServiceFilter.Running, "").Select(s => s.Unit));
+        Assert.Equal(["Fax", "wuauserv"], DeviceServices.Visible(list.Items, ServiceFilter.Stopped, "").Select(s => s.Unit));
+        Assert.Equal("PID 2844", DeviceServices.Detail(spooler));
+
+        // Actions: automatic → disable; manual → automatic or disabled; disabled → automatic; protected none.
+        Assert.Equal([ServiceAction.Stop, ServiceAction.Restart, ServiceAction.Disable], DeviceServices.ActionsFor(spooler, true, "admin"));
+        Assert.Equal([ServiceAction.Start, ServiceAction.Enable, ServiceAction.Disable], DeviceServices.ActionsFor(manual, true, "admin"));
+        Assert.Equal([ServiceAction.Start, ServiceAction.Enable], DeviceServices.ActionsFor(fax, true, "admin"));
+        Assert.Equal([ServiceAction.Stop, ServiceAction.Restart, ServiceAction.Disable], DeviceServices.ActionsFor(bits, true, "admin"));
+        Assert.Empty(DeviceServices.ActionsFor(eventLog, true, "admin"));
+        Assert.Empty(DeviceServices.ActionsFor(manual, true, ""));
+        Assert.Empty(DeviceServices.ActionsFor(manual, false, "admin"));
+
+        // States: paused reads as stopped, pending as a transition.
+        Assert.Equal("Çalışıyor", DeviceServices.StateText(spooler));
+        Assert.Equal("Durmuş", DeviceServices.StateText(manual));
+        Assert.Equal("Duraklatıldı", DeviceServices.StateText(fax));
+        Assert.Equal(ContainerTone.Neutral, DeviceServices.StateTone(fax));
+        Assert.Equal("Geçişte", DeviceServices.StateText(bits));
+        Assert.Equal(ContainerTone.Warning, DeviceServices.StateTone(bits));
+
+        // Start types, never "Maskeli".
+        Assert.Equal("Otomatik başlar", DeviceServices.UnitFileText("enabled", windows: true));
+        Assert.Equal("Elle başlatılır", DeviceServices.UnitFileText("manual", windows: true));
+        Assert.Equal("Devre dışı", DeviceServices.UnitFileText("disabled", windows: true));
+        Assert.Null(DeviceServices.UnitFileText("static", windows: true));
+        Assert.Null(DeviceServices.UnitFileText("masked", windows: true));
+        Assert.Equal("Elle başlatılır", DeviceServices.UnitFileText("manual"));
+
+        Assert.Equal("Otomatik başlat", DeviceServices.ActionLabel(ServiceAction.Enable, windows: true));
+        Assert.Equal("Devre dışı bırak", DeviceServices.ActionLabel(ServiceAction.Disable, windows: true));
+        Assert.Equal("Durdur", DeviceServices.ActionLabel(ServiceAction.Stop, windows: true));
+        Assert.Equal("Otomatik başlat: wuauserv?", DeviceServices.ConfirmTitle(ServiceAction.Enable, "wuauserv", windows: true));
+        Assert.Equal("Devre dışı bırak: wuauserv?", DeviceServices.ConfirmTitle(ServiceAction.Disable, "wuauserv", windows: true));
+        Assert.Equal("Bu servis Windows açılışında otomatik başlayacak. Bu işlem kayda geçer.", DeviceServices.ConfirmText(ServiceAction.Enable, windows: true));
+        Assert.Equal("Bu servis devre dışı bırakılacak; elle de başlatılamayacak. Bu işlem kayda geçer.", DeviceServices.ConfirmText(ServiceAction.Disable, windows: true));
+        Assert.Equal("wuauserv: Otomatik başlar", DeviceServices.Done(new ServiceActionResult("wuauserv", ServiceAction.Enable, "inactive", "stopped", "enabled", ""), windows: true));
+        Assert.Equal("Spooler: Durmuş", DeviceServices.Done(new ServiceActionResult("Spooler", ServiceAction.Stop, "inactive", "stopped", "enabled", ""), windows: true));
+
+        Assert.Equal("Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.", DeviceServices.NoPrivilegeNoteFor(false, windows: true));
+        Assert.Equal("Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.", DeviceServices.NoPrivilegeNoteFor(false));
+
+        // Logs come from the Event Log.
+        Assert.Equal("Olay Günlüğü — Spooler", DeviceServices.LogsTitle("Spooler"));
+        Assert.Equal("Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.", DeviceServices.LogsSubtitle("Spooler"));
+        Assert.Null(DeviceServices.LogsSubtitle("nginx.service"));
+        Assert.Equal("?unit=Spooler&sinceMinutes=60&limit=500", DeviceServices.LogsQuery("Spooler", 60));
+        Assert.Equal("""{"unit":"Spooler","action":"enable"}""", DeviceServices.ActionBody(spooler, ServiceAction.Enable).ToJsonString());
+        var logs = DeviceServices.ParseLogs(JsonNode.Parse("""{"source":"eventlog","entries":[{"time":"2026-12-10T12:00:01Z","level":"error","unit":"Service Control Manager","message":"The Print Spooler service terminated unexpectedly."}],"matched":1}"""))!;
+        Assert.Equal("Service Control Manager", logs.Entries[0].Unit);
+        Assert.Single(DeviceServices.FilterLog(logs.Entries, "control manager"));
+    }
+
     [Fact]
     public void MapsErrors()
     {

@@ -2,11 +2,12 @@ import AppKit
 import CenterCore
 import SwiftUI
 
-// "Servisler — <device>": the systemd services of an agent device, opened from
+// "Servisler — <device>": the services of an agent device (systemd on Linux, the
+// Service Control Manager on Windows), opened from
 // its İzleme card (and the agent device's menu in Servers), next to Süreçler and
 // Konteynerler. Read over the WECOMMANDER server (GET /api/devices/{id}/services)
 // every 5 seconds while the window is on screen; "Loglar" shows a service's
-// journal, and "Başlat" / "Durdur" / "Yeniden başlat" / "Açılışta başlat(ma)" ask
+// journal (a Windows service's Event Log lines), and "Başlat" / "Durdur" / "Yeniden başlat" / "Açılışta başlat(ma)" ask
 // first (admin or owner, and an agent with root or passwordless sudo).
 // The same window serves a shared SSH server (İzleme's SSH cards, a saved host
 // shared with remote AI): its routes, "Loglar" included, are under
@@ -113,6 +114,9 @@ final class DeviceServicesModel: ObservableObject {
         list.map { DeviceServices.visible($0.items, filter: filter, query: query) } ?? []
     }
 
+    /// A Windows device: its platform says so, or its list does (start types and wording differ).
+    var isWindows: Bool { subject.isWindows || list?.isWindows == true }
+
     func actions(for s: DeviceService) -> [DeviceServiceAction] {
         DeviceServices.actions(for: s, privilege: list?.privilege ?? "", canAct: canAct)
     }
@@ -175,7 +179,7 @@ final class DeviceServicesModel: ObservableObject {
 
     func ask(_ s: DeviceService, _ action: DeviceServiceAction) {
         guard actingId == nil, actions(for: s).contains(action) else { return }
-        confirming = DeviceServiceActionRequest(service: s, action: action)
+        confirming = DeviceServiceActionRequest(service: s, action: action, windows: isWindows)
     }
 
     func run(_ request: DeviceServiceActionRequest) {
@@ -188,7 +192,7 @@ final class DeviceServicesModel: ObservableObject {
             do {
                 let result = try await gateway.serviceAction(token: token, subject: subject,
                                                              service: s, action: request.action)
-                message = .init(text: DeviceServices.doneText(result), kind: .success)
+                message = .init(text: DeviceServices.doneText(result, windows: request.windows), kind: .success)
                 let shown = message
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 6_000_000_000)
@@ -224,7 +228,7 @@ struct DeviceServicesView: View {
             }
             if let list = model.list {
                 if list.privilege.isEmpty && model.canAct {
-                    ServerNotice(title: nil, text: DeviceServices.subjectNoPrivilegeText(model.subject), kind: .info)
+                    ServerNotice(title: nil, text: DeviceServices.subjectNoPrivilegeText(model.subject, windows: model.isWindows), kind: .info)
                 }
                 if list.truncated {
                     ServerNotice(title: nil, text: DeviceServices.truncatedText, kind: .info)
@@ -239,7 +243,7 @@ struct DeviceServicesView: View {
                             isPresented: Binding(get: { model.confirming != nil }, set: { if !$0 { model.confirming = nil } }),
                             titleVisibility: .visible,
                             presenting: model.confirming) { r in
-            Button(r.action.title, role: !r.action.isDestructive ? ButtonRole?.none : ButtonRole.destructive) { model.run(r) }
+            Button(r.buttonTitle, role: !r.action.isDestructive ? ButtonRole?.none : ButtonRole.destructive) { model.run(r) }
             Button(L.t("Vazgeç"), role: .cancel) {}
         } message: { r in
             Text(r.text)
@@ -345,7 +349,7 @@ private struct DeviceServiceMenuItems: View {
         let actions = model.actions(for: service)
         if !actions.isEmpty { Divider() }
         ForEach(actions, id: \.self) { a in
-            Button(a.title + "…") { model.ask(service, a) }
+            Button(a.title(windows: model.isWindows) + "…") { model.ask(service, a) }
                 .disabled(model.actingId != nil)
         }
     }
@@ -362,8 +366,8 @@ private struct DeviceServiceRow: View {
                     Text(service.shortName).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
                         .help(service.unit)
                     DeviceServiceBadge(text: DeviceServices.stateText(service), tone: DeviceServices.stateTone(service))
-                    if let boot = DeviceServices.bootText(service.unitFileState) {
-                        DeviceServiceBadge(text: boot, tone: DeviceServices.bootTone(service.unitFileState))
+                    if let boot = DeviceServices.bootText(service.unitFileState, windows: model.isWindows) {
+                        DeviceServiceBadge(text: boot, tone: DeviceServices.bootTone(service.unitFileState, windows: model.isWindows))
                     }
                     if service.isProtected {
                         DeviceServiceBadge(text: DeviceServices.protectedText, tone: .neutral)
@@ -384,7 +388,7 @@ private struct DeviceServiceRow: View {
             Button(L.t("Loglar")) { model.logsFor = service }
                 .controlSize(.small)
             ForEach(model.actions(for: service), id: \.self) { a in
-                Button(a.title) { model.ask(service, a) }
+                Button(a.title(windows: model.isWindows)) { model.ask(service, a) }
                     .controlSize(.small)
                     .disabled(model.actingId != nil)
             }
@@ -482,6 +486,9 @@ struct DeviceServiceLogsView: View {
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 if model.loading { ProgressView().controlSize(.small) }
+            }
+            if let subtitle = DeviceServices.logsSubtitle(model.service.unit) {
+                Text(subtitle).font(.callout).foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
                 TextField(L.t("Bul"), text: $model.query)

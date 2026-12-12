@@ -1753,5 +1753,15 @@
  "Bu sunucuda Docker kurulu değil.": "Docker n'est pas installé sur ce serveur.",
  "Bu sunucuda konteyner yok.": "Il n'y a aucun conteneur sur ce serveur.",
  "Bu sunucuda servis yok.": "Il n'y a aucun service sur ce serveur.",
- "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.": "Pour faire des modifications, l'utilisateur SSH a besoin de root ou de sudo sans mot de passe."
+ "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.": "Pour faire des modifications, l'utilisateur SSH a besoin de root ou de sudo sans mot de passe.",
+ "Olay Günlüğü — {0}": "Journal des événements — {0}",
+ "Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.": "Entrées du journal des événements Windows (Système et Application).",
+ "Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.": "Pour effectuer des modifications, l'agent doit s'exécuter en tant qu'administrateur Windows.",
+ "Otomatik başlar": "Démarre automatiquement",
+ "Elle başlatılır": "Démarrage manuel",
+ "Otomatik başlat": "Démarrer automatiquement",
+ "Otomatik başlat: {0}?": "Démarrer automatiquement : {0} ?",
+ "Devre dışı bırak: {0}?": "Désactiver : {0} ?",
+ "Bu servis Windows açılışında otomatik başlayacak. Bu işlem kayda geçer.": "Ce service démarrera automatiquement au démarrage de Windows. Cette action est enregistrée.",
+ "Bu servis devre dışı bırakılacak; elle de başlatılamayacak. Bu işlem kayda geçer.": "Ce service sera désactivé ; il ne pourra pas non plus être démarré manuellement. Cette action est enregistrée."
 }

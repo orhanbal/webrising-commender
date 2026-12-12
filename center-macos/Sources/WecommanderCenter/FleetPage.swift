@@ -399,7 +399,7 @@ struct FleetCardView: View {
                 .help(L.t("Bu cihazdaki Docker konteynerlerini gör, loglarını oku, başlat ya da durdur."))
             Button(L.t("Servisler")) { openServices() }
                 .controlSize(.small)
-                .help(L.t("Bu cihazdaki systemd servislerini gör, loglarını oku, başlat ya da durdur."))
+                .help(L.t("Bu cihazdaki servisleri gör, loglarını oku, başlat ya da durdur."))
             Button(L.t("Terminal")) { openTerminal() }
                 .controlSize(.small)
                 .help(L.t("Bu cihazda bir terminal aç."))

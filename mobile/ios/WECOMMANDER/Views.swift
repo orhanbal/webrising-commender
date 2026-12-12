@@ -275,7 +275,7 @@ struct DevicesView: View {
                                     .tint(Brand.surfaceHigh)
                                 Button(L.t("Konteynerler")) { containers = ContainersTarget(id: d.id, name: d.name) }
                                     .tint(Brand.accent.opacity(0.6))
-                                Button(L.t("Servisler")) { services = ServicesTarget(id: d.id, name: d.name) }
+                                Button(L.t("Servisler")) { services = ServicesTarget(id: d.id, name: d.name, platform: d.platform) }
                                     .tint(Brand.accent.opacity(0.4))
                                 Button(L.t("Terminal")) { workspace = WorkspaceTarget(deviceId: d.id, name: d.name, screen: .terminal) }
                                     .tint(Brand.surface)

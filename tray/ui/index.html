@@ -243,7 +243,7 @@
     </div>
   </div>
 
-  <!-- Servisler: one online Linux device's systemd services (services.rs); read every 10 s while on screen. -->
+  <!-- Servisler: one online device's services, systemd or Windows (services.rs); read every 10 s while on screen. -->
   <div id="svcScreen" hidden>
     <div class="screenhead">
       <button id="svcBack" class="icon" title="Geri (Esc)" aria-label="Geri">←</button>
@@ -291,6 +291,7 @@
         </select>
         <button id="svcLogCopy">Kopyala</button>
       </div>
+      <p id="svcLogSource" class="small muted" hidden></p>
       <p id="svcLogStatus" class="small muted"></p>
       <div id="svcLogRepeated"></div>
       <p id="svcLogTrunc" class="small warntext" hidden></p>

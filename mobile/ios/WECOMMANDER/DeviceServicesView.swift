@@ -2,11 +2,12 @@ import SwiftUI
 import UIKit
 import CenterCore
 
-// "Servisler — <device>": the systemd services of an agent device, opened from
+// "Servisler — <device>": the services of an agent device (systemd on Linux, the
+// Service Control Manager on Windows), opened from
 // its İzleme card (and the device's swipe action in Cihazlar), next to Süreçler
 // and Konteynerler. Read over the WECOMMANDER server every 5 seconds while the
 // screen is on and the app is in the foreground; "Loglar" shows a service's
-// journal and "Başlat" / "Durdur" / "Yeniden başlat" / "Açılışta başlat(ma)"
+// journal (a Windows service's Event Log lines) and "Başlat" / "Durdur" / "Yeniden başlat" / "Açılışta başlat(ma)"
 // ask first (admin or owner, and an agent with root or passwordless sudo). Same
 // calls and wording as the Mac app (DeviceServices in CenterCore). The same
 // screen serves a shared SSH server (İzleme's SSH cards): routes under
@@ -21,8 +22,8 @@ struct ServicesTarget: Hashable, Identifiable {
 
     init(subject: ServerSubject) { self.subject = subject }
 
-    /// An agent device.
-    init(id: String, name: String) { subject = .device(id: id, name: name) }
+    /// An agent device; its platform tells a Windows one.
+    init(id: String, name: String, platform: String? = nil) { subject = .device(id: id, name: name, platform: platform) }
 }
 
 @MainActor
@@ -61,6 +62,9 @@ final class DeviceServicesModel: ObservableObject {
     }
 
     /// The actions the row offers: the role, the agent's privilege, the unit and a read-only SSH server decide.
+    /// A Windows device: its platform says so, or its list does (start types and wording differ).
+    var isWindows: Bool { subject.isWindows || list?.isWindows == true }
+
     func actions(for s: DeviceService) -> [DeviceServiceAction] {
         DeviceServices.actions(for: s, privilege: list?.privilege ?? "", role: role(), subject: subject)
     }
@@ -120,7 +124,7 @@ final class DeviceServicesModel: ObservableObject {
 
     func ask(_ s: DeviceService, _ action: DeviceServiceAction) {
         guard actingId == nil, actions(for: s).contains(action) else { return }
-        confirming = DeviceServiceActionRequest(service: s, action: action)
+        confirming = DeviceServiceActionRequest(service: s, action: action, windows: isWindows)
     }
 
     func run(_ request: DeviceServiceActionRequest) {
@@ -133,7 +137,7 @@ final class DeviceServicesModel: ObservableObject {
             do {
                 let result = try await gateway.serviceAction(token: token, subject: subject,
                                                              service: s, action: request.action)
-                let text = DeviceServices.doneText(result)
+                let text = DeviceServices.doneText(result, windows: request.windows)
                 message = (text, false)
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 6_000_000_000)
@@ -182,7 +186,7 @@ struct DeviceServicesView: View {
                 Text(unavailable).foregroundStyle(.secondary)
             } else if let list = model.list {
                 if list.privilege.isEmpty && model.subject.canChange && DeviceServices.canAct(role: app.me?.role) {
-                    Label(DeviceServices.subjectNoPrivilegeText(model.subject), systemImage: "lock")
+                    Label(DeviceServices.subjectNoPrivilegeText(model.subject, windows: model.isWindows), systemImage: "lock")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if list.truncated {
@@ -229,7 +233,7 @@ struct DeviceServicesView: View {
         .alert(model.confirming?.title ?? "",
                isPresented: Binding(get: { model.confirming != nil }, set: { if !$0 { model.confirming = nil } }),
                presenting: model.confirming) { r in
-            Button(r.action.title, role: !r.action.isDestructive ? ButtonRole?.none : ButtonRole.destructive) { model.run(r) }
+            Button(r.buttonTitle, role: !r.action.isDestructive ? ButtonRole?.none : ButtonRole.destructive) { model.run(r) }
             Button(L.t("Vazgeç"), role: .cancel) {}
         } message: { r in
             Text(r.text)
@@ -270,12 +274,13 @@ struct DeviceServicesView: View {
 
     private func row(_ s: DeviceService) -> some View {
         let actions = model.actions(for: s)
-        return ServiceRow(service: s, busy: model.actingId == s.id)
+        let windows = model.isWindows
+        return ServiceRow(service: s, busy: model.actingId == s.id, windows: windows)
             .brandRow()
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 // Not role .destructive: that would animate the row away before the confirmation.
                 ForEach(actions, id: \.self) { a in
-                    Button(a.title) { model.ask(s, a) }
+                    Button(a.title(windows: windows)) { model.ask(s, a) }
                         .tint(tint(a))
                         .disabled(model.actingId != nil)
                 }
@@ -286,7 +291,7 @@ struct DeviceServicesView: View {
                 Button { logsFor = s } label: { Label(L.t("Loglar"), systemImage: "doc.plaintext") }
                 ForEach(actions, id: \.self) { a in
                     Button(role: !a.isDestructive ? ButtonRole?.none : ButtonRole.destructive) { model.ask(s, a) } label: {
-                        Label(a.title, systemImage: icon(a))
+                        Label(a.title(windows: windows), systemImage: icon(a))
                     }
                     .disabled(model.actingId != nil)
                 }
@@ -316,6 +321,8 @@ struct DeviceServicesView: View {
 private struct ServiceRow: View {
     let service: DeviceService
     let busy: Bool
+    /// A Windows device: the start type in its words, never "Maskeli".
+    let windows: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -328,11 +335,11 @@ private struct ServiceRow: View {
             if !service.description.isEmpty {
                 Text(service.description).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             }
-            let boot = DeviceServices.bootText(service.unitFileState)
+            let boot = DeviceServices.bootText(service.unitFileState, windows: windows)
             if boot != nil || service.isProtected {
                 HStack(spacing: 6) {
                     if let boot {
-                        ServiceBadge(text: boot, tone: DeviceServices.bootTone(service.unitFileState))
+                        ServiceBadge(text: boot, tone: DeviceServices.bootTone(service.unitFileState, windows: windows))
                     }
                     if service.isProtected {
                         ServiceBadge(text: DeviceServices.protectedText, tone: .neutral)
@@ -377,7 +384,8 @@ private struct ServiceBadge: View {
 
 // MARK: - logs
 
-/// "Loglar — <unit>": the service's journal for a time window and level, filtered, copied.
+/// "Loglar — <unit>": the service's journal (a Windows service's Event Log lines, "Olay Günlüğü — <name>")
+/// for a time window and level, filtered, copied.
 struct DeviceServiceLogsView: View {
     @EnvironmentObject var app: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -401,6 +409,9 @@ struct DeviceServiceLogsView: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 6) {
+                if let subtitle = DeviceServices.logsSubtitle(service.unit) {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                }
                 if let error = loadError {
                     Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Brand.danger)
                         .padding(.horizontal)

@@ -1,6 +1,12 @@
-//! Servisler: one Linux device's systemd services, their logs, and starting,
-//! stopping, restarting, enabling or disabling one (built like Konteynerler
-//! in containers.rs).
+//! Servisler: one device's services (systemd units on Linux, Service Control
+//! Manager services on Windows), their logs, and starting, stopping,
+//! restarting, enabling or disabling one (built like Konteynerler in
+//! containers.rs).
+//!
+//! A Windows device answers in the same shapes: privilege "admin", bare
+//! service names ("Spooler"), start types in unitFileState (enabled =
+//! automatic, manual, disabled, static), and logs from the Windows Event Log
+//! (the gateway reads it for any name without ".service").
 //!
 //! GET /api/devices/{id}/services lists them with the agent's privilege;
 //! GET …/services/logs?unit&sinceMinutes&limit&level reads one's journal
@@ -57,7 +63,7 @@ pub struct Summary {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ServiceList {
-    /// "root", "sudo" or "" (no changes possible).
+    /// "root", "sudo", "admin" (Windows) or "" (no changes possible).
     pub privilege: String,
     #[serde(deserialize_with = "items_or_empty")]
     pub items: Vec<ServiceItem>,
@@ -77,6 +83,26 @@ where
         .into_iter()
         .filter_map(|v| serde_json::from_value(v).ok())
         .collect())
+}
+
+impl ServiceList {
+    /// A Windows device's answer: an administrator agent, or names without
+    /// ".service" (systemd's all have it).
+    pub fn is_windows(&self) -> bool {
+        self.privilege == "admin"
+            || (!self.items.is_empty() && self.items.iter().all(|i| is_windows_name(&i.unit)))
+    }
+}
+
+/// A Windows service name ("Spooler"), not a systemd unit: its logs come
+/// from the Windows Event Log.
+pub fn is_windows_name(unit: &str) -> bool {
+    !unit.trim().to_ascii_lowercase().ends_with(".service")
+}
+
+/// The device's platform names Windows ("windows", "win32").
+pub fn is_windows_platform(platform: Option<&str>) -> bool {
+    platform.is_some_and(|p| p.trim().to_ascii_lowercase().starts_with("win"))
 }
 
 /// The reply, tolerant of missing fields; None when it is not a list at all.
@@ -118,6 +144,15 @@ impl Action {
             Action::Disable => "disable",
         }
     }
+    /// The button and the dialog's button; on Windows enable sets the start
+    /// type to automatic and disable to disabled.
+    pub fn label_for(self, windows: bool) -> &'static str {
+        match self {
+            Action::Enable if windows => "Otomatik başlat",
+            Action::Disable if windows => "Devre dışı bırak",
+            _ => self.label(),
+        }
+    }
     /// The button and the dialog's button.
     pub fn label(self) -> &'static str {
         match self {
@@ -129,8 +164,10 @@ impl Action {
         }
     }
     /// "Bu servis <future>."
-    fn future(self) -> &'static str {
+    fn future(self, windows: bool) -> &'static str {
         match self {
+            Action::Enable if windows => "Windows açılışında otomatik başlayacak",
+            Action::Disable if windows => "devre dışı bırakılacak; elle de başlatılamayacak",
             Action::Start => "başlatılacak",
             Action::Stop => "durdurulacak",
             Action::Restart => "yeniden başlatılacak",
@@ -156,24 +193,29 @@ pub fn state_badge(active: &str, sub: &str) -> (String, &'static str) {
         "active" => ("Etkin".into(), "okmuted"),
         "failed" => ("Hatalı".into(), "danger"),
         "activating" | "deactivating" | "reloading" => ("Geçişte".into(), "warn"),
+        "inactive" if sub == "paused" => ("Duraklatıldı".into(), "muted"),
         "inactive" => ("Durmuş".into(), "muted"),
         "" => ("Bilinmiyor".into(), "muted"),
         other => (other.to_owned(), "muted"),
     }
 }
 
-/// The boot badge; None for static and other states.
-pub fn file_badge(unit_file_state: &str) -> Option<&'static str> {
-    match unit_file_state {
-        "enabled" => Some("Açılışta başlar"),
-        "disabled" => Some("Açılışta başlamaz"),
-        "masked" => Some("Maskeli"),
+/// The boot badge; None for static and other states. On Windows the start
+/// type (never "Maskeli").
+pub fn file_badge(unit_file_state: &str, windows: bool) -> Option<&'static str> {
+    match (unit_file_state, windows) {
+        ("enabled", true) => Some("Otomatik başlar"),
+        ("disabled", true) => Some("Devre dışı"),
+        ("enabled", false) => Some("Açılışta başlar"),
+        ("disabled", false) => Some("Açılışta başlamaz"),
+        ("masked", false) => Some("Maskeli"),
+        ("manual", _) => Some("Elle başlatılır"),
         _ => None,
     }
 }
 
-/// What an admin may do to this service (nothing without root/sudo or when
-/// it is protected).
+/// What an admin may do to this service (nothing without root/sudo or a
+/// Windows administrator, or when it is protected).
 pub fn actions_for(item: &ServiceItem, privilege: &str) -> Vec<Action> {
     if privilege.trim().is_empty() || item.protected {
         return vec![];
@@ -186,12 +228,14 @@ pub fn actions_for(item: &ServiceItem, privilege: &str) -> Vec<Action> {
     match item.unit_file_state.as_str() {
         "enabled" => out.push(Action::Disable),
         "disabled" => out.push(Action::Enable),
+        // A Windows service started by hand: automatic or disabled.
+        "manual" => out.extend([Action::Enable, Action::Disable]),
         _ => {}
     }
     out
 }
 
-/// "web.service" → "web"; other kinds keep their suffix.
+/// "web.service" → "web"; other kinds and Windows names ("Spooler") stay.
 pub fn short_name(unit: &str) -> String {
     unit.strip_suffix(".service")
         .filter(|s| !s.is_empty())
@@ -228,6 +272,8 @@ pub struct ServiceRow {
     pub detail: String,
     /// "start", "stop", "restart", "enable", "disable".
     pub actions: Vec<String>,
+    /// The buttons' texts, one per action (Windows words for enable/disable).
+    pub action_labels: Vec<String>,
 }
 
 pub fn row_for(item: &ServiceItem, privilege: &str, now: f64) -> ServiceRow {
@@ -245,18 +291,21 @@ pub fn row_for(item: &ServiceItem, privilege: &str, now: f64) -> ServiceRow {
     if let Some(n) = item.restarts.filter(|n| n.is_finite() && *n > 0.0) {
         detail.push(format!("Yeniden başlatma: {}", n as u64));
     }
+    let windows = is_windows_name(&item.unit);
+    let actions = actions_for(item, privilege);
     ServiceRow {
         unit: item.unit.clone(),
         name: short_name(&item.unit),
         description: item.description.trim().to_owned(),
         state_text,
         state_class: state_class.into(),
-        file_text: file_badge(&item.unit_file_state).map(str::to_owned),
+        file_text: file_badge(&item.unit_file_state, windows).map(str::to_owned),
         protected: item.protected,
         detail: detail.join(" · "),
-        actions: actions_for(item, privilege)
-            .into_iter()
-            .map(|a| a.code().into())
+        actions: actions.iter().map(|a| a.code().into()).collect(),
+        action_labels: actions
+            .iter()
+            .map(|a| a.label_for(windows).into())
             .collect(),
     }
 }
@@ -360,6 +409,9 @@ pub fn summary_texts(s: &Summary) -> (String, Option<String>) {
 }
 
 pub const NO_PRIVILEGE: &str = "Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.";
+pub const NO_PRIVILEGE_WINDOWS: &str =
+    "Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.";
+pub const EVENTLOG_SOURCE: &str = "Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.";
 pub const NO_PRIVILEGE_SSH: &str =
     "Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.";
 pub const TRUNCATED: &str = "İlk 1000 servis gösteriliyor.";
@@ -390,7 +442,7 @@ pub struct ServiceView {
     /// Shown to admins when the agent can change nothing.
     pub privilege_note: Option<String>,
     /// Shown instead of the list: no services, nothing matches, or the
-    /// agent's own reason (Windows/macOS, no systemd).
+    /// agent's own reason (macOS, no systemd).
     pub empty_text: Option<String>,
     /// Why the list could not be read (shown as an error).
     pub error: Option<String>,
@@ -495,11 +547,16 @@ pub struct Confirm {
     pub danger: bool,
 }
 
+/// The dialog's texts; a Windows service name gets the start type's words.
 pub fn confirm_for(action: Action, unit: &str) -> Confirm {
+    let windows = is_windows_name(unit);
     Confirm {
-        title: format!("{}: {unit}?", action.label()),
-        text: format!("Bu servis {}. Bu işlem kayda geçer.", action.future()),
-        button: action.label().into(),
+        title: format!("{}: {unit}?", action.label_for(windows)),
+        text: format!(
+            "Bu servis {}. Bu işlem kayda geçer.",
+            action.future(windows)
+        ),
+        button: action.label_for(windows).into(),
         busy: action.busy().into(),
         danger: matches!(action, Action::Stop | Action::Disable),
     }
@@ -513,7 +570,7 @@ pub fn action_done(unit: &str, body: &Value) -> String {
     if !text("activeState").is_empty() {
         parts.push(state_badge(text("activeState"), text("subState")).0);
     }
-    if let Some(f) = file_badge(text("unitFileState")) {
+    if let Some(f) = file_badge(text("unitFileState"), is_windows_name(unit)) {
         parts.push(f.to_owned());
     }
     if parts.is_empty() {
@@ -621,8 +678,11 @@ pub struct LogLine {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogView {
-    /// "Loglar — nginx.service".
+    /// "Loglar — nginx.service"; "Olay Günlüğü — Spooler" for a Windows service.
     pub title: String,
+    /// Where a Windows service's lines come from (the Event Log); None for a
+    /// systemd unit.
+    pub source_text: Option<String>,
     /// Oldest first (after the filter).
     pub lines: Vec<LogLine>,
     /// The shown lines as plain text, for Kopyala.
@@ -640,6 +700,15 @@ pub struct LogView {
     pub error: Option<String>,
     pub minutes: u32,
     pub level: String,
+}
+
+/// "Loglar — nginx.service", or "Olay Günlüğü — Spooler" for a Windows service.
+pub fn log_title(unit: &str) -> String {
+    if is_windows_name(unit) {
+        format!("Olay Günlüğü — {unit}")
+    } else {
+        format!("Loglar — {unit}")
+    }
 }
 
 pub fn log_view(
@@ -670,7 +739,8 @@ pub fn log_view(
         .collect::<Vec<_>>()
         .join("\n");
     LogView {
-        title: format!("Loglar — {unit}"),
+        title: log_title(unit),
+        source_text: is_windows_name(unit).then(|| EVENTLOG_SOURCE.into()),
         text,
         lines,
         repeated: reply
@@ -738,6 +808,26 @@ fn observed_text(at: Option<&str>) -> Option<String> {
     ))
 }
 
+/// An agent device the device list says runs Windows (an SSH server never).
+fn windows_device(app: &tauri::AppHandle, target: &Target) -> bool {
+    use tauri::Manager;
+    if target.is_ssh() {
+        return false;
+    }
+    let state = app.state::<crate::AppState>();
+    let inner = state.inner.lock().unwrap();
+    is_windows_platform(
+        inner
+            .devices
+            .iter()
+            .find(|d| d.id == target.id)
+            .and_then(|d| d.platform.as_deref()),
+    )
+}
+
+/// The view without knowing the device's platform (the list itself can still
+/// say Windows).
+#[cfg(test)]
 fn build_view(
     cached: Option<&Cached>,
     target: &Target,
@@ -745,6 +835,20 @@ fn build_view(
     filter: Filter,
     query: &str,
     now: f64,
+) -> ServiceView {
+    build_view_for(cached, target, device, filter, query, now, false)
+}
+
+/// `windows_device`: the device list says the device runs Windows (its list
+/// can say so too).
+fn build_view_for(
+    cached: Option<&Cached>,
+    target: &Target,
+    device: &str,
+    filter: Filter,
+    query: &str,
+    now: f64,
+    windows_device: bool,
 ) -> ServiceView {
     let id = target.id.as_str();
     let mut view = ServiceView {
@@ -778,6 +882,8 @@ fn build_view(
             view.privilege_note = (!readonly && list.privilege.trim().is_empty()).then(|| {
                 if target.is_ssh() {
                     NO_PRIVILEGE_SSH.into()
+                } else if windows_device || list.is_windows() {
+                    NO_PRIVILEGE_WINDOWS.into()
                 } else {
                     NO_PRIVILEGE.into()
                 }
@@ -848,29 +954,32 @@ pub async fn services_load(
     let target = Target::parse(kind.as_deref(), &id)
         .ok_or_else(|| crate::containers::not_found(kind.as_deref()))?;
     let device = target.name(&app, name.as_deref());
+    let windows = windows_device(&app, &target);
     let filter = Filter::parse(&filter);
     let cached = CACHE.lock().unwrap().clone();
     let same = cached.as_ref().filter(|c| c.device_id == id);
     if auto && same.is_some() && !crate::window_visible(&app) {
-        return Ok(build_view(
+        return Ok(build_view_for(
             cached.as_ref(),
             &target,
             &device,
             filter,
             &query,
             now_seconds(),
+            windows,
         ));
     }
     let readonly = same.and_then(|c| c.readonly);
     let (api, token) = crate::session(&app)?;
     let fresh = read(&api, &token, &target, readonly).await;
-    let view = build_view(
+    let view = build_view_for(
         Some(&fresh),
         &target,
         &device,
         filter,
         &query,
         now_seconds(),
+        windows,
     );
     *CACHE.lock().unwrap() = Some(fresh);
     Ok(view)
@@ -889,14 +998,16 @@ pub fn services_view(
     let target = Target::parse(kind.as_deref(), &id)
         .ok_or_else(|| crate::containers::not_found(kind.as_deref()))?;
     let device = target.name(&app, name.as_deref());
+    let windows = windows_device(&app, &target);
     let cached = CACHE.lock().unwrap().clone();
-    Ok(build_view(
+    Ok(build_view_for(
         cached.as_ref(),
         &target,
         &device,
         Filter::parse(&filter),
         &query,
         now_seconds(),
+        windows,
     ))
 }
 
@@ -984,7 +1095,7 @@ pub async fn service_logs(
     let (api, token) = crate::session(&app)?;
     let path = logs_path(&target, &unit, minutes, level);
     let failed = |error: String| LogView {
-        title: format!("Loglar — {unit}"),
+        title: log_title(&unit),
         error: Some(error),
         minutes,
         level: level.unwrap_or("").into(),
@@ -1281,7 +1392,7 @@ mod tests {
         );
         assert!(!c.danger);
         assert_eq!(
-            confirm_for(Action::Disable, "x").text,
+            confirm_for(Action::Disable, "x.service").text,
             "Bu servis açılışta başlamayacak. Bu işlem kayda geçer."
         );
         assert_eq!(
@@ -1440,5 +1551,148 @@ mod tests {
         };
         let v = build_view(Some(&d), &dev, "Web", Filter::All, "", NOW);
         assert!(!v.ssh && v.readonly_text.is_none());
+    }
+
+    #[test]
+    fn windows_devices() {
+        let list = parse_list(&json!({
+            "privilege": "admin",
+            "items": [
+                {"unit": "Spooler", "description": "Print Spooler", "loadState": "loaded",
+                 "activeState": "active", "subState": "running", "unitFileState": "enabled",
+                 "mainPid": 2844, "memoryBytes": null, "since": null, "restarts": null, "protected": false},
+                {"unit": "wuauserv", "description": "Windows Update", "loadState": "loaded",
+                 "activeState": "inactive", "subState": "stopped", "unitFileState": "manual",
+                 "mainPid": null, "memoryBytes": null, "since": null, "restarts": null, "protected": false},
+                {"unit": "EventLog", "description": "Windows Event Log", "loadState": "loaded",
+                 "activeState": "active", "subState": "running", "unitFileState": "enabled",
+                 "mainPid": 1520, "protected": true},
+                {"unit": "Fax", "description": "Fax", "loadState": "loaded", "activeState": "inactive",
+                 "subState": "paused", "unitFileState": "disabled", "protected": false},
+                {"unit": "BITS", "description": "Background Intelligent Transfer Service",
+                 "loadState": "loaded", "activeState": "activating", "subState": "start-pending",
+                 "unitFileState": "enabled", "mainPid": 1200, "protected": false}
+            ],
+            "summary": {"total": 5, "running": 2, "failed": 0}
+        }))
+        .unwrap();
+        assert_eq!(list.privilege, "admin");
+        assert!(list.is_windows());
+        assert!(!sample().is_windows());
+        let plain = parse_list(&json!({"privilege": "", "items": [{"unit": "Spooler"}]})).unwrap();
+        assert!(
+            plain.is_windows(),
+            "the names say Windows without administrator rights"
+        );
+        assert!(is_windows_platform(Some("windows")) && !is_windows_platform(Some("darwin")));
+        assert!(!is_windows_platform(None));
+
+        let rows = view_rows(&list, Filter::All, "", NOW);
+        let row = |unit: &str| rows.iter().find(|r| r.unit == unit).unwrap().clone();
+        let spooler = row("Spooler");
+        assert_eq!(spooler.name, "Spooler");
+        assert_eq!(spooler.file_text.as_deref(), Some("Otomatik başlar"));
+        assert_eq!(spooler.actions, ["stop", "restart", "disable"]);
+        assert_eq!(
+            spooler.action_labels,
+            ["Durdur", "Yeniden başlat", "Devre dışı bırak"]
+        );
+        assert_eq!(spooler.detail, "PID 2844");
+        let manual = row("wuauserv");
+        assert_eq!(manual.state_text, "Durmuş");
+        assert_eq!(manual.file_text.as_deref(), Some("Elle başlatılır"));
+        assert_eq!(manual.actions, ["start", "enable", "disable"]);
+        assert_eq!(
+            manual.action_labels,
+            ["Başlat", "Otomatik başlat", "Devre dışı bırak"]
+        );
+        let event_log = row("EventLog");
+        assert!(event_log.protected && event_log.actions.is_empty());
+        let fax = row("Fax");
+        assert_eq!(
+            (fax.state_text.as_str(), fax.state_class.as_str()),
+            ("Duraklatıldı", "muted")
+        );
+        assert_eq!(fax.file_text.as_deref(), Some("Devre dışı"));
+        assert_eq!(fax.actions, ["start", "enable"]);
+        let bits = row("BITS");
+        assert_eq!(
+            (bits.state_text.as_str(), bits.state_class.as_str()),
+            ("Geçişte", "warn")
+        );
+        assert_eq!(file_badge("masked", true), None);
+        // Search and filters on bare names.
+        let names = |f: Filter, q: &str| -> Vec<String> {
+            view_rows(&list, f, q, NOW)
+                .into_iter()
+                .map(|r| r.unit)
+                .collect()
+        };
+        assert_eq!(names(Filter::All, "spool"), ["Spooler"]);
+        assert_eq!(names(Filter::All, "windows update"), ["wuauserv"]);
+        assert_eq!(names(Filter::Running, ""), ["EventLog", "Spooler"]);
+        assert_eq!(names(Filter::Stopped, ""), ["Fax", "wuauserv"]);
+
+        let id = "99413e59-492a-4b60-b53a-9c36d5433112";
+        let dev = Target::parse(None, id).unwrap();
+        let mut none = list.clone();
+        none.privilege = String::new();
+        let cached = Cached {
+            device_id: id.into(),
+            list: Some(none),
+            ..Cached::default()
+        };
+        let v = build_view(Some(&cached), &dev, "PC", Filter::All, "", NOW);
+        assert_eq!(v.privilege_note.as_deref(), Some(NO_PRIVILEGE_WINDOWS));
+        let empty = Cached {
+            device_id: id.into(),
+            list: parse_list(&json!({"privilege": "", "items": []})),
+            ..Cached::default()
+        };
+        let v = build_view_for(Some(&empty), &dev, "PC", Filter::All, "", NOW, true);
+        assert_eq!(v.privilege_note.as_deref(), Some(NO_PRIVILEGE_WINDOWS));
+        let v = build_view_for(Some(&empty), &dev, "PC", Filter::All, "", NOW, false);
+        assert_eq!(v.privilege_note.as_deref(), Some(NO_PRIVILEGE));
+
+        let c = confirm_for(Action::Enable, "wuauserv");
+        assert_eq!(c.title, "Otomatik başlat: wuauserv?");
+        assert_eq!(
+            c.text,
+            "Bu servis Windows açılışında otomatik başlayacak. Bu işlem kayda geçer."
+        );
+        assert_eq!(c.button, "Otomatik başlat");
+        let c = confirm_for(Action::Disable, "wuauserv");
+        assert_eq!(c.title, "Devre dışı bırak: wuauserv?");
+        assert_eq!(
+            c.text,
+            "Bu servis devre dışı bırakılacak; elle de başlatılamayacak. Bu işlem kayda geçer."
+        );
+        assert!(c.danger);
+        let done = json!({"ok": true, "data": {"ok": true, "unit": "wuauserv", "action": "enable",
+            "activeState": "inactive", "subState": "stopped", "unitFileState": "enabled"}});
+        assert_eq!(
+            action_done("wuauserv", &done),
+            "wuauserv: Durmuş · Otomatik başlar"
+        );
+        assert!(valid_unit("Spooler") && valid_unit("wuauserv"));
+        assert_eq!(
+            logs_path(&dev, "Spooler", 60, None),
+            format!("/api/devices/{id}/services/logs?unit=Spooler&sinceMinutes=60&limit=200")
+        );
+
+        let reply: LogReply = serde_json::from_value(json!({
+            "source": "eventlog",
+            "entries": [{"time": "2026-12-10T12:00:01Z", "level": "error",
+                "unit": "Service Control Manager", "message": "The Print Spooler service terminated unexpectedly."}]
+        }))
+        .unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let v = log_view("Spooler", &reply, "", 60, None, today);
+        assert_eq!(v.title, "Olay Günlüğü — Spooler");
+        assert_eq!(v.source_text.as_deref(), Some(EVENTLOG_SOURCE));
+        assert_eq!(v.lines.len(), 1);
+        let v = log_view("nginx.service", &reply, "", 60, None, today);
+        assert_eq!(v.title, "Loglar — nginx.service");
+        assert!(v.source_text.is_none());
     }
 }
