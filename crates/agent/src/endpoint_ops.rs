@@ -563,8 +563,10 @@ fn der_string(tag: u8, content: &[u8]) -> Option<String> {
         // BMPString: UTF-16BE
         0x1e => {
             let units: Vec<u16> = content
-                .chunks_exact(2)
-                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_be_bytes(*c))
                 .collect();
             String::from_utf16(&units).ok()
         }
