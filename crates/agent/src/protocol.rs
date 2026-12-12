@@ -125,6 +125,16 @@ pub enum AgentAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         delay_seconds: Option<u64>,
     },
+    /// One read-only HTTP, TCP or TLS check from this machine (endpoint
+    /// checks via device). The check's own kind travels as `check_kind`.
+    EndpointCheck {
+        check_kind: String,
+        target: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        http: Option<crate::endpoint_ops::EndpointHttp>,
+    },
     LogQuery {
         source: String,
         path: Option<String>,
@@ -400,6 +410,7 @@ impl AgentAction {
             Self::ServiceList => "service_list",
             Self::ServiceAction { .. } => "service_action",
             Self::MachinePower { .. } => "machine_power",
+            Self::EndpointCheck { .. } => "endpoint_check",
             Self::LogQuery { .. } => "log_query",
             Self::PolicyInfo => "policy_info",
             Self::FsList { .. } => "fs_list",
@@ -477,6 +488,7 @@ impl AgentAction {
             | Self::DockerContainerLogs { .. }
             | Self::ServiceList
             | Self::LogQuery { .. }
+            | Self::EndpointCheck { .. }
             | Self::PolicyInfo
             | Self::FsList { .. }
             | Self::FsStat { .. }

@@ -3,7 +3,7 @@ import UIKit
 import CenterCore
 
 /// The tabs of the signed-in app (a notification can switch to Alarmlar).
-enum MainTab: Hashable { case approvals, alerts, fleet, devices, autonomy, settings }
+enum MainTab: Hashable { case approvals, alerts, endpoints, fleet, devices, autonomy, settings }
 
 /// The iPhone app's state: sign-in through the browser, the pending
 /// approvals, devices and autonomous mode. Same gateway calls and wording as
@@ -78,6 +78,16 @@ final class AppModel: ObservableObject {
     private var alertsFetching = false
     /// The badge on Alarmlar.
     var openAlertCount: Int { alerts.filter(\.isOpen).count }
+
+    // Uç noktalar (PhoneEndpointsView.swift): read when the tab opens and every 30 seconds while it is on screen.
+    @Published private(set) var endpointChecks: [EndpointCheck] = []
+    @Published private(set) var endpointsLoaded = false
+    @Published var endpointsError: String?
+    /// An endpoint alert was tapped: the check whose details open (PhoneEndpointsView reads and clears it).
+    @Published var endpointFocus: String?
+    private var endpointsFetching = false
+    /// Admins and owners add, change, pause and delete checks; until the role is known the server decides (403).
+    var canEditEndpoints: Bool { EndpointChecks.canEdit(role: me?.role) }
 
     /// Canlı Akış (LiveView.swift): the AI's tool calls as they happen, while that tab is on screen.
     let live = LiveActivityMonitor()
@@ -283,6 +293,10 @@ final class AppModel: ObservableObject {
         acknowledging = []
         lastAlerts = .distantPast
         lastAlertSettings = .distantPast
+        endpointChecks = []
+        endpointsLoaded = false
+        endpointsError = nil
+        endpointFocus = nil
         tab = .approvals
         updateConfirm = nil
         error = message
@@ -572,6 +586,54 @@ final class AppModel: ObservableObject {
         await changeAlertSettings {
             try await $0.putPreferences(PhoneAlerts.preferencesBody(push: push, email: email, minSeverity: minSeverity))
         }
+    }
+
+    // MARK: Uç noktalar
+
+    /// An endpoint alert: Uç noktalar with that check's details.
+    func openEndpoint(_ id: String) {
+        endpointFocus = id.isEmpty ? nil : id
+        tab = .endpoints
+    }
+
+    func refreshEndpoints() async {
+        guard let token, !endpointsFetching else { return }
+        endpointsFetching = true
+        defer { endpointsFetching = false }
+        do {
+            endpointChecks = try await gateway.endpointChecks(token: token)
+            endpointsError = nil
+        } catch let e as GatewayError where e.kind == .unauthorized {
+            signOutLocally(message: e.message)
+            return
+        } catch let e as GatewayError {
+            endpointsError = e.status == 404 && e.code.isEmpty ? L.t("Bu sunucu uç nokta denetimini henüz desteklemiyor.") : e.message
+        } catch {
+            endpointsError = error.localizedDescription
+        }
+        endpointsLoaded = true
+    }
+
+    /// The text for a refused endpoint request.
+    func endpointErrorText(_ error: Error) -> String {
+        if let e = error as? GatewayError {
+            if e.kind == .unauthorized { signOutLocally(message: e.message) }
+            return EndpointChecks.errorText(code: e.code, field: e.field, fallback: e.message)
+        }
+        return error.localizedDescription
+    }
+
+    /// Runs a change (pause, resume, delete, save), then reads the list again; nil on success, else the error text.
+    func changeEndpoint(_ call: (GatewayClient, String) async throws -> Void) async -> String? {
+        guard let token else { return L.t("Önce oturum aç.") }
+        var failure: String?
+        do {
+            try await call(gateway, token)
+        } catch {
+            failure = endpointErrorText(error)
+        }
+        await refreshEndpoints()
+        return failure
     }
 
     // MARK: helpers

@@ -23,7 +23,7 @@ class Api(base: String, private val token: String? = null) {
          * [reason]: the reply's `code` when it also sends one (a shared SSH server's
          * `{ok:false, error:"<text>", code:"readonly_preset"}`), else "".
          */
-        class Http(val status: Int, val code: String, val serverMessage: String? = null, val reason: String = "") :
+        class Http(val status: Int, val code: String, val serverMessage: String? = null, val reason: String = "", val field: String? = null) :
             Error(code.ifEmpty { "http_$status" })
         class Network(detail: String) : Error(detail)
     }
@@ -51,7 +51,9 @@ class Api(base: String, private val token: String? = null) {
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val json = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
             if (status == 401) throw Error.Unauthorized
-            if (status !in 200..299) throw Error.Http(status, json.optString("error"), json.optNullable("message"), json.optNullable("code").orEmpty())
+            if (status !in 200..299) {
+                throw Error.Http(status, json.optString("error"), json.optNullable("message"), json.optNullable("code").orEmpty(), json.optNullable("field"))
+            }
             return json
         } catch (e: Error) {
             throw e
@@ -373,6 +375,47 @@ class Api(base: String, private val token: String? = null) {
             push = json.optBoolean("push", true), email = json.optBoolean("email", false),
             minSeverity = if (json.optString("minSeverity") == "critical") "critical" else "warning",
         )
+    }
+
+    // ---- Uç noktalar: endpoint checks (Endpoints.kt). Every member reads; owner/admin change and run them. ----
+
+    fun endpointChecks(): List<EndpointCheck> = parseEndpointChecks(request("GET", "/api/endpoint-checks"))
+
+    /** 400 invalid_check (with [Error.Http.field]) or target_not_public, 409 limit_reached come as [Error.Http]. */
+    fun createEndpointCheck(draft: EndpointDraft): EndpointCheck? =
+        request("POST", "/api/endpoint-checks", draft.toJson()).optJSONObject("check")?.let(EndpointCheck::from)
+
+    /** PATCH with the fields to change (the whole draft, or [endpointEnabledBody]). */
+    fun updateEndpointCheck(id: String, patch: JSONObject): EndpointCheck? {
+        requireEndpointId(id)
+        return request("PATCH", "/api/endpoint-checks/$id", patch).optJSONObject("check")?.let(EndpointCheck::from)
+    }
+
+    fun deleteEndpointCheck(id: String) {
+        requireEndpointId(id)
+        request("DELETE", "/api/endpoint-checks/$id")
+    }
+
+    /** Newest first, at most 500. */
+    fun endpointResults(id: String, hours: Int = 24): List<EndpointResult> {
+        requireEndpointId(id)
+        return parseEndpointResults(request("GET", endpointResultsPath(id, hours)))
+    }
+
+    /** "Şimdi dene": runs the saved check now; the result is stored. */
+    fun runEndpointCheck(id: String): EndpointResult? {
+        requireEndpointId(id)
+        return request("POST", "/api/endpoint-checks/$id/run", JSONObject(), readTimeoutMs = 45_000)
+            .optJSONObject("result")?.let(EndpointResult::from)
+    }
+
+    /** The editor's "Dene": runs the unsaved check once; nothing is stored. */
+    fun testEndpointCheck(draft: EndpointDraft): EndpointResult? =
+        request("POST", "/api/endpoint-checks/test", draft.toJson(), readTimeoutMs = 45_000)
+            .optJSONObject("result")?.let(EndpointResult::from)
+
+    private fun requireEndpointId(id: String) {
+        if (!ENDPOINT_ID.matches(id)) throw Error.Http(400, "invalid_request")
     }
 
     private fun items(json: JSONObject): List<JSONObject> {

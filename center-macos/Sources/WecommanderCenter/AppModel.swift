@@ -72,6 +72,8 @@ final class AppModel: ObservableObject {
     let alerts = AlertMonitor()
     /// İzleme opened from an alert: the search the page starts with (FleetPage reads and clears it).
     var fleetFocus: String?
+    /// Uç noktalar opened from an endpoint alert: the check whose details open (EndpointsPage reads and clears it).
+    var endpointFocus: String?
     /// Opens the main window on Alarmlar (set by AppDelegate).
     var showAlerts: (() -> Void)?
     /// "Güncelle" (FleetPage.swift): the device(s) waiting for confirmation, the

@@ -24,10 +24,18 @@ public sealed class AlertItem
     /// <summary>The server's Turkish text, used only for a rule this app does not know.</summary>
     [JsonPropertyName("message")] public string Message { get; set; } = "";
     [JsonPropertyName("updatedAt")] public DateTimeOffset UpdatedAt { get; set; }
+    /// <summary>"endpoint" for an endpoint check's alert (P5b); absent from older servers.</summary>
+    [JsonPropertyName("targetKind")] public string? TargetKind { get; set; }
+    /// <summary>The endpoint check an alert is about (P5b; its subject is the same id).</summary>
+    [JsonPropertyName("endpointCheckId")] public string? EndpointCheckId { get; set; }
 
     [JsonIgnore] public bool IsOpen => State != Alerts.Resolved;
+    /// <summary>An endpoint check's alert: <see cref="Subject"/> is the check's id.</summary>
+    [JsonIgnore] public bool IsEndpoint => EndpointCheckId is not null || TargetKind == "endpoint" || Alerts.EndpointRules.Contains(Rule);
+    /// <summary>The check whose details a click opens.</summary>
+    [JsonIgnore] public string EndpointId => EndpointCheckId is { Length: > 0 } id ? id : Subject;
     [JsonIgnore] public bool IsCritical => Severity == Alerts.Critical;
-    [JsonIgnore] public string Name => TargetName.Length > 0 ? TargetName : DeviceId ?? SshTargetId ?? "";
+    [JsonIgnore] public string Name => TargetName.Length > 0 ? TargetName : DeviceId ?? SshTargetId ?? EndpointCheckId ?? "";
 }
 
 public sealed class AlertList
@@ -98,7 +106,7 @@ public sealed class AlertSettings
 }
 
 /// <summary>Where a click on an alert goes: the device's İzleme card, its Servisler or its Konteynerler.</summary>
-public enum AlertDestination { Monitor, Services, Containers }
+public enum AlertDestination { Monitor, Services, Containers, Endpoint }
 
 public enum AlertChange { Opened, Resolved }
 
@@ -115,6 +123,8 @@ public static class Alerts
     public const string Open = "open", Acknowledged = "acknowledged", Resolved = "resolved";
     public const string Warning = "warning", Critical = "critical";
     public static readonly string[] Rules = ["disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies"];
+    /// <summary>The endpoint checks' rules (P5b): the subject is the check's id, the target name its name.</summary>
+    public static readonly string[] EndpointRules = ["endpoint_down", "endpoint_slow", "tls_expiry"];
     /// <summary>Resolved alerts stay in the list this long.</summary>
     public static readonly TimeSpan RecentResolved = TimeSpan.FromHours(24);
     /// <summary>The "Sessize al" choices in minutes (1 h, 8 h, 24 h).</summary>
@@ -136,6 +146,11 @@ public static class Alerts
         "container_down" => L.F("Konteyner durdu: {0}", item.Subject),
         "zombies" => L.F("Zombi süreç: {0}", Percent(item.Value)),
         "restart_failed" => L.T("Yeniden başlatma sonrası dönmedi"),
+        "endpoint_down" => L.F("Uç nokta erişilemiyor: {0}", item.Name),
+        "endpoint_slow" => L.F("Uç nokta yavaş: {0} ({1} ms)", item.Name, Percent(item.Value)),
+        "tls_expiry" => item.Value is { } days && !double.IsNaN(days) && days <= 0
+            ? L.F("TLS sertifikasının süresi doldu: {0}", item.Name)
+            : L.F("TLS sertifikası {0} gün içinde bitiyor: {1}", Percent(item.Value), item.Name),
         _ => item.Message.Length > 0 ? item.Message : item.Rule,
     };
 
@@ -150,6 +165,9 @@ public static class Alerts
         "container_down" => L.T("Duran konteyner"),
         "zombies" => L.T("Zombi süreçler"),
         "restart_failed" => L.T("Dönmeyen yeniden başlatma"),
+        "endpoint_down" => L.T("Erişilemeyen uç nokta"),
+        "endpoint_slow" => L.T("Yavaş uç nokta"),
+        "tls_expiry" => L.T("Biten TLS sertifikası"),
         _ => rule,
     };
 
@@ -194,8 +212,12 @@ public static class Alerts
     {
         "service_failed" => AlertDestination.Services,
         "container_down" => AlertDestination.Containers,
+        "endpoint_down" or "endpoint_slow" or "tls_expiry" => AlertDestination.Endpoint,
         _ => AlertDestination.Monitor,
     };
+
+    /// <summary>Where a click on this alert goes (an endpoint alert from a newer server may carry a rule this app does not know).</summary>
+    public static AlertDestination Destination(AlertItem item) => item.IsEndpoint ? AlertDestination.Endpoint : Destination(item.Rule);
 
     /// <summary>
     /// The list: open (and acknowledged) alerts first, critical before

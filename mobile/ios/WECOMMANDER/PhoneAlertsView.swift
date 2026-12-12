@@ -39,6 +39,12 @@ struct PhoneAlertsView: View {
             }
             .navigationTitle(L.t("Alarmlar"))
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { model.tab = .endpoints } label: {
+                        Label(L.t("Uç noktalar"), systemImage: "network")
+                    }
+                    .accessibilityLabel(L.t("Uç noktalar"))
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
                         PhoneAlertSettingsView()
@@ -75,6 +81,8 @@ struct PhoneAlertsView: View {
             if let subject { containers = ContainersTarget(subject: subject) } else { model.tab = .fleet }
         case .monitor:
             model.tab = .fleet
+        case .endpoint:
+            model.openEndpoint(item.checkId)
         }
     }
 }
@@ -336,7 +344,8 @@ struct PhoneAlertRuleRow: View {
                 HStack(spacing: 12) {
                     if rule.hasThreshold {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(rule.kind == "percent" ? L.t("Eşik (%)") : L.t("Eşik (adet)")).font(.caption).foregroundStyle(.secondary)
+                            Text(rule.kind == "percent" ? L.t("Eşik (%)") : rule.rule == "endpoint_slow" ? L.t("Eşik (ms)")
+                                 : rule.rule == "tls_expiry" ? L.t("Eşik (gün)") : L.t("Eşik (adet)")).font(.caption).foregroundStyle(.secondary)
                             TextField("", text: $threshold).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
                         }
                     }

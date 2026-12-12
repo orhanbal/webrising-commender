@@ -118,6 +118,10 @@ public static class Texts
         "browser_session_required" => L.T("Bu ayar yalnız web panelinden değiştirilebilir."),
         "rate_limited" => L.T("Çok fazla deneme. Biraz sonra yeniden dene."),
         "invalid_request" or "validation_error" => L.T("İstek geçersiz."),
+        "limit_reached" => L.T("Sınıra ulaşıldı."),
+        "target_not_public" => L.T("Hedef herkese açık değil; ağ geçidi yalnız internetteki adreslere bağlanır."),
+        "invalid_check" => L.T("Kontrol geçersiz."),
+        "agent_update_required" => L.T("Cihazdaki ajan bu kontrolü desteklemiyor; ajanı güncelle."),
         "" => L.F("Sunucu hatası (HTTP {0}).", status),
         _ => code.Replace('_', ' '),
     };

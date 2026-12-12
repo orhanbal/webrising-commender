@@ -71,7 +71,8 @@ struct MainTabs: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        // Six tabs: on an iPhone the last two (Cihazlar, Ayarlar) sit under "More".
+        // Seven tabs: on an iPhone the last three (Uç noktalar, Cihazlar, Ayarlar) sit under "More";
+        // Alarmlar also has a button that opens Uç noktalar.
         TabView(selection: $model.tab) {
             ApprovalsView()
                 .tabItem { Label(L.t("Onaylar"), systemImage: "checkmark.shield") }
@@ -87,6 +88,9 @@ struct MainTabs: View {
             FleetView()
                 .tabItem { Label(L.t("İzleme"), systemImage: "waveform.path.ecg") }
                 .tag(MainTab.fleet)
+            PhoneEndpointsView()
+                .tabItem { Label(L.t("Uç noktalar"), systemImage: "network") }
+                .tag(MainTab.endpoints)
             DevicesView()
                 .tabItem { Label(L.t("Cihazlar"), systemImage: "desktopcomputer") }
                 .tag(MainTab.devices)

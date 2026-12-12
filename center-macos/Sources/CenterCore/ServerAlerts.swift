@@ -25,20 +25,23 @@ public struct ServerAlert: Decodable, Equatable, Identifiable, Sendable {
     /// The server's Turkish text, used only for a rule this app does not know.
     public var message: String
     public var updatedAt: Date
+    /// Endpoint check alerts (endpoint_down, endpoint_slow, tls_expiry): the check (its id is also the subject).
+    public var endpointCheckId: String?
 
     public init(id: String, deviceId: String? = nil, sshTargetId: String? = nil, targetName: String = "",
                 rule: String, subject: String = "", severity: String = "warning", state: String = "open",
                 openedAt: Date, acknowledgedAt: Date? = nil, acknowledgedBy: String? = nil, resolvedAt: Date? = nil,
-                value: Double? = nil, message: String = "", updatedAt: Date) {
+                value: Double? = nil, message: String = "", updatedAt: Date, endpointCheckId: String? = nil) {
         self.id = id; self.deviceId = deviceId; self.sshTargetId = sshTargetId; self.targetName = targetName
         self.rule = rule; self.subject = subject; self.severity = severity; self.state = state
         self.openedAt = openedAt; self.acknowledgedAt = acknowledgedAt; self.acknowledgedBy = acknowledgedBy
         self.resolvedAt = resolvedAt; self.value = value; self.message = message; self.updatedAt = updatedAt
+        self.endpointCheckId = endpointCheckId
     }
 
     enum CodingKeys: String, CodingKey {
         case id, deviceId, sshTargetId, targetName, rule, subject, severity, state, openedAt, acknowledgedAt
-        case acknowledgedBy, resolvedAt, value, message, updatedAt
+        case acknowledgedBy, resolvedAt, value, message, updatedAt, endpointCheckId
     }
 
     public init(from decoder: Decoder) throws {
@@ -58,11 +61,16 @@ public struct ServerAlert: Decodable, Equatable, Identifiable, Sendable {
         value = try c.decodeIfPresent(Double.self, forKey: .value)
         message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? openedAt
+        endpointCheckId = try c.decodeIfPresent(String.self, forKey: .endpointCheckId)
     }
 
     public var isOpen: Bool { state != ServerAlerts.resolved }
     public var isCritical: Bool { severity == ServerAlerts.critical }
-    public var name: String { targetName.isEmpty ? (deviceId ?? sshTargetId ?? "") : targetName }
+    public var name: String { targetName.isEmpty ? (deviceId ?? sshTargetId ?? subject) : targetName }
+    /// An endpoint check's alert (endpoint_down, endpoint_slow, tls_expiry): `subject` is the check's id.
+    public var isEndpoint: Bool { endpointCheckId != nil || EndpointChecks.isEndpointRule(rule) }
+    /// The endpoint check an endpoint alert opens in Uç noktalar.
+    public var checkId: String { endpointCheckId ?? subject }
     /// When it went back to normal (the last change when the time is missing).
     public var resolvedTime: Date { resolvedAt ?? updatedAt }
 }
@@ -103,8 +111,12 @@ public struct ServerAlertRule: Decodable, Equatable, Identifiable, Sendable {
         self.threshold = threshold; self.clearBelow = clearBelow; self.samples = samples; self.source = source
     }
 
-    /// Service, container and zombie rules take one sample; the others up to 60 (one a minute).
-    public var maxSamples: Int { ["service_failed", "container_down", "zombies"].contains(rule) ? 1 : 60 }
+    /// Service, container, zombie and TLS expiry rules take one sample; the endpoint rules up to 10
+    /// (one a check); the others up to 60 (one a minute).
+    public var maxSamples: Int {
+        if ["service_failed", "container_down", "zombies", "tls_expiry"].contains(rule) { return 1 }
+        return ["endpoint_down", "endpoint_slow"].contains(rule) ? 10 : 60
+    }
 }
 
 public struct ServerAlertTarget: Decodable, Equatable, Identifiable, Sendable {
@@ -202,8 +214,9 @@ public struct ServerAlertSettings: Decodable, Equatable, Sendable {
     }
 }
 
-/// Where a click on an alert goes: the device's İzleme card, its Servisler or its Konteynerler.
-public enum ServerAlertDestination: Equatable, Sendable { case monitor, services, containers }
+/// Where a click on an alert goes: the device's İzleme card, its Servisler or its Konteynerler,
+/// or (an endpoint alert) the check's details in Uç noktalar.
+public enum ServerAlertDestination: Equatable, Sendable { case monitor, services, containers, endpoint }
 
 public enum ServerAlertChange: Equatable, Sendable { case opened, resolved }
 
@@ -250,7 +263,9 @@ public enum ServerAlerts {
         case "container_down": return L.f("Konteyner durdu: {0}", item.subject)
         case "zombies": return L.f("Zombi süreç: {0}", count(item.value))
         case "restart_failed": return L.t("Yeniden başlatma sonrası dönmedi")
-        default: return item.message.isEmpty ? item.rule : item.message
+        default:
+            if let text = EndpointChecks.alertText(rule: item.rule, name: item.name, value: item.value) { return text }
+            return item.message.isEmpty ? item.rule : item.message
         }
     }
 
@@ -265,7 +280,7 @@ public enum ServerAlerts {
         case "container_down": return L.t("Duran konteyner")
         case "zombies": return L.t("Zombi süreçler")
         case "restart_failed": return L.t("Dönmeyen yeniden başlatma")
-        default: return rule
+        default: return EndpointChecks.ruleName(rule) ?? rule
         }
     }
 
@@ -322,7 +337,7 @@ public enum ServerAlerts {
         switch rule {
         case "service_failed": return .services
         case "container_down": return .containers
-        default: return .monitor
+        default: return EndpointChecks.isEndpointRule(rule) ? .endpoint : .monitor
         }
     }
 

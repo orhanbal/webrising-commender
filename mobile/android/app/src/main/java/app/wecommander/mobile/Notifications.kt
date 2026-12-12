@@ -239,6 +239,10 @@ fun alertTexts(context: Context) = AlertTexts(
     containerDown = context.getString(R.string.alert_rule_container_down),
     zombies = context.getString(R.string.alert_rule_zombies),
     restartFailed = context.getString(R.string.alert_rule_restart_failed),
+    endpointDown = context.getString(R.string.alert_rule_endpoint_down),
+    endpointSlow = context.getString(R.string.alert_rule_endpoint_slow),
+    tlsExpiry = context.getString(R.string.alert_rule_tls_expiry),
+    tlsExpired = context.getString(R.string.alert_rule_tls_expired),
 )
 
 fun kindLabel(context: Context, kind: String): String {

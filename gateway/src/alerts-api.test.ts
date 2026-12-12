@@ -72,8 +72,8 @@ test("viewers read alerts of their own workspace only", async () => {
   assert.equal(list.status, 200);
   assert.deepEqual(list.body.items.map((i: any) => i.id), [EVENT_A]);
   assert.equal(list.body.observedAt, "2026-12-12T10:01:00.000Z");
-  assert.deepEqual(Object.keys(list.body.items[0]).sort(), ["acknowledgedAt", "acknowledgedBy", "deviceId", "id", "message", "openedAt",
-    "resolvedAt", "rule", "severity", "sshTargetId", "state", "subject", "targetName", "updatedAt", "value"]);
+  assert.deepEqual(Object.keys(list.body.items[0]).sort(), ["acknowledgedAt", "acknowledgedBy", "deviceId", "endpointCheckId", "id", "message",
+    "openedAt", "resolvedAt", "rule", "severity", "sshTargetId", "state", "subject", "targetName", "updatedAt", "value"]);
   const all = await call("GET", "/api/alerts?state=all&limit=10&since=2026-12-12T09:00:00Z", principal("viewer"));
   assert.deepEqual(all.body.items.map((i: any) => i.id).sort(), [EVENT_A, RESOLVED_A]);
   const q = all.db.queries.find((x) => /from alert_events e/.test(x.text))!;
@@ -147,7 +147,12 @@ test("settings: effective rules for the workspace and per target, mutes and my p
   assert.equal(settings.status, 200);
   assert.deepEqual(Object.keys(settings.body).sort(), ["canEdit", "mutes", "preferences", "rules", "targets", "workspaceMutedUntil"]);
   assert.equal(settings.body.canEdit, false);
-  assert.deepEqual(settings.body.rules.map((r: any) => r.rule), ["disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies"]);
+  assert.deepEqual(settings.body.rules.map((r: any) => r.rule), ["disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies",
+    "endpoint_down", "endpoint_slow", "tls_expiry"]);
+  // Endpoint check rules are workspace settings: a device's or server's list leaves them out.
+  for (const t of settings.body.targets) assert.ok(!t.rules.some((r: any) => /^(endpoint_|tls_)/.test(r.rule)), t.name);
+  const slow = settings.body.rules.find((r: any) => r.rule === "endpoint_slow");
+  assert.deepEqual([slow.kind, slow.threshold, slow.samples, slow.severity], ["ms", 3000, 3, "warning"]);
   assert.deepEqual(settings.body.preferences, { push: true, email: false, minSeverity: "warning" });
 });
 

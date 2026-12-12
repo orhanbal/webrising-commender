@@ -1,4 +1,5 @@
 import { centerMayUseAlerts } from "./alerts-api.js";
+import { centerMayUseEndpointChecks } from "./endpoint-checks.js";
 import { matchIncidentRoute } from "./incident-context.js";
 import { matchSshAppRoute, matchSshWorkspaceRoute } from "./ssh-app-routes.js";
 import { matchContainerRoute } from "./device-containers.js";
@@ -183,5 +184,7 @@ export function centerMayAccess(method: string, pathname: string) {
   if (matchIncidentRoute(method, pathname)) return true;
   // Server-side alerts: the list (polled with ?since=), acknowledge, rules, mutes and preferences.
   if (centerMayUseAlerts(method, pathname)) return true;
+  // Uç noktalar: endpoint checks (viewer reads; admins add, change, delete, run and try).
+  if (centerMayUseEndpointChecks(method, pathname)) return true;
   return false;
 }

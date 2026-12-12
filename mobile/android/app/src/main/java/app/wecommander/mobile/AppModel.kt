@@ -182,6 +182,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Alarmlar: the server's alerts and their settings. */
     val alerts = AlertsModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
 
+    /** Uç noktalar: the endpoint checks (opened from Alarmlar). */
+    val endpoints = EndpointsModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
+
     /** A long poll cannot be interrupted; a reply that arrives after the loop restarted is dropped. */
     @Volatile
     private var liveGeneration = 0
@@ -319,6 +322,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         workspace.reset()
         permissions.reset()
         alerts.reset()
+        endpoints.reset()
         liveGeneration++
         synchronized(liveCursor) { liveCursor.reset() }
         _live.value = LiveState()

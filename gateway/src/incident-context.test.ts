@@ -24,7 +24,7 @@ const target: IncidentTarget = { kind: "device", id: DEV, name: "web-1", platfor
 
 function alert(over: Partial<AlertItem> = {}): AlertItem {
   return {
-    id: "11111111-2222-4333-8444-555555555555", deviceId: DEV, sshTargetId: null, targetName: "web-1", rule: "service_failed",
+    id: "11111111-2222-4333-8444-555555555555", deviceId: DEV, sshTargetId: null, endpointCheckId: null, targetName: "web-1", rule: "service_failed",
     subject: INJECT_TEXT, severity: "warning", state: "open", openedAt: min(30), acknowledgedAt: null, acknowledgedBy: null,
     resolvedAt: null, value: null, message: `servis başarısız: ${INJECT_TEXT}`, updatedAt: min(30), ...over,
   };

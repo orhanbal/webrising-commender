@@ -190,6 +190,12 @@ async fn execute_unredacted(context: ExecutionContext<'_>, action: AgentAction) 
         | AgentAction::ServiceList
         | AgentAction::ServiceAction { .. }
         | AgentAction::MachinePower { .. } => crate::server_ops::execute(action).await,
+        AgentAction::EndpointCheck {
+            check_kind,
+            target,
+            timeout_ms,
+            http,
+        } => crate::endpoint_ops::execute(&check_kind, &target, timeout_ms, http.as_ref()).await,
         AgentAction::PolicyInfo => Ok(serde_json::json!({
             "allowedRoots": policy.roots().iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
             "agentMode": if !capabilities.commands && !capabilities.file_writes { "read_only" } else { "restricted" },

@@ -42,6 +42,7 @@
     <button data-tab="devices" role="tab">Cihazlar</button>
     <button data-tab="monitor" role="tab">İzleme</button>
     <button data-tab="alerts" role="tab" title="Sunucunun alarmları">Alarmlar <span id="alertCount" class="count" hidden></span></button>
+    <button data-tab="endpoints" role="tab" title="Sunucunun düzenli olarak denediği adresler">Uç noktalar</button>
     <button data-tab="tasks" role="tab" title="Zamanlanmış görevler">Görevler</button>
     <button data-tab="ssh" role="tab" id="sshTabButton" hidden>SSH</button>
     <button data-tab="settings" role="tab">Ayarlar</button>
@@ -176,6 +177,22 @@
     <div id="alertSettingsView" hidden></div>
     <!-- "Ayrıntılar": the evidence the server gathered around one alert (alert_context); read-only. -->
     <div id="alertDetailView" hidden></div>
+  </div>
+
+  <!-- Uç noktalar: HTTP / TCP / TLS checks the server runs on a schedule (endpoints.rs); the list,
+       a check's results ("Şimdi dene") and the editor ("Dene"). Admins and owners change them. -->
+  <div id="tab-endpoints" class="tab" hidden>
+    <div id="epNotice" hidden></div>
+    <div id="epListView">
+      <p class="small muted">Sunucunun düzenli olarak denediği adresler: web sayfaları (HTTP), bağlantı noktaları (TCP) ve TLS sertifikaları. Erişilemeyen, yavaşlayan ya da sertifikası biten uç nokta Alarmlar'da görünür.</p>
+      <div class="row monhead">
+        <span id="epStatus" class="small muted grow"></span>
+        <button id="epAdd" class="primary" hidden>Ekle</button>
+        <button id="epRefresh">Yenile</button>
+      </div>
+      <ul id="epList" class="list"></ul>
+    </div>
+    <div id="epPane" hidden></div>
   </div>
 
   <!-- Zamanlanmış görevler: WECOMMANDER's own scheduled tasks (sched.rs); read when the tab opens. -->

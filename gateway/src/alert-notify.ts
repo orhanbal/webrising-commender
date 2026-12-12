@@ -94,6 +94,7 @@ const RULE_EN: Record<string, string> = {
   disk_full: "disk full", cpu_high: "high CPU", memory_high: "high memory", offline: "offline",
   service_failed: "service failed", container_down: "container down", zombies: "zombie processes",
   restart_failed: "did not come back within 15 minutes of a restart",
+  endpoint_down: "endpoint not reachable", endpoint_slow: "endpoint slow", tls_expiry: "TLS certificate expiring",
 };
 
 /** The mail of one event (Turkish, then English); no link to the website: the apps show it. */
@@ -101,6 +102,8 @@ export function alertMail(change: AlertChange) {
   const name = change.name.replace(/[\r\n\t]+/g, " ").slice(0, 120);
   const what = change.message.replace(/[\r\n\t]+/g, " ").slice(0, 200);
   const resolved = change.state === "resolved";
+  // Endpoint checks: the subject is the check's id, the name already says which.
+  const subject = change.rule.startsWith("endpoint_") || change.rule === "tls_expiry" ? "" : change.subject;
   const level = change.severity === "critical" ? "kritik" : "uyarı";
   return {
     subject: (resolved ? `WECOMMANDER: düzeldi · ${name} · ${what}` : `WECOMMANDER alarm (${level}): ${name} · ${what}`).slice(0, 160),
@@ -111,8 +114,8 @@ export function alertMail(change: AlertChange) {
       `Alarmları görmek ve onaylamak için WECOMMANDER uygulamasını açın.\n` +
       `Bu e-postaları uygulamadaki alarm bildirim tercihlerinden kapatabilirsiniz.\n\n---\n` +
       (resolved
-        ? `The alert for "${name}" resolved: ${RULE_EN[change.rule] ?? change.rule}${change.subject ? ` (${change.subject})` : ""}.\n`
-        : `A ${change.severity} alert opened for "${name}": ${RULE_EN[change.rule] ?? change.rule}${change.subject ? ` (${change.subject})` : ""}.\n`) +
+        ? `The alert for "${name}" resolved: ${RULE_EN[change.rule] ?? change.rule}${subject ? ` (${subject})` : ""}.\n`
+        : `A ${change.severity} alert opened for "${name}": ${RULE_EN[change.rule] ?? change.rule}${subject ? ` (${subject})` : ""}.\n`) +
       `Open the WECOMMANDER app to see and acknowledge it. Turn these e-mails off in the app's alert notification preferences.`,
   };
 }
