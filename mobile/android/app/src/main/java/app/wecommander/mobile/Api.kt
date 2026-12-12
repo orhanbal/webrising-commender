@@ -18,8 +18,13 @@ class Api(base: String, private val token: String? = null) {
     sealed class Error(message: String) : Exception(message) {
         /** Token revoked or expired, or the person lost access. */
         object Unauthorized : Error("unauthorized")
-        /** [serverMessage]: the reply's `message` (a 400's validation text), when it has one. */
-        class Http(val status: Int, val code: String, val serverMessage: String? = null) : Error(code.ifEmpty { "http_$status" })
+        /**
+         * [serverMessage]: the reply's `message` (a 400's validation text), when it has one.
+         * [reason]: the reply's `code` when it also sends one (a shared SSH server's
+         * `{ok:false, error:"<text>", code:"readonly_preset"}`), else "".
+         */
+        class Http(val status: Int, val code: String, val serverMessage: String? = null, val reason: String = "") :
+            Error(code.ifEmpty { "http_$status" })
         class Network(detail: String) : Error(detail)
     }
 
@@ -46,7 +51,7 @@ class Api(base: String, private val token: String? = null) {
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val json = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
             if (status == 401) throw Error.Unauthorized
-            if (status !in 200..299) throw Error.Http(status, json.optString("error"), json.optNullable("message"))
+            if (status !in 200..299) throw Error.Http(status, json.optString("error"), json.optNullable("message"), json.optNullable("code").orEmpty())
             return json
         } catch (e: Error) {
             throw e
@@ -189,51 +194,42 @@ class Api(base: String, private val token: String? = null) {
         request("POST", "/api/devices/${deviceId.lowercase()}/processes/kill", processKillBody(process), readTimeoutMs = 45_000)
     }
 
-    // ---- Konteynerler: Docker containers of an agent device (gateway/src/device-containers.ts) ----
-    // 409 device_offline, 403 forbidden, 400 and 422 {ok:false,error} (the agent's own text) come as [Error.Http].
+    // ---- Konteynerler: Docker containers of an agent device (gateway/src/device-containers.ts) or of a
+    // shared SSH server (gateway/src/ssh-app-routes.ts): the same routes under [HostSubject.basePath].
+    // 409 device_offline / connector_offline, 404, 403 forbidden, 400 and 422 {ok:false,error[,code]} come as [Error.Http].
 
-    fun containers(deviceId: String): ContainerList {
-        requireId(deviceId)
-        return parseContainerList(request("GET", "/api/devices/${deviceId.lowercase()}/containers", readTimeoutMs = 45_000))
-    }
+    private fun host(ref: PermissionRef, suffix: String): String =
+        hostPath(ref, suffix) ?: throw Error.Http(400, "invalid_request")
 
-    fun containerLogs(deviceId: String, container: ContainerInfo, tail: Int): ContainerLogs {
-        requireId(deviceId)
+    fun containers(ref: PermissionRef): ContainerList =
+        parseContainerList(request("GET", host(ref, "/containers"), readTimeoutMs = 45_000))
+
+    fun containerLogs(ref: PermissionRef, container: ContainerInfo, tail: Int): ContainerLogs {
         val query = containerLogsQuery(container.daemon, container.id, tail)
-        return parseContainerLogs(request("GET", "/api/devices/${deviceId.lowercase()}/containers/logs?$query", readTimeoutMs = 45_000))
+        return parseContainerLogs(request("GET", host(ref, "/containers/logs?$query"), readTimeoutMs = 45_000))
     }
 
     /** The state after the action, when the agent reports it. */
-    fun containerAction(deviceId: String, container: ContainerInfo, action: ContainerAction): ContainerState? {
-        requireId(deviceId)
-        val json = request(
-            "POST", "/api/devices/${deviceId.lowercase()}/containers/action",
-            containerActionBody(container, action), readTimeoutMs = 90_000,
-        )
+    fun containerAction(ref: PermissionRef, container: ContainerInfo, action: ContainerAction): ContainerState? {
+        val json = request("POST", host(ref, "/containers/action"), containerActionBody(container, action), readTimeoutMs = 90_000)
         return parseActionState(json)
     }
 
-    // ---- Servisler: systemd services of an agent device (gateway/src/device-services.ts) ----
+    // ---- Servisler: systemd services of an agent device (gateway/src/device-services.ts) or a shared SSH server ----
     // The same errors as Konteynerler; a device without systemd answers 422 with its reason.
+    // An SSH server's journal is not readable yet (422): the screen hides Loglar for it.
 
-    fun services(deviceId: String): ServiceList {
-        requireId(deviceId)
-        return parseServiceList(request("GET", "/api/devices/${deviceId.lowercase()}/services", readTimeoutMs = 45_000))
-    }
+    fun services(ref: PermissionRef): ServiceList =
+        parseServiceList(request("GET", host(ref, "/services"), readTimeoutMs = 45_000))
 
-    fun serviceLogs(deviceId: String, unit: ServiceUnit, sinceMinutes: Int, level: ServiceLogLevel): ServiceLogs {
-        requireId(deviceId)
+    fun serviceLogs(ref: PermissionRef, unit: ServiceUnit, sinceMinutes: Int, level: ServiceLogLevel): ServiceLogs {
         val query = serviceLogsQuery(unit.unit, sinceMinutes, level)
-        return parseServiceLogs(request("GET", "/api/devices/${deviceId.lowercase()}/services/logs?$query", readTimeoutMs = 45_000))
+        return parseServiceLogs(request("GET", host(ref, "/services/logs?$query"), readTimeoutMs = 45_000))
     }
 
     /** The states after the action, as the agent reports them. */
-    fun serviceAction(deviceId: String, unit: ServiceUnit, action: ServiceAction): ServiceActionResult {
-        requireId(deviceId)
-        val json = request(
-            "POST", "/api/devices/${deviceId.lowercase()}/services/action",
-            serviceActionBody(unit, action), readTimeoutMs = 90_000,
-        )
+    fun serviceAction(ref: PermissionRef, unit: ServiceUnit, action: ServiceAction): ServiceActionResult {
+        val json = request("POST", host(ref, "/services/action"), serviceActionBody(unit, action), readTimeoutMs = 90_000)
         return parseServiceActionResult(json)
     }
 

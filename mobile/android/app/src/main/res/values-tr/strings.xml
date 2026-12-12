@@ -467,6 +467,9 @@
     <string name="containers_offline">Cihaz çevrimdışı.</string>
     <string name="containers_forbidden">Bu işlem için yönetici yetkisi gerekir.</string>
     <string name="containers_invalid">Geçersiz istek.</string>
+    <string name="ssh_target_not_found">Bu sunucu bulunamadı ya da paylaşılmıyor.</string>
+    <string name="ssh_connector_offline">Bu sunucuya bağlanan bilgisayar çevrimdışı.</string>
+    <string name="ssh_readonly_notice">Bu sunucu salt okunur paylaşılıyor; değişiklik yapılamaz.</string>
     <string name="container_state_running">Çalışıyor</string>
     <string name="container_state_stopped">Durdu</string>
     <string name="container_state_restarting">Yeniden başlıyor</string>

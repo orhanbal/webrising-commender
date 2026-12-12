@@ -118,6 +118,12 @@ fun visibleFleet(items: List<FleetItem>, filter: FleetFilter, query: String): Li
 /** Süreçler is for a connected agent only (never an SSH server; the server answers 409 for an offline agent). */
 fun showsProcessesButton(item: FleetItem): Boolean = !item.isSsh && item.status != FleetStatus.Offline
 
+/**
+ * Konteynerler and Servisler: a connected agent (as Süreçler), or a shared SSH server whose computer
+ * is online (offline: the server would answer 409 connector_offline).
+ */
+fun showsHostButtons(item: FleetItem): Boolean = showsProcessesButton(item) || (item.isSsh && item.status != FleetStatus.Offline)
+
 /** Network speed comes from an agent's counters; an SSH server has none (nothing is shown, never 0). */
 fun tracksNetworkRate(item: FleetItem): Boolean = !item.isSsh && item.online && item.health != null
 

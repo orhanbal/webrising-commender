@@ -469,6 +469,9 @@
     <string name="containers_offline">The device is offline.</string>
     <string name="containers_forbidden">This needs admin rights.</string>
     <string name="containers_invalid">Invalid request.</string>
+    <string name="ssh_target_not_found">This server was not found or is not shared.</string>
+    <string name="ssh_connector_offline">The computer that connects to this server is offline.</string>
+    <string name="ssh_readonly_notice">This server is shared read-only; changes cannot be made.</string>
     <string name="container_state_running">Running</string>
     <string name="container_state_stopped">Stopped</string>
     <string name="container_state_restarting">Restarting</string>

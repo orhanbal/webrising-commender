@@ -59,9 +59,13 @@ data class ProcessesState(
     val observedAt: String? = null,
 )
 
-/** Konteynerler: the last container list of one device; [error] replaces the list (never a false empty list). */
+/**
+ * Konteynerler: the last container list of one device or shared SSH server ([ref]); [error] replaces
+ * the list (never a false empty list). [readonly]: an SSH server shared read-only (no action buttons).
+ */
 data class ContainersState(
-    val deviceId: String? = null,
+    val ref: PermissionRef? = null,
+    val readonly: Boolean = false,
     val list: ContainerList? = null,
     val loaded: Boolean = false,
     val refreshing: Boolean = false,
@@ -72,7 +76,7 @@ data class ContainersState(
 
 /** Loglar of one container, shown over Konteynerler while [container] is set. */
 data class ContainerLogsState(
-    val deviceId: String? = null,
+    val ref: PermissionRef? = null,
     val container: ContainerInfo? = null,
     val tail: Int = DEFAULT_LOG_TAIL,
     val logs: ContainerLogs? = null,
@@ -80,9 +84,13 @@ data class ContainerLogsState(
     val error: String? = null,
 )
 
-/** Servisler: the last service list of one device; [error] replaces the list (never a false empty list). */
+/**
+ * Servisler: the last service list of one device or shared SSH server ([ref]); [error] replaces the
+ * list (never a false empty list). [readonly]: an SSH server shared read-only (no action buttons).
+ */
 data class ServicesState(
-    val deviceId: String? = null,
+    val ref: PermissionRef? = null,
+    val readonly: Boolean = false,
     val list: ServiceList? = null,
     val loaded: Boolean = false,
     val refreshing: Boolean = false,
@@ -93,7 +101,7 @@ data class ServicesState(
 
 /** Loglar of one service, shown over Servisler while [unit] is set. */
 data class ServiceLogsState(
-    val deviceId: String? = null,
+    val ref: PermissionRef? = null,
     val unit: ServiceUnit? = null,
     val sinceMinutes: Int = DEFAULT_SERVICE_LOG_MINUTES,
     val level: ServiceLogLevel = ServiceLogLevel.All,
@@ -691,26 +699,47 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ---- Konteynerler: polled every 10 s only while the screen is shown and the app is in front ----
+    // [ref]: an agent device or a shared SSH server (the same routes under /api/ssh-targets/{target_id}).
 
-    suspend fun runContainers(deviceId: String) {
-        if (_containers.value.deviceId != deviceId) _containers.value = ContainersState(deviceId = deviceId)
+    /** Whether a shared SSH server is read-only (GET /api/ssh-targets); null when it cannot be read now. */
+    private suspend fun readSshReadonly(ref: PermissionRef): Boolean? {
+        if (ref.kind != PermissionKind.Ssh) return false
+        val api = store.api() ?: return null
+        return try {
+            sshReadonly(ref, io { api.sshTargets() })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private suspend fun loadContainersReadonly(ref: PermissionRef) {
+        val readonly = readSshReadonly(ref) ?: return
+        _containers.update { if (it.ref != ref) it else it.copy(readonly = readonly) }
+    }
+
+    suspend fun runContainers(ref: PermissionRef) {
+        if (_containers.value.ref != ref) _containers.value = ContainersState(ref = ref)
+        if (_state.value.phase == Phase.SignedIn) loadContainersReadonly(ref)
         while (true) {
-            if (_state.value.phase == Phase.SignedIn) pollContainers(deviceId)
+            if (_state.value.phase == Phase.SignedIn) pollContainers(ref)
             delay(10_000)
         }
     }
 
-    fun refreshContainers(deviceId: String) = viewModelScope.launch {
+    fun refreshContainers(ref: PermissionRef) = viewModelScope.launch {
         _containers.update { it.copy(refreshing = true) }
-        pollContainers(deviceId)
+        loadContainersReadonly(ref)
+        pollContainers(ref)
         _containers.update { it.copy(refreshing = false) }
     }
 
-    private suspend fun pollContainers(deviceId: String) {
+    private suspend fun pollContainers(ref: PermissionRef) {
         val api = store.api() ?: return
         try {
-            val list = io { api.containers(deviceId) }
-            _containers.update { if (it.deviceId != deviceId) it else it.copy(list = list, loaded = true, error = null) }
+            val list = io { api.containers(ref) }
+            _containers.update { if (it.ref != ref) it else it.copy(list = list, loaded = true, error = null) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -718,31 +747,41 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 fail(e)
                 return
             }
-            _containers.update { if (it.deviceId != deviceId) it else it.copy(loaded = true, error = containerErrorText(e)) }
+            _containers.update { if (it.ref != ref) it else it.copy(loaded = true, error = containerErrorText(e, ref)) }
         }
     }
 
-    /** The person's language; the agent's own reason (422) is shown as it wrote it. */
-    private fun containerErrorText(e: Throwable): String {
+    /** The person's language; the agent's or gateway's own reason (422) is shown as it wrote it. */
+    private fun containerErrorText(e: Throwable, ref: PermissionRef): String {
         if (e !is Api.Error.Http) return errorText(app, e)
-        return when (containerError(e.status, e.code)) {
+        return when (containerError(e.status, e.code, ssh = ref.kind == PermissionKind.Ssh, reason = e.reason)) {
             ContainerError.Offline -> app.getString(R.string.containers_offline)
+            ContainerError.ConnectorOffline -> app.getString(R.string.ssh_connector_offline)
             ContainerError.Forbidden -> app.getString(R.string.containers_forbidden)
             ContainerError.Invalid -> app.getString(R.string.containers_invalid)
             ContainerError.NotFound -> app.getString(R.string.processes_not_found)
+            ContainerError.SshNotFound -> app.getString(R.string.ssh_target_not_found)
+            ContainerError.Readonly -> serverErrorText(e.code, e.serverMessage) ?: app.getString(R.string.ssh_readonly_notice)
             ContainerError.Device -> e.code.ifBlank { e.serverMessage.orEmpty() }
             ContainerError.Other -> errorText(app, e)
         }
     }
 
+    /** A refused change on a read-only server: hide the buttons from now on. */
+    private fun markReadonly(e: Exception, ref: PermissionRef) {
+        if (e !is Api.Error.Http || containerError(e.status, e.code, ref.kind == PermissionKind.Ssh, e.reason) != ContainerError.Readonly) return
+        _containers.update { if (it.ref != ref) it else it.copy(readonly = true) }
+        _services.update { if (it.ref != ref) it else it.copy(readonly = true) }
+    }
+
     /** Starts, stops or restarts one container (after the person confirmed), then lists again. */
-    fun containerAction(deviceId: String, container: ContainerInfo, action: ContainerAction) {
+    fun containerAction(ref: PermissionRef, container: ContainerInfo, action: ContainerAction) {
         val api = store.api() ?: return
         if (container.id in _containers.value.busy) return
         _containers.update { it.copy(busy = it.busy + container.id) }
         viewModelScope.launch {
             try {
-                val state = io { api.containerAction(deviceId, container, action) }
+                val state = io { api.containerAction(ref, container, action) }
                 val label = app.getString(
                     containerStateLabel(
                         state ?: when (action) {
@@ -756,16 +795,19 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 if (e is Api.Error.Unauthorized) fail(e)
-                else _state.update { it.copy(error = app.getString(R.string.container_action_failed, containerErrorText(e))) }
+                else {
+                    markReadonly(e, ref)
+                    _state.update { it.copy(error = app.getString(R.string.container_action_failed, containerErrorText(e, ref))) }
+                }
             } finally {
                 _containers.update { it.copy(busy = it.busy - container.id) }
             }
-            pollContainers(deviceId)
+            pollContainers(ref)
         }
     }
 
-    fun openContainerLogs(deviceId: String, container: ContainerInfo) {
-        _containerLogs.value = ContainerLogsState(deviceId = deviceId, container = container)
+    fun openContainerLogs(ref: PermissionRef, container: ContainerInfo) {
+        _containerLogs.value = ContainerLogsState(ref = ref, container = container)
         loadContainerLogs()
     }
 
@@ -780,23 +822,23 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun loadContainerLogs() {
         val current = _containerLogs.value
-        val deviceId = current.deviceId ?: return
+        val ref = current.ref ?: return
         val container = current.container ?: return
         val api = store.api() ?: return
         _containerLogs.update { it.copy(loading = true) }
         viewModelScope.launch {
             val tail = current.tail
-            val result = runCatching { io { api.containerLogs(deviceId, container, tail) } }
+            val result = runCatching { io { api.containerLogs(ref, container, tail) } }
             val error = result.exceptionOrNull()
             if (error is CancellationException) throw error
             if (error is Api.Error.Unauthorized) {
                 fail(error)
                 return@launch
             }
-            val errorText = error?.let { containerErrorText(it) }
+            val errorText = error?.let { containerErrorText(it, ref) }
             _containerLogs.update { now ->
                 when {
-                    now.container?.id != container.id || now.deviceId != deviceId || now.tail != tail -> now
+                    now.container?.id != container.id || now.ref != ref || now.tail != tail -> now
                     errorText != null -> now.copy(loading = false, error = errorText)
                     else -> now.copy(logs = result.getOrNull(), loading = false, error = null)
                 }
@@ -806,25 +848,32 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Servisler: polled every 10 s only while the screen is shown and the app is in front ----
 
-    suspend fun runServices(deviceId: String) {
-        if (_services.value.deviceId != deviceId) _services.value = ServicesState(deviceId = deviceId)
+    private suspend fun loadServicesReadonly(ref: PermissionRef) {
+        val readonly = readSshReadonly(ref) ?: return
+        _services.update { if (it.ref != ref) it else it.copy(readonly = readonly) }
+    }
+
+    suspend fun runServices(ref: PermissionRef) {
+        if (_services.value.ref != ref) _services.value = ServicesState(ref = ref)
+        if (_state.value.phase == Phase.SignedIn) loadServicesReadonly(ref)
         while (true) {
-            if (_state.value.phase == Phase.SignedIn) pollServices(deviceId)
+            if (_state.value.phase == Phase.SignedIn) pollServices(ref)
             delay(10_000)
         }
     }
 
-    fun refreshServices(deviceId: String) = viewModelScope.launch {
+    fun refreshServices(ref: PermissionRef) = viewModelScope.launch {
         _services.update { it.copy(refreshing = true) }
-        pollServices(deviceId)
+        loadServicesReadonly(ref)
+        pollServices(ref)
         _services.update { it.copy(refreshing = false) }
     }
 
-    private suspend fun pollServices(deviceId: String) {
+    private suspend fun pollServices(ref: PermissionRef) {
         val api = store.api() ?: return
         try {
-            val list = io { api.services(deviceId) }
-            _services.update { if (it.deviceId != deviceId) it else it.copy(list = list, loaded = true, error = null) }
+            val list = io { api.services(ref) }
+            _services.update { if (it.ref != ref) it else it.copy(list = list, loaded = true, error = null) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -833,34 +882,39 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             // Also a Windows or macOS device, or one without systemd: the agent's reason (422) as the empty state.
-            _services.update { if (it.deviceId != deviceId) it else it.copy(loaded = true, error = containerErrorText(e)) }
+            _services.update { if (it.ref != ref) it else it.copy(loaded = true, error = containerErrorText(e, ref)) }
         }
     }
 
     /** Starts, stops, restarts, enables or disables one service (after the person confirmed), then lists again. */
-    fun serviceAction(deviceId: String, unit: ServiceUnit, action: ServiceAction) {
+    fun serviceAction(ref: PermissionRef, unit: ServiceUnit, action: ServiceAction) {
         val api = store.api() ?: return
         if (unit.unit in _services.value.busy) return
         _services.update { it.copy(busy = it.busy + unit.unit) }
         viewModelScope.launch {
             try {
-                val result = io { api.serviceAction(deviceId, unit, action) }
+                val result = io { api.serviceAction(ref, unit, action) }
                 val label = app.getString(serviceOutcomeLabel(serviceOutcome(action, result)))
                 _state.update { it.copy(message = app.getString(R.string.container_action_done, unit.label, label)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (e is Api.Error.Unauthorized) fail(e)
-                else _state.update { it.copy(error = app.getString(R.string.container_action_failed, containerErrorText(e))) }
+                else {
+                    markReadonly(e, ref)
+                    _state.update { it.copy(error = app.getString(R.string.container_action_failed, containerErrorText(e, ref))) }
+                }
             } finally {
                 _services.update { it.copy(busy = it.busy - unit.unit) }
             }
-            pollServices(deviceId)
+            pollServices(ref)
         }
     }
 
-    fun openServiceLogs(deviceId: String, unit: ServiceUnit) {
-        _serviceLogs.value = ServiceLogsState(deviceId = deviceId, unit = unit)
+    /** Not for a shared SSH server: its journal is not readable yet (the screen has no Loglar there). */
+    fun openServiceLogs(ref: PermissionRef, unit: ServiceUnit) {
+        if (ref.kind == PermissionKind.Ssh) return
+        _serviceLogs.value = ServiceLogsState(ref = ref, unit = unit)
         loadServiceLogs()
     }
 
@@ -880,14 +934,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun loadServiceLogs() {
         val current = _serviceLogs.value
-        val deviceId = current.deviceId ?: return
+        val ref = current.ref ?: return
         val unit = current.unit ?: return
         val api = store.api() ?: return
         _serviceLogs.update { it.copy(loading = true) }
         viewModelScope.launch {
             val minutes = current.sinceMinutes
             val level = current.level
-            val result = runCatching { io { api.serviceLogs(deviceId, unit, minutes, level) } }
+            val result = runCatching { io { api.serviceLogs(ref, unit, minutes, level) } }
             val error = result.exceptionOrNull()
             if (error is CancellationException) throw error
             if (error is Api.Error.Unauthorized) {
@@ -895,10 +949,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             // 422: the agent's system logs are turned off; its message is shown.
-            val errorText = error?.let { containerErrorText(it) }
+            val errorText = error?.let { containerErrorText(it, ref) }
             _serviceLogs.update { now ->
                 when {
-                    now.unit?.unit != unit.unit || now.deviceId != deviceId || now.sinceMinutes != minutes || now.level != level -> now
+                    now.unit?.unit != unit.unit || now.ref != ref || now.sinceMinutes != minutes || now.level != level -> now
                     errorText != null -> now.copy(loading = false, error = errorText)
                     else -> now.copy(logs = result.getOrNull(), loading = false, error = null)
                 }
