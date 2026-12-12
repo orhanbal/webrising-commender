@@ -62,7 +62,7 @@ import { claimCalls, CONNECTOR_ONLINE_SECONDS, finishCall, listSshTargets, parse
 import { handleOAuthHttp, oauthChallenge } from "./oauth.js";
 import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
-import { matchWorkspaceRoute, withContentSha256, workspaceHasBody, workspaceRisk, workspaceRole, workspaceStep } from "./device-workspace.js";
+import { matchWorkspaceRoute, plainRoot, withContentSha256, withPlainPaths, workspaceHasBody, workspaceRisk, workspaceRole, workspaceStep } from "./device-workspace.js";
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { connectionsRoute } from "./connections.js";
 import { attributeSignup, consolePartnersRoute, handlePartnerLink, normalizeCode, partnerRoute, publicProgram, viaFromCookie, type RouteResult } from "./affiliates.js";
@@ -4627,13 +4627,13 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           // Files with no folder chosen yet: the device's allowed folders.
           const policy = await send({ kind: "policy_info" }) as { allowedRoots?: unknown; fileWrites?: unknown };
           return void json(res, 200, {
-            path: null, roots: Array.isArray(policy.allowedRoots) ? policy.allowedRoots : [],
+            path: null, roots: Array.isArray(policy.allowedRoots) ? policy.allowedRoots.map((r) => plainRoot(String(r))) : [],
             fileWrites: policy.fileWrites === "enabled",
           });
         }
         const data = await send(step.action, step.approve ? issueApproval(deviceId, step.action, 60).token : undefined);
         if (step.audit) await auditControl(principal!, deviceId, step.audit, workspaceRisk(step), "success", step.label);
-        return void json(res, 200, route.op === "files_read" ? withContentSha256(data) : data);
+        return void json(res, 200, route.op === "files_read" ? withContentSha256(data) : route.op === "files_list" ? withPlainPaths(data) : data);
       } catch (error) {
         const detail = redact(error instanceof Error ? error.message : error);
         if (step?.audit) await auditControl(principal!, deviceId, step.audit, workspaceRisk(step), "error", `${step.label}: ${detail}`);

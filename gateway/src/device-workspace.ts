@@ -223,3 +223,26 @@ export function withContentSha256(data: unknown): unknown {
   const bytes = d.encoding === "base64" ? Buffer.from(d.content, "base64") : Buffer.from(d.content, "utf8");
   return { ...d, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
+
+/** A Windows agent reports its allowed folders in verbatim form
+ * (`\\?\C:\...`, `\\?\UNC\server\share`); the apps show and send the plain
+ * form, which the agent accepts. */
+export function plainRoot(root: string): string {
+  if (root.startsWith("\\\\?\\UNC\\")) return "\\\\" + root.slice(8);
+  if (/^\\\\\?\\[A-Za-z]:/.test(root)) return root.slice(4);
+  return root;
+}
+
+/** A folder listing with plain paths (see plainRoot), so the apps can
+ * compare a folder with the allowed folder it was opened from. */
+export function withPlainPaths(data: unknown): unknown {
+  const d = data as { path?: unknown; items?: unknown } | null;
+  if (!d || typeof d !== "object") return data;
+  return {
+    ...d,
+    ...(typeof d.path === "string" ? { path: plainRoot(d.path) } : {}),
+    ...(Array.isArray(d.items) ? {
+      items: d.items.map((i: { path?: unknown }) => (i && typeof i.path === "string" ? { ...i, path: plainRoot(i.path) } : i)),
+    } : {}),
+  };
+}

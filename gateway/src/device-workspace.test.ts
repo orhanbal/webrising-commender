@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { withContentSha256, matchWorkspaceRoute, workspaceRisk, workspaceRole, workspaceStep, workspaceHasBody, FILE_VIEW_MAX_BYTES } from "./device-workspace.js";
+import { withPlainPaths, plainRoot, withContentSha256, matchWorkspaceRoute, workspaceRisk, workspaceRole, workspaceStep, workspaceHasBody, FILE_VIEW_MAX_BYTES } from "./device-workspace.js";
 import { actionRisk, parseAgentAction } from "./protocol.js";
 
 const dev = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -100,4 +100,18 @@ test("an opened file carries its SHA-256", () => {
   assert.equal((withContentSha256({ encoding: "utf8", content: "hi", size: 2 }) as { sha256: string }).sha256, hi);
   assert.equal((withContentSha256({ encoding: "base64", content: "aGk=", size: 2 }) as { sha256: string }).sha256, hi);
   assert.deepEqual(withContentSha256({ error: "x" }), { error: "x" });
+});
+
+test("Windows verbatim roots become plain paths", () => {
+  assert.equal(plainRoot("\\\\?\\C:\\Users\\a"), "C:\\Users\\a");
+  assert.equal(plainRoot("\\\\?\\UNC\\srv\\share"), "\\\\srv\\share");
+  assert.equal(plainRoot("/home/a"), "/home/a");
+  assert.equal(plainRoot("C:\\x"), "C:\\x");
+});
+
+test("folder listings carry plain paths", () => {
+  const v = "\\\\?\\C:\\r";
+  assert.deepEqual(withPlainPaths({ path: v, items: [{ name: "a", path: v + "\\a", type: "file", size: 1 }] }),
+    { path: "C:\\r", items: [{ name: "a", path: "C:\\r\\a", type: "file", size: 1 }] });
+  assert.deepEqual(withPlainPaths({ path: "/x", items: [] }), { path: "/x", items: [] });
 });
