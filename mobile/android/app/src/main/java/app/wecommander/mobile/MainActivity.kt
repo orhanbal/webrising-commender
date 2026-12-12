@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -82,6 +83,8 @@ fun Root(model: AppModel, activity: MainActivity) {
     val live by model.live.collectAsStateWithLifecycle()
     val processes by model.processes.collectAsStateWithLifecycle()
     val scheduled by model.scheduled.collectAsStateWithLifecycle()
+    val files by model.workspace.files.collectAsStateWithLifecycle()
+    val terminal by model.workspace.terminal.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runWhileOpen() }
@@ -105,27 +108,46 @@ fun Root(model: AppModel, activity: MainActivity) {
     // Opened from an İzleme card whose agent cannot end a process safely: Sonlandır is disabled.
     var processesKillBlocked by rememberSaveable { mutableStateOf(false) }
     var tasksOpen by rememberSaveable { mutableStateOf(false) }
+    // Terminal and Dosyalar of one agent device, inside the app.
+    var terminalDevice by rememberSaveable { mutableStateOf<String?>(null) }
+    var filesDevice by rememberSaveable { mutableStateOf<String?>(null) }
     val signedIn = state.phase == Phase.SignedIn
+    val closeSubScreens: () -> Unit = {
+        processesDevice = null
+        terminalDevice = null
+        filesDevice = null
+        tasksOpen = false
+    }
     LaunchedEffect(signedIn) {
-        if (!signedIn) {
-            processesDevice = null
-            tasksOpen = false
+        if (!signedIn) closeSubScreens()
+    }
+    val subScreen = signedIn && (processesDevice != null || terminalDevice != null || filesDevice != null || tasksOpen)
+    // Back inside Dosyalar first closes the editor and goes up a folder.
+    val back: () -> Unit = {
+        when {
+            filesDevice != null -> if (!model.workspace.filesBack()) filesDevice = null
+            terminalDevice != null -> terminalDevice = null
+            processesDevice != null -> processesDevice = null
+            else -> tasksOpen = false
         }
     }
-    val subScreen = signedIn && (processesDevice != null || tasksOpen)
-    BackHandler(enabled = subScreen) {
-        if (processesDevice != null) processesDevice = null else tasksOpen = false
-    }
-    val deviceName = processesDevice?.let { id ->
+    BackHandler(enabled = subScreen) { back() }
+    val openDevice = filesDevice ?: terminalDevice ?: processesDevice
+    val deviceName = openDevice?.let { id ->
         monitor.items.firstOrNull { it.id == id }?.name ?: state.devices.firstOrNull { it.id == id }?.name ?: stringResource(R.string.unknown_device)
     }
+    val windowsDevice = terminalDevice?.let { id ->
+        (monitor.items.firstOrNull { it.id == id }?.platform ?: state.devices.firstOrNull { it.id == id }?.platform) == "windows"
+    } ?: false
+    val onTerminal: (String) -> Unit = { closeSubScreens(); terminalDevice = it }
+    val onFiles: (String) -> Unit = { closeSubScreens(); filesDevice = it }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
                     if (subScreen) {
-                        IconButton(onClick = { if (processesDevice != null) processesDevice = null else tasksOpen = false }) {
+                        IconButton(onClick = { back() }) {
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back))
                         }
                     }
@@ -134,6 +156,10 @@ fun Root(model: AppModel, activity: MainActivity) {
                     val device = processesDevice
                     when {
                         !signedIn -> {}
+                        filesDevice != null -> IconButton(onClick = { model.workspace.refreshFiles() }) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                        }
+                        terminalDevice != null -> {}
                         device != null -> IconButton(onClick = { model.refreshProcesses(device) }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
@@ -149,6 +175,8 @@ fun Root(model: AppModel, activity: MainActivity) {
                 Text(
                     when {
                         state.phase != Phase.SignedIn -> stringResource(R.string.app_name)
+                        deviceName != null && filesDevice != null -> stringResource(R.string.files_title, deviceName)
+                        deviceName != null && terminalDevice != null -> stringResource(R.string.terminal_title, deviceName)
                         deviceName != null -> stringResource(R.string.processes_title, deviceName)
                         tasksOpen -> stringResource(R.string.tasks_title)
                         tab == Tab.Approvals -> stringResource(R.string.tab_approvals)
@@ -168,7 +196,7 @@ fun Root(model: AppModel, activity: MainActivity) {
             if (state.phase == Phase.SignedIn) {
                 NavigationBar {
                     NavigationBarItem(
-                        selected = tab == Tab.Approvals, onClick = { tab = Tab.Approvals; processesDevice = null; tasksOpen = false },
+                        selected = tab == Tab.Approvals, onClick = { tab = Tab.Approvals; closeSubScreens() },
                         icon = {
                             BadgedBox(badge = { if (state.pending.isNotEmpty()) Badge { Text(state.pending.size.toString()) } }) {
                                 Icon(Icons.Outlined.VerifiedUser, null)
@@ -177,24 +205,24 @@ fun Root(model: AppModel, activity: MainActivity) {
                         label = { Text(stringResource(R.string.tab_approvals)) },
                     )
                     NavigationBarItem(
-                        selected = tab == Tab.Autonomy, onClick = { tab = Tab.Autonomy; processesDevice = null; tasksOpen = false },
+                        selected = tab == Tab.Autonomy, onClick = { tab = Tab.Autonomy; closeSubScreens() },
                         icon = {
                             BadgedBox(badge = { if (state.autonomy.isNotEmpty()) Badge() }) { Icon(Icons.Outlined.Bolt, null) }
                         },
                         label = { Text(stringResource(R.string.tab_autonomy)) },
                     )
                     NavigationBarItem(
-                        selected = tab == Tab.Monitor, onClick = { tab = Tab.Monitor; processesDevice = null; tasksOpen = false },
+                        selected = tab == Tab.Monitor, onClick = { tab = Tab.Monitor; closeSubScreens() },
                         icon = { Icon(Icons.Outlined.MonitorHeart, null) },
                         label = { Text(stringResource(R.string.tab_monitor)) },
                     )
                     NavigationBarItem(
-                        selected = tab == Tab.Devices, onClick = { tab = Tab.Devices; processesDevice = null; tasksOpen = false },
+                        selected = tab == Tab.Devices, onClick = { tab = Tab.Devices; closeSubScreens() },
                         icon = { Icon(Icons.Outlined.Devices, null) },
                         label = { Text(stringResource(R.string.tab_devices)) },
                     )
                     NavigationBarItem(
-                        selected = tab == Tab.Settings, onClick = { tab = Tab.Settings; processesDevice = null; tasksOpen = false },
+                        selected = tab == Tab.Settings, onClick = { tab = Tab.Settings; closeSubScreens() },
                         icon = { Icon(Icons.Outlined.Settings, null) },
                         label = { Text(stringResource(R.string.tab_settings)) },
                     )
@@ -210,7 +238,11 @@ fun Root(model: AppModel, activity: MainActivity) {
                 onOpen = { state.approveUrl?.let(activity::openInBrowser) },
                 onCancel = model::cancelSignIn,
             )
-            Phase.SignedIn -> if (processesDevice != null) {
+            Phase.SignedIn -> if (filesDevice != null) {
+                FilesScreen(filesDevice!!, state, files, modifier.consumeWindowInsets(padding), model.workspace)
+            } else if (terminalDevice != null) {
+                TerminalScreen(terminalDevice!!, windowsDevice, terminal, modifier.consumeWindowInsets(padding), model.workspace)
+            } else if (processesDevice != null) {
                 ProcessesScreen(processesDevice!!, state, processes, modifier, model, killBlocked = processesKillBlocked)
             } else if (tasksOpen) {
                 ScheduledTasksScreen(state, scheduled, modifier, model)
@@ -233,10 +265,12 @@ fun Root(model: AppModel, activity: MainActivity) {
                         processesKillBlocked = processKillBlocked(true, monitor.items.firstOrNull { it.id == id }?.canEndProcesses)
                         processesDevice = id
                     },
+                    onTerminal = onTerminal, onFiles = onFiles,
                 )
                 Tab.Devices -> DevicesScreen(
                     state, modifier, model, onRefresh = { model.refresh() },
                     onProcesses = { processesKillBlocked = false; processesDevice = it }, onTasks = { tasksOpen = true },
+                    onTerminal = onTerminal, onFiles = onFiles,
                 )
                 Tab.Settings -> SettingsScreen(
                     state, modifier, model,

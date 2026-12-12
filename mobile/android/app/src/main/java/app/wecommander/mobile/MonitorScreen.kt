@@ -88,6 +88,8 @@ fun MonitorScreen(
     modifier: Modifier,
     model: AppModel,
     onProcesses: (String) -> Unit = {},
+    onTerminal: (String) -> Unit = {},
+    onFiles: (String) -> Unit = {},
 ) {
     var segment by rememberSaveable { mutableStateOf(MonitorSegment.Devices) }
     val progress = mergedProgress(state.devices, monitor.items)
@@ -116,7 +118,7 @@ fun MonitorScreen(
             )
         }
         when (segment) {
-            MonitorSegment.Devices -> MonitorDevices(state, monitor, progress, Modifier.weight(1f), model, onProcesses)
+            MonitorSegment.Devices -> MonitorDevices(state, monitor, progress, Modifier.weight(1f), model, onProcesses, onTerminal, onFiles)
             MonitorSegment.Live -> LiveActivityScreen(state, monitor, live, Modifier.weight(1f), model)
         }
     }
@@ -139,6 +141,8 @@ private fun MonitorDevices(
     modifier: Modifier,
     model: AppModel,
     onProcesses: (String) -> Unit,
+    onTerminal: (String) -> Unit,
+    onFiles: (String) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -199,6 +203,8 @@ private fun MonitorDevices(
                         progress = progress[item.id],
                         onUpdate = { confirm = it },
                         onProcesses = { onProcesses(item.id) },
+                        onTerminal = { onTerminal(item.id) },
+                        onFiles = { onFiles(item.id) },
                     )
                 }
             }
@@ -282,6 +288,8 @@ fun MonitorCard(
     progress: UpdateProgress?,
     onUpdate: (Device) -> Unit,
     onProcesses: (() -> Unit)? = null,
+    onTerminal: (() -> Unit)? = null,
+    onFiles: (() -> Unit)? = null,
 ) {
     Card(
         Modifier.fillMaxWidth(),
@@ -360,12 +368,24 @@ fun MonitorCard(
                 }
             }
             // Süreçler: only for a connected agent (the server answers 409 for an offline one; never for SSH).
-            if (onProcesses != null && showsProcessesButton(item)) {
-                OutlinedButton(
-                    onClick = onProcesses,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp),
-                ) { Text(stringResource(R.string.processes_button)) }
+            // Terminal and Dosyalar: the same gating, inside the app (never the web panel).
+            if (showsProcessesButton(item) && (onProcesses != null || onTerminal != null || onFiles != null)) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOfNotNull(
+                        onProcesses?.let { R.string.processes_button to it },
+                        onTerminal?.let { R.string.terminal_button to it },
+                        onFiles?.let { R.string.files_button to it },
+                    ).forEach { (label, action) ->
+                        OutlinedButton(
+                            onClick = action,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp),
+                        ) { Text(stringResource(label)) }
+                    }
+                }
             }
         }
     }
