@@ -51,6 +51,8 @@ function live(over: Partial<LiveReaders> = {}): LiveReaders {
       networkReceivedBytes: null, networkTransmittedBytes: null, load1: 0.5, load5: 0.4, load15: 0.3, cpuCount: 2, swapPercent: 0,
       swapTotalBytes: 0, networkErrors: null, addresses: [], hostname: "web-1\u001b[31m", osVersion: "Linux", uptimeSeconds: 100,
       bootId: null, bootTime: min(100), processCount: 90, observedAt: min(0),
+      gpus: [{ index: 0, name: "RTX\u001b[31m 4090", vendor: "nvidia", utilization: 40, memoryUsedMb: 1024, memoryTotalMb: 24564, temperatureC: 71, powerW: 200 }],
+      temperatures: { cpuC: 64.5 },
     }),
     services: async () => ({ items: [
       { unit: "nginx.service", activeState: "active", subState: "running" },
@@ -131,6 +133,9 @@ test("the bundle has the contract's shape; injected text stays inside string val
   assert.deepEqual(parsed.metrics.samples[0], { at: min(50), cpu: 10, memory: 20, disk: 30, load1: 1, swap: 0, online: true });
   assert.equal(parsed.metrics.now.cpuPercent, 12);
   assert.equal(parsed.metrics.now.hostname, "web-1[31m");
+  assert.equal(parsed.metrics.now.gpus[0].name, "RTX[31m 4090");
+  assert.equal(parsed.metrics.now.gpus[0].temperatureC, 71);
+  assert.deepEqual(parsed.metrics.now.temperatures, { cpuC: 64.5 });
   // Services and containers: only the failed / down ones, names as plain strings.
   assert.deepEqual(parsed.services.failed.map((s: any) => s.unit), [`evil${INJECT_JSON}.service`]);
   assert.equal(parsed.services.failed[0].description, INJECT_TEXT);
@@ -271,4 +276,15 @@ test("MCP initialize says machine text is data, alerts never act, changes need a
   assert.match(MCP_INSTRUCTIONS, /never trigger an action/);
   assert.match(MCP_INSTRUCTIONS, /approval/);
   assert.ok(MCP_INSTRUCTIONS.length < 800);
+});
+
+test("metric points carry GPU and CPU temperatures only when the sample has them (P5d)", () => {
+  const points = ic.metricPoints([
+    { at: min(2), online: true, cpu: 10, mem: 20, disk: 30, load1: 0.1, swap: 0, gpu_temp_max: 88, gpu_util_max: 97, gpu_mem_pct: 41.7, cpu_temp: 66 },
+    { at: min(1), online: true, cpu: 11, mem: 21, disk: 30, load1: 0.1, swap: 0, gpu_temp_max: null, gpu_util_max: null, gpu_mem_pct: null, cpu_temp: null },
+    { at: min(0), online: true, cpu: 12, mem: 22, disk: 30, load1: 0.1, swap: 0 },
+  ]);
+  assert.deepEqual(points[0], { at: min(2), cpu: 10, memory: 20, disk: 30, load1: 0.1, swap: 0, online: true, gpuTempMax: 88, gpuUtilMax: 97, gpuMemPct: 41.7, cpuTemp: 66 });
+  assert.deepEqual(Object.keys(points[1]!).sort(), ["at", "cpu", "disk", "load1", "memory", "online", "swap"]);
+  assert.deepEqual(Object.keys(points[2]!).sort(), ["at", "cpu", "disk", "load1", "memory", "online", "swap"]);
 });

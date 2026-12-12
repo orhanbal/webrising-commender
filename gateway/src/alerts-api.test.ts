@@ -148,7 +148,7 @@ test("settings: effective rules for the workspace and per target, mutes and my p
   assert.deepEqual(Object.keys(settings.body).sort(), ["canEdit", "mutes", "preferences", "rules", "targets", "workspaceMutedUntil"]);
   assert.equal(settings.body.canEdit, false);
   assert.deepEqual(settings.body.rules.map((r: any) => r.rule), ["disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies",
-    "endpoint_down", "endpoint_slow", "tls_expiry"]);
+    "gpu_temp_high", "cpu_temp_high", "endpoint_down", "endpoint_slow", "tls_expiry"]);
   // Endpoint check rules are workspace settings: a device's or server's list leaves them out.
   for (const t of settings.body.targets) assert.ok(!t.rules.some((r: any) => /^(endpoint_|tls_)/.test(r.rule)), t.name);
   const slow = settings.body.rules.find((r: any) => r.rule === "endpoint_slow");

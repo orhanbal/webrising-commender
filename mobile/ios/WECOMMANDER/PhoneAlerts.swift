@@ -183,6 +183,8 @@ enum PhoneAlerts {
         case "service_failed": text = item.subject.isEmpty ? nil : L.f("Servis durdu: {0}", item.subject)
         case "container_down": text = item.subject.isEmpty ? nil : L.f("Konteyner durdu: {0}", item.subject)
         case "zombies": text = item.value.map { L.f("Zombi süreç: {0}", whole($0)) }
+        case "gpu_temp_high", "cpu_temp_high":
+            text = item.value == nil ? nil : ServerAlerts.temperatureText(rule: item.rule, value: item.value)
         default:
             // Endpoint checks (Uç noktalar): the subject is the check's id, the target name its name.
             text = EndpointChecks.alertText(rule: item.rule, name: item.targetName.isEmpty ? item.subject : item.targetName,
@@ -202,6 +204,8 @@ enum PhoneAlerts {
         case "service_failed": return L.t("Duran servis")
         case "container_down": return L.t("Duran konteyner")
         case "zombies": return L.t("Zombi süreçler")
+        case "gpu_temp_high": return L.t("GPU sıcaklığı")
+        case "cpu_temp_high": return L.t("İşlemci sıcaklığı")
         default: return EndpointChecks.ruleName(rule) ?? rule.replacingOccurrences(of: "_", with: " ")
         }
     }
@@ -232,7 +236,7 @@ enum PhoneAlerts {
     struct RuleView: Identifiable, Equatable {
         let rule: String
         let severity: String
-        /// "percent", "count" or "state" (no threshold).
+        /// "percent", "count", "ms", a temperature or "state" (no threshold).
         let kind: String
         let enabled: Bool
         let threshold: Double?
@@ -242,12 +246,14 @@ enum PhoneAlerts {
         let source: String
         var id: String { rule }
 
-        var hasThreshold: Bool { kind != "state" }
+        /// Percent, ms, days, °C or a count (CenterCore's rule); nil for a state rule.
+        var unit: ServerAlertThresholdUnit? { ServerAlerts.thresholdUnit(rule: rule, kind: kind) }
+        var hasThreshold: Bool { unit != nil }
         var maxSamples: Int {
-            if ["disk_full", "cpu_high", "memory_high", "offline"].contains(rule) { return 60 }
+            if ["disk_full", "cpu_high", "memory_high", "offline", "gpu_temp_high", "cpu_temp_high"].contains(rule) { return 60 }
             return ["endpoint_down", "endpoint_slow"].contains(rule) ? 10 : 1
         }
-        var thresholdRange: ClosedRange<Int> { kind == "percent" ? 1...100 : 1...100_000 }
+        var thresholdRange: ClosedRange<Int> { unit?.range ?? 1...100_000 }
 
         init?(json: [String: Any]) {
             guard let rule = PhoneAlerts.string(json["rule"]) else { return nil }
@@ -410,7 +416,7 @@ enum PhoneAlerts {
     }
 
     static func parseThreshold(_ text: String, _ rule: RuleView) -> Int? {
-        let clean = text.trimmingCharacters(in: CharacterSet(charactersIn: " %"))
+        let clean = text.trimmingCharacters(in: CharacterSet(charactersIn: " %°Cc"))
         guard let n = Int(clean), rule.thresholdRange.contains(n) else { return nil }
         return n
     }

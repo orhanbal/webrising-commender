@@ -384,7 +384,7 @@ struct AlertsPage: View {
     }
 }
 
-/// One rule: on/off, the threshold (percent or count rules) and the samples in a row.
+/// One rule: on/off, the threshold (percent, ms, days, °C or count rules) and the samples in a row.
 struct AlertRuleEditor: View {
     let rule: ServerAlertRule
     /// "" the workspace, "d:…" / "s:…" one device.
@@ -404,12 +404,8 @@ struct AlertRuleEditor: View {
         _samples = State(initialValue: rule.samples)
     }
 
-    private var thresholdLabel: String {
-        if rule.kind == "percent" { return L.t("Eşik (%)") }
-        if rule.rule == "endpoint_slow" || rule.kind == "ms" { return L.t("Eşik (ms)") }
-        if rule.rule == "tls_expiry" || rule.kind == "days" { return L.t("Eşik (gün)") }
-        return L.t("Eşik (adet)")
-    }
+    /// Percent, ms, days, °C or a count; nil for a state rule (no threshold).
+    private var unit: ServerAlertThresholdUnit? { rule.thresholdUnit }
 
     /// The scope has its own value: "Varsayılana dön" removes it.
     private var own: Bool { scope.isEmpty ? rule.source == "workspace" : rule.source == "target" }
@@ -424,10 +420,10 @@ struct AlertRuleEditor: View {
                 Toggle(L.t("Açık"), isOn: $enabled).toggleStyle(.switch).labelsHidden().disabled(!canEdit)
             }
             HStack(spacing: 16) {
-                if rule.kind != "state" {
-                    Stepper(value: $threshold, in: 1...(rule.kind == "percent" ? 100 : 100_000),
-                            step: rule.kind == "percent" ? 1 : rule.rule == "endpoint_slow" ? 250 : 5) {
-                        Text(thresholdLabel + ": " + String(Int(threshold)))
+                if let unit {
+                    Stepper(value: $threshold, in: Double(unit.range.lowerBound)...Double(unit.range.upperBound),
+                            step: Double(unit.step)) {
+                        Text(unit.label + ": " + String(Int(threshold)))
                     }
                     .fixedSize()
                     .disabled(!canEdit)
@@ -442,10 +438,10 @@ struct AlertRuleEditor: View {
             if canEdit {
                 HStack {
                     Button(L.t("Kaydet")) {
-                        let t: Double? = rule.kind != "state" && threshold != rule.threshold ? threshold : nil
+                        let t: Double? = unit != nil && threshold != rule.threshold ? threshold : nil
                         save(enabled != rule.enabled ? enabled : nil, t, samples != rule.samples ? samples : nil)
                     }
-                    .disabled(enabled == rule.enabled && samples == rule.samples && (rule.kind == "state" || threshold == rule.threshold))
+                    .disabled(enabled == rule.enabled && samples == rule.samples && (unit == nil || threshold == rule.threshold))
                     if own {
                         Button(L.t("Varsayılana dön")) { reset() }
                             .help(scope.isEmpty ? L.t("Çalışma alanının değeri kalkar, kural varsayılan değerlere döner.")

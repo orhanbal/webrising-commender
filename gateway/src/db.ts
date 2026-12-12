@@ -997,6 +997,11 @@ export async function migrate() {
     create index if not exists device_metric_samples_ssh_idx
       on device_metric_samples(ssh_target_id,at desc) where ssh_target_id is not null;
     create index if not exists device_metric_samples_at_idx on device_metric_samples(at);
+    -- P5d: GPU and CPU temperatures per sample (null: no GPU, not read, or an older agent).
+    alter table device_metric_samples add column if not exists gpu_temp_max double precision;
+    alter table device_metric_samples add column if not exists gpu_util_max double precision;
+    alter table device_metric_samples add column if not exists gpu_mem_pct double precision;
+    alter table device_metric_samples add column if not exists cpu_temp double precision;
     create table if not exists alert_events (
       id uuid primary key default gen_random_uuid(),
       organization_id uuid not null references organizations(id) on delete cascade,

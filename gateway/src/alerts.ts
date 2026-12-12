@@ -18,6 +18,7 @@ import { z } from "zod";
 
 export const ALERT_RULES = [
   "disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies",
+  "gpu_temp_high", "cpu_temp_high",
   "endpoint_down", "endpoint_slow", "tls_expiry",
 ] as const;
 export type AlertRule = (typeof ALERT_RULES)[number];
@@ -40,7 +41,7 @@ export const ALERT_SEVERITIES = ["warning", "critical"] as const;
 
 export type RuleConfig = {
   enabled: boolean;
-  /** percent rules: open at value >= threshold; zombies: count. null for state rules. */
+  /** percent rules: open at value >= threshold; zombies: count; celsius rules: °C. null for state rules. */
   threshold: number | null;
   /** percent and count rules: resolve at value < clearBelow. null for state rules. */
   clearBelow: number | null;
@@ -48,7 +49,7 @@ export type RuleConfig = {
   samples: number;
 };
 
-type RuleKind = "percent" | "count" | "state" | "ms";
+type RuleKind = "percent" | "count" | "state" | "ms" | "celsius";
 
 export const RULE_META: Record<AlertRule, { severity: AlertSeverity; kind: RuleKind; defaults: RuleConfig; maxSamples: number }> = {
   disk_full: { severity: "critical", kind: "percent", defaults: { enabled: true, threshold: 90, clearBelow: 85, samples: 2 }, maxSamples: 60 },
@@ -58,6 +59,12 @@ export const RULE_META: Record<AlertRule, { severity: AlertSeverity; kind: RuleK
   service_failed: { severity: "warning", kind: "state", defaults: { enabled: true, threshold: null, clearBelow: null, samples: 1 }, maxSamples: 1 },
   container_down: { severity: "warning", kind: "state", defaults: { enabled: true, threshold: null, clearBelow: null, samples: 1 }, maxSamples: 1 },
   zombies: { severity: "warning", kind: "count", defaults: { enabled: true, threshold: 20, clearBelow: 10, samples: 1 }, maxSamples: 1 },
+  // Temperatures (P5d, °C): the hottest GPU and the hottest CPU sensor of a
+  // sample. gpu_temp_high opens as warning, or critical at TEMP_CRITICAL_C
+  // (95 °C, or the threshold when that is higher), and an open warning
+  // becomes critical when the streak reaches it.
+  gpu_temp_high: { severity: "warning", kind: "celsius", defaults: { enabled: true, threshold: 85, clearBelow: 80, samples: 3 }, maxSamples: 60 },
+  cpu_temp_high: { severity: "warning", kind: "celsius", defaults: { enabled: true, threshold: 90, clearBelow: 85, samples: 3 }, maxSamples: 60 },
   // Endpoint checks: consecutive results of one check (at its own interval).
   // endpoint_slow: latency above `threshold` ms; resolves at or below it (no clearBelow).
   // tls_expiry: warning within the check's tlsWarnDays, critical within 3 days or expired.
@@ -65,6 +72,9 @@ export const RULE_META: Record<AlertRule, { severity: AlertSeverity; kind: RuleK
   endpoint_slow: { severity: "warning", kind: "ms", defaults: { enabled: true, threshold: 3000, clearBelow: null, samples: 3 }, maxSamples: 10 },
   tls_expiry: { severity: "warning", kind: "state", defaults: { enabled: true, threshold: null, clearBelow: null, samples: 1 }, maxSamples: 1 },
 };
+
+/** gpu_temp_high is critical at this temperature (or at its threshold when that is higher). */
+export const TEMP_CRITICAL_C = 95;
 
 /** zombies also opens when the count grew this much since the previous 5-minute check. */
 export const ZOMBIE_GROWTH = 10;
@@ -88,7 +98,7 @@ export const ruleOverrideSchema = z.object({
     ctx.addIssue({ code: "custom", message: `${value.rule} is a workspace rule: no deviceId or sshTargetId (pause a check instead)` });
   }
   const meta = RULE_META[value.rule];
-  const range = meta.kind === "percent" ? [1, 100] : meta.kind === "ms" ? [100, 60_000] : [1, 100_000];
+  const range = meta.kind === "percent" ? [1, 100] : meta.kind === "ms" ? [100, 60_000] : meta.kind === "celsius" ? [30, 130] : [1, 100_000];
   if (meta.kind === "ms" && value.clearBelow != null) {
     ctx.addIssue({ code: "custom", path: ["clearBelow"], message: `${value.rule} resolves at or below its threshold: no clearBelow` });
   }
@@ -155,6 +165,10 @@ export type MetricSample = {
   mem: number | null;
   disk: number | null;
   diskMount: string | null;
+  /** The hottest GPU of the sample, °C (absent or null: no GPU, or not read). */
+  gpuTemp?: number | null;
+  /** The hottest CPU sensor, °C. */
+  cpuTemp?: number | null;
 };
 
 export type ContainerState = {
@@ -175,7 +189,9 @@ export type DeepSample = {
 
 export type Transition =
   | { kind: "open"; rule: AlertEventRule; subject: string; severity: AlertSeverity; value: number | null; message: string }
-  | { kind: "resolve"; rule: AlertEventRule; subject: string; value: number | null };
+  | { kind: "resolve"; rule: AlertEventRule; subject: string; value: number | null }
+  /** An open warning became critical (gpu_temp_high at TEMP_CRITICAL_C). */
+  | { kind: "escalate"; rule: AlertEventRule; subject: string; severity: "critical"; value: number | null; message: string };
 
 type TargetState = {
   streak: Partial<Record<AlertRule, number>>;
@@ -185,6 +201,8 @@ type TargetState = {
   failed?: Set<string>;
   containers?: Map<string, ContainerState>;
   zombies?: number;
+  /** Temperature rules this evaluator raised or escalated as critical while open. */
+  critical?: Set<AlertRule>;
 };
 
 export function openKey(rule: string, subject = "") {
@@ -194,6 +212,16 @@ export function openKey(rule: string, subject = "") {
 const PERCENT_RULES = [
   ["disk_full", "disk"], ["cpu_high", "cpu"], ["memory_high", "mem"],
 ] as const;
+
+const TEMP_RULES = [
+  ["gpu_temp_high", "gpuTemp"], ["cpu_temp_high", "cpuTemp"],
+] as const;
+
+/** The level at which a temperature rule is critical (null: it never is). */
+export function criticalAt(rule: AlertRule, config: RuleConfig): number | null {
+  if (rule !== "gpu_temp_high") return null;
+  return Math.max(TEMP_CRITICAL_C, config.threshold ?? TEMP_CRITICAL_C);
+}
 
 function pct(value: number) {
   return Math.round(value);
@@ -209,6 +237,8 @@ export function alertMessage(rule: AlertRule, subject: string, value: number | n
     case "container_down": return extra?.unhealthy ? `konteyner sağlıksız: ${subject}`
       : `konteyner durdu: ${subject}${extra?.exitCode != null ? ` (çıkış ${extra.exitCode})` : ""}`;
     case "zombies": return `zombi süreç: ${value ?? 0}`;
+    case "gpu_temp_high": return `GPU sıcaklığı ${Math.round(value ?? 0)} °C`;
+    case "cpu_temp_high": return `İşlemci sıcaklığı ${Math.round(value ?? 0)} °C`;
     // Endpoint checks: the subject is the check id; endpoint-checks.ts writes the text with the check's name.
     case "endpoint_down": return `Uç nokta erişilemiyor: ${subject}`;
     case "endpoint_slow": return `Uç nokta yavaş: ${subject} (${Math.round(value ?? 0)} ms)`;
@@ -305,6 +335,46 @@ export class AlertEvaluator {
       }
       s.streak[rule] = 0;
       if (isOpen(rule) && value < (config.clearBelow ?? config.threshold)) resolve(rule, "", value);
+    }
+
+    // Temperatures: like the percent rules, with a critical level for GPUs.
+    const critical = s.critical ?? (s.critical = new Set());
+    for (const [rule, field] of TEMP_RULES) {
+      const config = rules[rule];
+      const raw = sample.online ? sample[field] : null;
+      const value = raw === undefined ? null : raw;
+      if (!config.enabled || config.threshold === null) {
+        s.streak[rule] = 0;
+        critical.delete(rule);
+        if (isOpen(rule)) resolve(rule);
+        continue;
+      }
+      if (value === null || !Number.isFinite(value)) {
+        s.streak[rule] = 0;
+        continue;
+      }
+      const hot = criticalAt(rule, config);
+      if (value >= config.threshold) {
+        const n = (s.streak[rule] ?? 0) + 1;
+        s.streak[rule] = n;
+        if (n < config.samples) continue;
+        const isCritical = hot !== null && value >= hot;
+        if (!isOpen(rule)) {
+          out.push({ kind: "open", rule, subject: "", severity: isCritical ? "critical" : RULE_META[rule].severity, value,
+            message: alertMessage(rule, "", value) });
+          if (isCritical) critical.add(rule); else critical.delete(rule);
+        } else if (isCritical && !critical.has(rule)) {
+          // The store only changes a warning (after a restart this may find it critical already).
+          out.push({ kind: "escalate", rule, subject: "", severity: "critical", value, message: alertMessage(rule, "", value) });
+          critical.add(rule);
+        }
+        continue;
+      }
+      s.streak[rule] = 0;
+      if (isOpen(rule) && value < (config.clearBelow ?? config.threshold)) {
+        resolve(rule, "", value);
+        critical.delete(rule);
+      }
     }
 
     const deep = options.deep;

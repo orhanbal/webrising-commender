@@ -22,7 +22,10 @@ data class IncidentTarget(
 /** kind: alert_opened, alert_resolved, alert_acknowledged, power, control, offline or online. */
 data class IncidentEvent(val at: Long?, val kind: String, val text: String)
 
-/** One 1-minute sample; percentages, null when the sample did not have it. */
+/**
+ * One 1-minute sample; percentages and °C, null when the sample did not have it: the hottest GPU,
+ * the busiest GPU, the fullest VRAM and the CPU temperature (INF-14).
+ */
 data class IncidentSample(
     val at: Long?,
     val cpu: Double?,
@@ -31,6 +34,10 @@ data class IncidentSample(
     val load1: Double?,
     val swap: Double?,
     val online: Boolean?,
+    val gpuTempMax: Double? = null,
+    val gpuUtilMax: Double? = null,
+    val gpuMemPct: Double? = null,
+    val cpuTemp: Double? = null,
 )
 
 /** A failed service or an unhealthy container: its name and, when given, its state. */
@@ -126,7 +133,9 @@ fun parseIncidentContext(json: JSONObject): IncidentContext {
         },
         samples = json.optJSONObject("metrics")?.optJSONArray("samples").values().mapNotNull { s ->
             (s as? JSONObject)?.let {
-                IncidentSample(it.time("at"), it.num("cpu"), it.num("memory"), it.num("disk"), it.num("load1"), it.num("swap"), it.bool("online"))
+                IncidentSample(it.time("at"), it.num("cpu"), it.num("memory"), it.num("disk"), it.num("load1"), it.num("swap"), it.bool("online"),
+                    it.num("gpuTempMax"), it.num("gpuUtilMax"), it.num("gpuMemPct"), it.num("cpuTemp"),
+                )
             }
         },
         failedServices = services,
@@ -156,6 +165,15 @@ fun incidentContextPath(alertId: String, minutes: Int? = null): String =
 /** The newest samples, newest first. */
 fun latestIncidentSamples(context: IncidentContext, count: Int = INCIDENT_SHOWN_SAMPLES): List<IncidentSample> =
     context.samples.sortedByDescending { it.at ?: 0L }.take(count)
+
+/** The table gets a GPU temperature column when any of these samples has one. */
+fun hasGpuTemp(samples: List<IncidentSample>): Boolean = samples.any { it.gpuTempMax != null }
+
+/** The table gets a CPU temperature column when any of these samples has one. */
+fun hasCpuTemp(samples: List<IncidentSample>): Boolean = samples.any { it.cpuTemp != null }
+
+/** A temperature as the table shows it: "72" (the column says °C), "–" when missing. */
+fun incidentTemperature(value: Double?): String = value?.takeIf { it.isFinite() }?.let { Math.round(it).toString() } ?: "–"
 
 /** A percentage as the table shows it: "92" (the column says %), "–" when missing. */
 fun incidentPercent(value: Double?): String = value?.let { Math.round(it).toString() } ?: "–"

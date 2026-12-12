@@ -95,7 +95,7 @@ pub struct AlertList {
 pub struct RuleView {
     pub rule: String,
     pub severity: String,
-    /// percent, count or state.
+    /// percent, count, ms, a temperature or state.
     pub kind: String,
     pub enabled: bool,
     pub threshold: Option<f64>,
@@ -197,6 +197,8 @@ pub fn rule_text(item: &AlertItem) -> String {
         "container_down" => format!("Konteyner durdu: {}", item.subject),
         "zombies" => format!("Zombi süreç: {}", percent(item.value)),
         "restart_failed" => "Yeniden başlatma sonrası dönmedi".into(),
+        "gpu_temp_high" => format!("GPU sıcaklığı {} °C", percent(item.value)),
+        "cpu_temp_high" => format!("İşlemci sıcaklığı {} °C", percent(item.value)),
         rule if crate::endpoints::is_endpoint_rule(rule) => {
             crate::endpoints::alert_text(rule, item.name(), item.value).unwrap_or_default()
         }
@@ -216,6 +218,8 @@ pub fn rule_name(rule: &str) -> &str {
         "container_down" => "Duran konteyner",
         "zombies" => "Zombi süreçler",
         "restart_failed" => "Dönmeyen yeniden başlatma",
+        "gpu_temp_high" => "GPU sıcaklığı",
+        "cpu_temp_high" => "İşlemci sıcaklığı",
         other => crate::endpoints::rule_name(other).unwrap_or(other),
     }
 }
@@ -655,6 +659,43 @@ pub struct RuleRow {
     pub max_samples: u32,
     /// "Varsayılana dön": this scope has its own value.
     pub can_reset: bool,
+    /// What the threshold counts: "percent", "ms", "days", "celsius" or
+    /// "count"; None for a state rule (no threshold).
+    pub unit: Option<&'static str>,
+    /// "Eşik % ", "Eşik (ms) ", "Eşik (gün) ", "Eşik (°C) ", "Eşik ".
+    pub threshold_label: &'static str,
+    pub threshold_min: u32,
+    pub threshold_max: u32,
+}
+
+/// The temperature rules: the alert's value is the temperature in °C.
+pub const TEMPERATURE_RULES: [&str; 2] = ["gpu_temp_high", "cpu_temp_high"];
+
+/// What a rule's threshold counts; None for a state rule.
+pub fn threshold_unit(rule: &str, kind: &str) -> Option<&'static str> {
+    if TEMPERATURE_RULES.contains(&rule) || matches!(kind, "celsius" | "temperature" | "temp") {
+        return Some("celsius");
+    }
+    match kind {
+        "state" => None,
+        "percent" => Some("percent"),
+        "ms" => Some("ms"),
+        "days" => Some("days"),
+        _ if rule == "endpoint_slow" => Some("ms"),
+        _ if rule == "tls_expiry" => Some("days"),
+        _ => Some("count"),
+    }
+}
+
+/// The label in front of the threshold box and the values it takes.
+pub fn threshold_input(unit: Option<&str>) -> (&'static str, u32, u32) {
+    match unit {
+        Some("percent") => ("Eşik % ", 1, 100),
+        Some("ms") => ("Eşik (ms) ", 1, 100_000),
+        Some("days") => ("Eşik (gün) ", 1, 100_000),
+        Some("celsius") => ("Eşik (°C) ", 30, 120),
+        _ => ("Eşik ", 1, 100_000),
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -686,21 +727,29 @@ pub struct SettingsView {
 fn rule_rows(rules: &[RuleView], own: &str) -> Vec<RuleRow> {
     rules
         .iter()
-        .map(|r| RuleRow {
-            rule: r.rule.clone(),
-            name: rule_name(&r.rule).to_owned(),
-            severity_text: severity_text(&r.severity),
-            source_text: source_text(&r.source),
-            kind: r.kind.clone(),
-            enabled: r.enabled,
-            threshold: r.threshold,
-            samples: r.samples,
-            max_samples: match r.rule.as_str() {
-                "service_failed" | "container_down" | "zombies" | "tls_expiry" => 1,
-                "endpoint_down" | "endpoint_slow" => 10,
-                _ => 60,
-            },
-            can_reset: r.source == own,
+        .map(|r| {
+            let unit = threshold_unit(&r.rule, &r.kind);
+            let (threshold_label, threshold_min, threshold_max) = threshold_input(unit);
+            RuleRow {
+                rule: r.rule.clone(),
+                name: rule_name(&r.rule).to_owned(),
+                severity_text: severity_text(&r.severity),
+                source_text: source_text(&r.source),
+                kind: r.kind.clone(),
+                enabled: r.enabled,
+                threshold: r.threshold,
+                samples: r.samples,
+                max_samples: match r.rule.as_str() {
+                    "service_failed" | "container_down" | "zombies" | "tls_expiry" => 1,
+                    "endpoint_down" | "endpoint_slow" => 10,
+                    _ => 60,
+                },
+                can_reset: r.source == own,
+                unit,
+                threshold_label,
+                threshold_min,
+                threshold_max,
+            }
         })
         .collect()
 }
@@ -826,6 +875,10 @@ pub struct ContextSample {
     pub cpu: String,
     pub memory: String,
     pub disk: String,
+    /// The hottest GPU ("72 °C", "–"); shown only when `ContextView::gpu_temp`.
+    pub gpu_temp: String,
+    /// The hottest CPU sensor ("72 °C", "–"); shown only when `ContextView::cpu_temp`.
+    pub cpu_temp: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -875,6 +928,10 @@ pub struct ContextView {
     /// "açıldı: 12.12 14:05" (and "düzeldi: …" once resolved).
     pub when: String,
     pub samples: Vec<ContextSample>,
+    /// Some sample carries a GPU temperature: the table gets a "GPU °C" column.
+    pub gpu_temp: bool,
+    /// Some sample carries a CPU temperature: the table gets a "CPU °C" column.
+    pub cpu_temp: bool,
     pub timeline: Vec<ContextEvent>,
     pub services: ContextList,
     pub containers: ContextList,
@@ -906,6 +963,14 @@ where
         .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
         .map(|t| t.with_timezone(zone).format("%d.%m %H:%M").to_string())
         .unwrap_or_else(|| "–".into())
+}
+
+fn context_celsius(value: Option<&Value>) -> String {
+    crate::fleet::celsius_text(value.and_then(Value::as_f64)).unwrap_or_else(|| "–".into())
+}
+
+fn has_number(value: Option<&Value>) -> bool {
+    value.and_then(Value::as_f64).is_some_and(f64::is_finite)
 }
 
 fn context_percent(value: Option<&Value>) -> String {
@@ -1055,6 +1120,9 @@ where
         let (x, y) = (secs(a.0), secs(b.0));
         y.partial_cmp(&x).unwrap_or(std::cmp::Ordering::Equal)
     });
+    samples.truncate(CONTEXT_SAMPLES);
+    let gpu_temp = samples.iter().any(|(_, s)| has_number(s.get("gpuTempMax")));
+    let cpu_temp = samples.iter().any(|(_, s)| has_number(s.get("cpuTemp")));
     let logs = body.get("logs");
     ContextView {
         target: text_of(target.and_then(|t| t.get("name")))
@@ -1071,14 +1139,17 @@ where
         when,
         samples: samples
             .into_iter()
-            .take(CONTEXT_SAMPLES)
             .map(|(_, s)| ContextSample {
                 time: context_time(s.get("at"), zone),
                 cpu: context_percent(s.get("cpu")),
                 memory: context_percent(s.get("memory")),
                 disk: context_percent(s.get("disk")),
+                gpu_temp: context_celsius(s.get("gpuTempMax")),
+                cpu_temp: context_celsius(s.get("cpuTemp")),
             })
             .collect(),
+        gpu_temp,
+        cpu_temp,
         timeline: body
             .get("timeline")
             .and_then(Value::as_array)
@@ -1952,6 +2023,71 @@ mod tests {
     }
 
     #[test]
+    fn context_temperature_columns() {
+        let body = json!({
+            "metrics": {"samples": [
+                {"at": "2026-12-12T09:58:00.000Z", "cpu": 12, "memory": 40, "disk": 50},
+                {"at": "2026-12-12T09:59:00.000Z", "cpu": 13, "memory": 40, "disk": 50,
+                 "gpuTempMax": 88.6, "gpuUtilMax": 97, "gpuMemPct": 42.5, "cpuTemp": null}
+            ]}
+        });
+        let v = context_view(&body, None, &Utc);
+        assert!(v.gpu_temp);
+        assert!(!v.cpu_temp);
+        assert_eq!(v.samples[0].gpu_temp, "89 °C");
+        assert_eq!(v.samples[1].gpu_temp, "–");
+        assert_eq!(v.samples[0].cpu_temp, "–");
+    }
+
+    #[test]
+    fn temperature_rules_and_threshold_inputs() {
+        let mut item = AlertItem {
+            rule: "gpu_temp_high".into(),
+            value: Some(91.6),
+            ..AlertItem::default()
+        };
+        assert_eq!(rule_text(&item), "GPU sıcaklığı 92 °C");
+        item.rule = "cpu_temp_high".into();
+        item.value = Some(90.0);
+        assert_eq!(rule_text(&item), "İşlemci sıcaklığı 90 °C");
+        item.value = None;
+        assert_eq!(rule_text(&item), "İşlemci sıcaklığı ? °C");
+        assert_eq!(rule_name("gpu_temp_high"), "GPU sıcaklığı");
+        assert_eq!(rule_name("cpu_temp_high"), "İşlemci sıcaklığı");
+        assert_eq!(destination("gpu_temp_high"), "monitor");
+
+        assert_eq!(threshold_unit("gpu_temp_high", "celsius"), Some("celsius"));
+        assert_eq!(threshold_unit("cpu_temp_high", "percent"), Some("celsius"));
+        assert_eq!(threshold_unit("future", "temperature"), Some("celsius"));
+        assert_eq!(threshold_unit("cpu_high", "percent"), Some("percent"));
+        assert_eq!(threshold_unit("endpoint_slow", "ms"), Some("ms"));
+        assert_eq!(threshold_unit("zombies", "count"), Some("count"));
+        assert_eq!(threshold_unit("offline", "state"), None);
+        assert_eq!(threshold_input(Some("celsius")), ("Eşik (°C) ", 30, 120));
+        assert_eq!(threshold_input(Some("percent")), ("Eşik % ", 1, 100));
+
+        let rows = rule_rows(
+            &[RuleView {
+                rule: "gpu_temp_high".into(),
+                kind: "celsius".into(),
+                threshold: Some(85.0),
+                samples: 3,
+                source: "default".into(),
+                ..RuleView::default()
+            }],
+            "workspace",
+        );
+        assert_eq!(rows[0].name, "GPU sıcaklığı");
+        assert_eq!(rows[0].unit, Some("celsius"));
+        assert_eq!(rows[0].threshold_label, "Eşik (°C) ");
+        assert_eq!((rows[0].threshold_min, rows[0].threshold_max), (30, 120));
+        assert_eq!(rows[0].max_samples, 60);
+        let json = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!(json["thresholdLabel"], "Eşik (°C) ");
+        assert_eq!(json["thresholdMax"], 120);
+    }
+
+    #[test]
     fn builds_the_context_view() {
         let v = context_view(&bundle(), None, &Utc);
         assert_eq!(v.target, "venture");
@@ -1968,10 +2104,14 @@ mod tests {
                 time: "12.12 09:59".into(),
                 cpu: "–".into(),
                 memory: "%41".into(),
-                disk: "%92".into()
+                disk: "%92".into(),
+                gpu_temp: "–".into(),
+                cpu_temp: "–".into(),
             }
         );
         assert_eq!(v.samples[1].cpu, "%12");
+        // No temperatures in this bundle: no extra columns.
+        assert!(!v.gpu_temp && !v.cpu_temp);
         assert_eq!(v.timeline.len(), 2);
         assert_eq!(v.timeline[0].kind_text, "Alarm açıldı");
         assert_eq!(v.timeline[1].kind_text, "Yönetim işlemi");

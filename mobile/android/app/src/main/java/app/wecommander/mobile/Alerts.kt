@@ -10,7 +10,16 @@ import java.util.Locale
 // AlertsScreen.kt and the loading AlertsModel.kt.
 
 /** The rules the server knows, in the order the settings show them. */
-val ALERT_RULES = listOf("disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies")
+val ALERT_RULES = listOf(
+    "disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies", "gpu_temp_high", "cpu_temp_high",
+)
+
+/** The temperature rules (INF-14): the threshold and the alert's value are °C. */
+val TEMPERATURE_ALERT_RULES = setOf("gpu_temp_high", "cpu_temp_high")
+
+/** The temperature thresholds the server takes (°C). */
+const val ALERT_MIN_TEMPERATURE_C = 30
+const val ALERT_MAX_TEMPERATURE_C = 130
 
 /** The endpoint checks' rules (P5b): the subject is the check's id, the target name its name. */
 val ENDPOINT_ALERT_RULES = setOf("endpoint_down", "endpoint_slow", "tls_expiry")
@@ -202,6 +211,10 @@ data class AlertTexts(
     val tlsExpiry: String = "",
     /** "TLS sertifikasının süresi doldu: %1$s". */
     val tlsExpired: String = "",
+    /** "GPU sıcaklığı %1$s °C". */
+    val gpuTempHigh: String = "",
+    /** "İşlemci sıcaklığı %1$s °C". */
+    val cpuTempHigh: String = "",
 )
 
 private fun number(value: Double, locale: Locale): String =
@@ -220,6 +233,8 @@ fun alertRuleText(item: AlertItem, texts: AlertTexts, locale: Locale = Locale.ge
         "service_failed" -> item.subject.takeIf { it.isNotEmpty() }?.let { fill(texts.serviceFailed, it) }
         "container_down" -> item.subject.takeIf { it.isNotEmpty() }?.let { fill(texts.containerDown, it) }
         "zombies" -> value?.let { fill(texts.zombies, number(it, locale)) }
+        "gpu_temp_high" -> texts.gpuTempHigh.takeIf { it.isNotEmpty() }?.let { fill(it, value?.let { v -> number(Math.rint(v), locale) } ?: "?") }
+        "cpu_temp_high" -> texts.cpuTempHigh.takeIf { it.isNotEmpty() }?.let { fill(it, value?.let { v -> number(Math.rint(v), locale) } ?: "?") }
         "restart_failed" -> texts.restartFailed.takeIf { it.isNotEmpty() }
         "endpoint_down" -> texts.endpointDown.takeIf { it.isNotEmpty() }?.let { fill(it, item.targetName) }
         "endpoint_slow" -> texts.endpointSlow.takeIf { it.isNotEmpty() }
@@ -262,17 +277,24 @@ data class AlertRuleView(
     /** "default", "workspace" or "target" (a per-device override). */
     val source: String,
 ) {
-    val hasThreshold: Boolean get() = kind != "state"
+    /** A temperature rule: by name, or by the kind a newer server sends. */
+    val isTemperature: Boolean get() = rule in TEMPERATURE_ALERT_RULES || kind == "celsius" || kind == "temperature" || kind == "temp"
+
+    val hasThreshold: Boolean get() = kind != "state" || isTemperature
 
     /** The most samples the server accepts for this rule. */
     val maxSamples: Int get() = when (rule) {
-        "disk_full", "cpu_high", "memory_high", "offline" -> 60
+        "disk_full", "cpu_high", "memory_high", "offline", "gpu_temp_high", "cpu_temp_high" -> 60
         "endpoint_down", "endpoint_slow" -> 10
         else -> 1
     }
 
-    /** The threshold's bounds: a percentage, or a count. */
-    val thresholdRange: IntRange get() = if (kind == "percent") 1..100 else 1..100_000
+    /** The threshold's bounds: a percentage, °C, or a count. */
+    val thresholdRange: IntRange get() = when {
+        isTemperature -> ALERT_MIN_TEMPERATURE_C..ALERT_MAX_TEMPERATURE_C
+        kind == "percent" -> 1..100
+        else -> 1..100_000
+    }
 
     companion object {
         fun from(json: JSONObject): AlertRuleView? {

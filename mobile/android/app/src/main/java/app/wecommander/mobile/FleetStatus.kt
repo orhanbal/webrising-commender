@@ -171,3 +171,81 @@ fun shortError(error: String?, max: Int = 60): String? {
     val text = error?.trim()?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     return if (text.length <= max) text else text.take(max - 1).trimEnd() + "…"
 }
+
+// ---- GPUs and temperatures (INF-14) ----
+
+/** A GPU this hot is orange on the card (the gpu_temp_high rule's warning level). */
+const val GPU_TEMP_WARNING_C = 85.0
+
+/** A GPU this hot is red on the card (the gpu_temp_high rule's critical level). */
+const val GPU_TEMP_DANGER_C = 95.0
+
+/** A CPU this hot is orange on the card (the cpu_temp_high rule's level). */
+const val CPU_TEMP_WARNING_C = 90.0
+
+/** A card shows this many GPUs, then "+N". */
+const val SHOWN_GPUS = 2
+
+/** Orange from 85 °C, red from 95 °C. */
+fun gpuTempLevel(celsius: Double?): Level = when {
+    celsius == null || celsius.isNaN() -> Level.Normal
+    celsius >= GPU_TEMP_DANGER_C -> Level.Danger
+    celsius >= GPU_TEMP_WARNING_C -> Level.Warning
+    else -> Level.Normal
+}
+
+/** Orange from 90 °C. */
+fun cpuTempLevel(celsius: Double?): Level =
+    if (celsius != null && !celsius.isNaN() && celsius >= CPU_TEMP_WARNING_C) Level.Warning else Level.Normal
+
+/** "72 °C" (rounded); null when unknown. */
+fun formatTemperature(celsius: Double?): String? =
+    celsius?.takeIf { it.isFinite() }?.let { "${Math.round(it)} °C" }
+
+/** Megabytes as gigabytes with one decimal ("8.0", the language's decimal mark). */
+fun formatGigabytes(megabytes: Double, locale: Locale = Locale.getDefault()): String =
+    String.format(locale, "%.1f", megabytes.coerceAtLeast(0.0) / 1024.0)
+
+/** VRAM: "3.2 / 8.0 GB", the total alone as "8.0 GB", null when neither is known. */
+fun formatVram(usedMb: Double?, totalMb: Double?, locale: Locale = Locale.getDefault()): String? = when {
+    usedMb != null && totalMb != null -> "${formatGigabytes(usedMb, locale)} / ${formatGigabytes(totalMb, locale)} GB"
+    totalMb != null -> "${formatGigabytes(totalMb, locale)} GB"
+    usedMb != null -> "${formatGigabytes(usedMb, locale)} GB"
+    else -> null
+}
+
+private val GPU_NAME_NOISE = listOf(
+    "(R)", "(TM)", "®", "™", "Corporation", "NVIDIA", "GeForce", "Advanced Micro Devices, Inc.", "AMD", "Intel", "[", "]",
+)
+
+/** "NVIDIA GeForce RTX 4090" is "RTX 4090": without the maker's words and trademarks, at most 24 characters; "GPU 0" when unknown. */
+fun gpuShortName(gpu: FleetGpu): String {
+    var name = gpu.name.orEmpty()
+    GPU_NAME_NOISE.forEach { name = name.replace(it, " ", ignoreCase = true) }
+    name = name.split(' ').filter(String::isNotEmpty).joinToString(" ")
+    if (name.isEmpty()) return "GPU ${gpu.index}"
+    return if (name.length > 24) name.take(23).trimEnd() + "…" else name
+}
+
+/** "RTX 4090 · 45% · 3.2 / 24.0 GB": name, use and VRAM, each when known (the temperature is shown on its own, coloured). */
+fun gpuSummary(gpu: FleetGpu, locale: Locale = Locale.getDefault()): String = listOfNotNull(
+    gpuShortName(gpu),
+    gpu.utilization?.takeIf { !it.isNaN() }?.let { formatPercent(it.coerceIn(0.0, 100.0)) },
+    formatVram(gpu.memoryUsedMb, gpu.memoryTotalMb, locale),
+).joinToString(" · ")
+
+/** The GPUs a card shows (at most [SHOWN_GPUS], by index) and how many more there are; none when offline. */
+fun shownGpus(item: FleetItem): Pair<List<FleetGpu>, Int> {
+    val health = item.health
+    if (item.status == FleetStatus.Offline || health == null) return emptyList<FleetGpu>() to 0
+    return shownGpus(health)
+}
+
+/** The GPUs of a health sample a card shows (at most [SHOWN_GPUS], by index) and how many more there are. */
+fun shownGpus(health: FleetHealth): Pair<List<FleetGpu>, Int> {
+    val sorted = health.gpus.sortedBy { it.index }
+    return sorted.take(SHOWN_GPUS) to (sorted.size - SHOWN_GPUS).coerceAtLeast(0)
+}
+
+/** "+1" when more GPUs than shown; null otherwise. */
+fun moreGpusText(more: Int): String? = if (more > 0) "+$more" else null

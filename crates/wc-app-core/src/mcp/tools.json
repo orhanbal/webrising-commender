@@ -79,7 +79,7 @@
   {
     "name": "server_overview",
     "title": "Server overview",
-    "description": "Linux server overview of the target, read-only: hostname, OS, kernel, uptime, load, CPU %, memory and swap, disks, whether a reboot is required, pending updates, process and zombie counts, and the SSH user's privilege.",
+    "description": "Linux server overview of the target, read-only: hostname, OS, kernel, uptime, load, CPU %, memory and swap, disks, whether a reboot is required, pending updates, process and zombie counts, GPUs (gpus: NVIDIA through nvidia-smi, AMD through sysfs; utilization, VRAM, temperatureC, powerW) and temperatures.cpuC (hottest CPU sensor in °C or null), and the SSH user's privilege.",
     "inputSchema": {
       "type": "object",
       "properties": { "target": { "type": "string" } },

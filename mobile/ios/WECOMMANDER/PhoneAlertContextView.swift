@@ -84,6 +84,8 @@ struct PhoneAlertContextView: View {
     private func content(_ c: ServerAlertContext) -> some View {
         Section(L.t("Son ölçümler")) {
             let samples = c.lastSamples(10)
+            let gpuTemp = ServerAlertContext.showsGpuTemp(samples)
+            let cpuTemp = ServerAlertContext.showsCpuTemp(samples)
             if samples.isEmpty {
                 Text(L.t("Bu aralıkta ölçüm yok.")).foregroundStyle(.secondary)
             } else {
@@ -93,6 +95,8 @@ struct PhoneAlertContextView: View {
                         Text(L.t("İşlemci"))
                         Text(L.t("Bellek"))
                         Text(L.t("Disk"))
+                        if gpuTemp { Text(L.t("GPU °C")) }
+                        if cpuTemp { Text(L.t("CPU °C")) }
                     }
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     ForEach(samples) { s in
@@ -101,6 +105,8 @@ struct PhoneAlertContextView: View {
                             Text(ServerAlertContexts.percentText(s.cpu))
                             Text(ServerAlertContexts.percentText(s.memory))
                             Text(ServerAlertContexts.percentText(s.disk))
+                            if gpuTemp { Text(ServerAlertContexts.temperatureText(s.gpuTemp)) }
+                            if cpuTemp { Text(ServerAlertContexts.temperatureText(s.cpuTemp)) }
                         }
                         .font(.footnote.monospacedDigit())
                     }

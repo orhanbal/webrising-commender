@@ -208,12 +208,14 @@ struct FleetCardRow: View {
                 }
             }
             if item.status == .online, let health = item.health {
-                FleetBar(title: L.t("İşlemci"), value: health.cpuPercent)
+                FleetBar(title: L.t("İşlemci"), value: health.cpuPercent, note: FleetTemperature.cpuText(health),
+                         noteLevel: FleetTemperature.cpuLevel(health.cpuTemperatureC))
                 FleetBar(title: L.t("Bellek"), value: health.memoryPercent)
                 FleetBar(title: L.t("Disk"), value: health.diskPercent)
                 if let disk = FleetMath.diskText(health) {
                     Text(disk).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
+                FleetGpuLines(health: health)
                 let parts = detailParts(health)
                 if !parts.isEmpty {
                     Text(parts.joined(separator: "  ·  ")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -543,16 +545,58 @@ struct UpdateActionButton: View {
     }
 }
 
+/// One line per graphics card (at most two, "+N GPU" for the rest): name, use, VRAM and
+/// temperature (warning from 85 °C, danger from 95 °C). Nothing when the device reported none.
+struct FleetGpuLines: View {
+    let health: FleetHealth
+
+    var body: some View {
+        let shown = FleetTemperature.shown(health)
+        if !shown.gpus.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(shown.gpus.enumerated()), id: \.offset) { _, gpu in
+                    HStack(spacing: 6) {
+                        Text(FleetTemperature.gpuText(gpu, temperature: false))
+                            .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        if let temp = FleetTemperature.celsius(gpu.temperatureC) {
+                            Text(temp).foregroundStyle(FleetBar.temperatureColor(FleetTemperature.gpuLevel(gpu.temperatureC)))
+                        }
+                    }
+                    .font(.caption.monospacedDigit())
+                }
+                if let more = FleetTemperature.moreText(shown.more) {
+                    Text(more).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
 /// A number and a simple bar: accent, warning from 75 %, danger from 90 %.
 struct FleetBar: View {
     let title: String
     let value: Double?
+    /// "CPU 72 °C" next to the number; nil: nothing.
+    var note: String? = nil
+    var noteLevel: FleetLevel = .normal
+
+    /// A temperature's colour: secondary, warning or danger.
+    static func temperatureColor(_ level: FleetLevel) -> Color {
+        switch level {
+        case .danger: return Brand.danger
+        case .warning: return Brand.warning
+        case .normal: return .secondary
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(title).font(.caption)
                 Spacer()
+                if let note {
+                    Text(note).font(.caption.monospacedDigit()).foregroundStyle(Self.temperatureColor(noteLevel))
+                }
                 Text(value.map { Percent.text($0) } ?? "–").font(.caption.monospacedDigit().weight(.semibold))
             }
             GeometryReader { geo in

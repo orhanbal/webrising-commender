@@ -17,7 +17,7 @@
 // concurrency limit and per-call timeouts. Nothing here changes a machine.
 
 import { db } from "./db.js";
-import { collectFleet, collectSshFleet, type FleetDeviceRow, type FleetItem } from "./fleet.js";
+import { collectFleet, collectSshFleet, hardwareMetrics, type FleetDeviceRow, type FleetItem } from "./fleet.js";
 import { healthFromStatus } from "./device-containers.js";
 import { servicePlatform } from "./device-services.js";
 import type { AgentAction } from "./protocol.js";
@@ -51,6 +51,11 @@ export type SampleRow = {
   diskMount: string | null;
   load1: number | null;
   swap: number | null;
+  /** P5d: the hottest GPU (°C), the busiest GPU (%), the fullest GPU memory (%), the hottest CPU sensor (°C). */
+  gpuTempMax: number | null;
+  gpuUtilMax: number | null;
+  gpuMemPct: number | null;
+  cpuTemp: number | null;
 };
 
 export type AlertTarget = { organizationId: string; deviceId: string | null; sshTargetId: string | null; name: string };
@@ -81,6 +86,8 @@ export type AlertStore = {
   /** null when an open event already exists (another instance, or a restart). */
   open(target: AlertTarget, t: Extract<Transition, { kind: "open" }>): Promise<AlertChange | null>;
   resolve(target: AlertTarget, t: Extract<Transition, { kind: "resolve" }>): Promise<AlertChange | null>;
+  /** An open warning becomes critical; null when it is not open or not a warning any more. */
+  escalate(target: AlertTarget, t: Extract<Transition, { kind: "escalate" }>): Promise<AlertChange | null>;
 };
 
 export type SamplerDeps = {
@@ -205,6 +212,7 @@ function sampleFrom(item: FleetItem, organizationId: string): SampleRow {
     diskMount: h?.diskMount ?? null,
     load1: h?.load1 ?? null,
     swap: h?.swapPercent ?? null,
+    ...hardwareMetrics(item.online ? h : null),
   };
 }
 
@@ -379,6 +387,7 @@ export async function sampleRound(deps: SamplerDeps, state: SamplerState, option
       const transitions = state.evaluator.observe(key, {
         online: sample.online,
         cpu: sample.cpu, mem: sample.mem, disk: sample.disk, diskMount: sample.diskMount,
+        gpuTemp: sample.gpuTempMax, cpuTemp: sample.cpuTemp,
       }, rules, openByKey.get(key) ?? new Set(), {
         deep: deepByKey.get(key),
         // SSH servers: "online" is the person's computer. A device being
@@ -388,7 +397,9 @@ export async function sampleRound(deps: SamplerDeps, state: SamplerState, option
       const target: AlertTarget = { organizationId: org, deviceId: sample.deviceId, sshTargetId: sample.sshTargetId, name: item.name };
       for (const t of transitions) {
         try {
-          const change = t.kind === "open" ? await deps.store.open(target, t) : await deps.store.resolve(target, t);
+          const change = t.kind === "open" ? await deps.store.open(target, t)
+            : t.kind === "escalate" ? await deps.store.escalate(target, t)
+            : await deps.store.resolve(target, t);
           if (change) changes.push(change);
         } catch (error) {
           deps.log(`alerts: could not record ${t.kind} ${t.rule}: ${error instanceof Error ? error.message.slice(0, 120) : "error"}`);
@@ -446,11 +457,14 @@ export function pgAlertStore(query: Query): AlertStore {
     },
     async insertSamples(rows) {
       await query(
-        `insert into device_metric_samples(organization_id,device_id,ssh_target_id,online,cpu,mem,disk,disk_mount,load1,swap)
-         select * from unnest($1::uuid[],$2::uuid[],$3::text[],$4::boolean[],$5::float8[],$6::float8[],$7::float8[],$8::text[],$9::float8[],$10::float8[])`,
+        `insert into device_metric_samples(organization_id,device_id,ssh_target_id,online,cpu,mem,disk,disk_mount,load1,swap,
+           gpu_temp_max,gpu_util_max,gpu_mem_pct,cpu_temp)
+         select * from unnest($1::uuid[],$2::uuid[],$3::text[],$4::boolean[],$5::float8[],$6::float8[],$7::float8[],$8::text[],$9::float8[],$10::float8[],
+           $11::float8[],$12::float8[],$13::float8[],$14::float8[])`,
         [rows.map((r) => r.organizationId), rows.map((r) => r.deviceId), rows.map((r) => r.sshTargetId), rows.map((r) => r.online),
           rows.map((r) => r.cpu), rows.map((r) => r.mem), rows.map((r) => r.disk), rows.map((r) => r.diskMount),
-          rows.map((r) => r.load1), rows.map((r) => r.swap)],
+          rows.map((r) => r.load1), rows.map((r) => r.swap),
+          rows.map((r) => r.gpuTempMax), rows.map((r) => r.gpuUtilMax), rows.map((r) => r.gpuMemPct), rows.map((r) => r.cpuTemp)],
       );
     },
     async open(target, t) {
@@ -472,6 +486,17 @@ export function pgAlertStore(query: Query): AlertStore {
       );
       const row = result.rows[0];
       return row ? changeOf(target, row, "resolved", t.rule, t.subject, row.severity, row.message, row.value ?? null) : null;
+    },
+    async escalate(target, t) {
+      const result = await query(
+        `update alert_events set severity='critical', value=$6, message=$7, updated_at=now()
+          where organization_id=$1 and device_id is not distinct from $2::uuid and ssh_target_id is not distinct from $3::text
+            and rule=$4 and subject=$5 and state<>'resolved' and severity='warning'
+          returning id`,
+        [target.organizationId, target.deviceId, target.sshTargetId, t.rule, t.subject, t.value, t.message],
+      );
+      const row = result.rows[0];
+      return row ? changeOf(target, row, "open", t.rule, t.subject, "critical", t.message, t.value) : null;
     },
   };
 }

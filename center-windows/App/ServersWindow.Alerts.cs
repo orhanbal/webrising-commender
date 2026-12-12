@@ -480,14 +480,14 @@ public sealed partial class ServersWindow
         var enabled = new ToggleSwitch { IsOn = rule.Enabled, IsEnabled = canEdit, OnContent = L.T("Açık"), OffContent = L.T("Kapalı"), MinWidth = 0, VerticalAlignment = VerticalAlignment.Bottom };
         controls.Children.Add(enabled);
         NumberBox? threshold = null;
-        if (rule.Kind != "state")
+        if (rule.Kind != "state" || Alerts.IsTemperature(rule.Rule))
         {
             threshold = new NumberBox
             {
-                Header = rule.Kind switch { "percent" => L.T("Eşik (%)"), "ms" => L.T("Eşik (ms)"), "days" => L.T("Eşik (gün)"), _ => L.T("Eşik (adet)") },
+                Header = Alerts.ThresholdHeader(rule.Rule, rule.Kind),
                 Value = rule.Threshold ?? double.NaN,
-                Minimum = 1,
-                Maximum = rule.Kind == "percent" ? 100 : 100_000,
+                Minimum = Alerts.ThresholdMinimum(rule.Rule, rule.Kind),
+                Maximum = Alerts.ThresholdMaximum(rule.Rule, rule.Kind),
                 IsEnabled = canEdit,
                 Width = 130,
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,

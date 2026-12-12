@@ -122,7 +122,11 @@ public static class Alerts
 {
     public const string Open = "open", Acknowledged = "acknowledged", Resolved = "resolved";
     public const string Warning = "warning", Critical = "critical";
-    public static readonly string[] Rules = ["disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies"];
+    public static readonly string[] Rules = ["disk_full", "cpu_high", "memory_high", "offline", "service_failed", "container_down", "zombies", "gpu_temp_high", "cpu_temp_high"];
+    /// <summary>The temperature rules (INF-14): the threshold and the alert's value are °C.</summary>
+    public static readonly string[] TemperatureRules = ["gpu_temp_high", "cpu_temp_high"];
+    /// <summary>The temperature thresholds the server takes (°C).</summary>
+    public const double MinTemperature = 30, MaxTemperature = 130;
     /// <summary>The endpoint checks' rules (P5b): the subject is the check's id, the target name its name.</summary>
     public static readonly string[] EndpointRules = ["endpoint_down", "endpoint_slow", "tls_expiry"];
     /// <summary>Resolved alerts stay in the list this long.</summary>
@@ -145,6 +149,8 @@ public static class Alerts
         "service_failed" => L.F("Servis durdu: {0}", item.Subject),
         "container_down" => L.F("Konteyner durdu: {0}", item.Subject),
         "zombies" => L.F("Zombi süreç: {0}", Percent(item.Value)),
+        "gpu_temp_high" => L.F("GPU sıcaklığı {0} °C", Percent(item.Value)),
+        "cpu_temp_high" => L.F("İşlemci sıcaklığı {0} °C", Percent(item.Value)),
         "restart_failed" => L.T("Yeniden başlatma sonrası dönmedi"),
         "endpoint_down" => L.F("Uç nokta erişilemiyor: {0}", item.Name),
         "endpoint_slow" => L.F("Uç nokta yavaş: {0} ({1} ms)", item.Name, Percent(item.Value)),
@@ -164,12 +170,30 @@ public static class Alerts
         "service_failed" => L.T("Duran servis"),
         "container_down" => L.T("Duran konteyner"),
         "zombies" => L.T("Zombi süreçler"),
+        "gpu_temp_high" => L.T("GPU sıcaklığı"),
+        "cpu_temp_high" => L.T("İşlemci sıcaklığı"),
         "restart_failed" => L.T("Dönmeyen yeniden başlatma"),
         "endpoint_down" => L.T("Erişilemeyen uç nokta"),
         "endpoint_slow" => L.T("Yavaş uç nokta"),
         "tls_expiry" => L.T("Biten TLS sertifikası"),
         _ => rule,
     };
+
+    /// <summary>A temperature rule: by name, or by the kind a newer server sends.</summary>
+    public static bool IsTemperature(string rule, string? kind = null) =>
+        TemperatureRules.Contains(rule) || kind is "celsius" or "temperature" or "temp";
+
+    /// <summary>The threshold box's header in the settings: "Eşik (%)", "Eşik (°C)", "Eşik (ms)", "Eşik (gün)" or "Eşik (adet)".</summary>
+    public static string ThresholdHeader(string rule, string kind) =>
+        IsTemperature(rule, kind) ? L.T("Eşik (°C)")
+        : kind switch { "percent" => L.T("Eşik (%)"), "ms" => L.T("Eşik (ms)"), "days" => L.T("Eşik (gün)"), _ => L.T("Eşik (adet)") };
+
+    /// <summary>The threshold box's lowest value.</summary>
+    public static double ThresholdMinimum(string rule, string kind) => IsTemperature(rule, kind) ? MinTemperature : 1;
+
+    /// <summary>The threshold box's highest value.</summary>
+    public static double ThresholdMaximum(string rule, string kind) =>
+        IsTemperature(rule, kind) ? MaxTemperature : kind == "percent" ? 100 : 100_000;
 
     public static string StateText(string state) => state switch
     {

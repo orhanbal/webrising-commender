@@ -344,8 +344,7 @@ struct PhoneAlertRuleRow: View {
                 HStack(spacing: 12) {
                     if rule.hasThreshold {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(rule.kind == "percent" ? L.t("Eşik (%)") : rule.rule == "endpoint_slow" ? L.t("Eşik (ms)")
-                                 : rule.rule == "tls_expiry" ? L.t("Eşik (gün)") : L.t("Eşik (adet)")).font(.caption).foregroundStyle(.secondary)
+                            Text(rule.unit?.label ?? L.t("Eşik (adet)")).font(.caption).foregroundStyle(.secondary)
                             TextField("", text: $threshold).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
                         }
                     }

@@ -213,7 +213,11 @@ public sealed class AlertContextWindow : Window
         else
         {
             var table = new Grid { ColumnSpacing = 24, RowSpacing = 2 };
-            for (var i = 0; i < 4; i++) table.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            // GPU and CPU temperature columns only when the samples have them (INF-14).
+            var gpuTemp = IncidentContexts.HasGpuTemp(samples);
+            var cpuTemp = IncidentContexts.HasCpuTemp(samples);
+            var columns = 4 + (gpuTemp ? 1 : 0) + (cpuTemp ? 1 : 0);
+            for (var i = 0; i < columns; i++) table.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             void Cell(int row, int column, string text, bool header = false)
             {
                 var cell = new TextBlock { Text = text, FontSize = 12, FontWeight = header ? FontWeights.SemiBold : FontWeights.Normal };
@@ -227,6 +231,10 @@ public sealed class AlertContextWindow : Window
             Cell(0, 1, L.T("İşlemci"), true);
             Cell(0, 2, L.T("Bellek"), true);
             Cell(0, 3, L.T("Disk"), true);
+            var gpuColumn = 4;
+            var cpuColumn = gpuTemp ? 5 : 4;
+            if (gpuTemp) Cell(0, gpuColumn, L.T("GPU sıcaklığı"), true);
+            if (cpuTemp) Cell(0, cpuColumn, L.T("İşlemci sıcaklığı"), true);
             for (var i = 0; i < samples.Count; i++)
             {
                 var s = samples[i];
@@ -235,6 +243,8 @@ public sealed class AlertContextWindow : Window
                 Cell(i + 1, 1, IncidentContexts.Percent(s.Cpu));
                 Cell(i + 1, 2, IncidentContexts.Percent(s.Memory));
                 Cell(i + 1, 3, IncidentContexts.Percent(s.Disk));
+                if (gpuTemp) Cell(i + 1, gpuColumn, IncidentContexts.Temperature(s.GpuTempMax));
+                if (cpuTemp) Cell(i + 1, cpuColumn, IncidentContexts.Temperature(s.CpuTemp));
             }
             _body.Children.Add(Card(table));
         }

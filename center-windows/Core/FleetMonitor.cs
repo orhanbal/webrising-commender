@@ -39,6 +39,31 @@ public sealed class FleetHealth
     [JsonPropertyName("hostname")] public string? Hostname { get; set; }
     /// <summary>"Linux 24.04 Ubuntu", "Windows 11 Pro", "Ubuntu 24.04 LTS" (null: not known, or an older gateway).</summary>
     [JsonPropertyName("osVersion")] public string? OsVersion { get; set; }
+    /// <summary>The graphics cards (at most 16; null or empty: none, not known, or an older agent).</summary>
+    [JsonPropertyName("gpus")] public List<FleetGpu>? Gpus { get; set; }
+    /// <summary>The hottest CPU sensor (null: not known, or an older agent).</summary>
+    [JsonPropertyName("temperatures")] public FleetTemperatures? Temperatures { get; set; }
+}
+
+/// <summary>One graphics card of a device (each number null when not known).</summary>
+public sealed class FleetGpu
+{
+    [JsonPropertyName("index")] public int Index { get; set; }
+    [JsonPropertyName("name")] public string? Name { get; set; }
+    /// <summary>nvidia, amd, intel, apple or other.</summary>
+    [JsonPropertyName("vendor")] public string? Vendor { get; set; }
+    /// <summary>0..100.</summary>
+    [JsonPropertyName("utilization")] public double? Utilization { get; set; }
+    [JsonPropertyName("memoryUsedMb")] public double? MemoryUsedMb { get; set; }
+    [JsonPropertyName("memoryTotalMb")] public double? MemoryTotalMb { get; set; }
+    [JsonPropertyName("temperatureC")] public double? TemperatureC { get; set; }
+    [JsonPropertyName("powerW")] public double? PowerW { get; set; }
+}
+
+/// <summary>The device's temperatures (°C; null when not known).</summary>
+public sealed class FleetTemperatures
+{
+    [JsonPropertyName("cpuC")] public double? CpuC { get; set; }
 }
 
 /// <summary>One device of the account on the İzleme page.</summary>
@@ -111,6 +136,25 @@ public static class FleetMonitor
 
     /// <summary>The İzleme page's refresh: every 3 s while an update runs, else every 5 s.</summary>
     public static TimeSpan VisibleInterval(bool updating) => updating ? UpdatingEvery : VisibleEvery;
+
+    /// <summary>A GPU this hot is orange on the card, and red from <see cref="GpuTempDangerAt"/> (the gpu_temp_high rule's levels).</summary>
+    public const double GpuTempWarningAt = 85;
+    public const double GpuTempDangerAt = 95;
+    /// <summary>A CPU this hot is orange on the card (the cpu_temp_high rule's level).</summary>
+    public const double CpuTempWarningAt = 90;
+    /// <summary>The cards show this many GPUs, then "+N".</summary>
+    public const int ShownGpus = 2;
+
+    /// <summary>The colour level of a GPU temperature: orange from 85 °C, red from 95 °C.</summary>
+    public static FleetLevel GpuTempLevel(double? celsius) =>
+        celsius is not { } c || double.IsNaN(c) ? FleetLevel.Normal
+        : c >= GpuTempDangerAt ? FleetLevel.Danger
+        : c >= GpuTempWarningAt ? FleetLevel.Warning
+        : FleetLevel.Normal;
+
+    /// <summary>The colour level of a CPU temperature: orange from 90 °C.</summary>
+    public static FleetLevel CpuTempLevel(double? celsius) =>
+        celsius is { } c && !double.IsNaN(c) && c >= CpuTempWarningAt ? FleetLevel.Warning : FleetLevel.Normal;
 
     public static FleetLevel Level(double? percent) =>
         percent is not { } p || double.IsNaN(p) ? FleetLevel.Normal
@@ -230,6 +274,56 @@ public static class FleetText
     /// <summary>"1.2 MB/s"; empty when there is no rate yet.</summary>
     public static string Rate(double? bytesPerSecond, CultureInfo? culture = null) =>
         bytesPerSecond is { } r && !double.IsNaN(r) ? Bytes(r, culture) + "/s" : "";
+
+    /// <summary>"72 °C" (rounded); empty when not known.</summary>
+    public static string Temperature(double? celsius) =>
+        celsius is { } c && !double.IsNaN(c) && !double.IsInfinity(c)
+            ? Math.Round(c, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) + " °C"
+            : "";
+
+    /// <summary>"CPU 72 °C"; empty when not known.</summary>
+    public static string CpuTemperature(double? celsius) => Temperature(celsius) is { Length: > 0 } t ? "CPU " + t : "";
+
+    /// <summary>Megabytes as gigabytes with one decimal ("8.0"), the language's decimal mark.</summary>
+    public static string Gigabytes(double megabytes, CultureInfo? culture = null) =>
+        (Math.Max(0, megabytes) / 1024).ToString("0.0", culture ?? L.Culture);
+
+    /// <summary>VRAM: "3.2 / 8.0 GB", "8.0 GB" with the total alone, empty when neither is known.</summary>
+    public static string Vram(double? usedMb, double? totalMb, CultureInfo? culture = null)
+    {
+        static bool Known(double? v) => v is { } x && !double.IsNaN(x) && !double.IsInfinity(x);
+        if (Known(usedMb) && Known(totalMb)) return Gigabytes(usedMb!.Value, culture) + " / " + Gigabytes(totalMb!.Value, culture) + " GB";
+        if (Known(totalMb)) return Gigabytes(totalMb!.Value, culture) + " GB";
+        if (Known(usedMb)) return Gigabytes(usedMb!.Value, culture) + " GB";
+        return "";
+    }
+
+    /// <summary>
+    /// The GPU's short name: without the maker's words and trademarks
+    /// ("NVIDIA GeForce RTX 4090" is "RTX 4090"), at most 24 characters;
+    /// "GPU 0" when the name is not known.
+    /// </summary>
+    public static string GpuName(FleetGpu gpu)
+    {
+        var name = gpu.Name ?? "";
+        foreach (var noise in new[] { "(R)", "(TM)", "(tm)", "®", "™", "Corporation", "NVIDIA", "GeForce", "Advanced Micro Devices, Inc.", "AMD", "Intel", "[", "]" })
+            name = name.Replace(noise, " ", StringComparison.OrdinalIgnoreCase);
+        name = string.Join(" ", name.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (name.Length == 0) return "GPU " + gpu.Index.ToString(CultureInfo.InvariantCulture);
+        return name.Length > 24 ? name[..23].TrimEnd() + "…" : name;
+    }
+
+    /// <summary>"RTX 4090 · %45 · 3,2 / 24,0 GB": name, use and VRAM, each when known (the temperature is shown on its own, coloured).</summary>
+    public static string GpuSummary(FleetGpu gpu, CultureInfo? culture = null)
+    {
+        var parts = new List<string> { GpuName(gpu) };
+        if (gpu.Utilization is { } u && !double.IsNaN(u)) parts.Add(Percent(Math.Clamp(u, 0, 100)));
+        if (Vram(gpu.MemoryUsedMb, gpu.MemoryTotalMb, culture) is { Length: > 0 } vram) parts.Add(vram);
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>"+1" when more GPUs than shown; empty otherwise.</summary>
+    public static string MoreGpus(int more) => more > 0 ? "+" + more.ToString(CultureInfo.InvariantCulture) : "";
 
     /// <summary>"C:\ · 120 GB boş".</summary>
     public static string Disk(FleetHealth health)
@@ -585,6 +679,18 @@ public static class FleetView
         if (!Known(h.Load5) || !Known(h.Load15)) return h.Load1!.Value.ToString("0.00", culture);
         return string.Join(" / ", new[] { h.Load1, h.Load5, h.Load15 }.Select(v => v!.Value.ToString("0.00", culture)));
     }
+
+    /// <summary>The GPUs a card shows (at most two, by index) and how many more there are; none for an offline device.</summary>
+    public static (List<FleetGpu> Shown, int More) Gpus(FleetItem item)
+    {
+        if (StatusOf(item) == FleetStatus.Offline || item.Health?.Gpus is not { Count: > 0 } gpus) return ([], 0);
+        var all = gpus.Where(g => g is not null).OrderBy(g => g.Index).ToList();
+        return (all.Take(FleetMonitor.ShownGpus).ToList(), Math.Max(0, all.Count - FleetMonitor.ShownGpus));
+    }
+
+    /// <summary>The CPU temperature next to the CPU use (null: not known, or offline).</summary>
+    public static double? CpuTemperature(FleetItem item) =>
+        StatusOf(item) != FleetStatus.Offline && item.Health?.Temperatures?.CpuC is { } c && !double.IsNaN(c) ? c : null;
 
     /// <summary>The first IP address, or null.</summary>
     public static string? FirstAddress(FleetHealth? h) => h?.Addresses?.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a));

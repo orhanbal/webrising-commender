@@ -51,6 +51,13 @@ pub use security::{
     SecurityCheck, SecuritySummary, CHECK_IDS, FAILED_LOGINS_CRITICAL, FAILED_LOGINS_WARN,
     MAX_DETAIL, MAX_PORTS, ROOT_NOTE,
 };
+mod hardware;
+pub use hardware::{
+    cpu_temperature, from_sections as hardware_from_sections, gpus_from, hardware_script,
+    parse_drm_lines, parse_hwmon_lines, parse_nvidia_smi, parse_thermal_lines, read_sysfs, DrmCard,
+    Gpu, HwmonSensor, Temperatures, ThermalZone, MAX_GPUS, NVIDIA_SMI_ARGS,
+    NVIDIA_SMI_TIMEOUT_SECS,
+};
 mod timers;
 pub use timers::{
     action_command, cron_unreadable, delete_command, timer_action, timer_create, timer_delete,
@@ -151,6 +158,11 @@ pub struct Overview {
     /// "root", "sudo" or "" (changes are not possible).
     pub privilege: String,
     pub docker: bool,
+    /// NVIDIA (nvidia-smi) and AMD (sysfs) GPUs; [] when there are none or
+    /// nothing could be read.
+    pub gpus: Vec<Gpu>,
+    /// The hottest CPU sensor (hwmon, else thermal zones); null when unknown.
+    pub temperatures: Temperatures,
 }
 
 const OVERVIEW: &str = r#"echo @@host; hostname
@@ -172,7 +184,8 @@ echo @@docker; command -v docker >/dev/null 2>&1 && echo yes
 "#;
 
 pub async fn overview<S: Shell>(sh: &S) -> Result<Overview, String> {
-    Ok(parse_overview(&run(sh, OVERVIEW, 30).await?))
+    let script = format!("{OVERVIEW}{}", hardware_script(""));
+    Ok(parse_overview(&run(sh, &script, 30).await?))
 }
 
 fn cpu_times(line: &str) -> Option<(u64, u64)> {
@@ -273,6 +286,7 @@ fn parse_overview(text: &str) -> Overview {
     let mut p = first(&s, "procs").split_whitespace();
     o.processes = p.next().and_then(|x| x.parse().ok()).unwrap_or(0);
     o.zombies = p.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    (o.gpus, o.temperatures) = hardware::from_sections(&s);
     o
 }
 
@@ -1322,6 +1336,18 @@ mod tests {
         assert_eq!(o.uptime_secs, 3_672_000);
         assert!(o.docker);
         assert_eq!(o.privilege, "root");
+        assert!(o.gpus.is_empty() && o.temperatures.cpu_c.is_none());
+        let v = serde_json::to_value(&o).unwrap();
+        assert_eq!(v["gpus"], serde_json::json!([]));
+        assert_eq!(v["temperatures"], serde_json::json!({"cpuC": null}));
+        let hw = format!(
+            "{text}@@nvsmi\n{}@@hwmon\nk10temp|Tctl|71250\n@@thermal\nacpitz|30000\n@@drm\n",
+            hardware::tests::NVIDIA_CSV
+        );
+        let o = parse_overview(&hw);
+        assert_eq!(o.gpus.len(), 2);
+        assert_eq!(o.gpus[0].temperature_c, Some(71.0));
+        assert_eq!(o.temperatures.cpu_c, Some(71.3));
     }
 
     #[test]
@@ -1408,7 +1434,8 @@ mod tests {
             sm.cpu_total > 0 && sm.mem_total_kb > 0 && sm.root_used_kb > 0,
             "{sm:?}"
         );
-        let o = parse_overview(&local(OVERVIEW));
+        let o = parse_overview(&local(&format!("{OVERVIEW}{}", hardware_script(""))));
+        assert!(o.gpus.len() <= MAX_GPUS);
         assert!(
             o.cpus >= 1 && o.mem_total_kb > 0 && o.uptime_secs > 0,
             "{o:?}"

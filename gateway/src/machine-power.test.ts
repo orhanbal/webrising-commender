@@ -232,6 +232,7 @@ test("the offline alert stays quiet while a planned restart runs, and fires for 
         lastOnline: async () => [], overrides: async () => [], openEvents: async () => open, insertSamples: async () => {},
         open: async (target, t) => { const c = { ...target, id: "e", rule: t.rule, subject: t.subject, severity: t.severity, state: "open", message: t.message, value: t.value } as AlertChange; opened.push(c); open.push({ organization_id: ORG, device_id: DEV, ssh_target_id: null, rule: t.rule, subject: "" }); return c; },
         resolve: async () => null,
+        escalate: async () => null,
       },
       now: () => Date.now(), log: () => {},
     };

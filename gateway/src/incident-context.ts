@@ -157,7 +157,9 @@ export type IncidentTarget = {
 
 export type TimelineKind = "alert_opened" | "alert_resolved" | "alert_acknowledged" | "power" | "control" | "offline" | "online";
 export type TimelineEntry = { at: string; kind: TimelineKind; text: string; ref: Record<string, unknown> };
-export type MetricPoint = { at: string; cpu: number | null; memory: number | null; disk: number | null; load1: number | null; swap: number | null; online: boolean };
+export type MetricPoint = { at: string; cpu: number | null; memory: number | null; disk: number | null; load1: number | null; swap: number | null; online: boolean;
+  /** P5d, only when the sample has them: hottest GPU °C, busiest GPU %, fullest GPU memory %, hottest CPU sensor °C. */
+  gpuTempMax?: number; gpuUtilMax?: number; gpuMemPct?: number; cpuTemp?: number };
 export type LogLine = { at: string | null; unit?: string; priority?: string; text: string };
 type Section<T> = T | { error: string };
 
@@ -191,7 +193,8 @@ type AlertEventRow = { id: string; rule: string; subject: string; severity: stri
 type PowerOpRow = { id: string; action: string; requested_by: string; requested_at: unknown; state: string;
   went_down_at: unknown; back_at: unknown; updated_at: unknown; error: string | null };
 type AuditRow = { id: string | number; actor: string; tool: string; outcome: string; created_at: unknown };
-type SampleRow = { at: unknown; online: boolean; cpu: number | null; mem: number | null; disk: number | null; load1: number | null; swap: number | null };
+type SampleRow = { at: unknown; online: boolean; cpu: number | null; mem: number | null; disk: number | null; load1: number | null; swap: number | null;
+  gpu_temp_max?: number | null; gpu_util_max?: number | null; gpu_mem_pct?: number | null; cpu_temp?: number | null };
 
 const inWindow = (at: string | null, from: number, to: number) => {
   if (!at) return false;
@@ -252,7 +255,12 @@ export function downsample<T>(items: T[], max = INCIDENT_MAX_POINTS): T[] {
 
 export function metricPoints(samples: SampleRow[]): MetricPoint[] {
   const points = samples
-    .map((s) => ({ at: iso(s.at)!, cpu: num(s.cpu), memory: num(s.mem), disk: num(s.disk), load1: num(s.load1), swap: num(s.swap), online: Boolean(s.online) }))
+    .map((s): MetricPoint => {
+      const point: MetricPoint = { at: iso(s.at)!, cpu: num(s.cpu), memory: num(s.mem), disk: num(s.disk), load1: num(s.load1), swap: num(s.swap), online: Boolean(s.online) };
+      const extra = { gpuTempMax: num(s.gpu_temp_max), gpuUtilMax: num(s.gpu_util_max), gpuMemPct: num(s.gpu_mem_pct), cpuTemp: num(s.cpu_temp) };
+      for (const [key, value] of Object.entries(extra) as Array<[keyof typeof extra, number | null]>) if (value !== null) point[key] = value;
+      return point;
+    })
     .filter((p) => p.at)
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   return downsample(points);
@@ -284,7 +292,7 @@ async function storedData(query: Query, organizationId: string, target: Incident
         order by created_at desc limit 200`,
       [organizationId, deviceId, sshId, from, to, [...CONTROL_TOOLS]]),
     query(
-      `select at,online,cpu,mem,disk,load1,swap from device_metric_samples
+      `select at,online,cpu,mem,disk,load1,swap,gpu_temp_max,gpu_util_max,gpu_mem_pct,cpu_temp from device_metric_samples
         where organization_id=$1 and ${scope} and at between $4 and $5
         order by at asc limit 20000`,
       [organizationId, deviceId, sshId, from, to]),
@@ -323,6 +331,9 @@ export function healthNow(h: FleetHealth) {
     processCount: num(h.processCount),
     hostname: cleanOrNull(h.hostname, 255),
     osVersion: cleanOrNull(h.osVersion, 120),
+    // P5d: graphics cards (names are the machine's words, cleaned) and the CPU temperature.
+    gpus: (h.gpus ?? []).map((g) => ({ ...g, name: cleanText(g.name, 120) })),
+    temperatures: { cpuC: num(h.temperatures?.cpuC) },
   };
 }
 

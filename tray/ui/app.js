@@ -335,9 +335,13 @@ function uptime(seconds) {
   return d > 0 ? `${d} g ${h} sa` : h > 0 ? `${h} sa ${m} dk` : `${m} dk`;
 }
 
-function meter(label, value, extra) {
+function meter(label, value, extra, note, noteTone) {
   return el("div", { class: "meter" },
-    el("div", { class: "meter-head" }, el("span", {}, label), el("strong", { class: level(value) }, pct(value))),
+    el("div", { class: "meter-head" }, el("span", {}, label),
+      el("span", {},
+        // "CPU 72 °C" next to the usage (orange from 90 °C).
+        note ? el("span", { class: noteTone === "bad" ? "dangertext" : noteTone === "warn" ? "warn" : "muted" }, note + "  ") : null,
+        el("strong", { class: level(value) }, pct(value)))),
     el("div", { class: "bar" }, el("span", { class: level(value), style: `width:${Math.max(0, Math.min(100, value || 0))}%` })),
     extra ? el("div", { class: "small muted ellipsis" }, extra) : null);
 }
@@ -389,9 +393,18 @@ function monitorCard(c) {
   if (stateName === "online" && h) {
     const disk = [h.diskMount, h.diskAvailableBytes != null ? bytes(h.diskAvailableBytes) + " boş" : null].filter(Boolean).join(" · ");
     body.push(el("div", { class: "meters" },
-      meter("İşlemci", h.cpuPercent),
+      meter("İşlemci", h.cpuPercent, null, c.cpuTemp, c.cpuTempTone),
       meter("Bellek", h.memoryPercent, h.memoryTotalBytes ? bytes(h.memoryTotalBytes) : null),
       meter("Disk", h.diskPercent, disk)));
+    // One line per graphics card (at most two, "+N GPU"); the temperature orange from 85 °C, red from 95 °C.
+    const gpus = c.gpuLines || [];
+    if (gpus.length) {
+      body.push(el("div", { class: "small muted gpus" },
+        ...gpus.map((g) => el("div", { class: "ellipsis", title: g.text },
+          g.text,
+          g.temp ? el("span", g.tone === "bad" ? { class: "dangertext" } : g.tone === "warn" ? { class: "warn" } : {}, " · " + g.temp) : null)),
+        c.gpuMore ? el("div", {}, c.gpuMore) : null));
+    }
     if ((c.cpuHistory || []).some((v) => v != null)) {
       body.push(el("div", { class: "sparkrow" }, sparkline(c.cpuHistory, c.memoryHistory),
         el("div", { class: "small muted legend" }, el("span", { class: "k cpu" }, "İşlemci"), el("span", { class: "k mem" }, "Bellek"), " · son 10 dk")));
@@ -2883,8 +2896,10 @@ function renderAlertDetail() {
     if (v.partial) parts.push(el("p", { class: "small warntext" }, "Bazı bölümler alınamadı"));
     parts.push(detailSection("Son ölçümler", v.samples.length
       ? el("table", { class: "proctable" },
-          el("thead", {}, el("tr", {}, el("th", {}, "Saat"), el("th", { class: "num" }, "İşlemci"), el("th", { class: "num" }, "Bellek"), el("th", { class: "num" }, "Disk"))),
-          el("tbody", {}, ...v.samples.map((s) => el("tr", {}, el("td", {}, s.time), el("td", { class: "num" }, s.cpu), el("td", { class: "num" }, s.memory), el("td", { class: "num" }, s.disk)))))
+          el("thead", {}, el("tr", {}, el("th", {}, "Saat"), el("th", { class: "num" }, "İşlemci"), el("th", { class: "num" }, "Bellek"), el("th", { class: "num" }, "Disk"),
+            v.gpuTemp ? el("th", { class: "num" }, "GPU °C") : null, v.cpuTemp ? el("th", { class: "num" }, "CPU °C") : null)),
+          el("tbody", {}, ...v.samples.map((s) => el("tr", {}, el("td", {}, s.time), el("td", { class: "num" }, s.cpu), el("td", { class: "num" }, s.memory), el("td", { class: "num" }, s.disk),
+            v.gpuTemp ? el("td", { class: "num" }, s.gpuTemp) : null, v.cpuTemp ? el("td", { class: "num" }, s.cpuTemp) : null))))
       : el("p", { class: "small muted" }, "Bu aralıkta ölçüm yok.")));
     parts.push(detailSection("Zaman çizelgesi", v.timeline.length
       ? el("ul", { class: "list" }, ...v.timeline.map((e) => el("li", { class: "small" },
@@ -2963,8 +2978,10 @@ function mutesCard(v) {
 
 function ruleCard(r, scopeKey, canEdit) {
   const enabled = el("input", { type: "checkbox", checked: r.enabled, disabled: !canEdit || alerts.busy });
-  const threshold = r.kind === "state" ? null
-    : el("input", { type: "number", min: "1", max: r.kind === "percent" ? "100" : "100000", value: r.threshold == null ? "" : String(r.threshold),
+  // unit/thresholdMin/thresholdMax/thresholdLabel come from the app (alerts.rs); the kind is the fallback.
+  const hasThreshold = r.unit !== undefined ? r.unit != null : r.kind !== "state";
+  const threshold = !hasThreshold ? null
+    : el("input", { type: "number", min: String(r.thresholdMin || 1), max: String(r.thresholdMax || (r.kind === "percent" ? 100 : 100000)), value: r.threshold == null ? "" : String(r.threshold),
         disabled: !canEdit || alerts.busy, "aria-label": "Eşik", style: "width: 72px" });
   const samples = el("input", { type: "number", min: "1", max: String(r.maxSamples), value: String(r.samples),
     disabled: !canEdit || alerts.busy, "aria-label": "Art arda ölçüm", style: "width: 56px",
@@ -2985,7 +3002,7 @@ function ruleCard(r, scopeKey, canEdit) {
       el("span", { class: "badge" }, r.severityText + " · " + r.sourceText)),
     el("div", { class: "row" },
       el("label", { class: "inline small" }, enabled, " Açık"),
-      threshold ? el("label", { class: "inline small" }, r.kind === "percent" ? "Eşik % " : r.rule === "endpoint_slow" ? "Eşik (ms) " : r.rule === "tls_expiry" ? "Eşik (gün) " : "Eşik ", threshold) : null,
+      threshold ? el("label", { class: "inline small" }, r.thresholdLabel || (r.kind === "percent" ? "Eşik % " : r.rule === "endpoint_slow" ? "Eşik (ms) " : r.rule === "tls_expiry" ? "Eşik (gün) " : "Eşik "), threshold) : null,
       el("label", { class: "inline small" }, "Art arda ölçüm ", samples)),
     canEdit
       ? el("div", { class: "row" },

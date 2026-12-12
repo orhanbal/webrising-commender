@@ -137,16 +137,24 @@ fun AlertDetailsScreen(item: AlertItem, state: AlertsState, modifier: Modifier) 
         if (samples.isEmpty()) {
             Text(stringResource(R.string.alert_details_no_samples), style = MaterialTheme.typography.bodySmall, color = muted)
         } else {
+            // GPU and CPU temperature columns only when the samples have them (INF-14).
+            val gpuTemp = hasGpuTemp(samples)
+            val cpuTemp = hasCpuTemp(samples)
             DetailsCard {
                 SampleRow(
                     stringResource(R.string.alert_details_time), stringResource(R.string.alert_details_cpu),
-                    stringResource(R.string.alert_details_memory), stringResource(R.string.alert_details_disk), header = true,
+                    stringResource(R.string.alert_details_memory), stringResource(R.string.alert_details_disk),
+                    gpuTemp = if (gpuTemp) stringResource(R.string.alert_details_gpu_temp) else null,
+                    cpuTemp = if (cpuTemp) stringResource(R.string.alert_details_cpu_temp) else null,
+                    header = true,
                 )
                 val offline = stringResource(R.string.alert_details_kind_offline)
                 samples.forEach { s ->
                     SampleRow(
                         detailsTime(s.at) + if (s.online == false) " · $offline" else "",
                         incidentPercent(s.cpu), incidentPercent(s.memory), incidentPercent(s.disk),
+                        gpuTemp = if (gpuTemp) incidentTemperature(s.gpuTempMax) else null,
+                        cpuTemp = if (cpuTemp) incidentTemperature(s.cpuTemp) else null,
                     )
                 }
             }
@@ -223,14 +231,26 @@ private fun DetailsCard(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SampleRow(time: String, cpu: String, memory: String, disk: String, header: Boolean = false) {
+private fun SampleRow(
+    time: String,
+    cpu: String,
+    memory: String,
+    disk: String,
+    gpuTemp: String? = null,
+    cpuTemp: String? = null,
+    header: Boolean = false,
+) {
     val style = if (header) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall
     val weight = if (header) FontWeight.SemiBold else FontWeight.Normal
+    // Narrower columns when the temperature columns are there too.
+    val column = if (gpuTemp != null || cpuTemp != null) 52.dp else 64.dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(time, style = style, fontWeight = weight, modifier = Modifier.weight(1f))
-        Text(cpu, style = style, fontWeight = weight, modifier = Modifier.width(64.dp))
-        Text(memory, style = style, fontWeight = weight, modifier = Modifier.width(64.dp))
-        Text(disk, style = style, fontWeight = weight, modifier = Modifier.width(64.dp))
+        Text(cpu, style = style, fontWeight = weight, modifier = Modifier.width(column))
+        Text(memory, style = style, fontWeight = weight, modifier = Modifier.width(column))
+        Text(disk, style = style, fontWeight = weight, modifier = Modifier.width(column))
+        gpuTemp?.let { Text(it, style = style, fontWeight = weight, modifier = Modifier.width(column)) }
+        cpuTemp?.let { Text(it, style = style, fontWeight = weight, modifier = Modifier.width(column)) }
     }
 }
 
