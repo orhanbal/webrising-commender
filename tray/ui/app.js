@@ -855,12 +855,13 @@ function closeProcs() {
   leaveScreen("procScreen");
 }
 
-// A device screen (Süreçler, Terminal, Dosyalar, Yapay zekâ yetkileri) takes the whole panel; only
+// A device screen (Süreçler, Konteynerler, Terminal, Dosyalar, Yapay zekâ yetkileri) takes the whole panel; only
 // one is open at a time.
-const SCREENS = ["procScreen", "termScreen", "fileScreen", "permScreen"];
+const SCREENS = ["procScreen", "ctrScreen", "termScreen", "fileScreen", "permScreen"];
 
 function enterScreen(id) {
   if (id !== "procScreen") closeProcs();
+  if (id !== "ctrScreen") closeCtrs();
   if (id !== "termScreen") closeTerm();
   if (id !== "fileScreen") closeFiles();
   if (id !== "permScreen") closePerms();
@@ -979,6 +980,222 @@ $("procSearch").addEventListener("input", reviewProcs);
 $("procSort").addEventListener("change", () => { procs.sort = $("procSort").value; reviewProcs(); });
 $("procConfirmNo").addEventListener("click", () => { procs.confirm = null; renderProcs(); });
 $("procConfirmYes").addEventListener("click", killProc);
+
+// ---- Konteynerler: one device's Docker containers (containers.rs groups, sorts and words them) ----
+const ctrs = {
+  device: null, timer: null, view: null, loading: false, busy: false, confirm: null, notice: null, noticeTimer: null,
+  log: null, logView: null, logLoading: false,
+};
+
+function ctrsOpen() { return !!ctrs.device; }
+
+// Opened from an online agent device (İzleme card or Cihazlar list), like
+// Süreçler: the screen takes the whole panel until "←" or Esc.
+function openCtrs(device) {
+  ctrs.device = { id: device.id, name: device.name };
+  ctrs.view = null; ctrs.confirm = null; ctrs.notice = null; ctrs.busy = false;
+  ctrs.log = null; ctrs.logView = null;
+  enterScreen("ctrScreen");
+  renderCtrs();
+  loadCtrs(false);
+  restartCtrTimer(10);
+}
+
+function closeCtrs() {
+  if (!ctrsOpen()) return;
+  ctrs.device = null; ctrs.view = null; ctrs.confirm = null; ctrs.notice = null; ctrs.log = null; ctrs.logView = null;
+  clearInterval(ctrs.timer); ctrs.timer = null;
+  clearTimeout(ctrs.noticeTimer);
+  invoke("containers_close").catch(() => {});
+  leaveScreen("ctrScreen");
+}
+
+// Esc and "←": from the logs back to the list, then out.
+function ctrsBack() {
+  if (ctrs.log) { ctrs.log = null; ctrs.logView = null; renderCtrs(); return; }
+  closeCtrs();
+}
+
+function restartCtrTimer(seconds) {
+  clearInterval(ctrs.timer);
+  // The list only; the logs are read on "Yenile".
+  ctrs.timer = setInterval(() => { if (ctrsOpen() && !ctrs.log && !document.hidden) loadCtrs(true); }, Math.max(2, seconds) * 1000);
+}
+
+async function loadCtrs(auto) {
+  if (!ctrsOpen() || ctrs.loading) return;
+  ctrs.loading = true;
+  const id = ctrs.device.id;
+  try {
+    const view = await invoke("containers_load", { id, auto });
+    if (ctrsOpen() && ctrs.device.id === id) {
+      if (!ctrs.view || ctrs.view.refreshSecs !== view.refreshSecs) restartCtrTimer(view.refreshSecs || 10);
+      ctrs.view = view;
+    }
+  } catch (error) {
+    if (ctrsOpen() && ctrs.device.id === id) ctrs.view = { error: errorText(error), groups: [], notices: [], title: "Konteynerler — " + ctrs.device.name };
+  } finally {
+    ctrs.loading = false;
+  }
+  renderCtrs();
+}
+
+const CTR_ACTION_LABELS = { start: "Başlat", stop: "Durdur", restart: "Yeniden başlat" };
+
+function pill(text, kind) {
+  return text ? el("span", { class: "pill " + (kind || "muted") }, text) : null;
+}
+
+function ctrRow(r, admin) {
+  const buttons = [el("button", { class: "ghost mini", title: "Son log satırları", onclick: () => openCtrLog(r) }, "Loglar")];
+  // Admins only (the server refuses the others with 403 anyway).
+  if (admin) {
+    for (const action of r.actions || []) {
+      buttons.push(el("button", {
+        class: "ghost mini", disabled: ctrs.busy,
+        onclick: () => askCtrAction(r, action),
+      }, CTR_ACTION_LABELS[action] || action));
+    }
+  }
+  return el("div", { class: "ctrrow" },
+    el("div", { class: "grow" },
+      el("div", { class: "ellipsis", title: r.name },
+        el("strong", {}, r.name), pill(r.stateText, r.stateClass), pill(r.healthText, r.healthClass)),
+      el("div", { class: "small muted ellipsis", title: r.image }, r.image || "—"),
+      r.detail ? el("div", { class: "small muted ellipsis", title: r.detail }, r.detail) : null),
+    el("div", { class: "row tight" }, ...buttons));
+}
+
+function renderCtrs() {
+  if (!ctrsOpen()) return;
+  const inLog = !!ctrs.log;
+  $("ctrList").hidden = inLog;
+  $("ctrLogs").hidden = !inLog;
+  if (inLog) { renderCtrLog(); return; }
+  const v = ctrs.view;
+  $("ctrTitle").textContent = (v && v.title) || "Konteynerler — " + ctrs.device.name;
+  const loading = !v || v.loading;
+  $("ctrStatus").textContent = loading
+    ? "Konteynerler okunuyor…"
+    : v.error ? "" : [v.summaryText, v.observedText].filter(Boolean).join(" · ");
+  $("ctrWarn").hidden = !(v && !v.error && v.warnText);
+  $("ctrWarn").textContent = (v && v.warnText) || "";
+  $("ctrNotices").replaceChildren(...((v && !v.error && v.notices) || []).map((n) => el("p", { class: "small warntext" }, n)));
+  const notice = noticeNode(ctrs.notice);
+  $("ctrNotice").hidden = !notice;
+  $("ctrNotice").replaceChildren(...(notice ? [notice] : []));
+  const c = ctrs.confirm;
+  $("ctrConfirm").hidden = !c;
+  if (c) {
+    $("ctrConfirmTitle").firstElementChild.textContent = c.title;
+    $("ctrConfirmText").textContent = c.text;
+    $("ctrConfirmYes").className = c.danger ? "danger" : "primary";
+    $("ctrConfirmYes").textContent = ctrs.busy ? c.busy : c.button;
+  }
+  $("ctrConfirmYes").disabled = ctrs.busy;
+  $("ctrError").hidden = !(v && v.error);
+  $("ctrError").textContent = (v && v.error) || "";
+  const groups = (v && !v.error && v.groups) || [];
+  $("ctrEmpty").hidden = loading || !!v.error || groups.length > 0;
+  $("ctrEmpty").textContent = (v && v.emptyText) || "Bu cihazda konteyner yok.";
+  const admin = canUpdate();
+  $("ctrGroups").replaceChildren(...groups.flatMap((g) => [
+    el("div", { class: "ctrgroup ellipsis", title: g.compose ? "Compose projesi" : null }, g.title),
+    ...g.rows.map((r) => ctrRow(r, admin))]));
+}
+
+async function askCtrAction(r, action) {
+  if (ctrs.busy) return;
+  ctrs.confirm = null;
+  try {
+    const texts = await invoke("container_confirm", { action, name: r.name });
+    ctrs.confirm = Object.assign({ row: r, action }, texts);
+    showCtrNotice(null);
+  } catch (error) {
+    showCtrNotice({ ok: false, text: errorText(error) });
+  }
+  renderCtrs();
+}
+
+function showCtrNotice(notice) {
+  ctrs.notice = notice;
+  clearTimeout(ctrs.noticeTimer);
+  // A success shows briefly; a failure stays until the next action.
+  if (notice && notice.ok) ctrs.noticeTimer = setTimeout(() => { if (ctrs.notice === notice) { ctrs.notice = null; renderCtrs(); } }, 6000);
+}
+
+async function runCtrAction() {
+  const c = ctrs.confirm;
+  if (!c || ctrs.busy || !ctrsOpen()) return;
+  ctrs.busy = true;
+  renderCtrs();
+  try {
+    const text = await invoke("container_action", {
+      id: ctrs.device.id, daemon: c.row.daemon, container: c.row.id, action: c.action, name: c.row.name,
+    });
+    showCtrNotice({ ok: true, text });
+  } catch (error) {
+    showCtrNotice({ ok: false, text: errorText(error) });
+  } finally {
+    ctrs.busy = false;
+    ctrs.confirm = null;
+  }
+  renderCtrs();
+  await loadCtrs(false);
+}
+
+// ---- Konteynerler: one container's logs ----
+function openCtrLog(r) {
+  ctrs.log = { daemon: r.daemon, container: r.id, name: r.name };
+  ctrs.logView = null; ctrs.confirm = null;
+  $("ctrLogSearch").value = "";
+  $("ctrLogTail").value = "300";
+  renderCtrs();
+  loadCtrLog(true);
+}
+
+async function loadCtrLog(fresh) {
+  const log = ctrs.log;
+  if (!ctrsOpen() || !log || (fresh && ctrs.logLoading)) return;
+  if (fresh) ctrs.logLoading = true;
+  renderCtrLog();
+  try {
+    const view = await invoke("container_logs", {
+      id: ctrs.device.id, daemon: log.daemon, container: log.container, name: log.name,
+      tail: Number($("ctrLogTail").value) || 300, query: $("ctrLogSearch").value, fresh,
+    });
+    if (ctrs.log === log) ctrs.logView = view;
+  } catch (error) {
+    if (ctrs.log === log) ctrs.logView = { title: "Loglar — " + log.name, error: errorText(error), text: "" };
+  } finally {
+    if (fresh) ctrs.logLoading = false;
+  }
+  renderCtrLog(fresh);
+}
+
+function renderCtrLog(scroll) {
+  if (!ctrsOpen() || !ctrs.log) return;
+  const v = ctrs.logView;
+  $("ctrTitle").textContent = (v && v.title) || "Loglar — " + ctrs.log.name;
+  $("ctrLogStatus").textContent = ctrs.logLoading ? "Loglar okunuyor…"
+    : !v || v.error ? "" : v.empty ? "Bu konteynerin logu boş." : v.noMatch ? "Bu aramayla eşleşen satır yok." : v.countText;
+  $("ctrLogTrunc").hidden = !(v && v.truncatedText);
+  $("ctrLogTrunc").textContent = (v && v.truncatedText) || "";
+  $("ctrLogError").hidden = !(v && v.error);
+  $("ctrLogError").textContent = (v && v.error) || "";
+  const pre = $("ctrLogText");
+  pre.textContent = (v && !v.error && v.text) || "";
+  pre.hidden = !pre.textContent;
+  if (scroll) pre.scrollTop = pre.scrollHeight;
+}
+
+$("ctrBack").addEventListener("click", ctrsBack);
+$("ctrRefresh").addEventListener("click", () => (ctrs.log ? loadCtrLog(true) : loadCtrs(false)));
+$("ctrConfirmNo").addEventListener("click", () => { ctrs.confirm = null; renderCtrs(); });
+$("ctrConfirmYes").addEventListener("click", runCtrAction);
+$("ctrLogTail").addEventListener("change", () => loadCtrLog(true));
+$("ctrLogSearch").addEventListener("input", () => loadCtrLog(false));
+$("ctrLogCopy").addEventListener("click", (e) => copyText($("ctrLogText").textContent, e.currentTarget));
 
 // ---- Yapay zekâ yetkileri: a device's or shared SSH server's AI permissions ----
 // perms.rs reads the subject, decides what needs the password, builds the
@@ -1207,10 +1424,11 @@ function procsButton(device) {
   return el("button", { class: "mini", title: "Bu cihazda çalışan süreçler", onclick: () => openProcs(device) }, "Süreçler");
 }
 
-// Süreçler, Terminal and Dosyalar for an online agent device.
+// Süreçler, Konteynerler, Terminal and Dosyalar for an online agent device.
 function deviceButtons(device) {
   return [
     procsButton(device),
+    el("button", { class: "mini", title: "Bu cihazdaki Docker konteynerleri", onclick: () => openCtrs(device) }, "Konteynerler"),
     el("button", { class: "mini", title: "Bu cihazda bir kabuk aç", onclick: () => openTerm(device) }, "Terminal"),
     el("button", { class: "mini", title: "Bu cihazın izin verilen klasörleri", onclick: () => openFiles(device) }, "Dosyalar"),
   ];
@@ -2022,7 +2240,7 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
-    if (state.phase !== "signedIn") { closeProcs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; }
+    if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; }
     if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
     if (state.phase === "signedIn" && tab === "tasks") loadTasks();
   }
@@ -2053,6 +2271,7 @@ function render(next) {
     renderMonitor();
     renderTasks();
     if (procsOpen() && !$("procScreen").hidden) renderProcs();
+    if (ctrsOpen() && !$("ctrScreen").hidden) renderCtrs();
     if (!$("monLive").hidden) renderLiveDevices();
     $("about").textContent = `Sürüm ${state.version}${me ? " · bu merkez: " + me.name : ""} · ${state.server}`;
   } else {
@@ -2117,10 +2336,11 @@ $("agentOffYes").addEventListener("click", async () => { $("agentConfirm").hidde
 $("closePanel").addEventListener("click", () => invoke("hide_panel"));
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
-  // Esc leaves Süreçler, Terminal, Dosyalar (the editor first), Yapay zekâ
+  // Esc leaves Süreçler, Konteynerler (the logs first), Terminal, Dosyalar (the editor first), Yapay zekâ
   // yetkileri or a task
   // form first, then hides the panel.
   if (procsOpen()) { closeProcs(); return; }
+  if (ctrsOpen()) { ctrsBack(); return; }
   if (termOpen()) { closeTerm(); return; }
   if (filesOpen()) { filesBack(); return; }
   if (permsOpen()) { closePerms(); return; }

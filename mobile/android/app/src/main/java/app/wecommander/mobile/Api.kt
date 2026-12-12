@@ -189,6 +189,30 @@ class Api(base: String, private val token: String? = null) {
         request("POST", "/api/devices/${deviceId.lowercase()}/processes/kill", processKillBody(process), readTimeoutMs = 45_000)
     }
 
+    // ---- Konteynerler: Docker containers of an agent device (gateway/src/device-containers.ts) ----
+    // 409 device_offline, 403 forbidden, 400 and 422 {ok:false,error} (the agent's own text) come as [Error.Http].
+
+    fun containers(deviceId: String): ContainerList {
+        requireId(deviceId)
+        return parseContainerList(request("GET", "/api/devices/${deviceId.lowercase()}/containers", readTimeoutMs = 45_000))
+    }
+
+    fun containerLogs(deviceId: String, container: ContainerInfo, tail: Int): ContainerLogs {
+        requireId(deviceId)
+        val query = containerLogsQuery(container.daemon, container.id, tail)
+        return parseContainerLogs(request("GET", "/api/devices/${deviceId.lowercase()}/containers/logs?$query", readTimeoutMs = 45_000))
+    }
+
+    /** The state after the action, when the agent reports it. */
+    fun containerAction(deviceId: String, container: ContainerInfo, action: ContainerAction): ContainerState? {
+        requireId(deviceId)
+        val json = request(
+            "POST", "/api/devices/${deviceId.lowercase()}/containers/action",
+            containerActionBody(container, action), readTimeoutMs = 90_000,
+        )
+        return parseActionState(json)
+    }
+
     // ---- Dosyalar and Terminal of an agent device (gateway/src/device-workspace.ts) ----
     // 404 device_not_found, 409 device_offline, 403 forbidden and 422 {error} (the agent refused) come as [Error.Http].
 

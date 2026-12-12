@@ -221,6 +221,28 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
         }
     }
 
+    // ---- Konteynerler screen (agent devices) ----
+
+    /// <summary>Konteynerler: a device's Docker containers (viewer and up). 409 device_offline, 422 the device's own sentence (no Docker, not Linux).</summary>
+    public async Task<DeviceContainerList> DeviceContainersAsync(string token, string deviceId, CancellationToken ct = default) =>
+        DeviceContainers.Parse(await SendAsync(HttpMethod.Get, $"/api/devices/{DeviceGuid(deviceId):D}/containers", token, null, ct).ConfigureAwait(false))
+        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    /// <summary>A container's last <paramref name="tail"/> log lines (viewer and up; secrets already masked).</summary>
+    public async Task<ContainerLogs> DeviceContainerLogsAsync(string token, string deviceId, string daemon, string containerId, int tail, CancellationToken ct = default) =>
+        DeviceContainers.ParseLogs(await SendAsync(HttpMethod.Get, $"/api/devices/{DeviceGuid(deviceId):D}/containers/logs" + DeviceContainers.LogsQuery(daemon, containerId, tail), token, null, ct).ConfigureAwait(false))
+        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    /// <summary>
+    /// Starts, stops or restarts a listed container (admin or owner; 403
+    /// otherwise). A refusal (e.g. WECOMMANDER's own containers) is a 422 whose
+    /// <see cref="GatewayException.Code"/> is the device's own sentence.
+    /// </summary>
+    public async Task<ContainerActionResult> DeviceContainerActionAsync(string token, string deviceId, string daemon, DockerContainer container, ContainerAction action, CancellationToken ct = default) =>
+        DeviceContainers.ParseAction(
+            await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/containers/action", token, DeviceContainers.ActionBody(daemon, container, action), ct).ConfigureAwait(false),
+            container.Name);
+
     // ---- Dosyalar and Terminal screens (agent devices) ----
 
     private static GatewayException Unexpected() =>

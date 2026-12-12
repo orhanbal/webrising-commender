@@ -204,6 +204,44 @@
     <p id="procEmpty" class="empty" hidden></p>
   </div>
 
+  <!-- Konteynerler: one online device's Docker containers (containers.rs); read every 10 s while on screen. -->
+  <div id="ctrScreen" hidden>
+    <div class="screenhead">
+      <button id="ctrBack" class="icon" title="Geri (Esc)" aria-label="Geri">←</button>
+      <h2 id="ctrTitle" class="screen-title ellipsis"></h2>
+      <button id="ctrRefresh" class="push">Yenile</button>
+    </div>
+    <div id="ctrList">
+      <p id="ctrStatus" class="small muted"></p>
+      <p id="ctrWarn" class="small warntext" hidden></p>
+      <div id="ctrNotices"></div>
+      <div id="ctrNotice" hidden></div>
+      <div id="ctrConfirm" class="card warn" hidden>
+        <p id="ctrConfirmTitle"><strong></strong></p>
+        <p id="ctrConfirmText" class="small"></p>
+        <div class="row"><button id="ctrConfirmYes" class="danger"></button><button id="ctrConfirmNo" class="ghost">Vazgeç</button></div>
+      </div>
+      <p id="ctrError" class="error" role="alert" hidden></p>
+      <div id="ctrGroups"></div>
+      <p id="ctrEmpty" class="empty" hidden></p>
+    </div>
+    <div id="ctrLogs" hidden>
+      <div class="monfilter">
+        <input type="search" id="ctrLogSearch" placeholder="Satırlarda ara" aria-label="Loglarda ara" autocomplete="off" spellcheck="false">
+        <select id="ctrLogTail" aria-label="Satır sayısı" title="Satır sayısı">
+          <option value="100">100</option>
+          <option value="300" selected>300</option>
+          <option value="1000">1000</option>
+        </select>
+        <button id="ctrLogCopy">Kopyala</button>
+      </div>
+      <p id="ctrLogStatus" class="small muted"></p>
+      <p id="ctrLogTrunc" class="small warntext" hidden></p>
+      <p id="ctrLogError" class="error" role="alert" hidden></p>
+      <pre id="ctrLogText" class="logtext"></pre>
+    </div>
+  </div>
+
   <!-- Terminal: a shell on one online device (workspace.rs turns its output into plain text). -->
   <div id="termScreen" hidden>
     <div class="screenhead">

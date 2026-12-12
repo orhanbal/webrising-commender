@@ -59,6 +59,27 @@ data class ProcessesState(
     val observedAt: String? = null,
 )
 
+/** Konteynerler: the last container list of one device; [error] replaces the list (never a false empty list). */
+data class ContainersState(
+    val deviceId: String? = null,
+    val list: ContainerList? = null,
+    val loaded: Boolean = false,
+    val refreshing: Boolean = false,
+    val error: String? = null,
+    /** Container ids with an action being sent, so their buttons stay disabled. */
+    val busy: Set<String> = emptySet(),
+)
+
+/** Loglar of one container, shown over Konteynerler while [container] is set. */
+data class ContainerLogsState(
+    val deviceId: String? = null,
+    val container: ContainerInfo? = null,
+    val tail: Int = DEFAULT_LOG_TAIL,
+    val logs: ContainerLogs? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
 /** Zamanlanmış görevler: the task list and the actions in flight. */
 data class ScheduledState(
     val tasks: List<ScheduledTask> = emptyList(),
@@ -102,6 +123,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val liveCursor = LiveCursor()
     private val _processes = MutableStateFlow(ProcessesState())
     val processes: StateFlow<ProcessesState> = _processes.asStateFlow()
+    private val _containers = MutableStateFlow(ContainersState())
+    val containers: StateFlow<ContainersState> = _containers.asStateFlow()
+    private val _containerLogs = MutableStateFlow(ContainerLogsState())
+    val containerLogs: StateFlow<ContainerLogsState> = _containerLogs.asStateFlow()
     private val _scheduled = MutableStateFlow(ScheduledState())
     val scheduled: StateFlow<ScheduledState> = _scheduled.asStateFlow()
 
@@ -249,6 +274,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun signedOut(message: String?) {
         _monitor.value = MonitorState()
         _processes.value = ProcessesState()
+        _containers.value = ContainersState()
+        _containerLogs.value = ContainerLogsState()
         _scheduled.value = ScheduledState()
         workspace.reset()
         permissions.reset()
@@ -632,6 +659,120 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 _processes.update { it.copy(killing = it.killing - process.pid) }
             }
             pollProcesses(deviceId)
+        }
+    }
+
+    // ---- Konteynerler: polled every 10 s only while the screen is shown and the app is in front ----
+
+    suspend fun runContainers(deviceId: String) {
+        if (_containers.value.deviceId != deviceId) _containers.value = ContainersState(deviceId = deviceId)
+        while (true) {
+            if (_state.value.phase == Phase.SignedIn) pollContainers(deviceId)
+            delay(10_000)
+        }
+    }
+
+    fun refreshContainers(deviceId: String) = viewModelScope.launch {
+        _containers.update { it.copy(refreshing = true) }
+        pollContainers(deviceId)
+        _containers.update { it.copy(refreshing = false) }
+    }
+
+    private suspend fun pollContainers(deviceId: String) {
+        val api = store.api() ?: return
+        try {
+            val list = io { api.containers(deviceId) }
+            _containers.update { if (it.deviceId != deviceId) it else it.copy(list = list, loaded = true, error = null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is Api.Error.Unauthorized) {
+                fail(e)
+                return
+            }
+            _containers.update { if (it.deviceId != deviceId) it else it.copy(loaded = true, error = containerErrorText(e)) }
+        }
+    }
+
+    /** The person's language; the agent's own reason (422) is shown as it wrote it. */
+    private fun containerErrorText(e: Throwable): String {
+        if (e !is Api.Error.Http) return errorText(app, e)
+        return when (containerError(e.status, e.code)) {
+            ContainerError.Offline -> app.getString(R.string.containers_offline)
+            ContainerError.Forbidden -> app.getString(R.string.containers_forbidden)
+            ContainerError.Invalid -> app.getString(R.string.containers_invalid)
+            ContainerError.NotFound -> app.getString(R.string.processes_not_found)
+            ContainerError.Device -> e.code.ifBlank { e.serverMessage.orEmpty() }
+            ContainerError.Other -> errorText(app, e)
+        }
+    }
+
+    /** Starts, stops or restarts one container (after the person confirmed), then lists again. */
+    fun containerAction(deviceId: String, container: ContainerInfo, action: ContainerAction) {
+        val api = store.api() ?: return
+        if (container.id in _containers.value.busy) return
+        _containers.update { it.copy(busy = it.busy + container.id) }
+        viewModelScope.launch {
+            try {
+                val state = io { api.containerAction(deviceId, container, action) }
+                val label = app.getString(
+                    containerStateLabel(
+                        state ?: when (action) {
+                            ContainerAction.Stop -> ContainerState.Exited
+                            else -> ContainerState.Running
+                        },
+                    ),
+                )
+                _state.update { it.copy(message = app.getString(R.string.container_action_done, container.label, label)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is Api.Error.Unauthorized) fail(e)
+                else _state.update { it.copy(error = app.getString(R.string.container_action_failed, containerErrorText(e))) }
+            } finally {
+                _containers.update { it.copy(busy = it.busy - container.id) }
+            }
+            pollContainers(deviceId)
+        }
+    }
+
+    fun openContainerLogs(deviceId: String, container: ContainerInfo) {
+        _containerLogs.value = ContainerLogsState(deviceId = deviceId, container = container)
+        loadContainerLogs()
+    }
+
+    fun closeContainerLogs() {
+        _containerLogs.value = ContainerLogsState()
+    }
+
+    fun setContainerLogTail(tail: Int) {
+        _containerLogs.update { it.copy(tail = clampTail(tail)) }
+        loadContainerLogs()
+    }
+
+    fun loadContainerLogs() {
+        val current = _containerLogs.value
+        val deviceId = current.deviceId ?: return
+        val container = current.container ?: return
+        val api = store.api() ?: return
+        _containerLogs.update { it.copy(loading = true) }
+        viewModelScope.launch {
+            val tail = current.tail
+            val result = runCatching { io { api.containerLogs(deviceId, container, tail) } }
+            val error = result.exceptionOrNull()
+            if (error is CancellationException) throw error
+            if (error is Api.Error.Unauthorized) {
+                fail(error)
+                return@launch
+            }
+            val errorText = error?.let { containerErrorText(it) }
+            _containerLogs.update { now ->
+                when {
+                    now.container?.id != container.id || now.deviceId != deviceId || now.tail != tail -> now
+                    errorText != null -> now.copy(loading = false, error = errorText)
+                    else -> now.copy(logs = result.getOrNull(), loading = false, error = null)
+                }
+            }
         }
     }
 

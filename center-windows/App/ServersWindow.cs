@@ -830,7 +830,7 @@ public sealed partial class ServersWindow : Window
         if (agents.Count == 0) return;
         var head = new StackPanel { Spacing = 2 };
         head.Children.Add(new TextBlock { Text = $"{L.T("Agent ile bağlı")}  ·  {agents.Count}", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
-        head.Children.Add(new TextBlock { Text = L.T("Bu makinelerde WECOMMANDER agent'ı çalışıyor. Tıkla: terminal açılır. Sağ tık: dosyalar, süreçler, yapay zekâ yetkileri ya da SSH sunucusu olarak ekle."), Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        head.Children.Add(new TextBlock { Text = L.T("Bu makinelerde WECOMMANDER agent'ı çalışıyor. Tıkla: terminal açılır. Sağ tık: dosyalar, süreçler, konteynerler, yapay zekâ yetkileri ya da SSH sunucusu olarak ekle."), Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         _hostGroups.Children.Add(head);
         // Taller cards while an update's bar or status line, or the update button, is shown.
         var height = 108 + (agents.Any(d => d.Update is not null) ? 48 : 0) + (agents.Any(d => FleetUpdateUi.Button(d) != UpdateButton.Hidden) ? 34 : 0);
@@ -892,6 +892,7 @@ public sealed partial class ServersWindow : Window
             flyout.Items.Add(Item(L.T("Terminal aç"), () => OpenDeviceWindow(() => DeviceTerminalWindow.OpenFor(device.Id, device.Name))));
             flyout.Items.Add(Item(L.T("Dosyalar"), () => OpenDeviceWindow(() => DeviceFilesWindow.OpenFor(device.Id, device.Name))));
             flyout.Items.Add(Item(L.T("Süreçler"), () => OpenDeviceWindow(() => DeviceProcessesWindow.OpenFor(device.Id, device.Name))));
+            flyout.Items.Add(Item(L.T("Konteynerler"), () => OpenDeviceWindow(() => DeviceContainersWindow.OpenFor(device.Id, device.Name))));
         }
         else ToolTipService.SetToolTip(card, L.T("Cihaz çevrimdışı."));
         flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => OpenDeviceWindow(() => AiPermissionsWindow.OpenForDevice(device.Id, device.Name))));

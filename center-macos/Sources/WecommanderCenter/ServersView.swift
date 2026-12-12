@@ -443,6 +443,9 @@ struct HostsPage: View {
                                         Button(L.t("Süreçler…")) {
                                             DeviceProcessesWindows.show(app: app, deviceId: device.id, name: device.name)
                                         }
+                                        Button(L.t("Konteynerler…")) {
+                                            DeviceContainersWindows.show(app: app, deviceId: device.id, name: device.name)
+                                        }
                                     }
                                     Button(L.t("Yapay zekâ yetkileri…")) { app.openDevicePermissions(device) }
                                     if FleetUpdate.action(device, progress: device.update) == .update && app.canUpdateDevices {
