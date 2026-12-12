@@ -104,6 +104,14 @@ pub enum AgentAction {
         container: String,
         action: String,
     },
+    /// systemd services (Linux): every system service with its state.
+    ServiceList,
+    /// start, stop, restart, enable or disable one service; the services
+    /// that keep the server reachable and WECOMMANDER's own are refused.
+    ServiceAction {
+        unit: String,
+        action: String,
+    },
     LogQuery {
         source: String,
         path: Option<String>,
@@ -376,6 +384,8 @@ impl AgentAction {
             Self::DockerContainersList { .. } => "docker_containers_list",
             Self::DockerContainerLogs { .. } => "docker_container_logs",
             Self::DockerContainerAction { .. } => "docker_container_action",
+            Self::ServiceList => "service_list",
+            Self::ServiceAction { .. } => "service_action",
             Self::LogQuery { .. } => "log_query",
             Self::PolicyInfo => "policy_info",
             Self::FsList { .. } => "fs_list",
@@ -451,6 +461,7 @@ impl AgentAction {
             | Self::ServerTimersList
             | Self::DockerContainersList { .. }
             | Self::DockerContainerLogs { .. }
+            | Self::ServiceList
             | Self::LogQuery { .. }
             | Self::PolicyInfo
             | Self::FsList { .. }
@@ -490,12 +501,14 @@ impl AgentAction {
             // same exact-payload approval as process_exec, checked here so a
             // request that skipped the gateway is refused too.
             // Server cleanup, signals and restarts run fixed commands as root;
-            // starting, stopping or restarting a container too.
+            // starting, stopping or restarting a container, and changing a
+            // systemd service, too.
             Self::TerminalInput { .. }
             | Self::ServerCleanupRun { .. }
             | Self::ServerProcessSignal { .. }
             | Self::ServerRestartOwner { .. }
             | Self::DockerContainerAction { .. }
+            | Self::ServiceAction { .. }
             | Self::FsDelete { .. }
             | Self::ProcessExec { .. }
             | Self::ProcessKill { .. }

@@ -50,6 +50,13 @@ test("Docker container tools: list and logs are low, start/stop/restart needs ap
   assert.equal(actionRisk("docker_container_action"), "high");
 });
 
+test("systemd service tools: the list is low, changing a service needs approval on both sides", () => {
+  const byKind = new Map([...kinds].map(([variant, kind]) => [kind, risks.get(variant)]));
+  assert.equal(byKind.get("service_list"), "low");
+  assert.equal(byKind.get("service_action"), "high");
+  assert.equal(actionRisk("service_action"), "high");
+});
+
 test("unknown actions are rejected, never defaulted to low", () => {
   assert.throws(() => actionRisk("fs_format_disk"), /unknown agent action/);
 });

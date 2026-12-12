@@ -1,0 +1,1281 @@
+//! Servisler: one Linux device's systemd services, their logs, and starting,
+//! stopping, restarting, enabling or disabling one (built like Konteynerler
+//! in containers.rs).
+//!
+//! GET /api/devices/{id}/services lists them with the agent's privilege;
+//! GET …/services/logs?unit&sinceMinutes&limit&level reads one's journal
+//! (newest first, secrets already masked); POST …/services/action {unit,
+//! action} changes one (admin; the gateway logs it). The window gets ready
+//! rows with their texts in Turkish.
+use crate::api::{Api, ApiError};
+use crate::containers::{text_of, BAD_REQUEST, NOT_ADMIN, OFFLINE};
+use crate::procs::{bytes_text, device_name, valid_id};
+use chrono::{Local, TimeZone};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::sync::Mutex;
+
+/// The window refreshes this often while the screen is on view.
+pub const REFRESH_SECS: u64 = 10;
+/// The log window when none is chosen (the window offers 15, 60, 1440, 10080).
+pub const DEFAULT_MINUTES: u32 = 60;
+/// How many journal entries one read asks for.
+pub const LOG_LIMIT: u32 = 200;
+
+// ---- gateway shapes ----
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ServiceItem {
+    pub unit: String,
+    pub description: String,
+    pub load_state: String,
+    pub active_state: String,
+    pub sub_state: String,
+    pub unit_file_state: String,
+    pub main_pid: Option<f64>,
+    pub memory_bytes: Option<f64>,
+    /// Unix seconds of the last state change.
+    pub since: Option<f64>,
+    pub restarts: Option<f64>,
+    pub protected: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Summary {
+    pub total: u64,
+    pub running: u64,
+    pub failed: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ServiceList {
+    /// "root", "sudo" or "" (no changes possible).
+    pub privilege: String,
+    #[serde(deserialize_with = "items_or_empty")]
+    pub items: Vec<ServiceItem>,
+    pub summary: Option<Summary>,
+    pub truncated: bool,
+    pub observed_at: Option<String>,
+}
+
+/// A list, skipping entries that do not fit (a newer or broken agent).
+fn items_or_empty<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let raw = Option::<Vec<Value>>::deserialize(d)?.unwrap_or_default();
+    Ok(raw
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
+}
+
+/// The reply, tolerant of missing fields; None when it is not a list at all.
+pub fn parse_list(body: &Value) -> Option<ServiceList> {
+    if !body.get("items").is_some_and(Value::is_array) {
+        return None;
+    }
+    serde_json::from_value(body.clone()).ok()
+}
+
+// ---- states and actions ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Start,
+    Stop,
+    Restart,
+    Enable,
+    Disable,
+}
+
+impl Action {
+    pub fn parse(text: &str) -> Option<Action> {
+        match text {
+            "start" => Some(Action::Start),
+            "stop" => Some(Action::Stop),
+            "restart" => Some(Action::Restart),
+            "enable" => Some(Action::Enable),
+            "disable" => Some(Action::Disable),
+            _ => None,
+        }
+    }
+    pub fn code(self) -> &'static str {
+        match self {
+            Action::Start => "start",
+            Action::Stop => "stop",
+            Action::Restart => "restart",
+            Action::Enable => "enable",
+            Action::Disable => "disable",
+        }
+    }
+    /// The button and the dialog's button.
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::Start => "Başlat",
+            Action::Stop => "Durdur",
+            Action::Restart => "Yeniden başlat",
+            Action::Enable => "Açılışta başlat",
+            Action::Disable => "Açılışta başlatma",
+        }
+    }
+    /// "Bu servis <future>."
+    fn future(self) -> &'static str {
+        match self {
+            Action::Start => "başlatılacak",
+            Action::Stop => "durdurulacak",
+            Action::Restart => "yeniden başlatılacak",
+            Action::Enable => "açılışta başlayacak",
+            Action::Disable => "açılışta başlamayacak",
+        }
+    }
+    /// While it runs.
+    fn busy(self) -> &'static str {
+        match self {
+            Action::Start => "Başlatılıyor…",
+            Action::Stop => "Durduruluyor…",
+            Action::Restart => "Yeniden başlatılıyor…",
+            Action::Enable | Action::Disable => "Uygulanıyor…",
+        }
+    }
+}
+
+/// The state badge's text and color ("ok", "okmuted", "muted", "danger", "warn").
+pub fn state_badge(active: &str, sub: &str) -> (String, &'static str) {
+    match active {
+        "active" if sub == "running" => ("Çalışıyor".into(), "ok"),
+        "active" => ("Etkin".into(), "okmuted"),
+        "failed" => ("Hatalı".into(), "danger"),
+        "activating" | "deactivating" | "reloading" => ("Geçişte".into(), "warn"),
+        "inactive" => ("Durmuş".into(), "muted"),
+        "" => ("Bilinmiyor".into(), "muted"),
+        other => (other.to_owned(), "muted"),
+    }
+}
+
+/// The boot badge; None for static and other states.
+pub fn file_badge(unit_file_state: &str) -> Option<&'static str> {
+    match unit_file_state {
+        "enabled" => Some("Açılışta başlar"),
+        "disabled" => Some("Açılışta başlamaz"),
+        "masked" => Some("Maskeli"),
+        _ => None,
+    }
+}
+
+/// What an admin may do to this service (nothing without root/sudo or when
+/// it is protected).
+pub fn actions_for(item: &ServiceItem, privilege: &str) -> Vec<Action> {
+    if privilege.trim().is_empty() || item.protected {
+        return vec![];
+    }
+    let mut out = match item.active_state.as_str() {
+        "active" => vec![Action::Stop, Action::Restart],
+        "inactive" | "failed" => vec![Action::Start],
+        _ => vec![],
+    };
+    match item.unit_file_state.as_str() {
+        "enabled" => out.push(Action::Disable),
+        "disabled" => out.push(Action::Enable),
+        _ => {}
+    }
+    out
+}
+
+/// "web.service" → "web"; other kinds keep their suffix.
+pub fn short_name(unit: &str) -> String {
+    unit.strip_suffix(".service")
+        .filter(|s| !s.is_empty())
+        .unwrap_or(unit)
+        .to_owned()
+}
+
+/// "3 sa önce başladı" (running/active) or "3 sa önce değişti".
+pub fn since_text(item: &ServiceItem, now: f64) -> Option<String> {
+    let since = item.since.filter(|s| s.is_finite() && *s > 0.0)?;
+    let ago = crate::fleet::ago_text((now - since).max(0.0));
+    Some(if item.active_state == "active" {
+        format!("{ago} başladı")
+    } else {
+        format!("{ago} değişti")
+    })
+}
+
+// ---- what the window gets ----
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceRow {
+    /// The full unit name (actions and logs use it).
+    pub unit: String,
+    /// Without ".service".
+    pub name: String,
+    pub description: String,
+    pub state_text: String,
+    pub state_class: String,
+    pub file_text: Option<String>,
+    pub protected: bool,
+    /// "PID 812 · 45 MB · 3 sa önce başladı · Yeniden başlatma: 2".
+    pub detail: String,
+    /// "start", "stop", "restart", "enable", "disable".
+    pub actions: Vec<String>,
+}
+
+pub fn row_for(item: &ServiceItem, privilege: &str, now: f64) -> ServiceRow {
+    let (state_text, state_class) = state_badge(&item.active_state, &item.sub_state);
+    let mut detail = Vec::new();
+    if let Some(pid) = item.main_pid.filter(|p| p.is_finite() && *p > 0.0) {
+        detail.push(format!("PID {}", pid as u64));
+    }
+    if item.memory_bytes.is_some_and(|m| m.is_finite() && m >= 0.0) {
+        detail.push(bytes_text(item.memory_bytes));
+    }
+    if let Some(since) = since_text(item, now) {
+        detail.push(since);
+    }
+    if let Some(n) = item.restarts.filter(|n| n.is_finite() && *n > 0.0) {
+        detail.push(format!("Yeniden başlatma: {}", n as u64));
+    }
+    ServiceRow {
+        unit: item.unit.clone(),
+        name: short_name(&item.unit),
+        description: item.description.trim().to_owned(),
+        state_text,
+        state_class: state_class.into(),
+        file_text: file_badge(&item.unit_file_state).map(str::to_owned),
+        protected: item.protected,
+        detail: detail.join(" · "),
+        actions: actions_for(item, privilege)
+            .into_iter()
+            .map(|a| a.code().into())
+            .collect(),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    All,
+    Running,
+    Failed,
+    Stopped,
+}
+
+impl Filter {
+    pub fn parse(text: &str) -> Filter {
+        match text {
+            "running" => Filter::Running,
+            "failed" => Filter::Failed,
+            "stopped" => Filter::Stopped,
+            _ => Filter::All,
+        }
+    }
+    fn keeps(self, item: &ServiceItem) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Running => item.active_state == "active" && item.sub_state == "running",
+            Filter::Failed => item.active_state == "failed",
+            Filter::Stopped => item.active_state == "inactive",
+        }
+    }
+}
+
+/// The unit or the description contains `query` (case-insensitive).
+pub fn matches(item: &ServiceItem, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    q.is_empty()
+        || item.unit.to_lowercase().contains(&q)
+        || item.description.to_lowercase().contains(&q)
+}
+
+/// A "not-found" unit shows only when the search names it exactly.
+fn named_exactly(item: &ServiceItem, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    let unit = item.unit.to_lowercase();
+    !q.is_empty() && (unit == q || short_name(&unit) == q)
+}
+
+/// Failed first, then running, then the rest.
+fn rank(item: &ServiceItem) -> u8 {
+    if item.active_state == "failed" {
+        0
+    } else if item.active_state == "active" && item.sub_state == "running" {
+        1
+    } else {
+        2
+    }
+}
+
+/// The rows shown for this filter and search, sorted.
+pub fn view_rows(list: &ServiceList, filter: Filter, query: &str, now: f64) -> Vec<ServiceRow> {
+    let mut items: Vec<&ServiceItem> = list
+        .items
+        .iter()
+        .filter(|i| i.load_state != "not-found" || named_exactly(i, query))
+        .filter(|i| filter.keeps(i) && matches(i, query))
+        .collect();
+    items.sort_by(|a, b| {
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a.unit.to_lowercase().cmp(&b.unit.to_lowercase()))
+    });
+    items
+        .into_iter()
+        .map(|i| row_for(i, &list.privilege, now))
+        .collect()
+}
+
+/// The gateway's summary, or one counted from the items (an older gateway).
+pub fn summary_of(list: &ServiceList) -> Summary {
+    if let Some(s) = &list.summary {
+        return s.clone();
+    }
+    let mut s = Summary::default();
+    for i in &list.items {
+        s.total += 1;
+        if i.active_state == "active" && i.sub_state == "running" {
+            s.running += 1;
+        }
+        if i.active_state == "failed" {
+            s.failed += 1;
+        }
+    }
+    s
+}
+
+/// ("12 çalışıyor · 80 servis", Some("2 hatalı")).
+pub fn summary_texts(s: &Summary) -> (String, Option<String>) {
+    (
+        format!("{} çalışıyor · {} servis", s.running, s.total),
+        (s.failed > 0).then(|| format!("{} hatalı", s.failed)),
+    )
+}
+
+pub const NO_PRIVILEGE: &str = "Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.";
+pub const TRUNCATED: &str = "İlk 1000 servis gösteriliyor.";
+pub const NO_SERVICES: &str = "Bu cihazda servis yok.";
+pub const NO_MATCH: &str = "Bu filtreyle eşleşen servis yok.";
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceView {
+    pub device_id: String,
+    pub device_name: String,
+    /// "Servisler — <device>".
+    pub title: String,
+    pub rows: Vec<ServiceRow>,
+    /// "12 çalışıyor · 80 servis".
+    pub summary_text: Option<String>,
+    /// "2 hatalı" (red); None when none failed.
+    pub failed_text: Option<String>,
+    /// "Son okuma: 14:02:10".
+    pub observed_text: Option<String>,
+    /// "İlk 1000 servis gösteriliyor."
+    pub truncated_text: Option<String>,
+    /// Shown to admins when the agent can change nothing.
+    pub privilege_note: Option<String>,
+    /// Shown instead of the list: no services, nothing matches, or the
+    /// agent's own reason (Windows/macOS, no systemd).
+    pub empty_text: Option<String>,
+    /// Why the list could not be read (shown as an error).
+    pub error: Option<String>,
+    /// Nothing read yet.
+    pub loading: bool,
+    pub refresh_secs: u64,
+}
+
+// ---- errors in words ----
+
+/// Why a call failed; a 422 carries the agent's own sentence.
+pub fn call_error(status: u16, body: &Value) -> String {
+    let code = body.get("error").and_then(Value::as_str).unwrap_or("");
+    match (status, code) {
+        (409, _) | (_, "device_offline") => OFFLINE.into(),
+        (403, "center_scope") | (404, "") | (404, "not_found") => {
+            "Bu sunucu Servisler ekranını henüz desteklemiyor.".into()
+        }
+        (403, _) => NOT_ADMIN.into(),
+        (404, "device_not_found") => "Cihaz bulunamadı (kaldırılmış olabilir).".into(),
+        (400, _) => BAD_REQUEST.into(),
+        (422, _) => text_of(body, &["error", "message"])
+            .unwrap_or_else(|| "Cihaz bu isteği yerine getiremedi.".into()),
+        _ => ApiError::Http {
+            status,
+            code: code.to_owned(),
+        }
+        .message(),
+    }
+}
+
+// ---- requests ----
+
+/// systemd unit names only: letters, digits, ":_.@\-", at most 256.
+pub fn valid_unit(unit: &str) -> bool {
+    !unit.is_empty()
+        && unit.len() <= 256
+        && !unit.starts_with('-')
+        && unit
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.' | '@' | '\\' | '-'))
+}
+
+/// 1..10080, 60 when not given.
+pub fn clamp_minutes(minutes: Option<u32>) -> u32 {
+    minutes.unwrap_or(DEFAULT_MINUTES).clamp(1, 10080)
+}
+
+/// "error", "warning" or none (everything).
+pub fn parse_level(level: &str) -> Option<&'static str> {
+    match level {
+        "error" => Some("error"),
+        "warning" => Some("warning"),
+        _ => None,
+    }
+}
+
+pub fn list_path(id: &str) -> String {
+    format!("/api/devices/{id}/services")
+}
+
+pub fn logs_path(id: &str, unit: &str, minutes: u32, level: Option<&str>) -> String {
+    let unit: String = url::form_urlencoded::byte_serialize(unit.as_bytes()).collect();
+    let mut path = format!(
+        "/api/devices/{id}/services/logs?unit={unit}&sinceMinutes={}&limit={LOG_LIMIT}",
+        clamp_minutes(Some(minutes))
+    );
+    if let Some(level) = level {
+        path.push_str("&level=");
+        path.push_str(level);
+    }
+    path
+}
+
+pub fn action_body(unit: &str, action: Action) -> Value {
+    json!({ "unit": unit, "action": action.code() })
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Confirm {
+    /// "Durdur: nginx.service?"
+    pub title: String,
+    /// "Bu servis durdurulacak. Bu işlem kayda geçer."
+    pub text: String,
+    pub button: String,
+    pub busy: String,
+    /// The button is red (stop, disable).
+    pub danger: bool,
+}
+
+pub fn confirm_for(action: Action, unit: &str) -> Confirm {
+    Confirm {
+        title: format!("{}: {unit}?", action.label()),
+        text: format!("Bu servis {}. Bu işlem kayda geçer.", action.future()),
+        button: action.label().into(),
+        busy: action.busy().into(),
+        danger: matches!(action, Action::Stop | Action::Disable),
+    }
+}
+
+/// "nginx.service: Çalışıyor · Açılışta başlar" from the action's answer.
+pub fn action_done(unit: &str, body: &Value) -> String {
+    let data = body.get("data").unwrap_or(body);
+    let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
+    let mut parts = Vec::new();
+    if !text("activeState").is_empty() {
+        parts.push(state_badge(text("activeState"), text("subState")).0);
+    }
+    if let Some(f) = file_badge(text("unitFileState")) {
+        parts.push(f.to_owned());
+    }
+    if parts.is_empty() {
+        format!("{unit}: tamam")
+    } else {
+        format!("{unit}: {}", parts.join(" · "))
+    }
+}
+
+/// Whether the answer says it worked (`ok` at the top and inside `data`).
+pub fn action_ok(body: &Value) -> bool {
+    body.get("ok").and_then(Value::as_bool) != Some(false)
+        && body
+            .get("data")
+            .and_then(|d| d.get("ok"))
+            .and_then(Value::as_bool)
+            != Some(false)
+}
+
+/// The agent's output or error when the action did not work.
+fn action_failed(body: &Value) -> String {
+    let data = body.get("data").unwrap_or(&Value::Null);
+    text_of(body, &["error", "message"])
+        .or_else(|| text_of(data, &["error", "output"]))
+        .unwrap_or_else(|| "Cihaz bu isteği yerine getiremedi.".into())
+}
+
+// ---- logs ----
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct LogEntry {
+    /// ISO text or Unix seconds/milliseconds.
+    pub time: Value,
+    pub level: String,
+    pub unit: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Repeated {
+    pub count: f64,
+    pub sample: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LogReply {
+    /// Newest first, as the gateway sends them.
+    #[serde(deserialize_with = "items_or_empty")]
+    pub entries: Vec<LogEntry>,
+    #[serde(deserialize_with = "items_or_empty")]
+    pub repeated: Vec<Repeated>,
+    #[serde(deserialize_with = "items_or_empty")]
+    pub limitations: Vec<String>,
+    pub truncated: bool,
+}
+
+/// The entry's time in this computer's zone.
+fn entry_time(time: &Value) -> Option<chrono::DateTime<Local>> {
+    match time {
+        Value::String(s) => chrono::DateTime::parse_from_rfc3339(s.trim())
+            .ok()
+            .map(|t| t.with_timezone(&Local)),
+        Value::Number(n) => {
+            let n = n.as_f64()?;
+            let ms = if n > 1e12 { n } else { n * 1000.0 };
+            Local.timestamp_millis_opt(ms as i64).single()
+        }
+        _ => None,
+    }
+}
+
+/// "14:02:10" today; "11.12.2026 14:02:10" for an older day; the raw text
+/// when it cannot be read.
+pub fn time_text(time: &Value, today: chrono::NaiveDate) -> String {
+    match entry_time(time) {
+        Some(t) if t.date_naive() == today => t.format("%H:%M:%S").to_string(),
+        Some(t) => t.format("%d.%m.%Y %H:%M:%S").to_string(),
+        None => time.as_str().unwrap_or("").trim().to_owned(),
+    }
+}
+
+/// "danger" for errors and worse, "warn" for warnings, "" otherwise.
+pub fn level_class(level: &str) -> &'static str {
+    match level.trim().to_lowercase().as_str() {
+        "error" | "err" | "critical" | "crit" | "alert" | "emerg" | "emergency" | "fatal" => {
+            "danger"
+        }
+        "warning" | "warn" => "warn",
+        _ => "",
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogLine {
+    pub time_text: String,
+    /// "danger", "warn" or "".
+    pub level_class: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogView {
+    /// "Loglar — nginx.service".
+    pub title: String,
+    /// Oldest first (after the filter).
+    pub lines: Vec<LogLine>,
+    /// The shown lines as plain text, for Kopyala.
+    pub text: String,
+    /// "Tekrarlanan: 12× connection reset".
+    pub repeated: Vec<String>,
+    /// "200 kayıt", "12 / 200 kayıt".
+    pub count_text: String,
+    /// "Daha eski kayıtlar gösterilmiyor."
+    pub truncated_text: Option<String>,
+    pub limitations: Vec<String>,
+    /// The filter matched nothing (the log itself is not empty).
+    pub no_match: bool,
+    pub empty: bool,
+    pub error: Option<String>,
+    pub minutes: u32,
+    pub level: String,
+}
+
+pub fn log_view(
+    unit: &str,
+    reply: &LogReply,
+    query: &str,
+    minutes: u32,
+    level: Option<&str>,
+    today: chrono::NaiveDate,
+) -> LogView {
+    let q = query.trim().to_lowercase();
+    let total = reply.entries.len();
+    let lines: Vec<LogLine> = reply
+        .entries
+        .iter()
+        .rev()
+        .filter(|e| q.is_empty() || e.message.to_lowercase().contains(&q))
+        .map(|e| LogLine {
+            time_text: time_text(&e.time, today),
+            level_class: level_class(&e.level).into(),
+            message: e.message.clone(),
+        })
+        .collect();
+    let shown = lines.len();
+    let text = lines
+        .iter()
+        .map(|l| format!("{} {}", l.time_text, l.message))
+        .collect::<Vec<_>>()
+        .join("\n");
+    LogView {
+        title: format!("Loglar — {unit}"),
+        text,
+        lines,
+        repeated: reply
+            .repeated
+            .iter()
+            .filter(|r| !r.sample.trim().is_empty())
+            .map(|r| {
+                format!(
+                    "Tekrarlanan: {}× {}",
+                    r.count.max(0.0) as u64,
+                    r.sample.trim()
+                )
+            })
+            .collect(),
+        count_text: if q.is_empty() {
+            format!("{total} kayıt")
+        } else {
+            format!("{shown} / {total} kayıt")
+        },
+        truncated_text: reply
+            .truncated
+            .then(|| "Daha eski kayıtlar gösterilmiyor.".into()),
+        limitations: reply
+            .limitations
+            .iter()
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty())
+            .collect(),
+        no_match: shown == 0 && total > 0,
+        empty: total == 0,
+        error: None,
+        minutes,
+        level: level.unwrap_or("").into(),
+    }
+}
+
+// ---- the last answers ----
+
+#[derive(Clone, Debug, Default)]
+struct Cached {
+    device_id: String,
+    list: Option<ServiceList>,
+    /// A 422: the agent's reason, shown as the empty state.
+    unavailable: Option<String>,
+    error: Option<String>,
+}
+
+static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+
+#[derive(Clone, Debug, Default)]
+struct CachedLog {
+    key: (String, String, u32, String),
+    reply: LogReply,
+}
+
+static LOG: Mutex<Option<CachedLog>> = Mutex::new(None);
+
+fn observed_text(at: Option<&str>) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(at?).ok()?;
+    Some(format!(
+        "Son okuma: {}",
+        at.with_timezone(&Local).format("%H:%M:%S")
+    ))
+}
+
+fn build_view(
+    cached: Option<&Cached>,
+    id: &str,
+    device: &str,
+    filter: Filter,
+    query: &str,
+    now: f64,
+) -> ServiceView {
+    let mut view = ServiceView {
+        device_id: id.to_owned(),
+        device_name: device.to_owned(),
+        title: format!("Servisler — {device}"),
+        refresh_secs: REFRESH_SECS,
+        ..ServiceView::default()
+    };
+    match cached.filter(|c| c.device_id == id) {
+        None => view.loading = true,
+        Some(Cached { error: Some(e), .. }) => view.error = Some(e.clone()),
+        Some(Cached {
+            unavailable: Some(why),
+            ..
+        }) => view.empty_text = Some(why.clone()),
+        Some(Cached {
+            list: Some(list), ..
+        }) => {
+            view.observed_text = observed_text(list.observed_at.as_deref());
+            let (main, failed) = summary_texts(&summary_of(list));
+            view.summary_text = Some(main);
+            view.failed_text = failed;
+            view.truncated_text = list.truncated.then(|| TRUNCATED.into());
+            view.privilege_note = list
+                .privilege
+                .trim()
+                .is_empty()
+                .then(|| NO_PRIVILEGE.into());
+            view.rows = view_rows(list, filter, query, now);
+            if list.items.is_empty() {
+                view.empty_text = Some(NO_SERVICES.into());
+            } else if view.rows.is_empty() {
+                view.empty_text = Some(NO_MATCH.into());
+            }
+        }
+        Some(_) => view.loading = true,
+    }
+    view
+}
+
+async fn read(api: &Api, token: &str, id: &str) -> Cached {
+    let mut cached = Cached {
+        device_id: id.to_owned(),
+        ..Cached::default()
+    };
+    match api
+        .raw(token, reqwest::Method::GET, &list_path(id), None)
+        .await
+    {
+        Ok((200, body)) => match parse_list(&body) {
+            Some(list) => cached.list = Some(list),
+            None => {
+                cached.error = Some("Servisler okunamadı: sunucunun yanıtı anlaşılamadı.".into())
+            }
+        },
+        Ok((422, body)) => cached.unavailable = Some(call_error(422, &body)),
+        Ok((status, body)) => cached.error = Some(call_error(status, &body)),
+        Err(e) => cached.error = Some(e.message()),
+    }
+    cached
+}
+
+fn now_seconds() -> f64 {
+    chrono::Utc::now().timestamp_millis() as f64 / 1000.0
+}
+
+// ---- commands ----
+
+/// Reads the device's services (`auto`: the 10 s refresh, skipped while
+/// the window is hidden) and returns the rows for `filter` and `query`.
+#[tauri::command]
+pub async fn services_load(
+    app: tauri::AppHandle,
+    id: String,
+    auto: bool,
+    filter: String,
+    query: String,
+) -> Result<ServiceView, String> {
+    if !valid_id(&id) {
+        return Err("Cihaz bulunamadı.".into());
+    }
+    let device = device_name(&app, &id);
+    let filter = Filter::parse(&filter);
+    let cached = CACHE.lock().unwrap().clone();
+    let same = cached.as_ref().is_some_and(|c| c.device_id == id);
+    if auto && same && !crate::window_visible(&app) {
+        return Ok(build_view(
+            cached.as_ref(),
+            &id,
+            &device,
+            filter,
+            &query,
+            now_seconds(),
+        ));
+    }
+    let (api, token) = crate::session(&app)?;
+    let fresh = read(&api, &token, &id).await;
+    let view = build_view(Some(&fresh), &id, &device, filter, &query, now_seconds());
+    *CACHE.lock().unwrap() = Some(fresh);
+    Ok(view)
+}
+
+/// The last answer again with another filter or search (no new read).
+#[tauri::command]
+pub fn services_view(
+    app: tauri::AppHandle,
+    id: String,
+    filter: String,
+    query: String,
+) -> Result<ServiceView, String> {
+    if !valid_id(&id) {
+        return Err("Cihaz bulunamadı.".into());
+    }
+    let device = device_name(&app, &id);
+    let cached = CACHE.lock().unwrap().clone();
+    Ok(build_view(
+        cached.as_ref(),
+        &id,
+        &device,
+        Filter::parse(&filter),
+        &query,
+        now_seconds(),
+    ))
+}
+
+/// The screen closed: forget the list and the log.
+#[tauri::command]
+pub fn services_close() {
+    *CACHE.lock().unwrap() = None;
+    *LOG.lock().unwrap() = None;
+}
+
+/// The dialog's texts for an action.
+#[tauri::command]
+pub fn service_confirm(action: String, unit: String) -> Result<Confirm, String> {
+    let action = Action::parse(&action).ok_or_else(|| BAD_REQUEST.to_owned())?;
+    Ok(confirm_for(action, &unit))
+}
+
+/// Starts, stops, restarts, enables or disables one service. Ok with
+/// "<unit>: <state>"; Err with the reason in words.
+#[tauri::command]
+pub async fn service_action(
+    app: tauri::AppHandle,
+    id: String,
+    unit: String,
+    action: String,
+) -> Result<String, String> {
+    let action = Action::parse(&action).ok_or_else(|| BAD_REQUEST.to_owned())?;
+    if !valid_id(&id) || !valid_unit(&unit) {
+        return Err(BAD_REQUEST.into());
+    }
+    let (api, token) = crate::session(&app)?;
+    let path = format!("/api/devices/{id}/services/action");
+    match api
+        .raw(
+            &token,
+            reqwest::Method::POST,
+            &path,
+            Some(action_body(&unit, action)),
+        )
+        .await
+    {
+        Ok((200, body)) if action_ok(&body) => Ok(action_done(&unit, &body)),
+        Ok((200, body)) => Err(action_failed(&body)),
+        Ok((status, body)) => Err(call_error(status, &body)),
+        Err(e) => Err(e.message()),
+    }
+}
+
+/// Reads one service's journal for the last `minutes` (`fresh`: read again;
+/// otherwise the last answer is filtered with `query` without a new read).
+#[tauri::command]
+pub async fn service_logs(
+    app: tauri::AppHandle,
+    id: String,
+    unit: String,
+    minutes: u32,
+    level: String,
+    query: String,
+    fresh: bool,
+) -> Result<LogView, String> {
+    if !valid_id(&id) || !valid_unit(&unit) {
+        return Err(BAD_REQUEST.into());
+    }
+    let minutes = clamp_minutes(Some(minutes));
+    let level = parse_level(&level);
+    let today = Local::now().date_naive();
+    let key = (
+        id.clone(),
+        unit.clone(),
+        minutes,
+        level.unwrap_or("").to_owned(),
+    );
+    if !fresh {
+        let kept = LOG.lock().unwrap().clone();
+        if let Some(kept) = kept.filter(|k| k.key == key) {
+            return Ok(log_view(&unit, &kept.reply, &query, minutes, level, today));
+        }
+    }
+    let (api, token) = crate::session(&app)?;
+    let path = logs_path(&id, &unit, minutes, level);
+    let failed = |error: String| LogView {
+        title: format!("Loglar — {unit}"),
+        error: Some(error),
+        minutes,
+        level: level.unwrap_or("").into(),
+        ..LogView::default()
+    };
+    match api.raw(&token, reqwest::Method::GET, &path, None).await {
+        Ok((200, body)) => {
+            let reply: LogReply = serde_json::from_value(body).unwrap_or_default();
+            let view = log_view(&unit, &reply, &query, minutes, level, today);
+            *LOG.lock().unwrap() = Some(CachedLog { key, reply });
+            Ok(view)
+        }
+        Ok((status, body)) => Ok(failed(call_error(status, &body))),
+        Err(e) => Ok(failed(e.message())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: f64 = 1_765_450_000.0;
+
+    fn sample() -> ServiceList {
+        parse_list(&json!({
+            "privilege": "root",
+            "items": [
+                {"unit": "nginx.service", "description": "A high performance web server",
+                 "loadState": "loaded", "activeState": "active", "subState": "running",
+                 "unitFileState": "enabled", "mainPid": 812, "memoryBytes": 47185920,
+                 "since": NOW - 3.0 * 3600.0, "restarts": 2, "protected": false},
+                {"unit": "backup.service", "description": "Nightly backup",
+                 "loadState": "loaded", "activeState": "failed", "subState": "failed",
+                 "unitFileState": "disabled", "mainPid": 0, "memoryBytes": null,
+                 "since": NOW - 600.0, "restarts": 0, "protected": false},
+                {"unit": "cron.service", "description": "Regular background program processing daemon",
+                 "loadState": "loaded", "activeState": "inactive", "subState": "dead",
+                 "unitFileState": "static", "mainPid": null, "memoryBytes": null,
+                 "since": null, "restarts": null, "protected": false},
+                {"unit": "systemd-journald.service", "description": "Journal Service",
+                 "loadState": "loaded", "activeState": "active", "subState": "running",
+                 "unitFileState": "static", "mainPid": 300, "protected": true},
+                {"unit": "ghost.service", "description": "", "loadState": "not-found",
+                 "activeState": "inactive", "subState": "dead", "unitFileState": ""},
+                {"unit": "Apt-daily.service", "description": "Daily apt download",
+                 "loadState": "loaded", "activeState": "activating", "subState": "start",
+                 "unitFileState": "masked"},
+                "garbage"
+            ],
+            "summary": {"total": 6, "running": 2, "failed": 1},
+            "truncated": true,
+            "observedAt": "2026-12-11T10:00:00.000Z"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn parses_tolerantly() {
+        let l = sample();
+        assert_eq!(l.items.len(), 6);
+        assert_eq!(l.privilege, "root");
+        assert_eq!(l.items[0].main_pid, Some(812.0));
+        assert!(l.items[3].protected);
+        assert!(parse_list(&json!({"ok": false, "error": "x"})).is_none());
+        let bare = parse_list(&json!({"items": []})).unwrap();
+        assert_eq!(bare.summary, None);
+        assert_eq!(bare.privilege, "");
+    }
+
+    #[test]
+    fn filters_and_sorts() {
+        let l = sample();
+        let units = |rows: Vec<ServiceRow>| rows.into_iter().map(|r| r.unit).collect::<Vec<_>>();
+        assert_eq!(
+            units(view_rows(&l, Filter::All, "", NOW)),
+            [
+                "backup.service",
+                "nginx.service",
+                "systemd-journald.service",
+                "Apt-daily.service",
+                "cron.service"
+            ]
+        );
+        assert_eq!(
+            units(view_rows(&l, Filter::Running, "", NOW)),
+            ["nginx.service", "systemd-journald.service"]
+        );
+        assert_eq!(
+            units(view_rows(&l, Filter::Failed, "", NOW)),
+            ["backup.service"]
+        );
+        assert_eq!(
+            units(view_rows(&l, Filter::Stopped, "", NOW)),
+            ["cron.service"]
+        );
+        // Search in the unit or the description, any case.
+        assert_eq!(
+            units(view_rows(&l, Filter::All, "WEB SERVER", NOW)),
+            ["nginx.service"]
+        );
+        // A not-found unit only when named exactly.
+        assert!(units(view_rows(&l, Filter::All, "ghost.serv", NOW)).is_empty());
+        assert_eq!(
+            units(view_rows(&l, Filter::All, "ghost", NOW)),
+            ["ghost.service"]
+        );
+        assert_eq!(
+            units(view_rows(&l, Filter::All, "Ghost.Service", NOW)),
+            ["ghost.service"]
+        );
+        assert_eq!(Filter::parse("x"), Filter::All);
+    }
+
+    #[test]
+    fn rows_in_words() {
+        let l = sample();
+        let nginx = row_for(&l.items[0], "root", NOW);
+        assert_eq!(nginx.name, "nginx");
+        assert_eq!(
+            (nginx.state_text.as_str(), nginx.state_class.as_str()),
+            ("Çalışıyor", "ok")
+        );
+        assert_eq!(nginx.file_text.as_deref(), Some("Açılışta başlar"));
+        assert_eq!(
+            nginx.detail,
+            "PID 812 · 45 MB · 3 sa önce başladı · Yeniden başlatma: 2"
+        );
+        assert_eq!(nginx.actions, ["stop", "restart", "disable"]);
+        let backup = row_for(&l.items[1], "sudo", NOW);
+        assert_eq!(
+            (backup.state_text.as_str(), backup.state_class.as_str()),
+            ("Hatalı", "danger")
+        );
+        assert_eq!(backup.file_text.as_deref(), Some("Açılışta başlamaz"));
+        assert_eq!(backup.detail, "10 dk önce değişti");
+        assert_eq!(backup.actions, ["start", "enable"]);
+        let cron = row_for(&l.items[2], "root", NOW);
+        assert_eq!(cron.state_text, "Durmuş");
+        assert_eq!(cron.file_text, None);
+        assert_eq!(cron.detail, "");
+        assert_eq!(cron.actions, ["start"]);
+        // Protected or no privilege: nothing to do.
+        let journald = row_for(&l.items[3], "root", NOW);
+        assert!(journald.protected && journald.actions.is_empty());
+        assert!(row_for(&l.items[0], "", NOW).actions.is_empty());
+        let apt = row_for(&l.items[5], "root", NOW);
+        assert_eq!(
+            (apt.state_text.as_str(), apt.state_class.as_str()),
+            ("Geçişte", "warn")
+        );
+        assert_eq!(apt.file_text.as_deref(), Some("Maskeli"));
+        assert!(apt.actions.is_empty());
+        assert_eq!(state_badge("active", "exited"), ("Etkin".into(), "okmuted"));
+        assert_eq!(short_name("foo.socket"), "foo.socket");
+        assert_eq!(short_name(".service"), ".service");
+    }
+
+    #[test]
+    fn view_states() {
+        let id = "99413e59-492a-4b60-b53a-9c36d5433112";
+        let v = build_view(None, id, "Web", Filter::All, "", NOW);
+        assert!(v.loading);
+        assert_eq!(v.title, "Servisler — Web");
+        assert_eq!(v.refresh_secs, 10);
+        let ok = Cached {
+            device_id: id.into(),
+            list: Some(sample()),
+            ..Cached::default()
+        };
+        let v = build_view(Some(&ok), id, "Web", Filter::All, "", NOW);
+        assert_eq!(v.rows.len(), 5);
+        assert_eq!(v.summary_text.as_deref(), Some("2 çalışıyor · 6 servis"));
+        assert_eq!(v.failed_text.as_deref(), Some("1 hatalı"));
+        assert_eq!(v.truncated_text.as_deref(), Some(TRUNCATED));
+        assert!(v.privilege_note.is_none());
+        assert!(v.observed_text.unwrap().starts_with("Son okuma: "));
+        let v = build_view(Some(&ok), id, "Web", Filter::All, "yok böyle", NOW);
+        assert_eq!(v.empty_text.as_deref(), Some(NO_MATCH));
+        let mut plain = sample();
+        plain.privilege = String::new();
+        plain.summary = None;
+        let v = build_view(
+            Some(&Cached {
+                device_id: id.into(),
+                list: Some(plain),
+                ..Cached::default()
+            }),
+            id,
+            "Web",
+            Filter::All,
+            "",
+            NOW,
+        );
+        assert_eq!(v.privilege_note.as_deref(), Some(NO_PRIVILEGE));
+        assert!(v.rows.iter().all(|r| r.actions.is_empty()));
+        assert_eq!(v.summary_text.as_deref(), Some("2 çalışıyor · 6 servis"));
+        let empty = Cached {
+            device_id: id.into(),
+            list: parse_list(&json!({"privilege": "root", "items": []})),
+            ..Cached::default()
+        };
+        assert_eq!(
+            build_view(Some(&empty), id, "Web", Filter::All, "", NOW)
+                .empty_text
+                .as_deref(),
+            Some(NO_SERVICES)
+        );
+        let windows = Cached {
+            device_id: id.into(),
+            unavailable: Some("Servisler yalnızca systemd kullanan Linux'ta desteklenir.".into()),
+            ..Cached::default()
+        };
+        let v = build_view(Some(&windows), id, "Web", Filter::All, "", NOW);
+        assert!(v.error.is_none() && !v.loading);
+        assert!(v.empty_text.unwrap().contains("Linux"));
+        let failed = Cached {
+            device_id: id.into(),
+            error: Some(OFFLINE.into()),
+            ..Cached::default()
+        };
+        assert_eq!(
+            build_view(Some(&failed), id, "Web", Filter::All, "", NOW)
+                .error
+                .as_deref(),
+            Some(OFFLINE)
+        );
+        assert!(build_view(Some(&failed), "other", "X", Filter::All, "", NOW).loading);
+    }
+
+    #[test]
+    fn errors_in_words() {
+        assert_eq!(
+            call_error(409, &json!({"error": "device_offline"})),
+            OFFLINE
+        );
+        assert_eq!(call_error(403, &json!({"error": "forbidden"})), NOT_ADMIN);
+        assert_eq!(call_error(400, &json!({"error": "invalid"})), BAD_REQUEST);
+        assert_eq!(
+            call_error(
+                422,
+                &json!({"ok": false, "error": "Sistem logları kapalı."})
+            ),
+            "Sistem logları kapalı."
+        );
+        assert!(call_error(404, &json!({})).contains("Servisler"));
+        assert!(call_error(500, &Value::Null).contains("500"));
+    }
+
+    #[test]
+    fn requests_and_confirms() {
+        let id = "99413e59-492a-4b60-b53a-9c36d5433112";
+        assert_eq!(
+            action_body("nginx.service", Action::Disable),
+            json!({"unit": "nginx.service", "action": "disable"})
+        );
+        assert_eq!(
+            logs_path(id, "getty@tty1.service", 99999, Some("error")),
+            format!("/api/devices/{id}/services/logs?unit=getty%40tty1.service&sinceMinutes=10080&limit=200&level=error")
+        );
+        assert_eq!(
+            logs_path(id, "a.service", 60, None),
+            format!("/api/devices/{id}/services/logs?unit=a.service&sinceMinutes=60&limit=200")
+        );
+        assert_eq!(clamp_minutes(None), 60);
+        assert_eq!(clamp_minutes(Some(0)), 1);
+        assert_eq!(parse_level("warning"), Some("warning"));
+        assert_eq!(parse_level("debug"), None);
+        assert!(valid_unit("nginx.service") && valid_unit("getty@tty1.service"));
+        assert!(valid_unit("sys-devices-x\\x2d1.device"));
+        assert!(!valid_unit("") && !valid_unit("a b") && !valid_unit("a&b") && !valid_unit("-x"));
+        assert!(!valid_unit("a/b"));
+        let c = confirm_for(Action::Stop, "nginx.service");
+        assert_eq!(c.title, "Durdur: nginx.service?");
+        assert_eq!(c.text, "Bu servis durdurulacak. Bu işlem kayda geçer.");
+        assert_eq!(c.button, "Durdur");
+        assert!(c.danger);
+        let c = confirm_for(Action::Enable, "x.service");
+        assert_eq!(c.title, "Açılışta başlat: x.service?");
+        assert_eq!(
+            c.text,
+            "Bu servis açılışta başlayacak. Bu işlem kayda geçer."
+        );
+        assert!(!c.danger);
+        assert_eq!(
+            confirm_for(Action::Disable, "x").text,
+            "Bu servis açılışta başlamayacak. Bu işlem kayda geçer."
+        );
+        assert_eq!(
+            confirm_for(Action::Restart, "x").text,
+            "Bu servis yeniden başlatılacak. Bu işlem kayda geçer."
+        );
+        assert_eq!(Action::parse("kill"), None);
+        let done = json!({"ok": true, "data": {"ok": true, "unit": "nginx.service", "action": "start",
+            "activeState": "active", "subState": "running", "unitFileState": "enabled"}});
+        assert!(action_ok(&done));
+        assert_eq!(
+            action_done("nginx.service", &done),
+            "nginx.service: Çalışıyor · Açılışta başlar"
+        );
+        assert_eq!(action_done("x", &json!({"ok": true})), "x: tamam");
+        let bad = json!({"ok": true, "data": {"ok": false, "output": "Job failed"}});
+        assert!(!action_ok(&bad));
+        assert_eq!(action_failed(&bad), "Job failed");
+    }
+
+    #[test]
+    fn log_lines() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let reply: LogReply = serde_json::from_value(json!({
+            "observedAt": "x", "order": "newest_first", "matched": 3, "returned": 3, "truncated": true,
+            "entries": [
+                {"time": "2026-12-11T12:00:02Z", "level": "info", "unit": "a", "message": "third ok"},
+                {"time": "2026-12-11T12:00:01Z", "level": "warning", "unit": "a", "message": "second slow"},
+                {"time": "2026-12-01T12:00:00Z", "level": "error", "unit": "a", "message": "first BOOM"}
+            ],
+            "repeated": [{"count": 12, "sample": "connection reset"}],
+            "limitations": ["Kullanıcı logları dahil değil.", ""]
+        }))
+        .unwrap();
+        let v = log_view("a.service", &reply, "", 60, None, today);
+        assert_eq!(v.title, "Loglar — a.service");
+        assert_eq!(v.count_text, "3 kayıt");
+        let msgs: Vec<_> = v.lines.iter().map(|l| l.message.as_str()).collect();
+        assert_eq!(msgs, ["first BOOM", "second slow", "third ok"]);
+        assert_eq!(v.lines[0].level_class, "danger");
+        assert_eq!(v.lines[1].level_class, "warn");
+        assert_eq!(v.lines[2].level_class, "");
+        assert!(v.lines[0].time_text.starts_with("01.12.2026 "));
+        assert!(v.text.ends_with("third ok"));
+        assert_eq!(v.repeated, ["Tekrarlanan: 12× connection reset"]);
+        assert_eq!(
+            v.truncated_text.as_deref(),
+            Some("Daha eski kayıtlar gösterilmiyor.")
+        );
+        assert_eq!(v.limitations, ["Kullanıcı logları dahil değil."]);
+        let v = log_view("a.service", &reply, " boom ", 60, Some("error"), today);
+        assert_eq!(v.count_text, "1 / 3 kayıt");
+        assert_eq!(v.level, "error");
+        let v = log_view("a.service", &reply, "nothing", 60, None, today);
+        assert!(v.no_match && v.lines.is_empty() && v.text.is_empty());
+        let v = log_view("a", &LogReply::default(), "", 60, None, today);
+        assert!(v.empty && !v.no_match && v.truncated_text.is_none());
+        // Times: today short, raw text when unreadable, Unix seconds too.
+        let local_noon = Local
+            .from_local_datetime(&today.and_hms_opt(12, 0, 0).unwrap())
+            .single()
+            .unwrap();
+        assert_eq!(time_text(&json!(local_noon.timestamp()), today), "12:00:00");
+        assert_eq!(
+            time_text(&json!(local_noon.timestamp_millis()), today),
+            "12:00:00"
+        );
+        assert_eq!(time_text(&json!("dün"), today), "dün");
+        assert_eq!(level_class("ERR"), "danger");
+        assert_eq!(level_class("warn"), "warn");
+    }
+}

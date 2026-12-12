@@ -80,6 +80,11 @@ pub struct Container {
     /// From `docker inspect`; absent when it could not be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restart_count: Option<u32>,
+    /// Docker Compose project and service, from the container's labels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compose_project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compose_service: Option<String>,
 }
 
 /// One daemon's containers, or why it could not be read.
@@ -348,10 +353,23 @@ pub fn parse_ps_json(text: &str) -> Vec<Container> {
                 created: field(&v, "CreatedAt"),
                 ports: field(&v, "Ports"),
                 restart_count: None,
+                compose_project: label(&field(&v, "Labels"), "com.docker.compose.project"),
+                compose_service: label(&field(&v, "Labels"), "com.docker.compose.service"),
             }
         })
         .filter(|c| !c.id.is_empty())
         .collect()
+}
+
+/// One label's value from `ps`'s `Labels` ("k=v,k=v"). Compose names hold no
+/// commas, so splitting on them is enough for the labels read here.
+fn label(labels: &str, key: &str) -> Option<String> {
+    labels
+        .split(',')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| k.trim() == key)
+        .map(|(_, v)| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
 }
 
 /// Older Docker versions have no `State` in `ps`: read it from `Status`.
@@ -877,6 +895,21 @@ mod tests {
             !json.contains("PASSWORD") && !json.contains("secret"),
             "{json}"
         );
+    }
+
+    #[test]
+    fn compose_labels_become_project_and_service() {
+        let text = format!(
+            "{{\"ID\":\"{ID_A}\",\"Names\":\"shop-web-1\",\"State\":\"running\",\"Labels\":\"com.docker.compose.project=shop,api_key=s3cr3t,com.docker.compose.service=web\"}}\n\
+             {{\"ID\":\"{ID_B}\",\"Names\":\"solo\",\"State\":\"running\",\"Labels\":\"com.docker.compose.project=\"}}\n"
+        );
+        let c = parse_ps_json(&text);
+        assert_eq!(c[0].compose_project.as_deref(), Some("shop"));
+        assert_eq!(c[0].compose_service.as_deref(), Some("web"));
+        assert_eq!(c[1].compose_project, None);
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(json.contains("\"composeProject\":\"shop\""), "{json}");
+        assert!(!json.contains("s3cr3t"), "{json}");
     }
 
     #[test]

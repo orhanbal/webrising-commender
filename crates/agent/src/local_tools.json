@@ -340,6 +340,60 @@
   }
  },
  {
+  "name": "service_list",
+  "title": "List systemd services",
+  "description": "Linux systemd services, read-only and without root: every system service, loaded or not (disabled and not-loaded ones included, at most 1000; truncated says when more exist), each with unit, description, loadState, activeState, subState, unitFileState (enabled, disabled, static, masked...), mainPid, memoryBytes, since (Unix seconds in the current state), restarts and protected (never changed from here), plus summary {total, running, failed} and privilege (root or sudo when service_action can run). Read a service's journal with log_query (source journal, unit). Works on agent devices and SSH targets.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List systemd services",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "service_action",
+  "title": "Start, stop, restart, enable or disable a service",
+  "description": "Starts, stops, restarts, enables or disables one systemd service (enable and disable change only whether it starts at boot) and returns the exact command run and the new activeState and unitFileState. unit must be a service name from service_list ending in .service; SSH, Docker, containerd, D-Bus, journald, logind and WECOMMANDER's own services are refused. Needs root or passwordless sudo on the server. Needs a human approval for every call unless the device's or SSH target's trust is full; never allowlisted; refused on read-only SSH targets.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "unit": {
+     "type": "string",
+     "description": "Service unit from service_list, e.g. nginx.service."
+    },
+    "action": {
+     "type": "string",
+     "enum": [
+      "start",
+      "stop",
+      "restart",
+      "enable",
+      "disable"
+     ]
+    }
+   },
+   "required": [
+    "unit",
+    "action"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Start, stop, restart, enable or disable a service",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
   "name": "log_query",
   "title": "Search logs",
   "description": "Read-only, bounded log search on a device, newest first. source 'journal' (Linux systemd journal: since_minutes window, unit, level) or 'file' (tail of a log file inside the allowed roots). Filters: level (error|warning|info|debug, default info), pattern (case-insensitive regex), limit (1-1000, default 100). Repeated messages are grouped; secrets are masked.",

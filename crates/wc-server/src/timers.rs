@@ -411,7 +411,7 @@ pub fn show_blocks(lines: &[String]) -> Vec<Vec<(String, String)>> {
     blocks
 }
 
-fn get<'a>(block: &'a [(String, String)], key: &str) -> &'a str {
+pub(crate) fn get<'a>(block: &'a [(String, String)], key: &str) -> &'a str {
     block
         .iter()
         .find(|(k, _)| k == key)

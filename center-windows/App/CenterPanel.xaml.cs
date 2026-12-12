@@ -423,7 +423,7 @@ public sealed partial class CenterPanel : UserControl
                 catch (Exception e) { App.LogCrash(e); }
             };
             row.Children.Add(permissions);
-            // Süreçler, Terminal and Dosyalar: the device in the app's own windows (online devices only).
+            // Süreçler, Konteynerler, Servisler, Terminal and Dosyalar: the device in the app's own windows (online devices only).
             if (device.Online)
             {
                 void Link(string text, Action open)
@@ -437,6 +437,8 @@ public sealed partial class CenterPanel : UserControl
                     row.Children.Add(link);
                 }
                 Link(L.T("Süreçler"), () => DeviceProcessesWindow.OpenFor(device.Id, device.Name));
+                Link(L.T("Konteynerler"), () => DeviceContainersWindow.OpenFor(device.Id, device.Name));
+                Link(L.T("Servisler"), () => DeviceServicesWindow.OpenFor(device.Id, device.Name));
                 Link(L.T("Terminal"), () => DeviceTerminalWindow.OpenFor(device.Id, device.Name));
                 Link(L.T("Dosyalar"), () => DeviceFilesWindow.OpenFor(device.Id, device.Name));
             }

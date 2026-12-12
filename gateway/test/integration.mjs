@@ -1760,7 +1760,8 @@ for (const advertised of advertisedTools) {
   // Tools that also run on SSH targets (Hybrid Access H3) take device_id or target.
   const sshCapable = ["process_exec", "fs_list", "fs_read", "fs_stat", "server_overview", "server_disk_usage",
     "server_processes", "fs_write", "fs_mkdir", "fs_move", "fs_delete", "server_cleanup_scan", "server_cleanup_run",
-    "server_process_signal", "server_timers_list", "docker_containers_list", "docker_container_logs", "docker_container_action"];
+    "server_process_signal", "server_timers_list", "docker_containers_list", "docker_container_logs", "docker_container_action",
+    "service_list", "service_action"];
   // Workspace-level scheduled task tools: no device (create names the device it runs on).
   const workspaceTools = ["scheduled_tasks_list", "scheduled_task_update", "scheduled_task_delete", "scheduled_task_run_now"];
   if (dcCompatible.includes(advertised.name)) {

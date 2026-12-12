@@ -1,0 +1,528 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Wecommander.Center.Core;
+
+// Servisler screen: an agent device's systemd services over the gateway
+// (GET /api/devices/{id}/services), a unit's journal (GET …/services/logs) and
+// start / stop / restart / enable / disable (POST …/services/action {unit,
+// action}). The windows are App/DeviceServicesWindow.cs; reading, filters,
+// order, which actions apply, the request parts, the texts and the error
+// mapping are here and tested (the same way as Core/DeviceContainers.cs).
+
+/// <summary>One systemd unit as the device listed it. Unknown values stay null or "".</summary>
+/// <param name="ActiveState">active, inactive, failed, activating, deactivating or reloading (lower case).</param>
+/// <param name="UnitFileState">enabled, disabled, masked, static, … (lower case).</param>
+/// <param name="Since">When the unit last changed state (from the reply's Unix seconds).</param>
+public sealed record SystemdService(
+    string Unit, string Description, string LoadState, string ActiveState, string SubState, string UnitFileState,
+    long? MainPid, long? MemoryBytes, DateTimeOffset? Since, int? Restarts, bool Protected)
+{
+    public bool IsRunning => ActiveState == "active" && SubState == "running";
+    public bool IsFailed => ActiveState == "failed";
+    public bool IsStopped => ActiveState == "inactive";
+    /// <summary>The unit without ".service" (the full name is kept for actions).</summary>
+    public string ShortName => Unit.EndsWith(".service", StringComparison.Ordinal) && Unit.Length > 8 ? Unit[..^8] : Unit;
+}
+
+public sealed record ServiceSummary(int Total, int Running, int Failed);
+
+/// <summary>A device's services as the gateway answered.</summary>
+/// <param name="Privilege">"root", "sudo", or "" when the agent cannot change services.</param>
+public sealed record DeviceServiceList(string Privilege, IReadOnlyList<SystemdService> Items, ServiceSummary Summary, bool Truncated, DateTimeOffset? ObservedAt)
+{
+    public bool CanChange => Privilege.Length > 0;
+}
+
+/// <summary>One journal line.</summary>
+public sealed record ServiceLogEntry(DateTimeOffset? Time, string Level, string Unit, string Message);
+
+/// <summary>A line the device folded because it repeated.</summary>
+public sealed record ServiceLogRepeat(int Count, string Sample);
+
+/// <summary>A unit's journal, oldest first (the reply is newest first).</summary>
+public sealed record ServiceLogs(IReadOnlyList<ServiceLogEntry> Entries, IReadOnlyList<ServiceLogRepeat> Repeated, IReadOnlyList<string> Limitations, int Matched, bool Truncated, DateTimeOffset? ObservedAt);
+
+/// <summary>What the device answered to an action: the unit's states after it.</summary>
+public sealed record ServiceActionResult(string Unit, ServiceAction Action, string ActiveState, string SubState, string UnitFileState, string Output);
+
+public enum ServiceAction { Start, Stop, Restart, Enable, Disable }
+
+/// <summary>The chips over the list.</summary>
+public enum ServiceFilter { All, Running, Failed, Stopped }
+
+public static class DeviceServices
+{
+    /// <summary>The screen refreshes every 5 s while it is on screen (as Konteynerler).</summary>
+    public static readonly TimeSpan RefreshEvery = TimeSpan.FromSeconds(5);
+
+    /// <summary>The log windows offered, in minutes; 60 is the default.</summary>
+    public static readonly int[] SinceChoices = [15, 60, 1440, 10080];
+    public const int DefaultSinceMinutes = 60;
+    /// <summary>The log levels offered: all, "error", "warning" (and above).</summary>
+    public static readonly string?[] LevelChoices = [null, "error", "warning"];
+    /// <summary>How many log lines are asked for.</summary>
+    public const int DefaultLogLimit = 500;
+
+    // ---- reading ----
+
+    /// <summary>
+    /// Reads the list reply; tolerant of missing or odd fields. A unit without
+    /// a name is left out. Null when the reply has no <c>items</c> list.
+    /// </summary>
+    public static DeviceServiceList? Parse(JsonNode? node)
+    {
+        if (node is not JsonObject root) return null;
+        if (root["data"] is JsonObject data && root["items"] is null) root = data;
+        if (root["items"] is not JsonArray items) return null;
+        var list = new List<SystemdService>(items.Count);
+        foreach (var entry in items)
+            if (entry is JsonObject o && ParseService(o) is { } parsed) list.Add(parsed);
+        var privilege = (Text(root["privilege"]) ?? "").Trim().ToLowerInvariant();
+        if (privilege is not ("root" or "sudo")) privilege = "";
+        var summary = root["summary"] is JsonObject s
+            ? new ServiceSummary(Int(s["total"]), Int(s["running"]), Int(s["failed"]))
+            : Summarize(list);
+        return new DeviceServiceList(privilege, list, summary, Bool(root["truncated"]) == true, Observed(root));
+    }
+
+    private static SystemdService? ParseService(JsonObject o)
+    {
+        var unit = (Text(o["unit"]) ?? "").Trim();
+        if (unit.Length == 0) return null;
+        var pid = Number(o["mainPid"]) is { } p && p > 0 ? (long)Math.Min(p, long.MaxValue) : (long?)null;
+        var memory = Number(o["memoryBytes"]) is { } m && m >= 0 ? (long)Math.Min(m, long.MaxValue) : (long?)null;
+        DateTimeOffset? since = null;
+        if (Number(o["since"]) is { } sec && sec > 0 && sec < 253402300799) since = DateTimeOffset.FromUnixTimeSeconds((long)sec);
+        var restarts = Number(o["restarts"]) is { } r && r >= 0 ? (int)Math.Min(r, int.MaxValue) : (int?)null;
+        return new SystemdService(
+            unit,
+            (Text(o["description"]) ?? "").Trim(),
+            Lower(o["loadState"]),
+            Lower(o["activeState"]),
+            Lower(o["subState"]),
+            Lower(o["unitFileState"]),
+            pid, memory, since, restarts,
+            Bool(o["protected"]) == true);
+    }
+
+    /// <summary>The counts worked out from the rows (when the reply has no summary).</summary>
+    public static ServiceSummary Summarize(IEnumerable<SystemdService> items)
+    {
+        var all = items.ToList();
+        return new ServiceSummary(all.Count, all.Count(s => s.IsRunning), all.Count(s => s.IsFailed));
+    }
+
+    /// <summary>Reads the logs reply; entries come back oldest first. Null when it has no <c>entries</c>.</summary>
+    public static ServiceLogs? ParseLogs(JsonNode? node)
+    {
+        if (node is not JsonObject o) return null;
+        if (o["data"] is JsonObject data && o["entries"] is null) o = data;
+        if (o["entries"] is not JsonArray entries) return null;
+        var list = new List<ServiceLogEntry>(entries.Count);
+        foreach (var e in entries)
+        {
+            if (e is not JsonObject line) continue;
+            list.Add(new ServiceLogEntry(Time(line["time"]), Lower(line["level"]), Text(line["unit"]) ?? "", Text(line["message"]) ?? ""));
+        }
+        // The device sends the newest first; the screen reads top to bottom, oldest first.
+        if (!string.Equals(Text(o["order"]), "oldest_first", StringComparison.Ordinal)) list.Reverse();
+        var repeated = new List<ServiceLogRepeat>();
+        if (o["repeated"] is JsonArray reps)
+            foreach (var r in reps)
+                if (r is JsonObject ro && Text(ro["sample"]) is { } sample && sample.Length > 0)
+                    repeated.Add(new ServiceLogRepeat(Int(ro["count"]), sample));
+        var limitations = new List<string>();
+        if (o["limitations"] is JsonArray lims)
+            foreach (var l in lims)
+                if (Text(l) is { } t && !string.IsNullOrWhiteSpace(t)) limitations.Add(t.Trim());
+        var matched = Number(o["matched"]) is { } m && m >= 0 ? (int)Math.Min(m, int.MaxValue) : list.Count;
+        return new ServiceLogs(list, repeated, limitations, matched, Bool(o["truncated"]) == true, Observed(o));
+    }
+
+    /// <summary>
+    /// Reads the action reply <c>{ok, data: {ok, unit, action, activeState, …}}</c>;
+    /// throws a 422 with the device's own text when it says ok:false.
+    /// </summary>
+    public static ServiceActionResult ParseAction(JsonNode? node, string fallbackUnit, ServiceAction action)
+    {
+        if (node is not JsonObject root) throw BadResponse();
+        Refused(root);
+        var data = root["data"] as JsonObject;
+        if (data is not null) Refused(data);
+        var unit = Text(data?["unit"]);
+        return new ServiceActionResult(
+            string.IsNullOrWhiteSpace(unit) ? fallbackUnit : unit,
+            action,
+            Lower(data?["activeState"]),
+            Lower(data?["subState"]),
+            Lower(data?["unitFileState"]),
+            Text(data?["output"]) ?? "");
+    }
+
+    private static void Refused(JsonObject o)
+    {
+        if (o["ok"]?.GetValueKind() != JsonValueKind.False) return;
+        var error = Text(o["error"]) ?? "";
+        throw new GatewayException(GatewayErrorKind.Http, 422, error, error.Length > 0 ? error : L.T("Sunucudan beklenmeyen yanıt."), Text(o["message"]));
+    }
+
+    private static GatewayException BadResponse() =>
+        new(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    private static DateTimeOffset? Observed(JsonObject root) => Time(root["observedAt"]);
+
+    /// <summary>An ISO time, or a Unix time in seconds (milliseconds when it is that large).</summary>
+    private static DateTimeOffset? Time(JsonNode? node)
+    {
+        if (Text(node) is { } at)
+            return DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed) ? parsed : null;
+        if (Number(node) is { } n && n > 0)
+        {
+            var ms = n > 1e11 ? n : n * 1000;
+            return ms < 253402300799000 ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms) : null;
+        }
+        return null;
+    }
+
+    private static double? Number(JsonNode? node)
+    {
+        if (node is not JsonValue v) return null;
+        switch (v.GetValueKind())
+        {
+            case JsonValueKind.Number:
+                return v.TryGetValue<double>(out var d) && !double.IsNaN(d) && !double.IsInfinity(d) ? d : null;
+            case JsonValueKind.String:
+                return double.TryParse(v.GetValue<string>(), NumberStyles.Float, CultureInfo.InvariantCulture, out var p) && !double.IsNaN(p) && !double.IsInfinity(p) ? p : null;
+            default:
+                return null;
+        }
+    }
+
+    private static int Int(JsonNode? node) => Number(node) is { } n && n >= 0 ? (int)Math.Min(n, int.MaxValue) : 0;
+
+    private static bool? Bool(JsonNode? node) => node?.GetValueKind() switch
+    {
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        _ => null,
+    };
+
+    private static string? Text(JsonNode? node) =>
+        node is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
+
+    private static string Lower(JsonNode? node) => (Text(node) ?? "").Trim().ToLowerInvariant();
+
+    // ---- filter and order ----
+
+    /// <summary>Failed first, then running, then the rest; then by unit name.</summary>
+    public static List<SystemdService> Sort(IEnumerable<SystemdService> items) =>
+        items.OrderBy(s => s.IsFailed ? 0 : s.IsRunning ? 1 : 2)
+            .ThenBy(s => s.Unit, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(s => s.Unit, StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>
+    /// The shown rows: the chip's units whose name or description contains
+    /// the search (case-insensitive), sorted. Units systemd could not find
+    /// ("not-found") are hidden unless the search names them exactly.
+    /// </summary>
+    public static List<SystemdService> Visible(IEnumerable<SystemdService> items, ServiceFilter filter, string? query)
+    {
+        var q = (query ?? "").Trim();
+        return Sort(items.Where(s =>
+            Matches(s, filter)
+            && (q.Length == 0 || s.Unit.Contains(q, StringComparison.OrdinalIgnoreCase) || s.Description.Contains(q, StringComparison.OrdinalIgnoreCase))
+            && (s.LoadState != "not-found" || NamesExactly(s, q))));
+    }
+
+    private static bool NamesExactly(SystemdService s, string q) =>
+        q.Length > 0 && (string.Equals(s.Unit, q, StringComparison.OrdinalIgnoreCase) || string.Equals(s.ShortName, q, StringComparison.OrdinalIgnoreCase));
+
+    public static bool Matches(SystemdService s, ServiceFilter filter) => filter switch
+    {
+        ServiceFilter.Running => s.IsRunning,
+        ServiceFilter.Failed => s.IsFailed,
+        ServiceFilter.Stopped => s.IsStopped,
+        _ => true,
+    };
+
+    public static string FilterName(ServiceFilter filter) => filter switch
+    {
+        ServiceFilter.Running => L.T("Çalışan"),
+        ServiceFilter.Failed => L.T("Hatalı"),
+        ServiceFilter.Stopped => L.T("Durmuş"),
+        _ => L.T("Tümü"),
+    };
+
+    /// <summary>
+    /// The actions a row offers (besides Loglar, which everyone has): none for
+    /// viewers, when the agent cannot change services, or for a protected unit.
+    /// </summary>
+    public static IReadOnlyList<ServiceAction> ActionsFor(SystemdService s, bool isAdmin, string privilege)
+    {
+        if (!isAdmin || string.IsNullOrEmpty(privilege) || s.Protected) return [];
+        var actions = new List<ServiceAction>();
+        switch (s.ActiveState)
+        {
+            case "active" or "reloading" or "activating":
+                actions.Add(ServiceAction.Stop);
+                actions.Add(ServiceAction.Restart);
+                break;
+            case "inactive" or "failed":
+                actions.Add(ServiceAction.Start);
+                break;
+        }
+        if (s.UnitFileState == "enabled") actions.Add(ServiceAction.Disable);
+        else if (s.UnitFileState == "disabled") actions.Add(ServiceAction.Enable);
+        return actions;
+    }
+
+    /// <summary>Admins (and owners) act on services; an unknown role is let through and the server decides (403).</summary>
+    public static bool IsAdmin(string? role) => FleetMonitor.CanUpdate(role);
+
+    // ---- requests ----
+
+    public static string ActionKey(ServiceAction action) => action switch
+    {
+        ServiceAction.Stop => "stop",
+        ServiceAction.Restart => "restart",
+        ServiceAction.Enable => "enable",
+        ServiceAction.Disable => "disable",
+        _ => "start",
+    };
+
+    /// <summary>The body of the action request (the full unit name).</summary>
+    public static JsonObject ActionBody(SystemdService s, ServiceAction action) => new()
+    {
+        ["unit"] = s.Unit,
+        ["action"] = ActionKey(action),
+    };
+
+    /// <summary>"?unit=…&amp;sinceMinutes=…&amp;limit=…[&amp;level=…]" for the logs request.</summary>
+    public static string LogsQuery(string unit, int sinceMinutes, int limit = DefaultLogLimit, string? level = null)
+    {
+        var query = "?unit=" + Uri.EscapeDataString(unit)
+            + "&sinceMinutes=" + Math.Clamp(sinceMinutes, 1, 10080).ToString(CultureInfo.InvariantCulture)
+            + "&limit=" + Math.Clamp(limit, 1, 1000).ToString(CultureInfo.InvariantCulture);
+        if (level is "error" or "warning" or "info" or "debug") query += "&level=" + level;
+        return query;
+    }
+
+    // ---- logs ----
+
+    /// <summary>"14:03:12" for today (local), the date and the time before that.</summary>
+    public static string LogTime(DateTimeOffset? at, DateTimeOffset? now = null)
+    {
+        if (at is not { } t) return "--:--:--";
+        var local = t.ToLocalTime();
+        var today = (now ?? DateTimeOffset.Now).ToLocalTime().Date;
+        var time = local.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        return local.Date == today ? time : local.ToString("d", L.Culture) + " " + time;
+    }
+
+    /// <summary>One shown line: "14:03:12  message".</summary>
+    public static string LogLine(ServiceLogEntry e, DateTimeOffset? now = null) => LogTime(e.Time, now) + "  " + e.Message;
+
+    /// <summary>The entries whose message or unit contains <paramref name="query"/> (case-insensitive); all when it is empty.</summary>
+    public static List<ServiceLogEntry> FilterLog(IEnumerable<ServiceLogEntry> entries, string? query)
+    {
+        var q = (query ?? "").Trim();
+        return q.Length == 0
+            ? entries.ToList()
+            : entries.Where(e => e.Message.Contains(q, StringComparison.OrdinalIgnoreCase) || e.Unit.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>The text Kopyala puts on the clipboard: the shown lines, one per line.</summary>
+    public static string LogText(IEnumerable<ServiceLogEntry> entries, DateTimeOffset? now = null) =>
+        string.Join("\n", entries.Select(e => LogLine(e, now)));
+
+    /// <summary>Errors in red, warnings in orange, the rest plain.</summary>
+    public static ContainerTone LevelTone(string level) => level switch
+    {
+        "error" or "err" or "crit" or "critical" or "alert" or "emerg" or "emergency" or "fatal" => ContainerTone.Danger,
+        "warning" or "warn" => ContainerTone.Warning,
+        _ => ContainerTone.Neutral,
+    };
+
+    public static string SinceLabel(int minutes) => minutes switch
+    {
+        15 => L.T("Son 15 dk"),
+        60 => L.T("Son 1 saat"),
+        1440 => L.T("Son 24 saat"),
+        _ => L.T("Son 7 gün"),
+    };
+
+    public static string LevelLabel(string? level) => level switch
+    {
+        "error" => L.T("Hata"),
+        "warning" => L.T("Uyarı ve üstü"),
+        _ => L.T("Tümü"),
+    };
+
+    /// <summary>"Tekrarlanan: 12× connection refused".</summary>
+    public static string RepeatText(ServiceLogRepeat r) => L.F("Tekrarlanan: {0}× {1}", r.Count, r.Sample);
+
+    // ---- texts ----
+
+    /// <summary>"Servisler — web-01".</summary>
+    public static string Title(string deviceName) => L.F("Servisler — {0}", deviceName);
+
+    /// <summary>"Loglar — nginx.service".</summary>
+    public static string LogsTitle(string unit) => L.F("Loglar — {0}", unit);
+
+    /// <summary>"12 çalışıyor · 80 servis".</summary>
+    public static string SummaryText(ServiceSummary s) =>
+        L.F("{0} çalışıyor", s.Running) + " · " + L.F("{0} servis", s.Total);
+
+    /// <summary>"2 hatalı" (shown in red), or null when none failed.</summary>
+    public static string? FailedText(ServiceSummary s) => s.Failed > 0 ? L.F("{0} hatalı", s.Failed) : null;
+
+    /// <summary>"Son okuma: 14:03:12" in local time.</summary>
+    public static string ReadAt(DateTimeOffset at) => DeviceContainers.ReadAt(at);
+
+    public static string TruncatedNote => L.T("İlk 1000 servis gösteriliyor.");
+    public static string NoPrivilegeNote => L.T("Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.");
+    public static string NoServices => L.T("Bu cihazda servis yok.");
+    public static string NoMatches => L.T("Bu süzgece uyan servis yok.");
+    public static string LogsTruncatedNote => L.T("Daha eski kayıtlar gösterilmiyor.");
+    public static string NoLogLines => L.T("Bu aralıkta kayıt yok.");
+    public static string ProtectedText => L.T("Korunan");
+
+    public static string StateText(SystemdService s) => StateText(s.ActiveState, s.SubState);
+
+    public static string StateText(string activeState, string subState) => activeState switch
+    {
+        "active" when subState == "running" => L.T("Çalışıyor"),
+        "active" => L.T("Etkin"),
+        "failed" => L.T("Hatalı"),
+        "activating" or "deactivating" or "reloading" => L.T("Geçişte"),
+        "inactive" => L.T("Durmuş"),
+        "" => "—",
+        _ => activeState,
+    };
+
+    public static ContainerTone StateTone(SystemdService s) => s.ActiveState switch
+    {
+        "active" when s.SubState == "running" => ContainerTone.Success,
+        "failed" => ContainerTone.Danger,
+        "activating" or "deactivating" or "reloading" => ContainerTone.Warning,
+        _ => ContainerTone.Neutral,
+    };
+
+    /// <summary>A muted green for "Etkin" (active but not running, e.g. exited one-shots).</summary>
+    public static bool IsActiveIdle(SystemdService s) => s.ActiveState == "active" && s.SubState != "running";
+
+    /// <summary>The boot badge's text; null for static and other states.</summary>
+    public static string? UnitFileText(string unitFileState) => unitFileState switch
+    {
+        "enabled" => L.T("Açılışta başlar"),
+        "disabled" => L.T("Açılışta başlamaz"),
+        "masked" => L.T("Maskeli"),
+        _ => null,
+    };
+
+    /// <summary>"5 sn", "3 dk", "2 sa", "4 gün".</summary>
+    public static string Duration(TimeSpan d)
+    {
+        if (d < TimeSpan.Zero) d = TimeSpan.Zero;
+        if (d < TimeSpan.FromMinutes(1)) return L.F("{0} sn", (int)d.TotalSeconds);
+        if (d < TimeSpan.FromHours(1)) return L.F("{0} dk", (int)d.TotalMinutes);
+        if (d < TimeSpan.FromDays(1)) return L.F("{0} sa", (int)d.TotalHours);
+        return L.F("{0} gün", (int)d.TotalDays);
+    }
+
+    /// <summary>The row's second line: "PID 812 · 45 MB · 3 sa önce başladı · Yeniden başlatma: 2" (each when known).</summary>
+    public static string Detail(SystemdService s, DateTimeOffset? now = null)
+    {
+        var parts = new List<string>();
+        if (s.MainPid is > 0) parts.Add("PID " + s.MainPid.Value.ToString(CultureInfo.InvariantCulture));
+        if (s.MemoryBytes is { } m) parts.Add(FleetText.Bytes(m));
+        if (s.Since is { } since)
+        {
+            var ago = Duration((now ?? DateTimeOffset.UtcNow) - since);
+            parts.Add(s.IsRunning ? L.F("{0} önce başladı", ago) : L.F("{0} önce değişti", ago));
+        }
+        if (s.Restarts is > 0) parts.Add(L.F("Yeniden başlatma: {0}", s.Restarts));
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>The button text of an action.</summary>
+    public static string ActionLabel(ServiceAction action) => action switch
+    {
+        ServiceAction.Stop => L.T("Durdur"),
+        ServiceAction.Restart => L.T("Yeniden başlat"),
+        ServiceAction.Enable => L.T("Açılışta başlat"),
+        ServiceAction.Disable => L.T("Açılışta başlatma"),
+        _ => L.T("Başlat"),
+    };
+
+    /// <summary>"Durdur: nginx.service?".</summary>
+    public static string ConfirmTitle(ServiceAction action, string unit) => action switch
+    {
+        ServiceAction.Stop => L.F("Durdur: {0}?", unit),
+        ServiceAction.Restart => L.F("Yeniden başlat: {0}?", unit),
+        ServiceAction.Enable => L.F("Açılışta başlat: {0}?", unit),
+        ServiceAction.Disable => L.F("Açılışta başlatma: {0}?", unit),
+        _ => L.F("Başlat: {0}?", unit),
+    };
+
+    public static string ConfirmText(ServiceAction action) => action switch
+    {
+        ServiceAction.Stop => L.T("Bu servis durdurulacak. Bu işlem kayda geçer."),
+        ServiceAction.Restart => L.T("Bu servis yeniden başlatılacak. Bu işlem kayda geçer."),
+        ServiceAction.Enable => L.T("Bu servis açılışta başlayacak. Bu işlem kayda geçer."),
+        ServiceAction.Disable => L.T("Bu servis açılışta başlamayacak. Bu işlem kayda geçer."),
+        _ => L.T("Bu servis başlatılacak. Bu işlem kayda geçer."),
+    };
+
+    /// <summary>"nginx.service: Çalışıyor" after an action ("… : Açılışta başlar" after enable / disable).</summary>
+    public static string Done(ServiceActionResult r)
+    {
+        var state = r.Action is ServiceAction.Enable or ServiceAction.Disable && UnitFileText(r.UnitFileState) is { } boot
+            ? boot
+            : StateText(r.ActiveState, r.SubState);
+        return $"{r.Unit}: {state}";
+    }
+
+    // ---- errors ----
+
+    /// <summary>
+    /// The device refused with its own sentence (not Linux, no systemd, system
+    /// logs off, a protected unit): the list shows it as its empty state.
+    /// </summary>
+    public static bool IsDeviceRefusal(Exception e) => e is GatewayException { Status: 422 };
+
+    /// <summary>Why the list could not be read, never empty.</summary>
+    public static string ListError(Exception e) => Error(e, L.T("Servisler okunamadı: "), L.T("Servisler okunamadı."));
+
+    /// <summary>Why the logs could not be read, never empty.</summary>
+    public static string LogsError(Exception e) => Error(e, L.T("Loglar okunamadı: "), L.T("Loglar okunamadı."));
+
+    /// <summary>Why an action failed, never empty.</summary>
+    public static string ActionError(Exception e) => Error(e, L.T("Servis işlemi yapılamadı: "), L.T("Servis işlemi yapılamadı."));
+
+    private static string Error(Exception e, string prefix, string bare) => e switch
+    {
+        GatewayException { Code: "device_offline" } => L.T("Cihaz çevrimdışı."),
+        GatewayException { Code: "device_not_found" } => L.T("Cihaz bulunamadı."),
+        GatewayException { Status: 403 } => L.T("Bu işlem için yönetici yetkisi gerekir."),
+        GatewayException { Status: 400 } => L.T("Geçersiz istek."),
+        GatewayException { Status: 422 } g => ServerText(g, bare),
+        GatewayException g => prefix + Detail(g),
+        _ when !string.IsNullOrWhiteSpace(e.Message) => prefix + e.Message,
+        _ => bare,
+    };
+
+    /// <summary>A 422's <c>message</c> (else its <c>error</c>, the device's own sentence): shown as sent.</summary>
+    private static string ServerText(GatewayException g, string bare) =>
+        !string.IsNullOrWhiteSpace(g.ServerMessage) ? g.ServerMessage
+        : !string.IsNullOrWhiteSpace(g.Code) ? g.Code
+        : !string.IsNullOrWhiteSpace(g.Message) ? g.Message
+        : bare;
+
+    private static string Detail(GatewayException g) =>
+        !string.IsNullOrWhiteSpace(g.Message) ? g.Message
+        : g.Status > 0 ? "HTTP " + g.Status.ToString(CultureInfo.InvariantCulture) : g.Code;
+}

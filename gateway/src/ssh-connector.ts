@@ -36,7 +36,7 @@ import { pushNewApproval } from "./push.js";
 import { redactSecrets } from "./security.js";
 import { safetyNetCheck } from "./safety-net.js";
 import { sshAllowlistMatch } from "./command-allowlist.js";
-import { DOCKER_LOG_LINES_MAX, dockerContainerSchema, dockerDaemonSchema, dockerSinceSchema } from "./protocol.js";
+import { DOCKER_LOG_LINES_MAX, dockerContainerSchema, dockerDaemonSchema, dockerSinceSchema, SERVICE_ACTIONS, serviceUnitSchema } from "./protocol.js";
 
 /** Tools an SSH target supports (the rest answer unsupported_for_target). */
 export const SSH_TARGET_TOOLS = [
@@ -46,12 +46,13 @@ export const SSH_TARGET_TOOLS = [
   // over SSH from the person's computer.
   "server_cleanup_scan", "server_cleanup_run", "server_process_signal",
   "server_timers_list", "docker_containers_list", "docker_container_logs", "docker_container_action",
+  "service_list", "service_action",
 ] as const;
 const SSH_TOOLS = new Set<string>(SSH_TARGET_TOOLS);
 /** Commands, file and server changes: refused on readonly; approval unless the target's trust says otherwise. */
 export const SSH_CHANGE_TOOLS = new Set([
   "process_exec", "fs_write", "fs_mkdir", "fs_move", "fs_delete",
-  "server_cleanup_run", "server_process_signal", "docker_container_action",
+  "server_cleanup_run", "server_process_signal", "docker_container_action", "service_action",
 ]);
 
 /** Tools that run as root on a target set to run_as root (the rest stay the SSH user). */
@@ -66,6 +67,8 @@ const TOOL_TIMEOUT_MS: Record<string, number> = {
   docker_containers_list: 180_000,
   docker_container_logs: 120_000,
   docker_container_action: 120_000,
+  service_list: 180_000,
+  service_action: 240_000,
 };
 
 /** How long a queued call may run on the computer, in milliseconds. */
@@ -498,6 +501,13 @@ export function normalize(tool: string, a: Record<string, any>, targetId: string
       const action = a.action;
       if (action !== "start" && action !== "stop" && action !== "restart") return bad("action must be start, stop or restart");
       return { args: { ...t, action }, action: { kind: "docker_container_action", target: targetId, ...t, action } };
+    }
+    case "service_action": {
+      const unit = str(a.unit).trim();
+      if (!serviceUnitSchema.safeParse(unit).success) return bad("unit must be a service from service_list ending in .service");
+      const action = a.action;
+      if (!(SERVICE_ACTIONS as readonly unknown[]).includes(action)) return bad("action must be start, stop, restart, enable or disable");
+      return { args: { unit, action }, action: { kind: "service_action", target: targetId, unit, action } };
     }
     default:
       return { args: {}, action: null };

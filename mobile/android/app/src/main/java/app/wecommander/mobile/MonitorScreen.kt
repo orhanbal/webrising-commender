@@ -97,6 +97,8 @@ fun MonitorScreen(
     onTerminal: (String) -> Unit = {},
     onFiles: (String) -> Unit = {},
     onPermissions: (PermissionRef) -> Unit = {},
+    onContainers: (String) -> Unit = {},
+    onServices: (String) -> Unit = {},
 ) {
     var segment by rememberSaveable { mutableStateOf(MonitorSegment.Devices) }
     val progress = mergedProgress(state.devices, monitor.items)
@@ -127,6 +129,7 @@ fun MonitorScreen(
         when (segment) {
             MonitorSegment.Devices -> MonitorDevices(
                 state, monitor, progress, Modifier.weight(1f), model, onProcesses, onTerminal, onFiles, onPermissions,
+                onContainers, onServices,
             )
             MonitorSegment.Live -> LiveActivityScreen(state, monitor, live, Modifier.weight(1f), model)
         }
@@ -153,6 +156,8 @@ private fun MonitorDevices(
     onTerminal: (String) -> Unit,
     onFiles: (String) -> Unit,
     onPermissions: (PermissionRef) -> Unit,
+    onContainers: (String) -> Unit,
+    onServices: (String) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -216,6 +221,8 @@ private fun MonitorDevices(
                         onTerminal = { onTerminal(item.id) },
                         onFiles = { onFiles(item.id) },
                         onPermissions = { onPermissions(PermissionRef.of(item)) },
+                        onContainers = { onContainers(item.id) },
+                        onServices = { onServices(item.id) },
                     )
                 }
             }
@@ -303,6 +310,10 @@ fun MonitorCard(
     onFiles: (() -> Unit)? = null,
     /** Yapay zekâ yetkileri (in the card's menu; an "ssh" item opens its SSH target). */
     onPermissions: (() -> Unit)? = null,
+    /** Konteynerler (next to Süreçler, and in the card's menu): agent devices only. */
+    onContainers: (() -> Unit)? = null,
+    /** Servisler (next to Konteynerler, and in the card's menu): agent devices only. */
+    onServices: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Card(
@@ -346,6 +357,18 @@ fun MonitorCard(
                                 text = { Text(stringResource(R.string.permissions)) },
                                 onClick = { menu = false; onPermissions() },
                             )
+                            if (onContainers != null && showsProcessesButton(item)) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.containers_button)) },
+                                    onClick = { menu = false; onContainers() },
+                                )
+                            }
+                            if (onServices != null && showsProcessesButton(item)) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.services_button)) },
+                                    onClick = { menu = false; onServices() },
+                                )
+                            }
                         }
                     }
                 }
@@ -396,13 +419,15 @@ fun MonitorCard(
             }
             // Süreçler: only for a connected agent (the server answers 409 for an offline one; never for SSH).
             // Terminal and Dosyalar: the same gating, inside the app (never the web panel).
-            if (showsProcessesButton(item) && (onProcesses != null || onTerminal != null || onFiles != null)) {
+            if (showsProcessesButton(item) && (onProcesses != null || onContainers != null || onServices != null || onTerminal != null || onFiles != null)) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOfNotNull(
                         onProcesses?.let { R.string.processes_button to it },
+                        onContainers?.let { R.string.containers_button to it },
+                        onServices?.let { R.string.services_button to it },
                         onTerminal?.let { R.string.terminal_button to it },
                         onFiles?.let { R.string.files_button to it },
                     ).forEach { (label, action) ->

@@ -802,6 +802,40 @@ const docker = doc({
   ],
 });
 
+const services = doc({
+  slug: "services",
+  group: "Server management",
+  title: "systemd services",
+  description: "See every systemd service on a Linux server with its state, memory and restarts, read its journal with secrets masked, and start, stop, restart, enable or disable one with approval.",
+  intro: "WECOMMANDER lists every system service of a Linux server, running or not, disabled and not-loaded ones included, so you can see what runs, what failed and what starts at boot without opening a terminal.",
+  blocks: [
+    { h2: "What is shown" },
+    { ul: [
+      "Each service with its description, state (active, inactive, failed), sub-state (running, exited, dead), whether it starts at boot (enabled, disabled, static, masked), main PID, memory, how long it has been in its state and how many times systemd restarted it.",
+      "A summary at the top: total, running and failed services. At most 1000 services are listed; the list says when there are more.",
+      "Its journal: the newest lines for one service, filtered by time window and level, with secrets masked.",
+    ] },
+    { h2: "Actions" },
+    { ul: [
+      "start, stop and restart change whether it runs now; enable and disable change only whether it starts at boot.",
+      "Every action shows the exact systemctl command it ran and the service's new state.",
+      "SSH, Docker, containerd, D-Bus, journald, logind and WECOMMANDER's own services are protected: they are never started, stopped, restarted, enabled or disabled from here (an alias such as sshd.service is checked by the service it points to).",
+      "Actions need root or passwordless sudo on the server; reading does not.",
+    ] },
+    { h2: "For AI" },
+    { table: {
+      head: ["Tool", "What it does", "Approval"],
+      rows: [
+        ["service_list", "Every system service with unit, description, loadState, activeState, subState, unitFileState, mainPid, memoryBytes, since, restarts and protected, plus summary {total, running, failed}.", "Read-only"],
+        ["service_action", "start, stop, restart, enable or disable one service from service_list.", "Every call needs an approval unless the device or SSH server is on full trust; never allowlisted; refused on read-only SSH servers"],
+        ["log_query", "A service's journal: source journal with unit, since_minutes, level and limit; secrets are masked.", "Read-only (agent devices)"],
+      ],
+    } },
+    { p: "Available on Linux agent devices and, except the journal, on SSH servers shared through Hybrid Access." },
+    { see: ["/docs/processes", "/docs/docker", "/docs/mcp-tools", "/docs/ai-permissions"] },
+  ],
+});
+
 const scheduledTasks = doc({
   slug: "scheduled-tasks",
   group: "Server management",
@@ -1150,7 +1184,7 @@ const hybrid = doc({
       "If your computer or the app is off, the call fails at once with connector_offline (after 20 seconds without pickup, or 45 seconds without contact); nothing waits to run later.",
     ] },
     { h2: "Tools on SSH servers" },
-    { p: "process_exec, fs_list, fs_read, fs_stat, fs_write, fs_mkdir, fs_move, fs_delete, server_overview, server_disk_usage, server_processes, server_cleanup_scan, server_cleanup_run, server_process_signal, server_timers_list, docker_containers_list, docker_container_logs and docker_container_action. Other tools answer unsupported_for_target. Remote reads and writes are limited to 1 MiB each (4 MiB for local AI clients)." },
+    { p: "process_exec, fs_list, fs_read, fs_stat, fs_write, fs_mkdir, fs_move, fs_delete, server_overview, server_disk_usage, server_processes, server_cleanup_scan, server_cleanup_run, server_process_signal, server_timers_list, docker_containers_list, docker_container_logs, docker_container_action, service_list and service_action. Other tools answer unsupported_for_target. Remote reads and writes are limited to 1 MiB each (4 MiB for local AI clients)." },
     { h2: "AI permissions of SSH servers" },
     { p: "Each shared server has the same AI permissions as an agent device, on the web Devices page under SSH servers: trust level (strict, standard, full), run as user or root, the safety net and an allowlist of routine commands. Only the owner of the computer the server goes through can see and change them. Root needs both the computer's sudo setting (sudoers) and the owner's choice in the dashboard; then process_exec and fs_write run through sudo -n." },
     { h2: "What it does not protect" },
@@ -1268,6 +1302,10 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
     ["docker_containers_list", "Containers per daemon with id, name, image, state, status, ports and restart count.", READ, LINUX, "daemon"],
     ["docker_container_logs", "The last lines of a container's logs (tail 1\u20132000, since, at most 256 KiB), secrets masked.", READ, LINUX, "container, daemon, tail, since"],
     ["docker_container_action", "start, stop or restart one container.", "High risk: approval every call unless full trust; never allowlisted; refused on read-only SSH servers", LINUX, "container, action, daemon"],
+  ] },
+  { title: "systemd services", intro: "Every system service, loaded or not. SSH, Docker, containerd, D-Bus, journald, logind and WECOMMANDER's own services are never changed. A service's journal is log_query with source journal and unit.", rows: [
+    ["service_list", "Every service with state, unit file state, main PID, memory, time in state, restarts and protected, plus a summary (at most 1000).", READ, LINUX, "target or device_id"],
+    ["service_action", "start, stop, restart, enable or disable one service; returns the exact command and the new state.", "High risk: approval every call unless full trust; never allowlisted; refused on read-only SSH servers", LINUX, "unit, action"],
   ] },
   { title: "Scheduled tasks", intro: "WECOMMANDER's own scheduled tasks for the workspace. Changes need the admin role.", rows: [
     ["scheduled_tasks_list", "Tasks with target, command (secrets masked), schedule, time zone, enabled, next run and the last run's status.", READ, "Workspace", "none"],
@@ -1727,7 +1765,7 @@ export const docPages: PublicPage[] = [
   gettingStarted, install, webDashboard,
   desktopApp, hosts, terminals, sftp, tunnels, protocols, keys, syncBackup, teamLibrary,
   windowsDock, macosMenuBar, linuxCenter, androidApp,
-  serverOverview, diskCleanup, processes, serverTimers, docker, scheduledTasks,
+  serverOverview, diskCleanup, processes, serverTimers, docker, services, scheduledTasks,
   mcp, connectClaude, connectChatgpt, connectOther, localMcp, agent, hybrid, mcpTools,
   aiPermissions, approvals, auditLog, secretMasking, securityModel,
   teams, billing,

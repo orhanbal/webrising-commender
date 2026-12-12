@@ -82,6 +82,10 @@ fun Root(model: AppModel, activity: MainActivity) {
     val monitor by model.monitor.collectAsStateWithLifecycle()
     val live by model.live.collectAsStateWithLifecycle()
     val processes by model.processes.collectAsStateWithLifecycle()
+    val containers by model.containers.collectAsStateWithLifecycle()
+    val containerLogs by model.containerLogs.collectAsStateWithLifecycle()
+    val services by model.services.collectAsStateWithLifecycle()
+    val serviceLogs by model.serviceLogs.collectAsStateWithLifecycle()
     val scheduled by model.scheduled.collectAsStateWithLifecycle()
     val files by model.workspace.files.collectAsStateWithLifecycle()
     val terminal by model.workspace.terminal.collectAsStateWithLifecycle()
@@ -109,6 +113,10 @@ fun Root(model: AppModel, activity: MainActivity) {
     // Opened from an İzleme card whose agent cannot end a process safely: Sonlandır is disabled.
     var processesKillBlocked by rememberSaveable { mutableStateOf(false) }
     var tasksOpen by rememberSaveable { mutableStateOf(false) }
+    // Konteynerler of one agent device (its Loglar open over it from the model).
+    var containersDevice by rememberSaveable { mutableStateOf<String?>(null) }
+    // Servisler of one agent device (its Loglar open over it from the model).
+    var servicesDevice by rememberSaveable { mutableStateOf<String?>(null) }
     // Terminal and Dosyalar of one agent device, inside the app.
     var terminalDevice by rememberSaveable { mutableStateOf<String?>(null) }
     var filesDevice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -118,6 +126,10 @@ fun Root(model: AppModel, activity: MainActivity) {
     val signedIn = state.phase == Phase.SignedIn
     val closeSubScreens: () -> Unit = {
         processesDevice = null
+        containersDevice = null
+        model.closeContainerLogs()
+        servicesDevice = null
+        model.closeServiceLogs()
         terminalDevice = null
         filesDevice = null
         permissionsFor = null
@@ -127,7 +139,7 @@ fun Root(model: AppModel, activity: MainActivity) {
         if (!signedIn) closeSubScreens()
     }
     val subScreen = signedIn &&
-        (processesDevice != null || terminalDevice != null || filesDevice != null || permissionsRef != null || tasksOpen)
+        (processesDevice != null || containersDevice != null || servicesDevice != null || terminalDevice != null || filesDevice != null || permissionsRef != null || tasksOpen)
     // Back inside Dosyalar first closes the editor and goes up a folder.
     val back: () -> Unit = {
         when {
@@ -135,11 +147,13 @@ fun Root(model: AppModel, activity: MainActivity) {
             filesDevice != null -> if (!model.workspace.filesBack()) filesDevice = null
             terminalDevice != null -> terminalDevice = null
             processesDevice != null -> processesDevice = null
+            containersDevice != null -> if (containerLogs.container != null) model.closeContainerLogs() else containersDevice = null
+            servicesDevice != null -> if (serviceLogs.unit != null) model.closeServiceLogs() else servicesDevice = null
             else -> tasksOpen = false
         }
     }
     BackHandler(enabled = subScreen) { back() }
-    val openDevice = filesDevice ?: terminalDevice ?: processesDevice
+    val openDevice = filesDevice ?: terminalDevice ?: processesDevice ?: containersDevice ?: servicesDevice
     val deviceName = openDevice?.let { id ->
         monitor.items.firstOrNull { it.id == id }?.name ?: state.devices.firstOrNull { it.id == id }?.name ?: stringResource(R.string.unknown_device)
     }
@@ -148,6 +162,10 @@ fun Root(model: AppModel, activity: MainActivity) {
     } ?: false
     val onTerminal: (String) -> Unit = { closeSubScreens(); terminalDevice = it }
     val onFiles: (String) -> Unit = { closeSubScreens(); filesDevice = it }
+    val onContainers: (String) -> Unit = { closeSubScreens(); containersDevice = it }
+    val logsContainer = containerLogs.container?.takeIf { containerLogs.deviceId == containersDevice }
+    val onServices: (String) -> Unit = { closeSubScreens(); servicesDevice = it }
+    val logsService = serviceLogs.unit?.takeIf { serviceLogs.deviceId == servicesDevice }
     val onPermissions: (PermissionRef) -> Unit = { closeSubScreens(); permissionsFor = it.encode() }
     val permissionsName = permissionsRef?.let { ref ->
         permissions.subject?.takeIf { it.ref == ref }?.name
@@ -180,6 +198,22 @@ fun Root(model: AppModel, activity: MainActivity) {
                         device != null -> IconButton(onClick = { model.refreshProcesses(device) }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
+                        containersDevice != null -> IconButton(
+                            onClick = {
+                                if (logsContainer != null) model.loadContainerLogs()
+                                else containersDevice?.let { model.refreshContainers(it) }
+                            },
+                        ) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                        }
+                        servicesDevice != null -> IconButton(
+                            onClick = {
+                                if (logsService != null) model.loadServiceLogs()
+                                else servicesDevice?.let { model.refreshServices(it) }
+                            },
+                        ) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                        }
                         tasksOpen -> IconButton(onClick = { model.refreshScheduled() }) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
@@ -195,6 +229,10 @@ fun Root(model: AppModel, activity: MainActivity) {
                         permissionsName != null -> stringResource(R.string.permissions_title, permissionsName)
                         deviceName != null && filesDevice != null -> stringResource(R.string.files_title, deviceName)
                         deviceName != null && terminalDevice != null -> stringResource(R.string.terminal_title, deviceName)
+                        logsContainer != null -> stringResource(R.string.container_logs_title, logsContainer.label)
+                        deviceName != null && containersDevice != null -> stringResource(R.string.containers_title, deviceName)
+                        logsService != null -> stringResource(R.string.container_logs_title, logsService.unit)
+                        deviceName != null && servicesDevice != null -> stringResource(R.string.services_title, deviceName)
                         deviceName != null -> stringResource(R.string.processes_title, deviceName)
                         tasksOpen -> stringResource(R.string.tasks_title)
                         tab == Tab.Approvals -> stringResource(R.string.tab_approvals)
@@ -264,6 +302,18 @@ fun Root(model: AppModel, activity: MainActivity) {
                 TerminalScreen(terminalDevice!!, windowsDevice, terminal, modifier.consumeWindowInsets(padding), model.workspace)
             } else if (processesDevice != null) {
                 ProcessesScreen(processesDevice!!, state, processes, modifier, model, killBlocked = processesKillBlocked)
+            } else if (containersDevice != null) {
+                if (logsContainer != null) {
+                    ContainerLogsScreen(containerLogs, modifier.consumeWindowInsets(padding), model)
+                } else {
+                    ContainersScreen(containersDevice!!, state, containers, modifier, model)
+                }
+            } else if (servicesDevice != null) {
+                if (logsService != null) {
+                    ServiceLogsScreen(serviceLogs, modifier.consumeWindowInsets(padding), model)
+                } else {
+                    ServicesScreen(servicesDevice!!, state, services, modifier, model)
+                }
             } else if (tasksOpen) {
                 ScheduledTasksScreen(state, scheduled, modifier, model)
             } else when (tab) {
@@ -286,11 +336,13 @@ fun Root(model: AppModel, activity: MainActivity) {
                         processesDevice = id
                     },
                     onTerminal = onTerminal, onFiles = onFiles, onPermissions = onPermissions,
+                    onContainers = onContainers, onServices = onServices,
                 )
                 Tab.Devices -> DevicesScreen(
                     state, modifier, model, onRefresh = { model.refresh() },
                     onProcesses = { processesKillBlocked = false; processesDevice = it }, onTasks = { tasksOpen = true },
                     onTerminal = onTerminal, onFiles = onFiles, onPermissions = onPermissions,
+                    onContainers = onContainers, onServices = onServices,
                 )
                 Tab.Settings -> SettingsScreen(
                     state, modifier, model,

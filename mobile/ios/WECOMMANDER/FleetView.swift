@@ -35,6 +35,10 @@ struct FleetView: View {
     @State private var query = ""
     /// The device whose "Süreçler" is open (pushed onto this navigation).
     @State private var processes: ProcessesTarget?
+    /// The device whose "Konteynerler" is open.
+    @State private var containers: ContainersTarget?
+    /// The device whose "Servisler" is open.
+    @State private var services: ServicesTarget?
     /// The device whose Terminal or Dosyalar is open.
     @State private var workspace: WorkspaceTarget?
     /// The device or SSH server whose "Yapay zekâ yetkileri" is open.
@@ -59,6 +63,8 @@ struct FleetView: View {
             .background(Brand.background)
             .navigationTitle(L.t("İzleme"))
             .navigationDestination(item: $processes) { target in DeviceProcessesView(target: target) }
+            .navigationDestination(item: $containers) { target in DeviceContainersView(target: target) }
+            .navigationDestination(item: $services) { target in DeviceServicesView(target: target) }
             .navigationDestination(item: $workspace) { target in WorkspaceDestination(target: target) }
             .navigationDestination(item: $permissions) { target in AiPermissionsView(target: target) }
         }
@@ -109,6 +115,8 @@ struct FleetView: View {
                              openProcesses: {
                                  processes = ProcessesTarget(id: item.id, name: item.name, agentCanEnd: item.canEndProcesses)
                              },
+                             openContainers: { containers = ContainersTarget(id: item.id, name: item.name) },
+                             openServices: { services = ServicesTarget(id: item.id, name: item.name) },
                              openTerminal: { workspace = WorkspaceTarget(deviceId: item.id, name: item.name, screen: .terminal) },
                              openFiles: { workspace = WorkspaceTarget(deviceId: item.id, name: item.name, screen: .files) },
                              // An SSH server's İzleme id is its target_id.
@@ -141,6 +149,10 @@ struct FleetCardRow: View {
     let device: Device?
     /// "Süreçler" of an online device.
     var openProcesses: (() -> Void)? = nil
+    /// "Konteynerler" of an online device: its Docker containers.
+    var openContainers: (() -> Void)? = nil
+    /// "Servisler" of an online device: its systemd services.
+    var openServices: (() -> Void)? = nil
     /// "Terminal" and "Dosyalar" of an online device.
     var openTerminal: (() -> Void)? = nil
     var openFiles: (() -> Void)? = nil
@@ -210,6 +222,12 @@ struct FleetCardRow: View {
                 if let openProcesses {
                     Button { openProcesses() } label: { Label(L.t("Süreçler"), systemImage: "list.bullet.rectangle") }
                 }
+                if let openContainers {
+                    Button { openContainers() } label: { Label(L.t("Konteynerler"), systemImage: "shippingbox") }
+                }
+                if let openServices {
+                    Button { openServices() } label: { Label(L.t("Servisler"), systemImage: "gearshape.2") }
+                }
                 if let openTerminal {
                     Button { openTerminal() } label: { Label(L.t("Terminal"), systemImage: "terminal") }
                 }
@@ -235,6 +253,26 @@ struct FleetCardRow: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .tint(Brand.accent)
+            }
+            if let openContainers {
+                Button { openContainers() } label: {
+                    Label(L.t("Konteynerler"), systemImage: "shippingbox")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(Brand.accent)
+                .accessibilityLabel(L.t("Konteynerler"))
+            }
+            if let openServices {
+                Button { openServices() } label: {
+                    Label(L.t("Servisler"), systemImage: "gearshape.2")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(Brand.accent)
+                .accessibilityLabel(L.t("Servisler"))
             }
             if let openTerminal {
                 Button { openTerminal() } label: {

@@ -221,6 +221,50 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
         }
     }
 
+    // ---- Konteynerler screen (agent devices) ----
+
+    /// <summary>Konteynerler: a device's Docker containers (viewer and up). 409 device_offline, 422 the device's own sentence (no Docker, not Linux).</summary>
+    public async Task<DeviceContainerList> DeviceContainersAsync(string token, string deviceId, CancellationToken ct = default) =>
+        DeviceContainers.Parse(await SendAsync(HttpMethod.Get, $"/api/devices/{DeviceGuid(deviceId):D}/containers", token, null, ct).ConfigureAwait(false))
+        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    /// <summary>A container's last <paramref name="tail"/> log lines (viewer and up; secrets already masked).</summary>
+    public async Task<ContainerLogs> DeviceContainerLogsAsync(string token, string deviceId, string daemon, string containerId, int tail, CancellationToken ct = default) =>
+        DeviceContainers.ParseLogs(await SendAsync(HttpMethod.Get, $"/api/devices/{DeviceGuid(deviceId):D}/containers/logs" + DeviceContainers.LogsQuery(daemon, containerId, tail), token, null, ct).ConfigureAwait(false))
+        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    /// <summary>
+    /// Starts, stops or restarts a listed container (admin or owner; 403
+    /// otherwise). A refusal (e.g. WECOMMANDER's own containers) is a 422 whose
+    /// <see cref="GatewayException.Code"/> is the device's own sentence.
+    /// </summary>
+    public async Task<ContainerActionResult> DeviceContainerActionAsync(string token, string deviceId, string daemon, DockerContainer container, ContainerAction action, CancellationToken ct = default) =>
+        DeviceContainers.ParseAction(
+            await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/containers/action", token, DeviceContainers.ActionBody(daemon, container, action), ct).ConfigureAwait(false),
+            container.Name);
+
+    // ---- Servisler screen (agent devices) ----
+
+    /// <summary>Servisler: a device's systemd services (viewer and up). 409 device_offline, 422 the device's own sentence (no systemd, not Linux).</summary>
+    public async Task<DeviceServiceList> DeviceServicesAsync(string token, string deviceId, CancellationToken ct = default) =>
+        DeviceServices.Parse(await SendAsync(HttpMethod.Get, $"/api/devices/{DeviceGuid(deviceId):D}/services", token, null, ct).ConfigureAwait(false))
+        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    /// <summary>A unit's journal lines, oldest first (viewer and up; secrets already masked). 422 when the agent's system logs are off.</summary>
+    public async Task<ServiceLogs> DeviceServiceLogsAsync(string token, string deviceId, string unit, int sinceMinutes, string? level, int limit = DeviceServices.DefaultLogLimit, CancellationToken ct = default) =>
+        DeviceServices.ParseLogs(await SendAsync(HttpMethod.Get, $"/api/devices/{DeviceGuid(deviceId):D}/services/logs" + DeviceServices.LogsQuery(unit, sinceMinutes, limit, level), token, null, ct).ConfigureAwait(false))
+        ?? throw new GatewayException(GatewayErrorKind.Network, 0, "bad_response", L.T("Sunucudan beklenmeyen yanıt."));
+
+    /// <summary>
+    /// Starts, stops, restarts, enables or disables a listed unit (admin or
+    /// owner; 403 otherwise). A refusal (a protected unit, no root) is a 422
+    /// whose <see cref="GatewayException.Code"/> is the device's own sentence.
+    /// </summary>
+    public async Task<ServiceActionResult> DeviceServiceActionAsync(string token, string deviceId, SystemdService service, ServiceAction action, CancellationToken ct = default) =>
+        DeviceServices.ParseAction(
+            await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/services/action", token, DeviceServices.ActionBody(service, action), ct).ConfigureAwait(false),
+            service.Unit, action);
+
     // ---- Dosyalar and Terminal screens (agent devices) ----
 
     private static GatewayException Unexpected() =>

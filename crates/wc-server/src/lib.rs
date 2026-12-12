@@ -25,6 +25,11 @@ pub use containers::{
     DaemonContainers, Exec, ExecOutput, CONTAINER_ACTIONS, DEFAULT_LOG_LINES, MAX_CONTAINERS,
     MAX_LOG_BYTES, MAX_LOG_LINES,
 };
+mod services;
+pub use services::{
+    is_valid_service_unit, service_action, service_list, Service, ServiceActionResult, ServiceList,
+    ServiceSummary, MAX_SERVICES, SERVICE_ACTIONS,
+};
 mod timers;
 pub use timers::{
     action_command, cron_unreadable, delete_command, timer_action, timer_create, timer_delete,
@@ -1112,6 +1117,25 @@ pub async fn process_signal<S: Shell>(
     }
 }
 
+/// Services that keep the server reachable, and WECOMMANDER's own: never
+/// restarted, stopped or changed from here (`restart_owner`,
+/// `service_action`).
+pub const PROTECTED_SERVICES: &[&str] = &[
+    "ssh.service",
+    "sshd.service",
+    "docker.service",
+    "containerd.service",
+    "dbus.service",
+    "dbus-broker.service",
+    "systemd-journald.service",
+    "systemd-logind.service",
+];
+
+/// A [`PROTECTED_SERVICES`] unit or one of WECOMMANDER's (`wecommander*`).
+pub fn is_protected_service(unit: &str) -> bool {
+    PROTECTED_SERVICES.contains(&unit) || unit.starts_with("wecommander")
+}
+
 pub fn valid_owner(kind: &str, id: &str) -> Result<(), String> {
     let ok = match kind {
         "container" => id.len() >= 12 && id.chars().all(|c| c.is_ascii_hexdigit()),
@@ -1120,17 +1144,7 @@ pub fn valid_owner(kind: &str, id: &str) -> Result<(), String> {
                 && id
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || "@._-".contains(c))
-                && ![
-                    "ssh.service",
-                    "sshd.service",
-                    "docker.service",
-                    "containerd.service",
-                    "dbus.service",
-                    "systemd-journald.service",
-                    "systemd-logind.service",
-                ]
-                .contains(&id)
-                && !id.starts_with("wecommander")
+                && !is_protected_service(id)
         }
         _ => false,
     };

@@ -7,7 +7,8 @@
 //! `server_processes`, and since H4 `fs_write`, `fs_mkdir`, `fs_move`,
 //! `fs_delete`; then `server_cleanup_scan`, `server_cleanup_run`,
 //! `server_process_signal`, `server_timers_list`, `docker_containers_list`,
-//! `docker_container_logs`, `docker_container_action`, the same
+//! `docker_container_logs`, `docker_container_action`, `service_list`,
+//! `service_action`, the same
 //! `wc-server` scripts as the server window) plus `targets_list`; each takes a `target` (a host the
 //! person exposed with `aiAccess.local`, or `aiAccess.remote` for remote
 //! calls). Order of checks for every call: target exposed → host key
@@ -39,7 +40,7 @@ use crate::AppState;
 const TOOLS: &str = include_str!("tools.json");
 
 /// Tools an SSH target supports.
-pub const SSH_TOOLS: [&str; 19] = [
+pub const SSH_TOOLS: [&str; 21] = [
     "targets_list",
     "process_exec",
     "fs_list",
@@ -59,11 +60,13 @@ pub const SSH_TOOLS: [&str; 19] = [
     "docker_containers_list",
     "docker_container_logs",
     "docker_container_action",
+    "service_list",
+    "service_action",
 ];
 
 /// Tools that change the server: refused on readonly targets, each needs a
 /// one-time approval (locally unless a timed period runs; remotely always).
-pub const CHANGE_TOOLS: [&str; 8] = [
+pub const CHANGE_TOOLS: [&str; 9] = [
     "process_exec",
     "fs_write",
     "fs_mkdir",
@@ -72,13 +75,15 @@ pub const CHANGE_TOOLS: [&str; 8] = [
     "server_cleanup_run",
     "server_process_signal",
     "docker_container_action",
+    "service_action",
 ];
 
 /// The changes that run `wc-server`'s fixed scripts (not SFTP).
-pub const SERVER_CHANGE_TOOLS: [&str; 3] = [
+pub const SERVER_CHANGE_TOOLS: [&str; 4] = [
     "server_cleanup_run",
     "server_process_signal",
     "docker_container_action",
+    "service_action",
 ];
 
 /// Gateway tools an SSH target does not support (yet).
@@ -740,9 +745,10 @@ pub fn check_change(
                 content: Vec::new(),
             }
         }
-        "server_cleanup_run" | "server_process_signal" | "docker_container_action" => {
-            server_change(tool, args)?
-        }
+        "server_cleanup_run"
+        | "server_process_signal"
+        | "docker_container_action"
+        | "service_action" => server_change(tool, args)?,
         other => return Err(Fail::new("unknown_tool", format!("unknown tool {other}"))),
     };
     Ok((change, preset != "timed"))
@@ -769,7 +775,8 @@ pub fn valid_cleanup_id(id: &str) -> bool {
 }
 
 /// The checks of a server change (`server_cleanup_run`,
-/// `server_process_signal`, `docker_container_action`), as the gateway's
+/// `server_process_signal`, `docker_container_action`, `service_action`),
+/// as the gateway's
 /// agent schema checks them: the exact operation and its binding.
 fn server_change(tool: &str, args: &Map<String, Value>) -> Result<Change, Fail> {
     let change = |tool: &'static str, describe: String, bound: Value| Change {
@@ -831,6 +838,31 @@ fn server_change(tool: &str, args: &Map<String, Value>) -> Result<Change, Fail> 
                     }
                 ),
                 json!({ "pid": pid, "name": name, "action": action, "confirmDatabase": confirm_database }),
+            ))
+        }
+        "service_action" => {
+            let unit = arg_str(args, "unit").unwrap_or("").trim().to_owned();
+            if !wc_server::is_valid_service_unit(&unit) {
+                return Err(invalid(
+                    "unit must be a service from service_list ending in .service",
+                ));
+            }
+            let action = arg_str(args, "action").unwrap_or("");
+            if !wc_server::SERVICE_ACTIONS.contains(&action) {
+                return Err(invalid(
+                    "action must be start, stop, restart, enable or disable",
+                ));
+            }
+            if wc_server::is_protected_service(&unit) {
+                return Err(Fail::new(
+                    "protected_service",
+                    format!("{unit} keeps the server reachable or is WECOMMANDER's own: it is never changed from here"),
+                ));
+            }
+            Ok(change(
+                "service_action",
+                format!("{action} systemd service {unit}"),
+                json!({ "unit": unit, "action": action }),
             ))
         }
         _ => {
@@ -1503,7 +1535,7 @@ fn to_json<T: serde::Serialize>(v: T) -> Result<Value, Fail> {
 }
 
 /// `server_cleanup_scan`, `server_timers_list`, `docker_containers_list`,
-/// `docker_container_logs`.
+/// `docker_container_logs`, `service_list`.
 async fn server_read(sh: Guarded, name: &str, read: ServerRead) -> Result<Value, Fail> {
     match (name, read) {
         ("server_cleanup_scan", _) => {
@@ -1514,6 +1546,7 @@ async fn server_read(sh: Guarded, name: &str, read: ServerRead) -> Result<Value,
             redact::redact_value(&mut v);
             Ok(v)
         }
+        ("service_list", _) => to_json(wc_server::service_list(&sh).await.map_err(server_fail)?),
         ("docker_containers_list", ServerRead::Daemon(only)) => to_json(
             wc_server::docker_containers(&sh, only.as_deref())
                 .await
@@ -1586,6 +1619,11 @@ async fn server_change_run(sh: Guarded, change: &Change) -> Result<Value, Fail> 
                 Err(e) => Err(server_fail(e)),
             }
         }
+        "service_action" => to_json(
+            wc_server::service_action(&sh, &s("unit"), &s("action"))
+                .await
+                .map_err(server_fail)?,
+        ),
         _ => to_json(
             wc_server::container_action(&sh, &s("container"), Some(&s("daemon")), &s("action"))
                 .await
@@ -1843,6 +1881,8 @@ mod tests {
             "docker_containers_list",
             "docker_container_logs",
             "docker_container_action",
+            "service_list",
+            "service_action",
         ] {
             assert!(SSH_TOOLS.contains(&name), "{name}");
             assert!(!NOT_ON_SSH.contains(&name), "{name}");
@@ -1855,8 +1895,73 @@ mod tests {
             "server_timers_list",
             "docker_containers_list",
             "docker_container_logs",
+            "service_list",
         ] {
             assert!(!CHANGE_TOOLS.contains(&name), "{name}");
+        }
+    }
+
+    #[test]
+    fn service_actions_are_checked_and_bound_before_connecting() {
+        let now = 1_800_000_000;
+        let mut ai = AiAccess {
+            local: true,
+            preset: "readonly".into(),
+            ..Default::default()
+        };
+        let nginx = args(json!({"unit": "nginx.service", "action": "restart"}));
+        let fail = check_change(&ai, "service_action", &nginx, now).unwrap_err();
+        assert_eq!(fail.code, "readonly_preset");
+        assert!(fail.message.contains("server changes"));
+        ai.preset = "approval".into();
+        let (c, approval) = check_change(&ai, "service_action", &nginx, now).unwrap();
+        assert!(approval);
+        assert_eq!(c.tool, "service_action");
+        assert_eq!(
+            c.bound,
+            json!({"unit": "nginx.service", "action": "restart"})
+        );
+        assert_eq!(c.describe, "restart systemd service nginx.service");
+        let (c2, _) = check_change(
+            &ai,
+            "service_action",
+            &args(json!({"unit": "nginx.service", "action": "disable"})),
+            now,
+        )
+        .unwrap();
+        assert_ne!(
+            binding_call(c.tool, "c", "t", &c.bound),
+            binding_call(c2.tool, "c", "t", &c2.bound)
+        );
+        for bad in [
+            json!({"unit": "nginx.service", "action": "mask"}),
+            json!({"unit": "nginx", "action": "stop"}),
+            json!({"unit": "nginx.service; reboot", "action": "stop"}),
+            json!({"unit": "getty@.service", "action": "start"}),
+            json!({"unit": "-x.service", "action": "start"}),
+            json!({"action": "stop"}),
+        ] {
+            assert_eq!(
+                check_change(&ai, "service_action", &args(bad.clone()), now)
+                    .unwrap_err()
+                    .code,
+                "invalid_arguments",
+                "{bad}"
+            );
+        }
+        for unit in ["ssh.service", "sshd.service", "wecommander-agent.service"] {
+            assert_eq!(
+                check_change(
+                    &ai,
+                    "service_action",
+                    &args(json!({"unit": unit, "action": "stop"})),
+                    now
+                )
+                .unwrap_err()
+                .code,
+                "protected_service",
+                "{unit}"
+            );
         }
     }
 

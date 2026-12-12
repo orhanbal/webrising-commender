@@ -140,6 +140,17 @@ test("a Center may read the fleet and ask for updates", () => {
     assert.equal(centerMayAccess(m, p), true, `Terminal/Files: ${m} ${p}`);
   }
   assert.equal(centerMayAccess("PUT", `/api/devices/${id}/terminal`), false);
+  assert.equal(centerMayAccess("GET", `/api/devices/${id}/containers`), true);
+  assert.equal(centerMayAccess("GET", `/api/devices/${id}/containers/logs`), true);
+  assert.equal(centerMayAccess("POST", `/api/devices/${id}/containers/action`), true);
+  assert.equal(centerMayAccess("POST", `/api/devices/${id}/containers`), false);
+  assert.equal(centerMayAccess("GET", `/api/devices/${id}/containers/action`), false);
+  assert.equal(centerMayAccess("GET", `/api/devices/${id}/services`), true);
+  assert.equal(centerMayAccess("GET", `/api/devices/${id}/services/logs`), true);
+  assert.equal(centerMayAccess("POST", `/api/devices/${id}/services/action`), true);
+  assert.equal(centerMayAccess("POST", `/api/devices/${id}/services`), false);
+  assert.equal(centerMayAccess("GET", `/api/devices/${id}/services/action`), false);
+  assert.equal(centerMayAccess("POST", `/api/devices/${id}/services/logs`), false);
   const ssh = "ssh-0123456789abcdef01234567";
   for (const [m, p] of [["GET", `/api/devices/${id}/command-allowlist`], ["POST", `/api/devices/${id}/command-allowlist`],
     ["DELETE", `/api/devices/${id}/command-allowlist/${sid}`], ["GET", `/api/ssh-targets/${ssh}/command-allowlist`],

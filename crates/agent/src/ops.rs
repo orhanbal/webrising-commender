@@ -42,6 +42,7 @@ pub fn enforce_capabilities(capabilities: DeviceCapabilities, action: &AgentActi
             | AgentAction::ServerProcessSignal { .. }
             | AgentAction::ServerRestartOwner { .. }
             | AgentAction::DockerContainerAction { .. }
+            | AgentAction::ServiceAction { .. }
     );
     let needs_writes = matches!(
         action,
@@ -184,7 +185,9 @@ async fn execute_unredacted(context: ExecutionContext<'_>, action: AgentAction) 
         | AgentAction::ServerRestartOwner { .. }
         | AgentAction::DockerContainersList { .. }
         | AgentAction::DockerContainerLogs { .. }
-        | AgentAction::DockerContainerAction { .. } => crate::server_ops::execute(action).await,
+        | AgentAction::DockerContainerAction { .. }
+        | AgentAction::ServiceList
+        | AgentAction::ServiceAction { .. } => crate::server_ops::execute(action).await,
         AgentAction::PolicyInfo => Ok(serde_json::json!({
             "allowedRoots": policy.roots().iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
             "agentMode": if !capabilities.commands && !capabilities.file_writes { "read_only" } else { "restricted" },
