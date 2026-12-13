@@ -116,6 +116,8 @@ fun MonitorScreen(
     onHistory: (PermissionRef) -> Unit = {},
     /** İşlemler (V2 B03) of one agent device or (an "ssh" card) its shared SSH server. */
     onOperations: (PermissionRef) -> Unit = {},
+    /** Öneriler (P6b) of one agent device (a remediation proposal cannot target an SSH server). */
+    onRemediations: (String) -> Unit = {},
 ) {
     var segment by rememberSaveable { mutableStateOf(MonitorSegment.Devices) }
     val progress = mergedProgress(state.devices, monitor.items)
@@ -146,7 +148,7 @@ fun MonitorScreen(
         when (segment) {
             MonitorSegment.Devices -> MonitorDevices(
                 state, monitor, progress, Modifier.weight(1f), model, onProcesses, onTerminal, onFiles, onPermissions,
-                onContainers, onServices, onNetwork, onHistory, onOperations,
+                onContainers, onServices, onNetwork, onHistory, onOperations, onRemediations,
             )
             MonitorSegment.Live -> LiveActivityScreen(state, monitor, live, Modifier.weight(1f), model)
         }
@@ -178,6 +180,7 @@ private fun MonitorDevices(
     onNetwork: (PermissionRef) -> Unit,
     onHistory: (PermissionRef) -> Unit,
     onOperations: (PermissionRef) -> Unit,
+    onRemediations: (String) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -255,6 +258,7 @@ private fun MonitorDevices(
                         onNetwork = { onNetwork(HostSubject.of(item).ref) },
                         onHistory = { onHistory(HostSubject.of(item).ref) },
                         onOperations = { onOperations(PermissionRef.of(item)) },
+                        onRemediations = if (!item.isSsh) { { onRemediations(item.id) } } else null,
                         onPower = if (showsPower(item, state.me?.role)) { action -> powerAsk = item to action } else null,
                         onResetJournal = { journalAsk = item },
                         onRemoveOld = if (canUpdate) { { removeAsk = item } } else null,
@@ -369,6 +373,8 @@ fun MonitorCard(
     onHistory: (() -> Unit)? = null,
     /** İşlemler (in the card's menu): this machine's approved operations and their delivery state. */
     onOperations: (() -> Unit)? = null,
+    /** Öneriler (in the card's menu): the AI's remediation proposals for this agent device; null for an SSH server. */
+    onRemediations: (() -> Unit)? = null,
     /** Yeniden başlat / Kapat (in the card's menu): admins only, never for an SSH server shared read-only. */
     onPower: ((PowerAction) -> Unit)? = null,
     /** "Günlüğü sıfırla" under the red "İşlem günlüğü bozuk" line (P6b); null: the line without the button. */
@@ -446,6 +452,12 @@ fun MonitorCard(
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.operations_button)) },
                                     onClick = { menu = false; onOperations() },
+                                )
+                            }
+                            if (onRemediations != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.remediations_title)) },
+                                    onClick = { menu = false; onRemediations() },
                                 )
                             }
                             if (onPower != null) {

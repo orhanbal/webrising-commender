@@ -21,16 +21,27 @@ namespace Wecommander.Center;
 /// Above the list: the AI's pending proposals to remove a device record
 /// (device name, last seen, the AI's reason, "Onayla ve kaldır" for admins
 /// after a confirmation, "Reddet"; Core/DeviceRemovals.cs).
+/// One window for every device, and one per device opened from its card
+/// (GET /api/remediations?deviceId=…; no device-removal section there).
+/// Onayla shows only when the server says this person may approve
+/// (canApprove: admin, in an app); an operator sees Reddet and İptal.
 /// </summary>
 public sealed class RemediationsWindow : Window
 {
-    private static RemediationsWindow? _open;
+    private static readonly Dictionary<string, RemediationsWindow> OpenWindows = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Opens the window, with the proposal <paramref name="id"/> selected when given (a notification's click).</summary>
-    public static void OpenFor(string? id = null)
+    /// <summary>
+    /// Opens the window, with the proposal <paramref name="id"/> selected when given (a notification's click);
+    /// every device (<paramref name="subject"/> null) or one device from its card.
+    /// </summary>
+    public static void OpenFor(string? id = null, DeviceSubject? subject = null)
     {
-        _open ??= new RemediationsWindow();
-        var window = _open;
+        var key = subject?.Key ?? "all";
+        if (!OpenWindows.TryGetValue(key, out var window))
+        {
+            window = new RemediationsWindow(subject, key);
+            OpenWindows[key] = window;
+        }
         window.AppWindow.Show();
         window.Activate();
         if (id is { Length: > 0 } && Remediations.ItemPath(id) is not null) window.Select(id.ToLowerInvariant());
@@ -45,6 +56,8 @@ public sealed class RemediationsWindow : Window
     private static Brush Secondary => (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
     private static FontFamily Mono => new("Cascadia Mono, Consolas");
 
+    private readonly DeviceSubject? _subject;
+    private readonly string _key;
     private readonly Button _refresh = new();
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly StackPanel _list = new() { Spacing = 8 };
@@ -62,9 +75,11 @@ public sealed class RemediationsWindow : Window
     private bool _loaded, _closed, _busy, _dialogOpen;
     private int _seq, _detailSeq;
 
-    private RemediationsWindow()
+    private RemediationsWindow(DeviceSubject? subject, string key)
     {
-        Title = Remediations.MenuText;
+        _subject = subject;
+        _key = key;
+        Title = Remediations.Title(subject?.Name);
         SystemBackdrop = new MicaBackdrop();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1180, 800));
         try { AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico")); } catch (Exception) { }
@@ -73,7 +88,7 @@ public sealed class RemediationsWindow : Window
         for (var i = 0; i < 3; i++) root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        root.Children.Add(new TextBlock { Text = Remediations.MenuText, Style = (Style)Application.Current.Resources["TitleTextBlockStyle"] });
+        root.Children.Add(new TextBlock { Text = Remediations.Title(subject?.Name), Style = (Style)Application.Current.Resources["TitleTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         _refresh.Content = IconText(IconName.Refresh, L.T("Yenile"));
@@ -122,7 +137,7 @@ public sealed class RemediationsWindow : Window
         {
             _closed = true;
             _timer.Stop();
-            if (_open == this) _open = null;
+            OpenWindows.Remove(_key);
         };
     }
 
@@ -179,8 +194,9 @@ public sealed class RemediationsWindow : Window
         _refresh.IsEnabled = false;
         try
         {
-            await LoadRemovals(c.Gateway, c.Token, seq);
-            var page = await c.Gateway.RemediationsAsync(c.Token);
+            // The device-removal proposals belong to the window of every device.
+            if (_subject is null) await LoadRemovals(c.Gateway, c.Token, seq);
+            var page = await c.Gateway.RemediationsAsync(c.Token, _subject?.Id);
             if (_closed || seq != _seq) return;
             _items = page.Items;
             _loaded = true;
@@ -496,7 +512,8 @@ public sealed class RemediationsWindow : Window
             cancel.Click += (_, _) => _ = Cancel(item);
             actions.Children.Add(cancel);
         }
-        if (item.State == Remediations.Proposed && item.IsDetail) _details.Children.Add(Muted(Remediations.PendingHint));
+        if (item.State == Remediations.Proposed && item.IsDetail)
+            _details.Children.Add(Muted(item.ViewerCanApprove ? Remediations.PendingHint : Remediations.AdminOnlyText));
         if (actions.Children.Count > 0) _details.Children.Add(actions);
 
         _details.Children.Add(Field(L.T("Cihaz veya sunucu"), string.Join(" · ", new[] { Target(item), item.DeviceId }.OfType<string>())));

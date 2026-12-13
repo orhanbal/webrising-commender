@@ -12,11 +12,21 @@ import CenterCore
 // is on, and sends the stepsHash of exactly the detail on screen; Reddet takes an
 // optional reason; İptal stops an approved or running proposal before its next
 // step. Nothing runs without Onayla, also on a device with full trust. Same calls
-// and wording as the Mac app (Remediations in CenterCore).
+// and wording as the Mac app (Remediations in CenterCore). Also opened from a
+// device's İzleme card with that device's proposals only (?deviceId=). Onayla
+// shows only when the server says this person may approve (`canApprove`:
+// admin); an operator sees Reddet and İptal.
 
 /// A proposal to open (a tapped notification).
 struct RemediationTarget: Hashable, Identifiable {
     let id: String
+}
+
+/// Whose proposals are listed: every device (deviceId nil) or one agent device (its İzleme card).
+struct RemediationsTarget: Hashable, Identifiable {
+    let deviceId: String?
+    let name: String?
+    var id: String { deviceId ?? "all" }
 }
 
 @MainActor
@@ -35,8 +45,13 @@ final class PhoneRemediationsModel: ObservableObject {
 
     private weak var app: AppModel?
     private var generation = 0
+    /// nil: every device; otherwise one agent device.
+    private(set) var deviceId: String?
 
-    func attach(_ model: AppModel) { app = model }
+    func attach(_ model: AppModel, deviceId: String? = nil) {
+        app = model
+        self.deviceId = deviceId
+    }
 
     func shown(now: Date) -> [RemediationProposal] { Remediations.filter(items, filter, now: now) }
 
@@ -52,18 +67,20 @@ final class PhoneRemediationsModel: ObservableObject {
         loading = true
         defer { if mine == generation { loading = false } }
         do {
-            let list = try await app.gateway.remediations(token: token)
+            let list = try await app.gateway.remediations(token: token, deviceId: deviceId)
             guard mine == generation else { return }
             items = list.items
             loaded = true
             error = nil
-            app.noteRemediations(list)
+            // One device's list must not reset the notices' memory of every proposal.
+            if deviceId == nil { app.noteRemediations(list) }
         } catch {
             guard mine == generation else { return }
             self.error = Remediations.errorText(error)
             loaded = true
         }
-        if let page = try? await app.gateway.deviceRemovals(token: token), mine == generation {
+        // The device-removal proposals belong to the list of every device.
+        if deviceId == nil, let page = try? await app.gateway.deviceRemovals(token: token), mine == generation {
             removals = page
             app.noteRemovals(page)
         }
@@ -157,6 +174,12 @@ struct RemediationsEntryLabel: View {
 struct PhoneRemediationsView: View {
     @EnvironmentObject var app: AppModel
     @StateObject private var model = PhoneRemediationsModel()
+    let target: RemediationsTarget
+
+    /// Every device (Onaylar), or one agent device from its İzleme card.
+    init(target: RemediationsTarget = RemediationsTarget(deviceId: nil, name: nil)) {
+        self.target = target
+    }
 
     var body: some View {
         let now = app.now
@@ -198,7 +221,7 @@ struct PhoneRemediationsView: View {
                 }
             }
         }
-        .navigationTitle(L.t("Öneriler"))
+        .navigationTitle(Remediations.title(deviceName: target.deviceId == nil ? nil : target.name))
         .navigationBarTitleDisplayMode(.inline)
         .brandScreen()
         .refreshable { await model.load() }
@@ -208,7 +231,7 @@ struct PhoneRemediationsView: View {
             }
         }
         .task {
-            model.attach(app)
+            model.attach(app, deviceId: target.deviceId)
             // Read now and every few seconds while on screen (the task ends when the screen goes).
             while !Task.isCancelled {
                 await model.load()
@@ -497,12 +520,18 @@ struct PhoneRemediationDetailView: View {
         let role = app.me?.role
         if Remediations.canReject(p, role: role, now: now) {
             HStack(spacing: 12) {
-                Button(L.t("Onayla")) { approveAsk = p }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(working || !Remediations.canApprove(p, role: role, now: now))
+                // Only a person the server lets approve (admin) sees Onayla: never a button that ends in a 403.
+                if p.viewerCanApprove {
+                    Button(L.t("Onayla")) { approveAsk = p }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(working || !Remediations.canApprove(p, role: role, now: now))
+                }
                 Button(L.t("Reddet"), role: .destructive) { rejectAsk = true }
                     .buttonStyle(.bordered)
                     .disabled(working)
+            }
+            if !p.viewerCanApprove {
+                Text(Remediations.adminOnlyText).font(.caption).foregroundStyle(.secondary)
             }
         } else if Remediations.canCancel(p, role: role) {
             Button(L.t("İptal"), role: .destructive) { cancelAsk = true }

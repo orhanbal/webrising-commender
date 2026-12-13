@@ -22,6 +22,9 @@ pub const LIST_LIMIT: u32 = 200;
 /// The reason of a rejection (the server allows 500 characters).
 pub const MAX_REASON: usize = 500;
 
+/// Under a pending proposal for a person the server does not let approve (an operator).
+pub const ADMIN_ONLY: &str = "Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.";
+
 pub const APPROVAL_NOTE: &str = "Yalnız bu adımlar, bu sırayla ve bir kez çalışır. Bir adım başarısız olursa çalışma durur; hiçbir şey yeniden denenmez.";
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -191,6 +194,12 @@ pub fn parse_list(body: &Value, now_ms: i64) -> (Vec<Proposal>, usize) {
         .map(|n| n as usize)
         .unwrap_or_else(|| items.iter().filter(|p| p.is_pending(now_ms)).count());
     (items, pending)
+}
+
+/// `canApprove` of the list and the detail: whether this person may approve (admin, in the app).
+/// Only an explicit false hides Onayla; an older server sends none, so nothing regresses.
+pub fn can_approve_flag(body: &Value) -> bool {
+    body.get("canApprove").and_then(Value::as_bool) != Some(false)
 }
 
 pub fn parse_detail(body: &Value) -> Option<Proposal> {
@@ -428,8 +437,17 @@ pub fn reason(raw: &str) -> Option<String> {
 
 // ---- paths and errors ----
 
-pub fn list_path() -> String {
-    format!("/api/remediations?limit={LIST_LIMIT}")
+/// GET /api/remediations, of one device when `device_id` is given (the device card's Öneriler);
+/// None for an id the server would refuse.
+pub fn list_path(device_id: Option<&str>) -> Option<String> {
+    match device_id.map(str::trim).filter(|d| !d.is_empty()) {
+        None => Some(format!("/api/remediations?limit={LIST_LIMIT}")),
+        Some(id) => {
+            let id = id.to_ascii_lowercase();
+            crate::operations::valid_device_id(&id)
+                .then(|| format!("/api/remediations?deviceId={id}&limit={LIST_LIMIT}"))
+        }
+    }
 }
 
 /// /api/remediations/{uuid}[/approve|/reject|/cancel]; None for an odd id or action.
@@ -673,19 +691,25 @@ pub struct DetailView {
     /// Sent back by Onayla; None when the server did not send a valid one.
     pub steps_hash: Option<String>,
     pub can_approve: bool,
+    /// The server says this person may not approve (an operator): Onayla is hidden, Reddet stays.
+    pub approve_hidden: bool,
     pub can_reject: bool,
     pub can_cancel: bool,
     /// The person may not decide (viewer) while it waits.
     pub role_note: Option<&'static str>,
+    /// Under a pending proposal when Onayla is hidden: only an admin approves.
+    pub admin_note: Option<&'static str>,
     /// The confirmation before Onayla: its title and every step, in order.
     pub approval_title: String,
     pub approval_steps: Vec<String>,
     pub approval_note: &'static str,
 }
 
+/// `may_approve`: the server's `canApprove` (`can_approve_flag`).
 pub fn detail_view<Tz: chrono::TimeZone>(
     p: &Proposal,
     role: Option<&str>,
+    may_approve: bool,
     zone: &Tz,
     now_ms: i64,
 ) -> DetailView
@@ -826,7 +850,13 @@ where
             .filter(|s| *s > 0 && !checks.is_empty())
             .map(|s| format!("Doğrulamadan önce {s} sn beklenir.")),
         message: p.message.clone().filter(|s| !s.is_empty()),
-        can_approve: pending && hash.is_some() && !step_views.is_empty() && can_decide(role),
+        can_approve: may_approve
+            && pending
+            && hash.is_some()
+            && !step_views.is_empty()
+            && can_decide(role),
+        approve_hidden: !may_approve,
+        admin_note: (!may_approve && pending && can_decide(role)).then_some(ADMIN_ONLY),
         can_reject: pending && can_decide(role),
         can_cancel: matches!(state.as_str(), "APPROVED" | "RUNNING") && can_decide(role),
         role_note: (state == "PROPOSED" && !can_decide(role))
@@ -931,18 +961,23 @@ fn notifications_on(app: &tauri::AppHandle) -> bool {
     inner.settings.notifications
 }
 
-/// "Öneriler" with one chip applied. `notify`: the 30-second read of the badge, which also
-/// shows a notification for a new pending proposal and for the end of one seen running.
+/// "Öneriler" with one chip applied, of one agent device when `device_id` is given (its card).
+/// `notify`: the 30-second read of the badge (every device), which also shows a notification
+/// for a new pending proposal and for the end of one seen running.
 #[tauri::command]
 pub async fn remediations_list(
     app: tauri::AppHandle,
     filter: Option<String>,
     notify: Option<bool>,
+    device_id: Option<String>,
 ) -> Result<ListView, String> {
-    let (body, token) = call(&app, reqwest::Method::GET, &list_path(), None, error_text).await?;
+    let path = list_path(device_id.as_deref()).ok_or("Cihaz bulunamadı.")?;
+    let one_device = path.contains("deviceId=");
+    let (body, token) = call(&app, reqwest::Method::GET, &path, None, error_text).await?;
     let now = Utc::now().timestamp_millis();
     let (items, pending) = parse_list(&body, now);
-    if notify == Some(true) {
+    // One device's list must not reset the notices' memory of every proposal.
+    if notify == Some(true) && !one_device {
         let key = fingerprint(&token);
         let fresh = {
             let mut known = KNOWN.lock().unwrap();
@@ -977,6 +1012,7 @@ pub async fn remediation_detail(app: tauri::AppHandle, id: String) -> Result<Det
     Ok(detail_view(
         &p,
         role(&app).as_deref(),
+        can_approve_flag(&body),
         &chrono::Local,
         Utc::now().timestamp_millis(),
     ))
@@ -994,6 +1030,7 @@ async fn decide(
     Ok(detail_view(
         &p,
         role(app).as_deref(),
+        can_approve_flag(&body),
         &chrono::Local,
         Utc::now().timestamp_millis(),
     ))
@@ -1186,7 +1223,7 @@ mod tests {
     fn detail_view_lists_the_steps_and_the_hash() {
         let p = parse_detail(&detail()).unwrap();
         let utc = FixedOffset::east_opt(0).unwrap();
-        let v = detail_view(&p, Some("operator"), &utc, now());
+        let v = detail_view(&p, Some("operator"), true, &utc, now());
         assert_eq!(v.state, "PROPOSED");
         assert_eq!(v.steps_hash.as_deref(), Some(hash().as_str()));
         assert!(v.can_approve && v.can_reject && !v.can_cancel);
@@ -1227,16 +1264,16 @@ mod tests {
             ]
         );
         // A viewer may not decide; after the expiry nobody may.
-        let viewer = detail_view(&p, Some("viewer"), &utc, now());
+        let viewer = detail_view(&p, Some("viewer"), true, &utc, now());
         assert!(!viewer.can_approve && !viewer.can_reject);
         assert!(viewer.role_note.is_some());
-        let late = detail_view(&p, Some("owner"), &utc, t("2026-12-14T09:00:01Z"));
+        let late = detail_view(&p, Some("owner"), true, &utc, t("2026-12-14T09:00:01Z"));
         assert_eq!(late.state, "EXPIRED");
         assert!(!late.can_approve && !late.can_reject);
         // A bad hash keeps Onayla off.
         let mut bad = p.clone();
         bad.steps_hash = Some("XYZ".into());
-        let v = detail_view(&bad, None, &utc, now());
+        let v = detail_view(&bad, None, true, &utc, now());
         assert!(!v.can_approve && v.can_reject);
         assert_eq!(v.steps_hash, None);
     }
@@ -1245,7 +1282,7 @@ mod tests {
     fn detail_view_of_a_partial_run() {
         let p = parse_detail(&finished()).unwrap();
         let utc = FixedOffset::east_opt(0).unwrap();
-        let v = detail_view(&p, Some("admin"), &utc, now());
+        let v = detail_view(&p, Some("admin"), true, &utc, now());
         assert_eq!(v.state, "PARTIAL");
         assert_eq!(v.tone, "warn");
         assert_eq!(v.warning_kind, "warn");
@@ -1273,7 +1310,7 @@ mod tests {
         steps[1]["result"] = json!({"state": "RUNNING"});
         steps[2].as_object_mut().unwrap().remove("result");
         running.steps = Some(steps);
-        let v = detail_view(&running, Some("operator"), &utc, now());
+        let v = detail_view(&running, Some("operator"), true, &utc, now());
         assert!(v.can_cancel);
         assert_eq!(v.fields[1].value, "Çalışıyor · Adım 2/3");
     }
@@ -1338,7 +1375,7 @@ mod tests {
 
     #[test]
     fn paths_and_errors() {
-        assert_eq!(list_path(), "/api/remediations?limit=200");
+        assert_eq!(list_path(None).unwrap(), "/api/remediations?limit=200");
         assert_eq!(
             detail_path(&PENDING.to_ascii_uppercase(), None).unwrap(),
             format!("/api/remediations/{PENDING}")
@@ -1399,5 +1436,40 @@ mod tests {
         assert_eq!(f.operation_journal.as_deref(), Some("ok"));
         let old: crate::fleet::FleetItem = serde_json::from_value(json!({"id": DEVICE})).unwrap();
         assert_eq!(old.operation_journal, None);
+    }
+
+    #[test]
+    fn onayla_only_for_who_may_approve() {
+        let utc = FixedOffset::east_opt(0).unwrap();
+        let mut body = detail();
+        // An operator: the server says canApprove false; Onayla is hidden, Reddet stays.
+        body["canApprove"] = json!(false);
+        assert!(!can_approve_flag(&body));
+        let p = parse_detail(&body).unwrap();
+        let v = detail_view(&p, Some("operator"), can_approve_flag(&body), &utc, now());
+        assert!(!v.can_approve && v.approve_hidden && v.can_reject);
+        assert_eq!(v.admin_note, Some(ADMIN_ONLY));
+        // An admin.
+        body["canApprove"] = json!(true);
+        let v = detail_view(&p, Some("admin"), can_approve_flag(&body), &utc, now());
+        assert!(v.can_approve && !v.approve_hidden && v.admin_note.is_none());
+        // An older gateway sends none: nothing regresses.
+        assert!(can_approve_flag(&detail()));
+        let v = detail_view(&p, Some("admin"), can_approve_flag(&detail()), &utc, now());
+        assert!(v.can_approve && !v.approve_hidden);
+    }
+
+    #[test]
+    fn device_list_path() {
+        assert_eq!(
+            list_path(Some(&DEVICE.to_uppercase())).unwrap(),
+            format!("/api/remediations?deviceId={DEVICE}&limit=200")
+        );
+        assert_eq!(
+            list_path(Some("ssh-0123456789abcdef01234567")).unwrap(),
+            "/api/remediations?deviceId=ssh-0123456789abcdef01234567&limit=200"
+        );
+        assert_eq!(list_path(Some("../devices")), None);
+        assert_eq!(list_path(Some(" ")).unwrap(), "/api/remediations?limit=200");
     }
 }

@@ -228,7 +228,8 @@ fun RemediationsScreen(
                     contentPadding = PaddingValues(RemediationsGap),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    val removals = state.removals.filter { it.pending }
+                    // The device-removal proposals belong to the list of every device.
+                    val removals = if (state.deviceId == null) state.removals.filter { it.pending } else emptyList()
                     if (removals.isNotEmpty()) {
                         item(key = "removals-title") {
                             Text(stringResource(R.string.removals_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -433,7 +434,11 @@ private fun RemediationDetailsScreen(
             }
         }
         if (item.state == RemediationState.PROPOSED && item.isDetail) {
-            Text(stringResource(R.string.remediations_pending_hint), style = MaterialTheme.typography.bodySmall, color = muted)
+            // An operator: no Onayla (the server would answer 403); Reddet stays.
+            Text(
+                stringResource(if (item.viewerCanApprove) R.string.remediations_pending_hint else R.string.remediations_admin_only),
+                style = MaterialTheme.typography.bodySmall, color = muted,
+            )
         }
         val canApprove = canApproveRemediation(item, now)
         val canReject = canRejectRemediation(item, now)

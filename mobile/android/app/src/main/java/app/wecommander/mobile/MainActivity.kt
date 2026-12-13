@@ -255,6 +255,10 @@ fun Root(model: AppModel, activity: MainActivity) {
         monitor.items.firstOrNull { it.id == id }?.name ?: state.devices.firstOrNull { it.id == id }?.name
             ?: operations.items.firstOrNull { it.deviceId == id }?.deviceName ?: stringResource(R.string.unknown_device)
     }
+    val remediationsDeviceName = remediations.deviceId?.let { id ->
+        monitor.items.firstOrNull { it.id == id }?.name ?: state.devices.firstOrNull { it.id == id }?.name
+            ?: remediations.items.firstOrNull { it.deviceId == id }?.deviceName ?: stringResource(R.string.unknown_device)
+    }
     val logsService = serviceLogs.unit?.takeIf { servicesRef != null && serviceLogs.ref == servicesRef }
     // The device's platform (an SSH server is Linux): Servisler words start types and rights the Windows way
     // on Windows, and a service's logs are the Event Log on Windows and the unified log on a Mac.
@@ -355,6 +359,8 @@ fun Root(model: AppModel, activity: MainActivity) {
                             deviceName ?: alerts.detailsFor?.targetName?.ifEmpty { null } ?: stringResource(R.string.unknown_device),
                         )
                         remediationsOpen && remediations.detailsId != null -> stringResource(R.string.remediations_details_title)
+                        remediationsOpen && remediationsDeviceName != null ->
+                            stringResource(R.string.remediations_title_device, remediationsDeviceName)
                         remediationsOpen -> stringResource(R.string.remediations_title)
                         operationsOpen && operations.detailsId != null -> stringResource(R.string.operations_details_title)
                         operationsOpen && operationsDeviceName != null -> stringResource(R.string.operations_title_device, operationsDeviceName)
@@ -538,6 +544,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                     onTerminal = onTerminal, onFiles = onFiles, onPermissions = onPermissions,
                     onContainers = onContainers, onServices = onServices, onNetwork = onNetwork, onHistory = onHistory,
                     onOperations = { onOperations(it) },
+                    onRemediations = { id -> closeSubScreens(); model.remediations.open(deviceId = id) },
                 )
                 Tab.Alerts -> AlertsScreen(
                     alerts, modifier, model.alerts, state, endpoints, model.endpoints,

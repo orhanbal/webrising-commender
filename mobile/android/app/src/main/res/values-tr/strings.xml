@@ -932,6 +932,8 @@
 
     <!-- Öneriler (P6b): yapay zekâ düzeltme önerileri; işlem günlüğünü sıfırlama. -->
     <string name="remediations_title">Öneriler</string>
+    <string name="remediations_title_device">Öneriler · %1$s</string>
+    <string name="remediations_admin_only">Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.</string>
     <string name="remediations_details_title">Öneri</string>
     <string name="remediations_pending_count">Onayınızı bekleyen: %1$d</string>
     <string name="remediations_entry_hint">Yapay zekânın önerdiği düzeltmeler: siz onaylamadan hiçbiri çalışmaz</string>

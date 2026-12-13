@@ -481,6 +481,7 @@ public sealed partial class ServersWindow
         // Ağ ve güvenlik (read-only): next to Servisler, with the same gating.
         private readonly MenuFlyoutItem _network = new() { Visibility = Visibility.Collapsed };
         // Yeniden başlat… / Kapat…: admins, an agent that can or an SSH server not shared read-only (MachinePower.Shows).
+        private readonly MenuFlyoutItem _remediations = new() { Visibility = Visibility.Collapsed };
         private readonly MenuFlyoutItem _restart = new() { Visibility = Visibility.Collapsed };
         private readonly MenuFlyoutItem _shutdown = new() { Visibility = Visibility.Collapsed };
         private readonly MenuFlyoutSeparator _powerSeparator = new() { Visibility = Visibility.Collapsed };
@@ -609,6 +610,16 @@ public sealed partial class ServersWindow
                 catch (Exception e) { App.LogCrash(e); }
             };
             menu.Items.Add(operations);
+            // Öneriler (P6b): the AI's remediation proposals for this device (agent devices only:
+            // a proposal cannot target an SSH server).
+            _remediations.Text = Remediations.MenuText;
+            ToolTipService.SetToolTip(_remediations, Remediations.DeviceButtonTip);
+            _remediations.Click += (_, _) =>
+            {
+                try { if (_id.Length > 0 && !_isSsh) RemediationsWindow.OpenFor(subject: Subject); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            menu.Items.Add(_remediations);
             menu.Items.Add(_powerSeparator);
             _restart.Text = MachinePower.MenuText(PowerAction.Restart);
             _restart.Click += (_, _) =>
@@ -757,6 +768,7 @@ public sealed partial class ServersWindow
             var ssh = item.IsSsh;
             _isSsh = ssh;
             _ssh.Visibility = ssh ? Visibility.Visible : Visibility.Collapsed;
+            _remediations.Visibility = ssh ? Visibility.Collapsed : Visibility.Visible;
             _canEnd = FleetView.CanEndProcesses(item);
             _processes.Visibility = FleetView.ShowsProcesses(item) ? Visibility.Visible : Visibility.Collapsed;
             // An SSH server's canPower is false exactly when it is shared read-only (or its preset is not known): the tooltip says "gör".

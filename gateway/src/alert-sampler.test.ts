@@ -34,6 +34,7 @@ function fake(options: {
 } = {}) {
   const calls: Array<{ id: string; kind: string }> = [];
   const samples: SampleRow[] = [];
+  const readAges: Array<number | undefined> = [];
   const opened: AlertChange[] = [];
   const resolved: AlertChange[] = [];
   const escalated: AlertChange[] = [];
@@ -70,7 +71,7 @@ function fake(options: {
       lastOnline: async () => [],
       overrides: async () => options.overrides ?? [],
       openEvents: async () => open,
-      insertSamples: async (rows) => { samples.push(...rows); },
+      insertSamples: async (rows, readSecondsAgo) => { samples.push(...rows); readAges.push(readSecondsAgo); },
       open: async (target, t) => {
         const change: AlertChange = { ...target, id: `e${opened.length}`, rule: t.rule, subject: t.subject, severity: t.severity, state: "open", message: t.message, value: t.value };
         opened.push(change);
@@ -98,7 +99,7 @@ function fake(options: {
     log: () => {},
     concurrency: options.concurrency ?? 16,
   };
-  return { deps, calls, samples, opened, resolved, escalated, notified, open, stats: () => ({ maxActive, released }) };
+  return { deps, calls, samples, readAges, opened, resolved, escalated, notified, open, stats: () => ({ maxActive, released }) };
 }
 
 const id = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;
@@ -250,3 +251,15 @@ test("service and container replies are read defensively", () => {
   assert.equal(sampleIntervalMs("120"), 120_000);
 });
 
+
+test("samples are stamped with when the round started reading, not when they were stored", async () => {
+  // A remediation's metric_below check counts samples after its steps finished:
+  // a reading taken before that must not look newer because the round (its
+  // 5-minute checks, slow devices) stored it later.
+  const f = fake({ devices: [device(id(1), ORG_A)], online: [id(1)], latencyMs: 60 });
+  await sampleRound(f.deps, newSamplerState(), { deep: true });
+  assert.equal(f.readAges.length, 1);
+  const age = f.readAges[0]!;
+  assert.ok(age >= 0.1, `the reading is at least the round's duration old (${age} s)`);
+  assert.ok(age < 5, `and not more (${age} s)`);
+});

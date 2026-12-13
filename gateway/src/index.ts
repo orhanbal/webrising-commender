@@ -112,7 +112,7 @@ import { incidentContextFor, incidentRouteArgs, matchIncidentRoute } from "./inc
 import { matchMetricsRoute, metricHistoryFor, metricsRouteArgs, rollupMetrics } from "./metric-history.js";
 import { NotifyLimiter } from "./alerts.js";
 import {
-  approveProposal, cancelProposal, detailView as remediationDetail, getProposal, humanApprover, listProposals,
+  approveProposal, canApproveRemediation, cancelProposal, detailView as remediationDetail, getProposal, humanApprover, listProposals,
   listView as remediationListItem, parseListFilter as parseRemediationFilter, pendingCount as remediationPendingCount,
   rejectProposal, RemediationWorker, SCHEDULED_RUN_WAIT_MS,
 } from "./remediation.js";
@@ -6189,8 +6189,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
 
     // P6b remediation proposals (remediation.ts): the apps' Öneriler list and
-    // detail (viewer), and the person's decision (approve: human principals
-    // only, operator+, echoing stepsHash; never an MCP/OAuth/API-token client).
+    // detail (viewer, with canApprove), and the person's decision (approve:
+    // human principals only, admin+, echoing stepsHash; reject and cancel
+    // operator+; never an MCP/OAuth/API-token client).
     if (req.method === "GET" && url.pathname === "/api/remediations") {
       if (!requireRole(principal!, "viewer", res)) return;
       const filter = parseRemediationFilter(url.searchParams);
@@ -6200,6 +6201,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return void json(res, 200, {
         items: rows.map(remediationListItem),
         pendingCount: await remediationPendingCount(remediationQuery, orgId),
+        // Whether this person may approve (admin, in an app: the approve route's rule); the apps hide "Onayla" otherwise.
+        canApprove: canApproveRemediation(principal!),
         observedAt: new Date().toISOString(),
       });
     }
@@ -6208,7 +6211,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!requireRole(principal!, "viewer", res)) return;
       const row = await getProposal(remediationQuery, principal!.organizationId, remediationMatch[1]!);
       if (!row) return void json(res, 404, { error: "remediation_not_found" });
-      return void json(res, 200, { item: remediationDetail(row) });
+      return void json(res, 200, { item: remediationDetail(row), canApprove: canApproveRemediation(principal!) });
     }
     if (remediationMatch && req.method === "POST" && remediationMatch[2]) {
       const id = remediationMatch[1]!.toLowerCase();

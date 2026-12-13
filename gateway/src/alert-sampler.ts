@@ -84,7 +84,11 @@ export type AlertStore = {
   lastOnline(): Promise<Array<{ device_id: string | null; ssh_target_id: string | null; online: boolean }>>;
   overrides(): Promise<OverrideRow[]>;
   openEvents(): Promise<OpenEventRow[]>;
-  insertSamples(rows: SampleRow[]): Promise<void>;
+  /** `readSecondsAgo`: how long ago the round started reading (the rows are
+   *  stamped with that time on the database clock, not with the insert time,
+   *  so a remediation's metric_below check never counts a reading taken
+   *  before its steps finished). */
+  insertSamples(rows: SampleRow[], readSecondsAgo?: number): Promise<void>;
   /** null when an open event already exists (another instance, or a restart). */
   open(target: AlertTarget, t: Extract<Transition, { kind: "open" }>): Promise<AlertChange | null>;
   resolve(target: AlertTarget, t: Extract<Transition, { kind: "resolve" }>): Promise<AlertChange | null>;
@@ -295,6 +299,8 @@ export async function sampleRound(deps: SamplerDeps, state: SamplerState, option
     const deepByKey = new Map<string, DeepSample>();
     const zombiesBySsh = new Map<string, number>();
 
+    // Before the first reading: every sample is stamped with this time.
+    const readStarted = deps.now();
     // Agent devices: the İzleme code path, per workspace, under the global limit.
     const agentItems = (await Promise.all([...groupBy(devices, (d) => d.organization_id)].map(async ([org, rows]) => {
       const items = await collectFleet(org, {
@@ -375,7 +381,7 @@ export async function sampleRound(deps: SamplerDeps, state: SamplerState, option
       ...agentItems.map(({ org, item }) => sampleFrom(item, org)),
       ...sshItems.map(({ org, item }) => sampleFrom(item, org)),
     ];
-    if (samples.length) await deps.store.insertSamples(samples);
+    if (samples.length) await deps.store.insertSamples(samples, Math.max(0, deps.now() - readStarted) / 1000);
 
     // Evaluate: defaults, then workspace, then target overrides.
     const layers = overrideLayers(overrides);
@@ -473,16 +479,18 @@ export function pgAlertStore(query: Query): AlertStore {
         "select organization_id,device_id,ssh_target_id,rule,subject from alert_events where state<>'resolved'",
       )).rows;
     },
-    async insertSamples(rows) {
+    async insertSamples(rows, readSecondsAgo = 0) {
       await query(
         `insert into device_metric_samples(organization_id,device_id,ssh_target_id,online,cpu,mem,disk,disk_mount,load1,swap,
-           gpu_temp_max,gpu_util_max,gpu_mem_pct,cpu_temp)
-         select * from unnest($1::uuid[],$2::uuid[],$3::text[],$4::boolean[],$5::float8[],$6::float8[],$7::float8[],$8::text[],$9::float8[],$10::float8[],
-           $11::float8[],$12::float8[],$13::float8[],$14::float8[])`,
+           gpu_temp_max,gpu_util_max,gpu_mem_pct,cpu_temp,at)
+         select u.*, now() - make_interval(secs => $15::float8)
+           from unnest($1::uuid[],$2::uuid[],$3::text[],$4::boolean[],$5::float8[],$6::float8[],$7::float8[],$8::text[],$9::float8[],$10::float8[],
+           $11::float8[],$12::float8[],$13::float8[],$14::float8[]) as u`,
         [rows.map((r) => r.organizationId), rows.map((r) => r.deviceId), rows.map((r) => r.sshTargetId), rows.map((r) => r.online),
           rows.map((r) => r.cpu), rows.map((r) => r.mem), rows.map((r) => r.disk), rows.map((r) => r.diskMount),
           rows.map((r) => r.load1), rows.map((r) => r.swap),
-          rows.map((r) => r.gpuTempMax), rows.map((r) => r.gpuUtilMax), rows.map((r) => r.gpuMemPct), rows.map((r) => r.cpuTemp)],
+          rows.map((r) => r.gpuTempMax), rows.map((r) => r.gpuUtilMax), rows.map((r) => r.gpuMemPct), rows.map((r) => r.cpuTemp),
+          Number.isFinite(readSecondsAgo) ? Math.min(Math.max(readSecondsAgo, 0), 3600) : 0],
       );
     },
     async open(target, t) {

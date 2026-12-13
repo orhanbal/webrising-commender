@@ -213,6 +213,22 @@ try {
     assert.ok(list.body.pendingCount >= 1);
     assert.deepEqual(Object.keys(list.body.items[0]).sort(), ["alertId", "createdAt", "createdBy", "decidedBy", "deviceId",
       "deviceName", "expiresAt", "finishedAt", "id", "risk", "state", "targetKind", "title"]);
+    // canApprove: the approve route's rule (an admin person in an app); the apps hide Onayla otherwise.
+    assert.equal(list.body.canApprove, false, "a viewer may not approve");
+    assert.equal((await api("/api/remediations", "GET", undefined, operatorApp)).body.canApprove, false, "an operator may not approve");
+    assert.equal((await api("/api/remediations", "GET", undefined, adminApp)).body.canApprove, true);
+    assert.equal((await api("/api/remediations", "GET", undefined, aiToken)).body.canApprove, false, "an API token never approves");
+    assert.equal(one.body.canApprove, false, "the detail says it too (operator)");
+    assert.equal((await detail(firstId, adminApp)).body.canApprove, true);
+    // Per device: ?deviceId= keeps that device's proposals only.
+    const mine = await api(`/api/remediations?deviceId=${deviceId.toUpperCase()}`, "GET", undefined, viewerApp);
+    assert.equal(mine.status, 200);
+    assert.ok(mine.body.items.length > 0 && mine.body.items.every((i) => i.deviceId === deviceId));
+    assert.ok(mine.body.items.some((i) => i.id === firstId));
+    const other = await api(`/api/remediations?deviceId=${crypto.randomUUID()}`, "GET", undefined, viewerApp);
+    assert.deepEqual(other.body.items, []);
+    assert.equal(other.body.pendingCount, list.body.pendingCount, "pendingCount stays the workspace's");
+    assert.equal((await api("/api/remediations?deviceId=nope", "GET", undefined, viewerApp)).status, 400);
     const status = await mcp("remediation_status", { proposal_id: firstId }, aiToken);
     assert.equal(status.body.state, "PROPOSED");
     // The AI has no way to approve over MCP.

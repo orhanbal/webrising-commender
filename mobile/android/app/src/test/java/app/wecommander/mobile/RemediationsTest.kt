@@ -196,4 +196,33 @@ class RemediationsTest {
         }
         assertTrue(trText.contains("Günlüğü sıfırla"))
     }
+
+    @Test
+    fun onlyAPersonWhoMayApproveSeesOnayla() {
+        val pending = detail.replace("\"state\":\"PARTIAL\"", "\"state\":\"PROPOSED\"")
+        // An operator: canApprove false hides Onayla; Reddet stays.
+        val operatorView = parseRemediationDetail(JSONObject(pending).put("canApprove", false))!!
+        assertFalse(operatorView.viewerCanApprove)
+        assertFalse(canApproveRemediation(operatorView, now))
+        assertTrue(canRejectRemediation(operatorView, now))
+        val adminView = parseRemediationDetail(JSONObject(pending).put("canApprove", true))!!
+        assertTrue(canApproveRemediation(adminView, now))
+        // An older gateway sends no canApprove: nothing regresses.
+        val older = parseRemediationDetail(JSONObject(pending))!!
+        assertTrue(older.viewerCanApprove)
+        assertTrue(canApproveRemediation(older, now))
+        assertTrue(parseRemediationPage(JSONObject(list)).canApprove)
+        assertFalse(parseRemediationPage(JSONObject(list).put("canApprove", false)).canApprove)
+    }
+
+    @Test
+    fun theDeviceCardOpensTheListOfThatDevice() {
+        assertEquals(
+            "/api/remediations?limit=100&deviceId=7b0c1d2e-0000-4000-8000-000000000001",
+            remediationsPath("7B0C1D2E-0000-4000-8000-000000000001"),
+        )
+        assertEquals("/api/remediations?limit=100&deviceId=ssh-0123456789abcdef01234567", remediationsPath("ssh-0123456789abcdef01234567"))
+        assertEquals("/api/remediations?limit=100", remediationsPath("../devices"))
+        assertEquals("/api/remediations?limit=100", remediationsPath(null))
+    }
 }

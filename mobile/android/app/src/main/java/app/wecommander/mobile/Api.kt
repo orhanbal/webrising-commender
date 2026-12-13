@@ -258,7 +258,7 @@ class Api(base: String, private val token: String? = null) {
     fun operations(deviceId: String? = null): OperationPage = parseOperationPage(request("GET", operationsPath(deviceId)))
 
     /** Öneriler (P6b): the newest AI remediation proposals and how many wait for a decision (viewer and up). */
-    fun remediations(): RemediationPage = parseRemediationPage(request("GET", remediationsPath()))
+    fun remediations(deviceId: String? = null): RemediationPage = parseRemediationPage(request("GET", remediationsPath(deviceId)))
 
     /** One proposal with its steps, checks, results and stepsHash. 404 remediation_not_found. */
     fun remediation(id: String): Remediation =

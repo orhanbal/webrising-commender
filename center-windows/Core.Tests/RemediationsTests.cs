@@ -135,6 +135,41 @@ public class RemediationsTests
     }
 
     [Fact]
+    public void OnlyAPersonWhoMayApproveSeesOnayla()
+    {
+        // An operator: the server says canApprove false; Onayla is hidden, Reddet stays.
+        var operatorDetail = Detail.Replace("\"state\":\"PARTIAL\"", "\"state\":\"PROPOSED\"").TrimEnd()[..^1] + ",\"canApprove\":false}";
+        var item = Remediations.Detail((JsonObject)JsonNode.Parse(operatorDetail)!)!;
+        Assert.False(item.ViewerCanApprove);
+        Assert.False(Remediations.CanApprove(item, Now));
+        Assert.True(Remediations.CanReject(item, Now));
+        // An admin: canApprove true.
+        var admin = Remediations.Detail((JsonObject)JsonNode.Parse(operatorDetail.Replace("\"canApprove\":false", "\"canApprove\":true"))!)!;
+        Assert.True(Remediations.CanApprove(admin, Now));
+        // An older gateway sends no canApprove: nothing regresses, Onayla shows.
+        var old = Remediations.Detail((JsonObject)JsonNode.Parse(Detail.Replace("\"state\":\"PARTIAL\"", "\"state\":\"PROPOSED\""))!)!;
+        Assert.True(old.ViewerCanApprove);
+        Assert.True(Remediations.CanApprove(old, Now));
+        // The list too.
+        Assert.True(Remediations.Parse(List)!.CanApprove);
+        Assert.False(Remediations.Parse(List.TrimEnd()[..^1] + ",\"canApprove\":false}")!.CanApprove);
+        Assert.True(Remediations.Parse(List.TrimEnd()[..^1] + ",\"canApprove\":true}")!.CanApprove);
+        Assert.NotEqual("", Remediations.AdminOnlyText);
+    }
+
+    [Fact]
+    public void TheDeviceCardOpensTheListOfThatDevice()
+    {
+        Assert.Equal("/api/remediations?limit=100&deviceId=7b0c1d2e-0000-4000-8000-000000000001",
+            Remediations.ListPath("7B0C1D2E-0000-4000-8000-000000000001"));
+        Assert.Equal("/api/remediations?limit=100&deviceId=ssh-0123456789abcdef01234567", Remediations.ListPath("ssh-0123456789abcdef01234567"));
+        Assert.Equal("/api/remediations?limit=100", Remediations.ListPath("../devices"));
+        Assert.Equal("/api/remediations?limit=100", Remediations.ListPath(""));
+        Assert.Equal(L.T("Öneriler"), Remediations.Title(null));
+        Assert.Contains("venture", Remediations.Title("venture"));
+    }
+
+    [Fact]
     public void PathsRefuseBadIds()
     {
         Assert.Equal("/api/remediations?limit=100", Remediations.ListPath());

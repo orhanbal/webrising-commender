@@ -565,8 +565,9 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
         await SendAsync(HttpMethod.Post, DeviceRemovals.ActionPath(id, "reject") ?? throw InvalidRequest(), token, DeviceRemovals.RejectBody(reason), ct).ConfigureAwait(false);
 
     /// <summary>Öneriler (P6b): the newest AI remediation proposals and how many wait for a decision (viewer and up).</summary>
-    public async Task<RemediationPage> RemediationsAsync(string token, CancellationToken ct = default) =>
-        (await SendAsync(HttpMethod.Get, Remediations.ListPath(), token, null, ct).ConfigureAwait(false)) is JsonObject o
+    /// <paramref name="deviceId"/>: one device's proposals only (the device card's Öneriler).
+    public async Task<RemediationPage> RemediationsAsync(string token, string? deviceId = null, CancellationToken ct = default) =>
+        (await SendAsync(HttpMethod.Get, Remediations.ListPath(deviceId), token, null, ct).ConfigureAwait(false)) is JsonObject o
             ? Remediations.From(o)
             : throw BadReply();
 

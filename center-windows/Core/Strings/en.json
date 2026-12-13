@@ -2242,5 +2242,8 @@
  "Hiç bağlanmadı": "Never connected",
  "Kaldırmayı yalnız yönetici onaylayabilir.": "Only an admin can approve the removal.",
  "Cihaz kaldırma önerileri": "Device removal proposals",
- "{0} kaldırılsın mı?": "Remove {0}?"
+ "{0} kaldırılsın mı?": "Remove {0}?",
+ "Öneriler · {0}": "Proposals · {0}",
+ "Bu cihaz için yapay zekânın önerdiği düzeltmeler": "Fixes the AI proposed for this device",
+ "Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.": "Only an admin can approve the proposal; you can reject it."
 }

@@ -809,5 +809,7 @@
  "Çevrimdışı — güncelleme bağlanınca yapılacak": "Hors ligne — la mise à jour se fera à la connexion",
  "Bu cihaz yeniden bağlandı; kaldırılmadı.": "Cet appareil est de nouveau connecté ; il n’a pas été supprimé.",
  "{0} için kaldırma önerisi reddedilsin mi?": "Refuser la proposition de retirer {0} ?",
- "Öneri reddedilir; cihaz kaldırılmaz.": "La proposition est refusée ; l’appareil n’est pas retiré."
+ "Öneri reddedilir; cihaz kaldırılmaz.": "La proposition est refusée ; l’appareil n’est pas retiré.",
+ "Öneriler…": "Propositions…",
+ "Öneriler — {0}": "Propositions — {0}"
 }

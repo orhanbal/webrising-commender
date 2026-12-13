@@ -2242,5 +2242,8 @@
  "Hiç bağlanmadı": "Nie verbunden",
  "Kaldırmayı yalnız yönetici onaylayabilir.": "Nur ein Administrator kann das Entfernen genehmigen.",
  "Cihaz kaldırma önerileri": "Vorschläge zum Entfernen von Geräten",
- "{0} kaldırılsın mı?": "{0} entfernen?"
+ "{0} kaldırılsın mı?": "{0} entfernen?",
+ "Öneriler · {0}": "Vorschläge · {0}",
+ "Bu cihaz için yapay zekânın önerdiği düzeltmeler": "Von der KI vorgeschlagene Korrekturen für dieses Gerät",
+ "Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.": "Nur ein Administrator kann den Vorschlag genehmigen; Sie können ihn ablehnen."
 }

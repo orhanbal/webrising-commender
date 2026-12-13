@@ -102,13 +102,21 @@ data class Remediation(
     val updatedAt: Long? = null,
     val error: String? = null,
     val message: String? = null,
+    /** The detail's canApprove: this person may approve (admin, in the app). An older server sends none: true. */
+    val viewerCanApprove: Boolean = true,
 ) {
     val isSsh: Boolean get() = targetKind == "ssh"
     val tone: OperationTone get() = remediationTone(state)
     val anyStepUncertain: Boolean get() = steps.any { it.uncertain }
 }
 
-data class RemediationPage(val items: List<Remediation>, val pendingCount: Int, val observedAt: Long?)
+data class RemediationPage(
+    val items: List<Remediation>,
+    val pendingCount: Int,
+    val observedAt: Long?,
+    /** An admin or owner signed in here: Onayla is shown. Missing (an older server): true. */
+    val canApprove: Boolean = true,
+)
 
 /** The list asks for this many of the newest proposals; the filters apply to them. */
 const val REMEDIATIONS_LIMIT = 100
@@ -117,6 +125,7 @@ const val REMEDIATIONS_LIMIT = 100
 const val REMEDIATION_REASON_MAX = 500
 
 private val REMEDIATION_ID = Regex("^[0-9a-fA-F-]{36}$")
+private val REMEDIATION_DEVICE_ID = Regex("^([0-9a-fA-F-]{36}|ssh-[0-9a-f]{24})$")
 private val STEPS_HASH = Regex("^[0-9a-f]{64}$")
 
 private fun JSONObject.str(key: String): String? = when (val v = opt(key)) {
@@ -127,7 +136,15 @@ private fun JSONObject.str(key: String): String? = when (val v = opt(key)) {
 
 private fun JSONObject.time(key: String): Long? = str(key)?.let(::parseTime)?.takeIf { it > 0 }
 
-fun remediationsPath(limit: Int = REMEDIATIONS_LIMIT): String = "/api/remediations?limit=" + limit.coerceIn(1, 200)
+/** "/api/remediations?limit=100", with the device (a uuid or ssh-…) when given and valid (the device card's Öneriler). */
+fun remediationsPath(deviceId: String? = null, limit: Int = REMEDIATIONS_LIMIT): String {
+    val path = "/api/remediations?limit=" + limit.coerceIn(1, 200)
+    val device = deviceId?.takeIf { REMEDIATION_DEVICE_ID.matches(it) } ?: return path
+    return "$path&deviceId=${device.lowercase()}"
+}
+
+/** canApprove of the list and the detail: only an explicit false hides Onayla (an older server sends none). */
+fun remediationCanApproveFlag(json: JSONObject): Boolean = json.opt("canApprove") != false
 
 fun remediationPath(id: String): String? = if (REMEDIATION_ID.matches(id)) "/api/remediations/${id.lowercase()}" else null
 
@@ -226,18 +243,19 @@ fun parseRemediationPage(json: JSONObject): RemediationPage {
     val items = objects(json.optJSONArray("items")).mapNotNull(::parseRemediation)
         .sortedWith(compareByDescending<Remediation> { it.createdAt ?: 0L }.thenByDescending { it.id })
     val pending = (json.opt("pendingCount") as? Number)?.toInt() ?: items.count { it.state == RemediationState.PROPOSED }
-    return RemediationPage(items, pending, json.time("observedAt"))
+    return RemediationPage(items, pending, json.time("observedAt"), remediationCanApproveFlag(json))
 }
 
-/** GET /api/remediations/{id} and the approve/reject/cancel replies: {item:{…}}. */
-fun parseRemediationDetail(json: JSONObject): Remediation? = json.optJSONObject("item")?.let(::parseRemediation)
+/** GET /api/remediations/{id} ({item:{…}, canApprove}) and the approve/reject/cancel replies ({item:{…}}). */
+fun parseRemediationDetail(json: JSONObject): Remediation? =
+    json.optJSONObject("item")?.let(::parseRemediation)?.copy(viewerCanApprove = remediationCanApproveFlag(json))
 
 fun filterRemediations(items: List<Remediation>, filter: RemediationFilter): List<Remediation> =
     items.filter { remediationMatches(it.state, filter) }
 
 /** Onayla: while it waits and has not expired, and only on the detail (it carries the hash of the steps shown). */
 fun canApproveRemediation(item: Remediation, nowMs: Long): Boolean =
-    item.state == RemediationState.PROPOSED && item.isDetail && item.stepsHash?.let(STEPS_HASH::matches) == true &&
+    item.viewerCanApprove && item.state == RemediationState.PROPOSED && item.isDetail && item.stepsHash?.let(STEPS_HASH::matches) == true &&
         (item.expiresAt == null || item.expiresAt > nowMs)
 
 fun canRejectRemediation(item: Remediation, nowMs: Long): Boolean =

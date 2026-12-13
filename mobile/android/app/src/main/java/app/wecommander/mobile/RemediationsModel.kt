@@ -19,6 +19,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class RemediationsState(
     /** The screen is open (it refreshes every 5 s while it is). */
     val open: Boolean = false,
+    /** Opened from a device card: only that agent device's proposals. */
+    val deviceId: String? = null,
     val filter: RemediationFilter = RemediationFilter.All,
     val items: List<Remediation> = emptyList(),
     val loaded: Boolean = false,
@@ -85,11 +87,20 @@ class RemediationsModel(
         }
     }
 
-    /** Opens the screen; with [id], straight on that proposal's details (a tapped notification). */
-    fun open(id: String? = null) {
-        if (!_state.value.open) {
+    /**
+     * Opens the screen: every device, or only [deviceId] (from a device card); with [id], straight on
+     * that proposal's details (a tapped notification).
+     */
+    fun open(id: String? = null, deviceId: String? = null) {
+        val current = _state.value
+        if (!current.open || current.deviceId != deviceId) {
             seq++
-            _state.update { it.copy(open = true, items = emptyList(), loaded = false, error = null) }
+            _state.update {
+                it.copy(
+                    open = true, deviceId = deviceId, items = emptyList(), loaded = false, error = null,
+                    detailsId = null, details = null, detailsError = null, actionError = null,
+                )
+            }
         }
         if (id != null && remediationPath(id) != null) openDetails(id.lowercase())
         refresh()
@@ -100,7 +111,7 @@ class RemediationsModel(
         detailsSeq++
         _state.update {
             it.copy(
-                open = false, items = emptyList(), loaded = false, error = null,
+                open = false, deviceId = null, items = emptyList(), loaded = false, error = null,
                 detailsId = null, details = null, detailsError = null, actionError = null,
             )
         }
@@ -120,7 +131,8 @@ class RemediationsModel(
             val mine = seq
             val current = _state.value
             try {
-                val page = withContext(Dispatchers.IO) { api.remediations() }
+                // pendingCount is the organization's either way; the items are one device's when opened from its card.
+                val page = withContext(Dispatchers.IO) { api.remediations(if (current.open) current.deviceId else null) }
                 if (mine != seq) return
                 _state.update {
                     it.copy(

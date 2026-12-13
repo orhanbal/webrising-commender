@@ -85,7 +85,15 @@ The proposal's risk is its highest step risk.
 | `disk_below` | `mount`, `percent` | `below` |
 | `endpoint_ok` | `check_id` (endpoint check of the workspace) | `ok` (runs the check now) |
 | `alert_resolved` | `alert_id` | `resolved` |
-| `metric_below` | `metric` (cpu, mem, load1, gpuTemp, cpuTemp), `value`, `samples?` (default 3) | `below` |
+| `metric_below` | `metric` (cpu, mem, load1, gpuTemp, cpuTemp), `value`, `samples?` (default 3) | `below` (the newest `samples` server samples read after the steps finished) |
+
+`metric_below` counts only samples read strictly after the last step
+finished: the cutoff is the moment the run moved to `VERIFYING`, on the
+database clock, and the alert sampler stamps each sample with the time its
+round started reading (not when it stored it), so a reading taken before the
+steps never counts. Fewer such samples than `samples` fails the check
+("only N of M samples since the steps ran"); with the default 60 s sampling,
+give `wait_seconds` room for them.
 
 ## REST (apps)
 
@@ -95,10 +103,16 @@ both need a person (a signed-in session or a Center token with a user). An API t
 the control key or an OAuth (AI) client gets `403 human_approval_required`.
 Cancel needs operator or higher (any principal: it only stops what would run).
 
-- `GET /api/remediations?state=&limit=` → `{items, pendingCount, observedAt}`.
+- `GET /api/remediations?state=&deviceId=&limit=` → `{items, pendingCount,
+  canApprove, observedAt}`. `deviceId` (an agent device id, or an `ssh-…` id)
+  keeps one target's proposals (the device card's Öneriler); `pendingCount`
+  stays the workspace's. `canApprove` says whether the caller may approve
+  (the approve route's rule: a person in an app, admin or higher); the apps
+  hide Onayla when it is `false` and treat a missing field (an older gateway)
+  as `true`.
   Item: `{id, deviceId, deviceName, targetKind, alertId, title, risk, state,
   createdBy, createdAt, expiresAt, decidedBy, finishedAt}`.
-- `GET /api/remediations/:id` → `{item}` with the list fields and
+- `GET /api/remediations/:id` → `{item, canApprove}`, the item with the list fields and
   `diagnosis, steps:[{tool, args, why, risk, result?:{state, operationId,
   error, runId?}}], verify:[{kind, args, expect, result?:{ok, observed}}],
   waitSeconds, stepsHash, decidedAt, decisionReason, startedAt, updatedAt,
