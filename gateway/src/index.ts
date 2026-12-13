@@ -99,7 +99,7 @@ import {
 } from "./machine-power.js";
 import type { AlertChange } from "./alert-sampler.js";
 import {
-  handleEndpointChecks, pgAdvisoryLock, pgEndpointStore, runProbe, settleAlerts, startEndpointScheduler, targetIsPublic,
+  handleEndpointChecks, loadRow as loadEndpointRow, pgAdvisoryLock, pgEndpointStore, runProbe, settleAlerts, startEndpointScheduler, targetIsPublic,
   inputFromRow, specOf, type ProbeEnv,
 } from "./endpoint-checks.js";
 import { probeFromGateway } from "./endpoint-probe.js";
@@ -107,6 +107,12 @@ import { handleAlerts } from "./alerts-api.js";
 import { incidentContextFor, incidentRouteArgs, matchIncidentRoute } from "./incident-context.js";
 import { matchMetricsRoute, metricHistoryFor, metricsRouteArgs, rollupMetrics } from "./metric-history.js";
 import { NotifyLimiter } from "./alerts.js";
+import {
+  approveProposal, cancelProposal, detailView as remediationDetail, getProposal, humanApprover, listProposals,
+  listView as remediationListItem, parseListFilter as parseRemediationFilter, pendingCount as remediationPendingCount,
+  rejectProposal, RemediationWorker, SCHEDULED_RUN_WAIT_MS,
+} from "./remediation.js";
+import { auditRemediation, notifyRemediation, pushRemediationState, remediationQuery } from "./remediation-runtime.js";
 import { principalUserId } from "./ssh-connector.js";
 
 const host = process.env.HOST || "0.0.0.0";
@@ -414,6 +420,52 @@ const endpointScheduler = startEndpointScheduler({
   lock: () => pgAdvisoryLock(() => db.connect()),
   run: (row) => { const input = inputFromRow(row); return runProbe(endpointProbeEnv, row.organization_id, specOf(input), input.via); },
 }, process.env.ALERT_SAMPLER_DISABLED === "true" ? null : 10_000);
+
+// P6b remediation proposals (remediation.ts): approved ones run here, step by
+// step, each as one approved operation; nothing is retried automatically.
+const remediationWorker = new RemediationWorker({
+  query: remediationQuery,
+  // The person's approval of the proposal is the human approval of exactly
+  // this step: a one-use token for this action, bound by the idempotency key.
+  runOperation: (deviceId, action, options) => deviceRouter.requestOperation(deviceId, action,
+    issueApproval(deviceId, action, 60).token, {
+      organizationId: options.organizationId,
+      requestedBy: options.requestedBy,
+      undoScope: { organizationId: options.organizationId, actor: options.requestedBy },
+      idempotencyKey: options.idempotencyKey,
+      requestHash: options.requestHash,
+    }),
+  read: (deviceId, action) => deviceRouter.request(deviceId, action),
+  runScheduledTask: async (organizationId, taskId, deviceId) => {
+    const task = await scheduledTaskStore.get(organizationId, taskId);
+    if (!task) return { state: "FAILED", operationId: null, error: "scheduled_task_not_found" };
+    if (task.device_id !== deviceId) return { state: "FAILED", operationId: null, error: "scheduled_task_target_mismatch" };
+    const run = await scheduledTaskRunner.runNow(task);
+    const deadline = Date.now() + SCHEDULED_RUN_WAIT_MS;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      const current = await scheduledTaskStore.getRun(run.id);
+      if (current?.finished_at) {
+        return current.status === "succeeded"
+          ? { state: "SUCCEEDED", operationId: null, error: null, runId: run.id }
+          : { state: "FAILED", operationId: null, error: current.error ?? current.status, runId: run.id };
+      }
+    }
+    return { state: "UNKNOWN", operationId: null, error: "the scheduled task run did not finish within 10 minutes", runId: run.id };
+  },
+  probeEndpoint: async (organizationId, checkId) => {
+    const row = await loadEndpointRow(alertQuery, organizationId, checkId);
+    if (!row) return null;
+    const result = await endpointScheduler.runCheck(row);
+    return { ok: result.ok, error: result.error ?? null };
+  },
+  audit: (row, tool, outcome, detail) => auditRemediation(row, tool, outcome, detail),
+  notify: (row, event) => notifyRemediation(row, event),
+  log: (line) => process.stderr.write(line + "\n"),
+});
+if (process.env.REMEDIATION_WORKER_DISABLED !== "true") {
+  remediationWorker.start(Math.max(1_000, Number(process.env.REMEDIATION_SWEEP_INTERVAL_MS || 15_000)));
+}
 
 // Autonomous mode / time-limited full trust: when it expires, record it,
 // return the device to standard and tell the admins (instead of only
@@ -4651,7 +4703,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
                 trust_full_until,run_as,root_capable,safety_net,safety_net_allow_power,
                 capabilities ? 'agent-root' as agent_root,
                 update_requested_at,${UPDATE_COLUMNS},
-                app_store,store_update_available,store_checked_at
+                app_store,store_update_available,store_checked_at,operation_journal
            from devices
           where organization_id=$1
           order by created_at desc`,
@@ -4663,7 +4715,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return void json(res, 200, {
         items: result.rows.map(({ update_stage: _s, update_percent: _p, update_message: _m, update_started_at: _a,
           update_progress_at: _g, update_from_version: _f,
-          app_store: appStore, store_update_available: storeUpdate, store_checked_at: storeChecked, ...row }) => {
+          app_store: appStore, store_update_available: storeUpdate, store_checked_at: storeChecked,
+          operation_journal: operationJournal, ...row }) => {
           const update = updateProgress({ ...row, update_stage: _s, update_percent: _p, update_message: _m,
             update_started_at: _a, update_progress_at: _g, update_from_version: _f });
           const running = update !== null && update.stage !== "done" && update.stage !== "failed";
@@ -4679,6 +4732,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             // Older apps show "waiting" while this is set: only while an update runs.
             update_requested_at: running ? row.update_requested_at : null,
             update,
+            // P6b: "ok" | "corrupt" (absent: an older agent).
+            ...(operationJournal === "ok" || operationJournal === "corrupt" ? { operationJournal } : {}),
           };
         }),
         latestAgentBuild: latest,
@@ -4691,7 +4746,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!requireRole(principal!, "viewer", res)) return;
       const items = await fleetHealth(principal!.organizationId, {
         devices: async (organizationId) => (await db.query(
-          `select id,name,platform,agent_version,capabilities,root_capable,last_seen_at,${UPDATE_COLUMNS}
+          `select id,name,platform,agent_version,capabilities,root_capable,last_seen_at,operation_journal,${UPDATE_COLUMNS}
              from devices where organization_id=$1 and revoked_at is null order by name, created_at`,
           [organizationId],
         )).rows,
@@ -5189,6 +5244,48 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const latest = await latestPowerOperation(alertQuery, scope);
       return void json(res, 200, { ok: true, operation: latest ? powerView(latest) : null, data: out.data });
+    }
+
+    // P6b: "İşlem günlüğü bozuk" → "Günlüğü sıfırla". A person's click in an
+    // app (browser session or signed-in app, operator+) is the approval of
+    // this one fixed action; never an MCP/OAuth client or an API token, never
+    // automatic. The agent refuses it while its journal is intact, moves the
+    // corrupt file aside and starts a fresh one (the nonce journal is kept).
+    const journalResetMatch = /^\/api\/devices\/([0-9a-f-]{36})\/operation-journal\/reset$/i.exec(url.pathname);
+    if (req.method === "POST" && journalResetMatch) {
+      if (!requireRole(principal!, "operator", res)) return;
+      const deviceId = journalResetMatch[1]!.toLowerCase();
+      if (!humanApprover(principal!)) {
+        await auditControl(principal!, null, "app.operation_journal_reset", "high", "denied",
+          JSON.stringify({ reason: "human_approval_required", authKind: principal!.authKind }));
+        return void json(res, 403, { ok: false, error: "human_approval_required" });
+      }
+      const found = await db.query<{ capabilities: unknown; operation_journal: string | null }>(
+        "select capabilities,operation_journal from devices where id=$1 and organization_id=$2 and revoked_at is null",
+        [deviceId, principal!.organizationId]);
+      const device = found.rows[0];
+      if (!device) return void json(res, 404, { ok: false, error: "device_not_found" });
+      if (!hasCapability(device.capabilities, "operation-journal-reset")) {
+        return void json(res, 409, { ok: false, error: "agent_update_required" });
+      }
+      if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { ok: false, error: "device_offline" });
+      const action: AgentAction = { kind: "operation_journal_reset" };
+      try {
+        const data = await deviceRouter.request(deviceId, action, issueApproval(deviceId, action, 60).token,
+          undefined, undefined, undefined, undefined, { organizationId: principal!.organizationId, actor: principal!.actor });
+        await db.query("update devices set operation_journal='ok' where id=$1", [deviceId]);
+        const moved = (data as { movedTo?: unknown })?.movedTo;
+        await auditControl(principal!, deviceId, "app.operation_journal_reset", "high", "success",
+          JSON.stringify({ movedTo: typeof moved === "string" ? moved.slice(0, 200) : null }));
+        return void json(res, 200, { ok: true, operationJournal: "ok", movedTo: typeof moved === "string" ? moved : null });
+      } catch (error) {
+        const detail = redact(error instanceof Error ? error.message : error);
+        const intact = /not corrupt/i.test(detail);
+        if (intact) await db.query("update devices set operation_journal='ok' where id=$1", [deviceId]);
+        await auditControl(principal!, deviceId, "app.operation_journal_reset", "high", intact ? "denied" : "error",
+          JSON.stringify({ error: detail.slice(0, 200) }));
+        return void json(res, intact ? 409 : 422, { ok: false, error: intact ? "journal_not_corrupt" : detail });
+      }
     }
 
     // The desktop app on that computer says how it was installed (Microsoft Store or
@@ -5882,6 +5979,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }).parse(await readJson(req));
       const approvalAction = parseAgentAction(body.action);
       const orgId = principal!.organizationId;
+      // P6b: only a person's click in an app resets an operation journal.
+      if (approvalAction.kind === "operation_journal_reset") return void json(res, 400, { error: "app_action_only" });
       const exists = await db.query("select 1 from devices where id=$1 and organization_id=$2 and revoked_at is null", [body.deviceId, orgId]);
       if (!exists.rowCount) return void json(res, 404, { error: "device_not_found" });
 
@@ -5918,6 +6017,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         approvalToken: z.string().optional(),
       }).parse(await readJson(req));
       const action = parseAgentAction(body.action);
+      // P6b: only a person's click in an app resets an operation journal.
+      if (action.kind === "operation_journal_reset") return void json(res, 400, { error: "app_action_only" });
 
       const orgId = principal!.organizationId;
       const exists = await db.query(
@@ -5993,6 +6094,54 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return void json(res, 200, {
         item: { ...operationView(row, roleAtLeast(principal!, "operator")), message: stateMessage(row.state) },
       });
+    }
+
+    // P6b remediation proposals (remediation.ts): the apps' Öneriler list and
+    // detail (viewer), and the person's decision (approve: human principals
+    // only, operator+, echoing stepsHash; never an MCP/OAuth/API-token client).
+    if (req.method === "GET" && url.pathname === "/api/remediations") {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const filter = parseRemediationFilter(url.searchParams);
+      if ("error" in filter) return void json(res, 400, { error: filter.error });
+      const orgId = principal!.organizationId;
+      const rows = await listProposals(remediationQuery, orgId, filter);
+      return void json(res, 200, {
+        items: rows.map(remediationListItem),
+        pendingCount: await remediationPendingCount(remediationQuery, orgId),
+        observedAt: new Date().toISOString(),
+      });
+    }
+    const remediationMatch = /^\/api\/remediations\/([0-9a-f-]{36})(?:\/(approve|reject|cancel))?$/i.exec(url.pathname);
+    if (remediationMatch && req.method === "GET" && !remediationMatch[2]) {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const row = await getProposal(remediationQuery, principal!.organizationId, remediationMatch[1]!);
+      if (!row) return void json(res, 404, { error: "remediation_not_found" });
+      return void json(res, 200, { item: remediationDetail(row) });
+    }
+    if (remediationMatch && req.method === "POST" && remediationMatch[2]) {
+      const id = remediationMatch[1]!.toLowerCase();
+      const op = remediationMatch[2]!.toLowerCase() as "approve" | "reject" | "cancel";
+      let body: unknown = {};
+      try {
+        body = op === "cancel" ? {} : await readJson(req);
+      } catch {
+        return void json(res, 400, { error: "invalid_request" });
+      }
+      const out = op === "approve" ? await approveProposal(remediationQuery, principal!, id, body)
+        : op === "reject" ? await rejectProposal(remediationQuery, principal!, id, body)
+        : await cancelProposal(remediationQuery, principal!, id);
+      const deviceId = out.row?.device_id ?? null;
+      if (out.status === 200 && out.row) {
+        await auditControl(principal!, deviceId, `remediation.${op}`, out.row.risk, "success",
+          JSON.stringify({ proposalId: id, state: out.row.state, ...(op === "approve" ? { stepsHash: out.row.steps_hash } : {}) }));
+        pushRemediationState(out.row);
+        if (op === "approve") remediationWorker.kick(id);
+      } else if (out.status === 403 || out.status === 409) {
+        await auditControl(principal!, null, `remediation.${op}`, "high", "denied",
+          JSON.stringify({ proposalId: id, error: (out.body as { error?: string })?.error ?? "denied",
+            ...(out.status === 403 && !humanApprover(principal!) ? { authKind: principal!.authKind } : {}) }));
+      }
+      return void json(res, out.status, out.body);
     }
 
     // Viewer-safe activity feed: do not expose audit detail, actor or risk metadata.

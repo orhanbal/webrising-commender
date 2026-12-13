@@ -247,6 +247,9 @@ export class AgentHub {
       // (install-linux.sh --allow-root) and sudo works for the agent. When the
       // ceiling is gone, a run_as=root setting falls back to user, audited.
       const rootCapable = message.rootCapable === true;
+      // B03/P6b: the agent's operation journal health (null: an older agent).
+      const operationJournal = message.operationJournal === "ok" || message.operationJournal === "corrupt"
+        ? message.operationJournal : null;
       const updated = await db.query<{
         organization_id: string; previous_run_as: string; name: string | null;
         previous_stage: string | null; update_stage: string | null; update_from_version: string | null;
@@ -278,9 +281,10 @@ export class AgentHub {
                 capabilities=$5::jsonb,
                 root_capable=$6,
                 run_as=case when $6 then run_as else 'user' end,
+                operation_journal=$7,
                 last_seen_at=now()${this.relayNodeId ? `,
                 relay_last_seen_at=now(),
-                connected_relay_id=$7` : ""}
+                connected_relay_id=$8` : ""}
           where id=$1
           returning organization_id, (select run_as from previous) as previous_run_as, name,
                     (select update_stage from previous) as previous_stage, update_stage, update_from_version`,
@@ -291,6 +295,7 @@ export class AgentHub {
           message.version,
           JSON.stringify(message.capabilities),
           rootCapable,
+          operationJournal,
           ...(this.relayNodeId ? [this.relayNodeId] : []),
         ],
       );

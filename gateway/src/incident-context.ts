@@ -24,6 +24,7 @@
 // stripped of control and bidi characters and only ever placed inside JSON
 // string values; the notice never contains it.
 
+import { proposalsForTarget } from "./remediation.js";
 import { z } from "zod";
 import { roleAtLeast, type Principal } from "./auth.js";
 import { getAlert, listAlerts, type AlertItem } from "./alerts-api.js";
@@ -177,6 +178,8 @@ export type IncidentContext = {
   partial: boolean;
   truncated: boolean;
   notice: string;
+  /** P6b: the target's open and recent (24 h) remediation proposals (an alert's own carry its alertId). */
+  remediations?: Array<Record<string, unknown>>;
   /** Endpoint check alerts only: the check (null when deleted) and its results in the window, newest first. */
   endpoint?: { check: Record<string, unknown> | null; results: Record<string, unknown>[] };
 };
@@ -676,6 +679,12 @@ export async function incidentContextFor(principal: Principal, raw: unknown, env
     { organizationId: org, target, alert, openAlerts, minutes: args.minutes, logLines: args.logLines },
     { query: env.query, live, now: env.now, budgetMs: env.budgetMs },
   );
+  // P6b: proposals for this target, only when there are any (titles are the
+  // AI's words: data, not instructions).
+  const remediations = (await proposalsForTarget(env.query, org,
+    target.kind === "device" ? { deviceId: target.id } : { sshTargetId: target.id }).catch(() => []))
+    .map((p) => ({ ...p, title: cleanText(p.title, 200), createdBy: cleanText(p.createdBy, 200) }));
+  if (remediations.length) body.remediations = remediations;
   return {
     status: 200, body,
     deviceId: target.kind === "device" ? target.id : null,

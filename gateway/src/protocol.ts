@@ -29,6 +29,8 @@ export type AgentAction =
       http?: { method: "GET" | "HEAD"; expectStatus: "2xx" | "2xx-3xx" | number; contains?: string; followRedirects: boolean } }
   | { kind: "log_query"; source: "journal" | "eventlog" | "unifiedlog" | "file"; path?: string; unit?: string; sinceMinutes?: number; level?: "error" | "warning" | "info" | "debug"; pattern?: string; limit?: number }
   | { kind: "policy_info" }
+  // P6b: a person's approved reset of a corrupt operation journal (app route only).
+  | { kind: "operation_journal_reset" }
   | { kind: "fs_list"; path: string }
   | { kind: "fs_stat"; path: string }
   | { kind: "fs_read"; path: string; maxBytes?: number }
@@ -184,6 +186,7 @@ export const agentActionSchema = z.discriminatedUnion("kind", [
     pattern: z.string().max(512).optional(), limit: z.number().int().min(1).max(1000).optional(),
   }).strict(),
   z.object({ kind: z.literal("policy_info") }).strict(),
+  z.object({ kind: z.literal("operation_journal_reset") }).strict(),
   z.object({ kind: z.literal("fs_list"), path: pathSchema }).strict(),
   z.object({ kind: z.literal("fs_stat"), path: pathSchema }).strict(),
   z.object({
@@ -423,6 +426,8 @@ export type AgentMessage =
       rootCapable?: boolean;
       /** The agent process itself runs as root/SYSTEM. */
       agentRoot?: boolean;
+      /** B03/P6b: the operation journal's health (absent on older agents). */
+      operationJournal?: string;
     }
   | { type: "heartbeat"; timestamp: string }
   | { type: "search_control_ack"; requestId: string; paused: boolean }
@@ -504,6 +509,8 @@ export function actionRisk(kind: AgentAction["kind"] | string): Risk {
     // Restarting or shutting down the machine: a human approval on every
     // call, never automatic (mcp.ts ALWAYS_APPROVE).
     case "machine_power":
+    // Resetting a corrupt operation journal (P6b): a person's click in an app only.
+    case "operation_journal_reset":
     case "fs_delete":
     case "process_exec":
     case "process_kill":

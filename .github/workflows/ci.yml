@@ -411,6 +411,8 @@ jobs:
         run: node gateway/test/device-capabilities-e2e.mjs
       - name: B03 approved-operation state machine with a real Agent (agent/gateway kill, socket drop, gateway restart, lost answer, idempotency, replay, corrupt journal)
         run: node gateway/test/operations-e2e.mjs
+      - name: P6b remediation proposals and operation journal reset with a real Agent (human-only approval, stepsHash, FAILED/PARTIAL/VERIFY_FAILED, no retry)
+        run: node gateway/test/remediation-e2e.mjs
       - name: Restart gateway with MCP OAuth enabled
         working-directory: gateway
         env:

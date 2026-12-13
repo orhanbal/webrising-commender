@@ -755,7 +755,7 @@ const forbidden = (role: string): Reply => ({ status: 403, body: { error: "forbi
 const invalidReply = (field: string, message: string): Reply => ({ status: 400, body: { error: "invalid_check", field, message } });
 const notFound: Reply = { status: 404, body: { error: "check_not_found" } };
 
-async function loadRow(query: Query, organizationId: string, id: string): Promise<CheckRow | null> {
+export async function loadRow(query: Query, organizationId: string, id: string): Promise<CheckRow | null> {
   return (await query(`select ${CHECK_COLUMNS} from endpoint_checks c where c.id=$1 and c.organization_id=$2`, [id, organizationId])).rows[0] ?? null;
 }
 

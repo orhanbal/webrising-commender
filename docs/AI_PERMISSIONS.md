@@ -65,7 +65,9 @@ than the device allows. Code: `gateway/src/mcp-call-context.ts`; plan:
   containers are still never stopped or restarted, SSH scheduled tasks still
   need an approval every time, `machine_power` (restart or shut down the
   machine) still needs an approval every time, and the safety net still
-  applies. SSH targets
+  applies. A multi-step AI remediation (`remediation_propose`)
+  always waits for a person's approval in an app, also on `full` trust or in
+  autonomous mode (owner decision 2; see below). SSH targets
   have their own trust (below). `full` can be time-limited (`PUT /api/devices/:id/trust`
   with `minutes`, 5–10080) or left without a limit (omit `minutes`); an
   expired `full` returns to `standard` (audited, actor `system`).
@@ -356,3 +358,27 @@ permissions:
   `policy_info` reports `operationJournal: "corrupt"`; read tools keep working.
 - A repeated call with the same idempotency key returns the first operation's
   state or result and consumes no approval.
+
+## AI remediations always need a person (P6b, owner decision 2)
+
+An AI client can propose a fix with `remediation_propose`; it never runs it.
+Decision 2 (13 Dec 2026): AI remediations **always** need a human approval in
+the app, even when the device is on `full` trust or in autonomous mode. Full
+trust keeps affecting only today's single tool calls. In detail
+([REMEDIATION.md](REMEDIATION.md)):
+
+- Only a person approves: `POST /api/remediations/:id/approve` from a signed-in
+  session or a Center token with a user, admin or higher (the role that
+  approves every other approval request; rejecting needs operator). An OAuth (AI)
+  client, an API token or the control key gets `403 human_approval_required`,
+  and there is no MCP tool to approve, reject or cancel.
+- The person approves exactly the steps they saw: the app echoes the steps'
+  `stepsHash`; a different hash is `409 steps_hash_mismatch`.
+- Steps are a fixed allowlist of typed tools (service, container, process,
+  cleanup, file delete, scheduled task run, machine restart) with strict
+  arguments; never a command, terminal or file write.
+- Each step runs once as an approved operation bound to the proposal and step;
+  a failed or uncertain step stops the run and nothing is retried.
+- Resetting a corrupt operation journal is likewise a person's click in an app
+  (`POST /api/devices/:id/operation-journal/reset`), never an AI tool, never
+  allowlisted and never automatic under `full` trust.

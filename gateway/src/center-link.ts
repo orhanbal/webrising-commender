@@ -125,6 +125,11 @@ export function centerMayAccess(method: string, pathname: string) {
   // B03: approved operations and their delivery state (the apps' İşlemler list).
   if (method === "GET" && (pathname === "/api/operations" || /^\/api\/operations\/[0-9a-f-]{36}$/i.test(pathname))) return true;
   if (method === "POST" && (pathname === "/api/trust/autonomy" || pathname === "/api/center/disconnect")) return true;
+  // P6b: Öneriler (AI remediation proposals): read, approve (stepsHash), reject, cancel;
+  // and "Günlüğü sıfırla" for a corrupt operation journal.
+  if (method === "GET" && (pathname === "/api/remediations" || /^\/api\/remediations\/[0-9a-f-]{36}$/i.test(pathname))) return true;
+  if (method === "POST" && /^\/api\/remediations\/[0-9a-f-]{36}\/(approve|reject|cancel)$/i.test(pathname)) return true;
+  if (method === "POST" && /^\/api\/devices\/[0-9a-f-]{36}\/operation-journal\/reset$/i.test(pathname)) return true;
   // Mobile: the phone registers (PUT) or forgets (DELETE) its push token.
   if ((method === "PUT" || method === "DELETE") && pathname === "/api/center/push") return true;
   // Desktop apps: the local log copies the audit trail into a folder the user chose.

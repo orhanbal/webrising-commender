@@ -31,6 +31,8 @@ export type FleetDeviceRow = {
   capabilities: unknown;
   root_capable: boolean;
   last_seen_at?: Date | string | null;
+  /** P6b: "ok" | "corrupt" from the agent's hello (null: older agent). */
+  operation_journal?: string | null;
 } & Partial<UpdateRow>;
 
 export type FleetHealth = {
@@ -104,6 +106,12 @@ export type FleetItem = {
    * for an agent update, and the gateway refuses the request.
    */
   canEndProcesses: boolean;
+  /**
+   * P6b: the agent's operation journal ("corrupt": high-risk actions are
+   * refused until a person resets it, POST /api/devices/:id/operation-journal/reset).
+   * Absent for older agents and SSH servers.
+   */
+  operationJournal?: "ok" | "corrupt";
   /**
    * The machine can be restarted or shut down from the apps (Yeniden
    * başlat / Kapat): an agent that supports machine_power, or an SSH server
@@ -301,6 +309,8 @@ export async function collectFleet(organizationId: string, deps: FleetDeps): Pro
       lastSeenAt: isoOrNull(row.last_seen_at),
       canEndProcesses: hasCapability(row.capabilities, "process-kill-start-time"),
       canPower: hasCapability(row.capabilities, "machine-power"),
+      ...(row.operation_journal === "ok" || row.operation_journal === "corrupt"
+        ? { operationJournal: row.operation_journal as "ok" | "corrupt" } : {}),
       powerOperation: null,
       update: updateProgress({
         update_stage: row.update_stage ?? null, update_percent: row.update_percent ?? null,

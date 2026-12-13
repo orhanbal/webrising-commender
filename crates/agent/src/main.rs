@@ -667,6 +667,9 @@ async fn connected_loop(
         // before they run (operation_accepted/operation_running) and can be
         // asked about after a lost connection (operation_status).
         "operations".into(),
+        // P6b: operation_journal_reset (a person's approved reset of a
+        // corrupt journal from an app); hello carries operationJournal.
+        "operation-journal-reset".into(),
     ];
     if root_capable {
         hello_capabilities.push("root-capable".into());
@@ -679,6 +682,12 @@ async fn connected_loop(
     if parent_watch::parent_from_env().is_some() {
         hello_capabilities.push("app-managed".into());
     }
+
+    let device_for_journal = config.device_id.clone();
+    let operation_journal =
+        tokio::task::spawn_blocking(move || operation_journal::health(&device_for_journal))
+            .await
+            .unwrap_or("corrupt");
 
     let (writer, mut reader) = stream.split();
     let writer = Arc::new(Mutex::new(writer));
@@ -696,6 +705,7 @@ async fn connected_loop(
             capabilities: hello_capabilities,
             root_capable,
             agent_root,
+            operation_journal: operation_journal.to_owned(),
         },
     )
     .await?;
@@ -767,6 +777,10 @@ async fn connected_loop(
                         undo_scope,
                         operation_id,
                     } => {
+                        // The journal reset is never journaled (the journal
+                        // is what it repairs); it runs as a plain request.
+                        let operation_id = operation_id
+                            .filter(|_| !matches!(action, AgentAction::OperationJournalReset));
                         if let Some(operation_id) = operation_id {
                             // An approved operation is not tied to this
                             // connection: a dropped socket or a gateway

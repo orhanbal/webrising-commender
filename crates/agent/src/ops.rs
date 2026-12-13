@@ -118,7 +118,11 @@ pub fn authorize(
         crate::privilege::ensure_root_allowed(capabilities)?;
     }
     if action.risk() == Risk::High || as_root {
-        crate::operation_journal::ensure_healthy(device_id)?;
+        // The reset is the one high-risk action a corrupt journal must not
+        // refuse: it is what repairs it (still a one-use signed approval).
+        if !matches!(action, AgentAction::OperationJournalReset) {
+            crate::operation_journal::ensure_healthy(device_id)?;
+        }
         let token = approval_token
             .ok_or_else(|| anyhow!("approval token required for high-risk action"))?;
         return approval::verify(token, approval_key, device_id, action).map(Some);
@@ -242,6 +246,10 @@ async fn execute_unredacted(context: ExecutionContext<'_>, action: AgentAction) 
             "maximumSingleWriteBytes": 8 * 1024 * 1024,
             "maximumTerminalBufferedBytes": 1024 * 1024
         })),
+        AgentAction::OperationJournalReset => {
+            let device = device_id.to_owned();
+            tokio::task::spawn_blocking(move || crate::operation_journal::reset(&device)).await?
+        }
         AgentAction::FsList { path } => fs_ops::list(policy, &path),
         AgentAction::FsStat { path } => fs_ops::stat(policy, &path),
         AgentAction::FsRead { path, max_bytes } => fs_ops::read(policy, &path, max_bytes),
@@ -993,5 +1001,47 @@ mod run_as_root_tests {
                 action.kind_name()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod journal_reset_tests {
+    use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+
+    #[test]
+    fn a_corrupt_journal_refuses_high_risk_work_but_not_the_signed_reset() {
+        let device = format!("ops-reset-{}", uuid::Uuid::new_v4().simple());
+        let key = URL_SAFE_NO_PAD.encode([7_u8; 32]);
+        let caps = DeviceCapabilities::default();
+        // Corrupt the journal: one entry, then a damaged line.
+        let id = crate::operation_journal::uuid_v7_at(crate::operation_journal::now_ms());
+        crate::operation_journal::begin(&device, &id, None, "process_exec").unwrap();
+        crate::operation_journal::forget_open_journal(&device);
+        let path = crate::operation_journal::path_for_test(&device);
+        let text =
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .replacen("process_exec", "process_exeX", 1);
+        std::fs::write(&path, text).unwrap();
+
+        let kill = AgentAction::ProcessKill {
+            pid: 4242,
+            expected_start_time: None,
+        };
+        let token = crate::approval::sign(&key, &device, &kill, 60).unwrap();
+        let refused = authorize(caps, Some(&token), &key, &device, &kill).unwrap_err();
+        assert!(refused.to_string().contains("corrupt"), "{refused}");
+
+        // The reset still needs a signed approval of exactly itself.
+        let reset = AgentAction::OperationJournalReset;
+        assert!(authorize(caps, None, &key, &device, &reset).is_err());
+        assert!(authorize(caps, Some(&token), &key, &device, &reset).is_err());
+        let reset_token = crate::approval::sign(&key, &device, &reset, 60).unwrap();
+        assert!(authorize(caps, Some(&reset_token), &key, &device, &reset)
+            .unwrap()
+            .is_some());
+        // One use.
+        assert!(authorize(caps, Some(&reset_token), &key, &device, &reset).is_err());
     }
 }

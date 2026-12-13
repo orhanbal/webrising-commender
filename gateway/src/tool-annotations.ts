@@ -33,6 +33,9 @@ const KINDS: Record<string, [Kind, string]> = {
   metric_history: ["read", "Metric history"],
   endpoint_checks_list: ["read", "List endpoint checks"],
   operation_status: ["read", "Approved operation state"],
+  // P6b: a proposal waits for the person's approval in the app; nothing runs.
+  remediation_propose: ["write", "Propose a fix for approval"],
+  remediation_status: ["read", "Remediation proposal state"],
   system_info: ["read", "System information"],
   health_snapshot: ["read", "Health snapshot"],
   server_overview: ["read", "Server overview"],
