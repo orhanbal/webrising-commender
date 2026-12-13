@@ -665,6 +665,13 @@ export function humanApprover(principal: Principal) {
   return (principal.authKind === "session" || principal.authKind === "center") && Boolean(principal.userId);
 }
 
+/** Whether this principal may approve a remediation: the same rule approveProposal
+ *  enforces (a person in an app, admin or higher). The list and detail views
+ *  carry it as `canApprove`, so the apps hide "Onayla" from everyone else. */
+export function canApproveRemediation(principal: Principal) {
+  return humanApprover(principal) && roleAtLeast(principal, "admin");
+}
+
 export const approveBodySchema = z.object({ stepsHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
 export const rejectBodySchema = z.object({ reason: z.string().max(500).optional() }).strict();
 
@@ -875,8 +882,12 @@ export class RemediationWorker {
     await this.deps.audit(verifying, "remediation.state", "verifying", { proposalId: id });
     const results: CheckResult[] = [];
     if (row.verify.length) {
+      // When the steps finished, on the database clock (the VERIFYING move
+      // stamped updated_at=now()): metric samples are stamped on the same
+      // clock with the time they were read, so metric_below only counts
+      // readings taken after the last step, however long the wait ran.
+      const stepsDoneAt = verifying.updated_at ? new Date(verifying.updated_at) : new Date();
       await (this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))))(row.wait_seconds * 1000);
-      const stepsDoneAt = new Date(Date.now() - row.wait_seconds * 1000);
       for (const [index, check] of row.verify.entries()) {
         const result = await this.runCheck(row, check, stepsDoneAt).catch((error): CheckResult =>
           ({ ok: false, observed: `check failed: ${error instanceof Error ? redactSecrets(error.message).slice(0, 200) : "error"}` }));
@@ -995,7 +1006,7 @@ export class RemediationWorker {
         const samples = Number(a.samples ?? 3);
         const rows = (await q(
           `select ${column} as v from device_metric_samples
-            where organization_id=$1 and device_id=$2 and online and at >= $3 and ${column} is not null
+            where organization_id=$1 and device_id=$2 and online and at > $3 and ${column} is not null
             order by at desc limit $4`,
           [row.organization_id, deviceId, stepsDoneAt, samples])).rows as Array<{ v: number }>;
         if (rows.length < samples) return { ok: false, observed: `only ${rows.length} of ${samples} samples since the steps ran` };

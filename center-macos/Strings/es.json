@@ -809,5 +809,7 @@
  "Çevrimdışı — güncelleme bağlanınca yapılacak": "Sin conexión — la actualización se hará al conectarse",
  "Bu cihaz yeniden bağlandı; kaldırılmadı.": "Este dispositivo se volvió a conectar; no se quitó.",
  "{0} için kaldırma önerisi reddedilsin mi?": "¿Rechazar la propuesta de quitar {0}?",
- "Öneri reddedilir; cihaz kaldırılmaz.": "La propuesta se rechaza; el dispositivo no se quita."
+ "Öneri reddedilir; cihaz kaldırılmaz.": "La propuesta se rechaza; el dispositivo no se quita.",
+ "Öneriler…": "Propuestas…",
+ "Öneriler — {0}": "Propuestas — {0}"
 }

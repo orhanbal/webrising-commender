@@ -102,6 +102,9 @@ public struct RemediationProposal: Equatable, Identifiable, Sendable {
     public var updatedAt: Date?
     public var error: String?
     public var message: String?
+    /// The detail reply's `canApprove`: this person may approve (admin, in an app). An older server
+    /// does not send it: true, so nothing regresses (the server still checks).
+    public var viewerCanApprove: Bool = true
 
     public init(id: String, deviceId: String? = nil, deviceName: String? = nil, targetKind: String = "agent",
                 alertId: String? = nil, title: String = "", risk: String = "", state: String = "PROPOSED",
@@ -157,9 +160,11 @@ public struct RemediationProposal: Equatable, Identifiable, Sendable {
 public struct RemediationList: Equatable, Sendable {
     public var items: [RemediationProposal]
     public var pendingCount: Int
+    /// `canApprove` of the reply: an admin or owner signed in here. Missing (an older server): true.
+    public var canApprove: Bool
 
-    public init(items: [RemediationProposal], pendingCount: Int) {
-        self.items = items; self.pendingCount = pendingCount
+    public init(items: [RemediationProposal], pendingCount: Int, canApprove: Bool = true) {
+        self.items = items; self.pendingCount = pendingCount; self.canApprove = canApprove
     }
 }
 
@@ -419,9 +424,10 @@ public enum Remediations {
     /// Approve / reject need an operator or higher (the server checks again); an unknown role is let through.
     public static func canDecide(role: String?) -> Bool { DeviceFiles.allows(role, least: 1) }
 
-    /// Onayla: a pending proposal whose detail (with a valid stepsHash) is on screen.
+    /// Onayla: a pending proposal whose detail (with a valid stepsHash) is on screen, for a person
+    /// the server lets approve (`canApprove`: admin; an operator only rejects or cancels).
     public static func canApprove(_ p: RemediationProposal, role: String?, now: Date) -> Bool {
-        p.isDetail && p.isPending(now: now) && p.stepsHash != nil && !p.steps.isEmpty && canDecide(role: role)
+        p.viewerCanApprove && p.isDetail && p.isPending(now: now) && p.stepsHash != nil && !p.steps.isEmpty && canDecide(role: role)
     }
 
     public static func canReject(_ p: RemediationProposal, role: String?, now: Date) -> Bool {
@@ -465,12 +471,27 @@ public enum Remediations {
         let o = value as? [String: Any]
         let items = sort((o?["items"] as? [Any] ?? []).compactMap { RemediationProposal(json: $0) }, now: now)
         let count = (o?["pendingCount"] as? NSNumber)?.intValue ?? pendingCount(items, now: now)
-        return RemediationList(items: items, pendingCount: max(0, count))
+        return RemediationList(items: items, pendingCount: max(0, count), canApprove: flag(o?["canApprove"]))
     }
 
-    /// The detail reply {item: {...}} (also the answer of approve / reject / cancel).
+    /// The detail reply {item: {...}, canApprove} (also the answer of approve / reject / cancel, without canApprove).
     public static func parseDetail(_ value: Any?) -> RemediationProposal? {
-        RemediationProposal(json: (value as? [String: Any])?["item"])
+        let o = value as? [String: Any]
+        guard var p = RemediationProposal(json: o?["item"]) else { return nil }
+        p.viewerCanApprove = flag(o?["canApprove"])
+        return p
+    }
+
+    /// `canApprove`: only an explicit false hides Onayla (an older server sends none).
+    static func flag(_ value: Any?) -> Bool { (value as? Bool) ?? true }
+
+    /// Under a pending proposal for a person who may not approve (an operator).
+    public static var adminOnlyText: String { L.t("Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.") }
+
+    /// The window's title: every device, or one device opened from its card.
+    public static func title(deviceName: String?) -> String {
+        guard let deviceName, !deviceName.isEmpty else { return L.t("Öneriler") }
+        return L.f("Öneriler — {0}", deviceName)
     }
 
     /// What to notify about after a read: a new pending proposal, or one this app saw running that ended.
@@ -498,12 +519,17 @@ public enum Remediations {
 
     // MARK: paths
 
-    /// GET /api/remediations?state=&limit=; nil for a state the server does not know.
-    public static func listPath(state: String? = nil, limit: Int = listLimit) -> String? {
+    /// GET /api/remediations?state=&deviceId=&limit=; nil for a state the server does not know or a
+    /// device id it would refuse (`deviceId`: the device card's Öneriler, a device uuid or "ssh-…").
+    public static func listPath(state: String? = nil, deviceId: String? = nil, limit: Int = listLimit) -> String? {
         var query: [String] = []
         if let state {
             guard allStates.contains(state) else { return nil }
             query.append("state=\(state)")
+        }
+        if let deviceId {
+            guard let id = ApprovedOperations.validDeviceId(deviceId) else { return nil }
+            query.append("deviceId=\(id)")
         }
         query.append("limit=\(min(max(limit, 1), 200))")
         return "/api/remediations?" + query.joined(separator: "&")
@@ -642,8 +668,9 @@ public enum Remediations {
 
 extension GatewayClient {
     /// "Öneriler": GET /api/remediations (pending first; the chips filter locally) and the count of pending ones.
-    public func remediations(token: String, limit: Int = Remediations.listLimit) async throws -> RemediationList {
-        guard let path = Remediations.listPath(limit: limit) else {
+    /// `deviceId`: one device's proposals only (the device card's Öneriler).
+    public func remediations(token: String, deviceId: String? = nil, limit: Int = Remediations.listLimit) async throws -> RemediationList {
+        guard let path = Remediations.listPath(deviceId: deviceId, limit: limit) else {
             throw GatewayError(.http, 400, "invalid_request", Texts.forErrorCode("invalid_request", status: 400))
         }
         let json = try await sendJSON("GET", path, token: token, body: nil)

@@ -809,5 +809,7 @@
  "Çevrimdışı — güncelleme bağlanınca yapılacak": "Offline — the update will run when it connects",
  "Bu cihaz yeniden bağlandı; kaldırılmadı.": "This device is connected again; it was not removed.",
  "{0} için kaldırma önerisi reddedilsin mi?": "Reject the proposal to remove {0}?",
- "Öneri reddedilir; cihaz kaldırılmaz.": "The proposal is rejected; the device is not removed."
+ "Öneri reddedilir; cihaz kaldırılmaz.": "The proposal is rejected; the device is not removed.",
+ "Öneriler…": "Proposals…",
+ "Öneriler — {0}": "Proposals — {0}"
 }

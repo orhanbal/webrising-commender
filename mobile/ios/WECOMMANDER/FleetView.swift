@@ -49,6 +49,8 @@ struct FleetView: View {
     @State private var history: HistoryTarget?
     /// The device or SSH server whose "İşlemler" (approved operations) is open.
     @State private var operations: OperationsTarget?
+    /// The agent device whose "Öneriler" (AI remediation proposals) is open.
+    @State private var remediations: RemediationsTarget?
 
     var body: some View {
         NavigationStack {
@@ -76,6 +78,7 @@ struct FleetView: View {
             .navigationDestination(item: $permissions) { target in AiPermissionsView(target: target) }
             .navigationDestination(item: $history) { target in PhoneMetricHistoryView(target: target) }
             .navigationDestination(item: $operations) { target in PhoneOperationsView(target: target) }
+            .navigationDestination(item: $remediations) { target in PhoneRemediationsView(target: target) }
         }
         .onAppear { model.fleetVisible = true }
         .onDisappear { model.fleetVisible = false }
@@ -136,7 +139,9 @@ struct FleetView: View {
                              },
                              openHistory: { history = HistoryTarget(subject: ServerSubject(fleetItem: item)) },
                              // An SSH server's İzleme id is its target_id ("ssh-…"), as the operations list expects.
-                             openOperations: { operations = OperationsTarget(deviceId: item.id, name: item.name) })
+                             openOperations: { operations = OperationsTarget(deviceId: item.id, name: item.name) },
+                             // A remediation proposal cannot target an SSH server: agent devices only.
+                             openRemediations: remediationsAction(item))
                     .listRowBackground(
                         RoundedRectangle(cornerRadius: 18).fill(Brand.surfaceHigh)
                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Brand.stroke, lineWidth: 1))
@@ -149,6 +154,12 @@ struct FleetView: View {
         .brandScreen()
         .searchable(text: $query, prompt: L.t("Ad, ana makine adı veya IP ara"))
         .refreshable { await model.refreshFleet() }
+    }
+
+    /// "Öneriler" of an agent device; nil for an SSH server (a remediation proposal cannot target one).
+    private func remediationsAction(_ item: FleetItem) -> (() -> Void)? {
+        guard !item.isSSH else { return nil }
+        return { remediations = RemediationsTarget(deviceId: item.id, name: item.name) }
     }
 
     /// The cards for the chip and the search, most important first (FleetSort in CenterCore).
@@ -179,6 +190,8 @@ struct FleetCardRow: View {
     var openHistory: (() -> Void)? = nil
     /// "İşlemler": the approved operations of the device or SSH server (in the card's menu).
     var openOperations: (() -> Void)? = nil
+    /// "Öneriler": the AI's remediation proposals of the agent device (in the card's menu; nil for an SSH server).
+    var openRemediations: (() -> Void)? = nil
     /// Yeniden başlat / Kapat waiting for the typed name.
     @State private var powerAsk: PowerAction?
 
@@ -315,6 +328,9 @@ struct FleetCardRow: View {
             }
             if let openOperations {
                 Button { openOperations() } label: { Label(L.t("İşlemler"), systemImage: "list.bullet.rectangle") }
+            }
+            if let openRemediations {
+                Button { openRemediations() } label: { Label(L.t("Öneriler"), systemImage: "wand.and.stars") }
             }
             if let openPermissions {
                 Button { openPermissions() } label: { Label(L.t("Yapay zekâ yetkileri"), systemImage: "lock.shield") }

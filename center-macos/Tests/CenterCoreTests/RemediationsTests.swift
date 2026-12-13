@@ -333,4 +333,34 @@ final class RemediationsTests: XCTestCase {
             XCTAssertEqual(Remediations.errorText(error), "Adımlar gördüğünden farklı. Öneriyi yeniden okuyup adımlara tekrar bak.")
         }
     }
+
+    /// Onayla only for a person the server lets approve (`canApprove`, admin); a missing field (an older
+    /// gateway) keeps it, so nothing regresses.
+    func testCanApproveFromTheServer() throws {
+        let operatorView = try XCTUnwrap(Remediations.parseDetail(
+            try json(detail.replacingOccurrences(of: #"{"item":"#, with: #"{"canApprove":false,"item":"#))))
+        XCTAssertFalse(operatorView.viewerCanApprove)
+        XCTAssertFalse(Remediations.canApprove(operatorView, role: "operator", now: now))
+        XCTAssertTrue(Remediations.canReject(operatorView, role: "operator", now: now), "Reddet stays")
+        let adminView = try XCTUnwrap(Remediations.parseDetail(
+            try json(detail.replacingOccurrences(of: #"{"item":"#, with: #"{"canApprove":true,"item":"#))))
+        XCTAssertTrue(Remediations.canApprove(adminView, role: "admin", now: now))
+        let older = try XCTUnwrap(Remediations.parseDetail(try json(detail)))
+        XCTAssertTrue(older.viewerCanApprove)
+        XCTAssertTrue(Remediations.canApprove(older, role: "admin", now: now))
+        XCTAssertTrue(Remediations.parseList(try json(list), now: now).canApprove)
+        XCTAssertFalse(Remediations.parseList(
+            try json(list.replacingOccurrences(of: #"{"items":"#, with: #"{"canApprove":false,"items":"#)), now: now).canApprove)
+        XCTAssertFalse(Remediations.adminOnlyText.isEmpty)
+    }
+
+    /// The device card's Öneriler: the list of that device only.
+    func testDeviceListPath() {
+        XCTAssertEqual(Remediations.listPath(deviceId: deviceId.uppercased()), "/api/remediations?deviceId=\(deviceId)&limit=200")
+        XCTAssertEqual(Remediations.listPath(deviceId: "ssh-0123456789abcdef01234567"),
+                       "/api/remediations?deviceId=ssh-0123456789abcdef01234567&limit=200")
+        XCTAssertNil(Remediations.listPath(deviceId: "../devices"))
+        XCTAssertEqual(Remediations.title(deviceName: nil), "Öneriler")
+        XCTAssertEqual(Remediations.title(deviceName: "web-1"), "Öneriler — web-1")
+    }
 }

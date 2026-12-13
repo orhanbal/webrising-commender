@@ -809,5 +809,7 @@
  "Çevrimdışı — güncelleme bağlanınca yapılacak": "Offline — das Update läuft, sobald es sich verbindet",
  "Bu cihaz yeniden bağlandı; kaldırılmadı.": "Dieses Gerät ist wieder verbunden; es wurde nicht entfernt.",
  "{0} için kaldırma önerisi reddedilsin mi?": "Vorschlag zum Entfernen von {0} ablehnen?",
- "Öneri reddedilir; cihaz kaldırılmaz.": "Der Vorschlag wird abgelehnt; das Gerät wird nicht entfernt."
+ "Öneri reddedilir; cihaz kaldırılmaz.": "Der Vorschlag wird abgelehnt; das Gerät wird nicht entfernt.",
+ "Öneriler…": "Vorschläge…",
+ "Öneriler — {0}": "Vorschläge — {0}"
 }

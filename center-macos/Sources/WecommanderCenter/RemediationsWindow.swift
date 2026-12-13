@@ -12,42 +12,48 @@ import SwiftUI
 // İptal stops an approved or running proposal before its next step. Nothing
 // runs without Onayla, also on a device with full trust. Read every 5 seconds
 // while the window is open. Logic and texts: Remediations in CenterCore.
+// One window for every device, and one per device opened from its İzleme card
+// (GET /api/remediations?deviceId=…; no device-removal section there). Onayla
+// shows only when the server says this person may approve (`canApprove`:
+// admin); an operator sees Reddet and İptal.
 
 @MainActor
 enum RemediationsWindows {
-    private static var window: NSWindow?
-    private static var model: RemediationsModel?
-    private static var delegate: ServerWindowDelegate?
+    private static var windows: [String: NSWindow] = [:]
+    private static var models: [String: RemediationsModel] = [:]
+    private static var delegates: [String: ServerWindowDelegate] = [:]
 
-    /// `focus`: the proposal to select (a tapped notification).
+    /// `focus`: the proposal to select (a tapped notification). `deviceId` nil: every device;
+    /// otherwise that agent device only (its İzleme card).
     @discardableResult
-    static func show(app: AppModel, focus: String? = nil) -> NSWindow {
-        if let window, let model {
+    static func show(app: AppModel, focus: String? = nil, deviceId: String? = nil, deviceName: String? = nil) -> NSWindow {
+        let key = deviceId?.lowercased() ?? "all"
+        if let window = windows[key], let model = models[key] {
             if let focus { model.filter = .all; model.select(focus) }
             model.refresh()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return window
         }
-        let m = RemediationsModel(app: app)
+        let m = RemediationsModel(app: app, deviceId: deviceId, deviceName: deviceName)
         let hosting = NSHostingController(rootView: RemediationsView(model: m))
         let w = NSWindow(contentViewController: hosting)
-        w.title = L.t("Öneriler")
+        w.title = m.title
         w.setContentSize(NSSize(width: 980, height: 680))
         w.contentMinSize = NSSize(width: 700, height: 440)
         WindowChrome.apply(w, hosting: hosting, id: "remediations")
         w.isReleasedWhenClosed = false
         w.setFrameAutosaveName("WecommanderRemediations")
         let d = ServerWindowDelegate {
-            RemediationsWindows.model?.stop()
-            RemediationsWindows.window = nil
-            RemediationsWindows.model = nil
-            RemediationsWindows.delegate = nil
+            RemediationsWindows.models[key]?.stop()
+            RemediationsWindows.windows[key] = nil
+            RemediationsWindows.models[key] = nil
+            RemediationsWindows.delegates[key] = nil
         }
         w.delegate = d
-        window = w
-        model = m
-        delegate = d
+        windows[key] = w
+        models[key] = m
+        delegates[key] = d
         w.center()
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -59,6 +65,9 @@ enum RemediationsWindows {
 
 @MainActor
 final class RemediationsModel: ObservableObject {
+    /// nil: every device; otherwise one agent device (its İzleme card).
+    let deviceId: String?
+    let deviceName: String?
     @Published private(set) var items: [RemediationProposal] = []
     @Published private(set) var loaded = false
     @Published private(set) var error: String?
@@ -84,9 +93,13 @@ final class RemediationsModel: ObservableObject {
     private var generation = 0
     private var detailGeneration = 0
 
-    init(app: AppModel) {
+    init(app: AppModel, deviceId: String? = nil, deviceName: String? = nil) {
         self.app = app
+        self.deviceId = deviceId
+        self.deviceName = deviceName
     }
+
+    var title: String { Remediations.title(deviceName: deviceId == nil ? nil : deviceName) }
 
     var now: Date { app?.now ?? Date() }
     var role: String? { app?.me?.role }
@@ -130,18 +143,20 @@ final class RemediationsModel: ObservableObject {
         loading = true
         defer { if mine == generation { loading = false } }
         do {
-            let list = try await app.gateway.remediations(token: token)
+            let list = try await app.gateway.remediations(token: token, deviceId: deviceId)
             guard mine == generation else { return }
             items = list.items
             loaded = true
             error = nil
-            app.noteRemediations(list)
+            // One device's list must not reset the notices' memory of every proposal.
+            if deviceId == nil { app.noteRemediations(list) }
         } catch {
             guard mine == generation else { return }
             self.error = Remediations.errorText(error)
             loaded = true
         }
-        if let page = try? await app.gateway.deviceRemovals(token: token), mine == generation {
+        // The device-removal proposals belong to the window of every device.
+        if deviceId == nil, let page = try? await app.gateway.deviceRemovals(token: token), mine == generation {
             removals = page
             app.noteRemovals(page)
         }
@@ -265,13 +280,13 @@ struct RemediationsView: View {
         }
         .padding(12)
         .frame(minWidth: 700, maxWidth: .infinity, minHeight: 440, maxHeight: .infinity, alignment: .top)
-        .navigationTitle(L.t("Öneriler"))
+        .navigationTitle(model.title)
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text(L.t("Öneriler")).font(.title.weight(.semibold)).lineLimit(1)
+                Text(model.title).font(.title.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 8)
                 if model.loading { ProgressView().controlSize(.small) }
                 Button { model.refresh() } label: { Label(L.t("Yenile"), icon: .refresh) }
@@ -612,10 +627,13 @@ private struct RemediationDetailView: View {
         } else if Remediations.canReject(p, role: role, now: now) || Remediations.canCancel(p, role: role) {
             HStack {
                 if Remediations.canReject(p, role: role, now: now) {
-                    Button(L.t("Onayla")) { approveAsk = p }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!Remediations.canApprove(p, role: role, now: now))
-                        .help(L.t("Önce her adımı gösterir; onaylarsan yalnız bu adımlar çalışır."))
+                    // Only a person the server lets approve (admin) sees Onayla: never a button that ends in a 403.
+                    if p.viewerCanApprove {
+                        Button(L.t("Onayla")) { approveAsk = p }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!Remediations.canApprove(p, role: role, now: now))
+                            .help(L.t("Önce her adımı gösterir; onaylarsan yalnız bu adımlar çalışır."))
+                    }
                     Button(L.t("Reddet")) { rejecting = true }
                 }
                 if Remediations.canCancel(p, role: role) {
@@ -624,6 +642,10 @@ private struct RemediationDetailView: View {
                 }
             }
             .disabled(model.working)
+            if !p.viewerCanApprove, Remediations.canReject(p, role: role, now: now) {
+                Text(Remediations.adminOnlyText)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         } else if state == "PROPOSED", !Remediations.canDecide(role: role) {
             Text(L.t("Önerileri operatör ya da daha yüksek bir rol onaylar."))
                 .font(.caption).foregroundStyle(.secondary)

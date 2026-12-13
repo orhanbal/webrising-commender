@@ -74,6 +74,8 @@ public sealed class RemediationItem
     public DateTimeOffset? UpdatedAt { get; set; }
     public string? Error { get; set; }
     public string? Message { get; set; }
+    /// <summary>The detail's canApprove: this person may approve (admin, in an app). An older server does not send it: true.</summary>
+    public bool ViewerCanApprove { get; set; } = true;
 
     public bool IsSsh => TargetKind == "ssh";
     public OperationTone Tone => Remediations.Tone(State);
@@ -84,6 +86,8 @@ public sealed class RemediationPage
 {
     public List<RemediationItem> Items { get; set; } = [];
     public int PendingCount { get; set; }
+    /// <summary>An admin or owner signed in here: Onayla is shown. Missing (an older server): true.</summary>
+    public bool CanApprove { get; set; } = true;
     public DateTimeOffset? ObservedAt { get; set; }
 }
 
@@ -189,7 +193,18 @@ public static partial class Remediations
     public static List<RemediationItem> Filter(IEnumerable<RemediationItem> items, RemediationFilter filter) =>
         items.Where(i => Matches(i.State, filter)).ToList();
 
-    public static string ListPath(int limit = Limit) => "/api/remediations?limit=" + Math.Clamp(limit, 1, 200).ToString(CultureInfo.InvariantCulture);
+    [GeneratedRegex("^([0-9a-fA-F-]{36}|ssh-[0-9a-f]{24})$")]
+    private static partial Regex DeviceFilterId();
+
+    /// <summary>"/api/remediations?limit=100", with the device (a GUID or ssh-…) when given and valid (the device card's Öneriler).</summary>
+    public static string ListPath(string? deviceId = null, int limit = Limit)
+    {
+        var path = "/api/remediations?limit=" + Math.Clamp(limit, 1, 200).ToString(CultureInfo.InvariantCulture);
+        return deviceId is { Length: > 0 } d && DeviceFilterId().IsMatch(d) ? path + "&deviceId=" + d.ToLowerInvariant() : path;
+    }
+
+    /// <summary>canApprove of the list and the detail: only an explicit false hides Onayla (an older server sends none).</summary>
+    public static bool Flag(JsonNode? node) => !(node is JsonValue v && v.GetValueKind() == JsonValueKind.False);
 
     public static string? ItemPath(string id) => Uuid().IsMatch(id) ? "/api/remediations/" + id.ToLowerInvariant() : null;
 
@@ -197,9 +212,9 @@ public static partial class Remediations
     public static string? ActionPath(string id, string action) =>
         action is "approve" or "reject" or "cancel" && ItemPath(id) is { } p ? p + "/" + action : null;
 
-    /// <summary>Onayla: possible while it waits and has not expired, with the hash of the steps on screen.</summary>
+    /// <summary>Onayla: possible while it waits and has not expired, with the hash of the steps on screen, for a person who may approve.</summary>
     public static bool CanApprove(RemediationItem item, DateTimeOffset now) =>
-        item.State == Proposed && item.IsDetail && item.StepsHash is { } h && Hash().IsMatch(h) && (item.ExpiresAt is not { } e || e > now);
+        item.ViewerCanApprove && item.State == Proposed && item.IsDetail && item.StepsHash is { } h && Hash().IsMatch(h) && (item.ExpiresAt is not { } e || e > now);
 
     public static bool CanReject(RemediationItem item, DateTimeOffset now) =>
         item.State == Proposed && (item.ExpiresAt is not { } e || e > now);
@@ -315,15 +330,26 @@ public static partial class Remediations
             .OrderByDescending(i => i.CreatedAt ?? DateTimeOffset.MinValue).ThenByDescending(i => i.Id, StringComparer.Ordinal).ToList();
         var pending = o["pendingCount"] is JsonValue p && p.GetValueKind() == JsonValueKind.Number
             ? p.GetValue<int>() : items.Count(i => i.State == Proposed);
-        return new RemediationPage { Items = items, PendingCount = pending, ObservedAt = Time(o["observedAt"]) };
+        return new RemediationPage { Items = items, PendingCount = pending, CanApprove = Flag(o["canApprove"]), ObservedAt = Time(o["observedAt"]) };
     }
 
-    /// <summary>GET /api/remediations/{id} and the approve/reject/cancel replies: {item:{…}}.</summary>
-    public static RemediationItem? Detail(JsonObject o) => Item(o["item"]);
+    /// <summary>GET /api/remediations/{id} ({item:{…}, canApprove}) and the approve/reject/cancel replies ({item:{…}}).</summary>
+    public static RemediationItem? Detail(JsonObject o)
+    {
+        if (Item(o["item"]) is not { } item) return null;
+        item.ViewerCanApprove = Flag(o["canApprove"]);
+        return item;
+    }
 
     // ---- texts ----
 
     public static string MenuText => L.T("Öneriler");
+
+    /// <summary>The window's title: every device, or one device opened from its card.</summary>
+    public static string Title(string? deviceName) => deviceName is { Length: > 0 } n ? L.F("Öneriler · {0}", n) : L.T("Öneriler");
+
+    /// <summary>The device card's entry.</summary>
+    public static string DeviceButtonTip => L.T("Bu cihaz için yapay zekânın önerdiği düzeltmeler");
 
     public static string ButtonTip => L.T("Yapay zekânın önerdiği düzeltmeler: siz onaylamadan hiçbiri çalışmaz");
 
@@ -409,6 +435,9 @@ public static partial class Remediations
     }
 
     /// <summary>Under a waiting proposal: what Onayla means.</summary>
+    /// <summary>Under a waiting proposal, for a person who may not approve (operator): no Onayla.</summary>
+    public static string AdminOnlyText => L.T("Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.");
+
     public static string PendingHint => L.T("Onaylarsanız aşağıdaki adımlar sırayla, tam olarak gösterildiği gibi çalışır. Cihaz tam güvende olsa da bu onay gerekir.");
 
     public static string Empty(bool filtered) => filtered ? L.T("Bu filtreye uyan öneri yok.") : L.T("Henüz yapay zekâ önerisi yok.");

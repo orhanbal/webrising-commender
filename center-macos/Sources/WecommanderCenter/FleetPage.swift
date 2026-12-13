@@ -408,6 +408,10 @@ struct FleetCardView: View {
             }
             Button(L.t("Geçmiş…")) { openHistory() }
             Button(L.t("İşlemler…")) { openOperations() }
+            // Öneriler (P6b): the AI's remediation proposals for this device; a proposal cannot target an SSH server.
+            if !item.isSSH {
+                Button(L.t("Öneriler…")) { openRemediations() }
+            }
             // SSH servers open their target's permissions: the İzleme id is the target_id.
             Button(L.t("Yapay zekâ yetkileri…")) {
                 AiPermissionsWindows.show(app: app, kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name)
@@ -490,6 +494,11 @@ struct FleetCardView: View {
                 .controlSize(.small)
                 .help(L.t("Bu cihazın izin verilen klasörlerindeki dosyaları gör ve düzenle."))
         }
+    }
+
+    /// Öneriler of this agent device only.
+    private func openRemediations() {
+        RemediationsWindows.show(app: app, deviceId: item.id, deviceName: item.name)
     }
 
     /// İşlemler of this device or SSH server only (an SSH item's id is its target_id, "ssh-…").

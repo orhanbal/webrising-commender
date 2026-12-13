@@ -263,3 +263,85 @@ test("views: an expired PROPOSED row reads EXPIRED; results line up with steps",
   assert.equal(done.stepsHash, r.stepsHash(base.steps as any));
   assert.equal(done.targetKind, "agent");
 });
+
+test("canApprove (list and detail) is the approve route's rule: an admin person in an app", () => {
+  assert.equal(r.canApproveRemediation(principal("center", { userId: "u", role: "admin" })), true);
+  assert.equal(r.canApproveRemediation(principal("session", { userId: "u", role: "owner" })), true);
+  assert.equal(r.canApproveRemediation(principal("center", { userId: "u", role: "operator" })), false, "operators reject and cancel only");
+  assert.equal(r.canApproveRemediation(principal("session", { userId: "u", role: "viewer" })), false);
+  for (const p of [principal("oauth", { userId: "u" }), principal("token"), principal("control"), principal("center")]) {
+    assert.equal(r.canApproveRemediation(p), false, p.authKind);
+  }
+});
+
+test("the list filters by device (agent id or ssh id); a malformed one is refused", () => {
+  const params = (s: string) => new URLSearchParams(s);
+  assert.deepEqual(r.parseListFilter(params(`deviceId=${DEV.toUpperCase()}&limit=10`)), { limit: 10, deviceId: DEV });
+  assert.deepEqual(r.parseListFilter(params("deviceId=ssh-0123456789abcdef01234567")), { limit: 50, deviceId: "ssh-0123456789abcdef01234567" });
+  assert.deepEqual(r.parseListFilter(params("deviceId=nope")), { error: "invalid_device_id" });
+  assert.equal("deviceId" in (r.parseListFilter(params("")) as object), false);
+});
+
+test("metric_below counts only samples read after the steps finished (database clock), not older ones", async () => {
+  // A fake database: one proposal with one step and one metric_below check, and
+  // samples before and after the moment the run moved to VERIFYING.
+  const stepsDone = new Date("2026-12-13T10:00:00.000Z");
+  const samples = [
+    { at: new Date("2026-12-13T09:59:00.000Z"), cpu: 5 },   // before the steps: never counted
+    { at: new Date("2026-12-13T09:59:30.000Z"), cpu: 5 },
+    { at: stepsDone, cpu: 5 },                               // the same instant: not after
+    { at: new Date("2026-12-13T10:00:20.000Z"), cpu: 95 },  // after: the fix did not help
+    { at: new Date("2026-12-13T10:00:40.000Z"), cpu: 96 },
+  ];
+  let state = "APPROVED";
+  let verifyResults: unknown = null;
+  let metricSql = "";
+  let metricSince: unknown = null;
+  const proposal = (extra: Partial<ProposalRow> = {}) => row({
+    state: state as ProposalRow["state"], wait_seconds: 30,
+    verify: [{ kind: "metric_below", args: { metric: "cpu", value: 50, samples: 2 }, expect: "below" }], ...extra,
+  });
+  const query = async (text: string, values: unknown[] = []) => {
+    if (text.includes("set state='RUNNING'")) { state = "RUNNING"; return { rows: [{ id: PID, organization_id: ORG }], rowCount: 1 }; }
+    if (text.includes("select state from remediation_proposals")) return { rows: [{ state }], rowCount: 1 };
+    if (text.includes("set step_results")) return { rows: [], rowCount: 1 };
+    if (text.includes("set verify_results")) { verifyResults = JSON.parse(String(values[1])); return { rows: [], rowCount: 1 }; }
+    if (text.includes("update remediation_proposals p")) {
+      state = String(values[2]);
+      // The VERIFYING move stamps updated_at=now() on the database clock.
+      return { rows: [proposal({ state: state as ProposalRow["state"], updated_at: state === "VERIFYING" ? stepsDone : new Date() })], rowCount: 1 };
+    }
+    if (text.includes("device_metric_samples")) {
+      metricSql = text;
+      metricSince = values[2];
+      const since = new Date(values[2] as Date).getTime();
+      const strict = /\bat > \$3\b/.test(text);
+      const hits = samples.filter((s) => (strict ? s.at.getTime() > since : s.at.getTime() >= since))
+        .sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, Number(values[3]));
+      return { rows: hits.map((s) => ({ v: s.cpu })), rowCount: hits.length };
+    }
+    if (text.includes("from devices")) return { rows: [{ name: "web-1", capabilities: [] }], rowCount: 1 };
+    if (text.includes("from remediation_proposals p")) return { rows: [proposal()], rowCount: 1 };
+    return { rows: [], rowCount: 0 };
+  };
+  const slept: number[] = [];
+  const worker = new r.RemediationWorker({
+    query,
+    runOperation: async () => ({ operation: { id: "op-1", state: "SUCCEEDED" } as any, data: {}, replayed: false }),
+    read: noDb, runScheduledTask: noDb as any, probeEndpoint: noDb as any, audit: async () => {}, notify: () => {},
+    // The wait does not really pass here: the cutoff must not come from "now minus the wait".
+    sleep: async (ms) => { slept.push(ms); },
+  });
+  await worker.run(PID);
+  assert.deepEqual(slept, [30_000]);
+  assert.match(metricSql, /\bat > \$3\b/, "strictly after the steps finished");
+  assert.equal(new Date(metricSince as Date).toISOString(), stepsDone.toISOString(), "the cutoff is when the steps finished");
+  assert.deepEqual(verifyResults, [{ ok: false, observed: "max 96 over 2 samples" }]);
+  assert.equal(state, "VERIFY_FAILED");
+
+  // Only one sample after the steps: not enough, whatever the older ones said.
+  samples.splice(4, 1);
+  state = "APPROVED";
+  await worker.run(PID);
+  assert.deepEqual(verifyResults, [{ ok: false, observed: "only 1 of 2 samples since the steps ran" }]);
+});

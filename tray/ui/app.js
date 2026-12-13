@@ -440,6 +440,7 @@ function monitorCard(c) {
     ...(stateName === "online" ? deviceButtons({ id: c.id, name: c.name, canEndProcesses: c.canEndProcesses === true }) : []),
     historyButton({ kind: "device", id: c.id, name: c.name }),
     opsButton({ kind: "device", id: c.id, name: c.name }),
+    remButton({ id: c.id, name: c.name }),
     permsButton({ kind: "device", id: c.id, name: c.name }),
     ...powerButtons(c, "device")]);
   if (actions) body.push(actions);
@@ -1941,6 +1942,12 @@ document.querySelectorAll("#opsChips .chip").forEach((b) => b.addEventListener("
 }));
 setInterval(() => { if (!document.hidden) refreshOpsBadge(); }, 30000);
 
+// Öneriler of one agent device (a remediation proposal cannot target an SSH server).
+function remButton(device) {
+  return el("button", { class: "mini", title: "Bu cihaz için yapay zekânın önerdiği düzeltmeler.",
+    onclick: () => openRem(null, device) }, "Öneriler");
+}
+
 function opsButton(subject) {
   return el("button", { class: "mini", title: "Bu cihazda onayla çalışan yüksek riskli işlemler ve cihaza ulaşıp ulaşmadıkları.",
     onclick: () => openOps(subject) }, "İşlemler");
@@ -1952,7 +1959,9 @@ function opsButton(subject) {
 // server refuses it if the steps are not those; Reddet takes an optional reason; İptal stops an
 // approved or running proposal before its next step. Read every 5 s while on screen (not while a
 // confirmation is open). Nothing runs without Onayla, also on a device with full trust.
-const rem = { filter: "all", view: null, error: null, loading: false, gen: 0, timer: null,
+// From a device card (remButton) it lists only that agent device's proposals (rem.device), without
+// the device-removal section. Onayla shows only when the server lets this person approve (admin).
+const rem = { device: null, filter: "all", view: null, error: null, loading: false, gen: 0, timer: null,
   detailId: null, detail: null, detailError: null, confirm: null, reason: "", working: false, notice: null, badge: 0, fixes: 0 };
 const REM_FINAL = new Set(["REJECTED", "EXPIRED", "CANCELLED", "SUCCEEDED", "FAILED", "PARTIAL", "VERIFY_FAILED"]);
 // The AI's proposals to remove a device record (removals.rs): shown above the list, read with it.
@@ -1962,7 +1971,8 @@ const rmv = { view: null, error: null, confirm: null, reason: "", working: false
 
 function remOpen() { return !$("remScreen").hidden; }
 
-function openRem(id) {
+function openRem(id, device) {
+  rem.device = device && device.id ? { id: device.id, name: device.name || "" } : null;
   rem.view = null; rem.error = null; rem.filter = "all"; rem.working = false;
   rem.detailId = id || null; rem.detail = null; rem.detailError = null; rem.confirm = null; rem.notice = null;
   rmv.error = null; rmv.confirm = null; rmv.notice = null; rmv.working = false;
@@ -1981,7 +1991,7 @@ function closeRem() {
   clearInterval(rem.timer);
   rem.timer = null;
   if (!remOpen()) return;
-  rem.view = null; rem.error = null; rem.loading = false; rem.gen += 1;
+  rem.device = null; rem.view = null; rem.error = null; rem.loading = false; rem.gen += 1;
   rem.detailId = null; rem.detail = null; rem.detailError = null; rem.confirm = null; rem.notice = null;
   leaveScreen("remScreen");
 }
@@ -2003,14 +2013,17 @@ async function loadRem() {
   const gen = rem.gen;
   rem.loading = true;
   renderRem();
-  try {
-    const view = await invoke("device_removals_list", {});
-    if (rem.gen === gen) { rmv.view = view; rmv.error = null; setRmvBadge(view.pending); }
-  } catch (error) {
-    if (rem.gen === gen) rmv.error = errorText(error);
+  // The device-removal proposals belong to the list of every device.
+  if (!rem.device) {
+    try {
+      const view = await invoke("device_removals_list", {});
+      if (rem.gen === gen) { rmv.view = view; rmv.error = null; setRmvBadge(view.pending); }
+    } catch (error) {
+      if (rem.gen === gen) rmv.error = errorText(error);
+    }
   }
   try {
-    const view = await invoke("remediations_list", { filter: rem.filter });
+    const view = await invoke("remediations_list", { filter: rem.filter, deviceId: rem.device ? rem.device.id : null });
     if (rem.gen === gen) { rem.view = view; rem.error = null; setRemBadge(view.pendingBadge); }
   } catch (error) {
     if (rem.gen === gen) rem.error = errorText(error);
@@ -2058,7 +2071,7 @@ function renderRem() {
     b.setAttribute("aria-checked", on ? "true" : "false");
   }
   const detail = !!rem.detailId;
-  $("remTitle").textContent = detail ? "Öneri" : "Öneriler";
+  $("remTitle").textContent = detail ? "Öneri" : rem.device ? "Öneriler — " + rem.device.name : "Öneriler";
   $("remChips").hidden = detail;
   $("remList").hidden = detail;
   renderRmv(detail);
@@ -2088,7 +2101,7 @@ function renderRem() {
 function renderRmv(detail) {
   const box = $("remRemovals");
   const rows = (rmv.view && rmv.view.rows) || [];
-  box.hidden = detail || (!rows.length && !rmv.error && !rmv.notice);
+  box.hidden = detail || !!rem.device || (!rows.length && !rmv.error && !rmv.notice);
   if (box.hidden) { box.replaceChildren(); return; }
   const nodes = [el("div", { class: "remsection" }, "Cihaz kaldırma önerileri")];
   if (rmv.error) nodes.push(el("p", { class: "error" }, rmv.error));
@@ -2206,10 +2219,13 @@ function remActions(d) {
   if (d.roleNote) return el("p", { class: "small muted" }, d.roleNote);
   const buttons = [];
   if (d.canReject) {
-    buttons.push(el("button", { class: "primary", disabled: rem.working || !d.canApprove,
-      title: "Önce her adımı gösterir; onaylarsan yalnız bu adımlar çalışır.",
-      // The confirmation keeps this proposal as shown: its steps and its stepsHash.
-      onclick: () => { rem.confirm = { kind: "approve", id: d.id, hash: d.stepsHash, shown: d }; renderRem(); } }, "Onayla"));
+    // Only a person the server lets approve (admin) sees Onayla: never a button that ends in a 403.
+    if (!d.approveHidden) {
+      buttons.push(el("button", { class: "primary", disabled: rem.working || !d.canApprove,
+        title: "Önce her adımı gösterir; onaylarsan yalnız bu adımlar çalışır.",
+        // The confirmation keeps this proposal as shown: its steps and its stepsHash.
+        onclick: () => { rem.confirm = { kind: "approve", id: d.id, hash: d.stepsHash, shown: d }; renderRem(); } }, "Onayla"));
+    }
     buttons.push(el("button", { disabled: rem.working,
       onclick: () => { rem.confirm = { kind: "reject", id: d.id }; rem.reason = ""; renderRem(); } }, "Reddet"));
   }
@@ -2217,7 +2233,9 @@ function remActions(d) {
     buttons.push(el("button", { disabled: rem.working, title: "Sonraki adım başlamadan durdurur.",
       onclick: () => { rem.confirm = { kind: "cancel", id: d.id }; renderRem(); } }, "İptal"));
   }
-  return buttons.length ? el("div", { class: "row" }, ...buttons) : null;
+  if (!buttons.length) return null;
+  const row = el("div", { class: "row" }, ...buttons);
+  return d.adminNote ? el("div", {}, row, el("p", { class: "small muted" }, d.adminNote)) : row;
 }
 
 function remConfirmNode(c) {
