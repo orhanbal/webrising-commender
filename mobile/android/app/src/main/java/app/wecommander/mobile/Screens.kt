@@ -382,6 +382,7 @@ fun DevicesScreen(
     var confirmUpdate by remember { mutableStateOf<Device?>(null) }
     // "Günlüğü sıfırla" (P6b): asked first, then sent.
     var confirmJournal by remember { mutableStateOf<Device?>(null) }
+    var confirmRemoveOld by remember { mutableStateOf<Device?>(null) }
     val canUpdate = canUpdateRole(state.me?.role)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -400,6 +401,9 @@ fun DevicesScreen(
     }
     confirmJournal?.let { device ->
         JournalResetDialog(device.name, onDismiss = { confirmJournal = null }) { model.resetOperationJournal(device.id, device.name) }
+    }
+    confirmRemoveOld?.let { device ->
+        RemoveOldRecordDialog(device.name, onDismiss = { confirmRemoveOld = null }) { model.removeOldRecord(device.id, device.name) }
     }
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = { refreshing = true; onRefresh() }, modifier = modifier.fillMaxSize()) {
         LaunchedEffect(state.devices) { refreshing = false }
@@ -450,11 +454,24 @@ fun DevicesScreen(
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            UpdateControls(
-                                device, device.agentVersion, canUpdate, device.id in state.updating,
-                                progress = device.update,
-                                onUpdate = { confirmUpdate = it },
-                            )
+                            // An old record or a device offline for more than 10 minutes: no "waiting" bar.
+                            when (val shown = cardUpdate(
+                                device.supersededBy, device.updateOffline, device.update, device.online, device.lastSeenAt,
+                                System.currentTimeMillis(),
+                            )) {
+                                CardUpdate.Superseded -> SupersededNotice(
+                                    device.agentVersion, if (canUpdate) { { confirmRemoveOld = device } } else null,
+                                )
+                                CardUpdate.OfflineWaiting -> UpdateControls(
+                                    device, device.agentVersion, canUpdate, device.id in state.updating,
+                                    progress = null, onUpdate = { confirmUpdate = it }, offlineWaiting = true,
+                                )
+                                is CardUpdate.Normal -> UpdateControls(
+                                    device, device.agentVersion, canUpdate, device.id in state.updating,
+                                    progress = shown.progress,
+                                    onUpdate = { confirmUpdate = it },
+                                )
+                            }
                             // P6b: a corrupt operation journal blocks new high-risk actions until a person resets it.
                             if (OperationJournal.isCorrupt(device.operationJournal)) {
                                 JournalWarning(onReset = { confirmJournal = device })

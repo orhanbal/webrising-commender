@@ -315,12 +315,25 @@ struct FleetCardView: View {
             if !item.isSSH, Remediations.journalCorrupt(item.operationJournal ?? device?.operationJournal) {
                 OperationJournalWarning(app: app, deviceId: item.id, deviceName: item.name)
             }
-            // SSH servers have no agent: no update button or progress.
+            // SSH servers have no agent: no update button or progress. An old record of a
+            // re-enrolled machine, or a device offline for more than 10 minutes, never shows a
+            // "waiting for the update" bar (DeviceIdentity.swift).
             if !item.isSSH {
-                if let device {
-                    FleetUpdateRow(app: app, device: device, progress: item.update)
-                } else if let progress = item.update {
-                    FleetProgressBar(progress: progress, now: app.now)
+                switch DeviceIdentity.shown(
+                    supersededBy: item.supersededBy ?? device?.supersededBy,
+                    updateOffline: item.updateOffline || device?.updateOffline == true,
+                    progress: UpdateProgressText.newest(item.update, device?.update),
+                    online: item.online, lastSeenAt: item.lastSeenAt ?? device?.lastSeenAt, now: app.now) {
+                case .superseded:
+                    SupersededRecordRow(app: app, deviceId: item.id, deviceName: item.name)
+                case .offlineWaiting:
+                    Text(DeviceIdentity.offlineUpdateText).font(.caption).foregroundStyle(.secondary)
+                case .normal:
+                    if let device {
+                        FleetUpdateRow(app: app, device: device, progress: item.update)
+                    } else if let progress = item.update {
+                        FleetProgressBar(progress: progress, now: app.now)
+                    }
                 }
             }
             if item.status == .online, let health = item.health {
@@ -599,6 +612,58 @@ struct FleetUpdateRow: View {
             Button(L.t("Güncelleme bekleniyor…")) {}
                 .controlSize(.small)
                 .disabled(true)
+        }
+    }
+}
+
+/// An old record of a machine that enrolled again (DeviceIdentity.swift): the note and, for
+/// admins and owners, "Eski kaydı kaldır" after a confirmation (the server's normal revoke).
+struct SupersededRecordRow: View {
+    @ObservedObject var app: AppModel
+    let deviceId: String
+    let deviceName: String
+    @State private var asking = false
+    @State private var working = false
+    @State private var failure: String?
+    @State private var done = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(done ? DeviceIdentity.removedText : DeviceIdentity.supersededText)
+                    .font(.caption.weight(.semibold)).foregroundStyle(done ? Color.green : Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if working { ProgressView().controlSize(.small) }
+                if !done && app.canUpdateDevices {
+                    Button(DeviceIdentity.removeButton) { asking = true }
+                        .controlSize(.small)
+                        .disabled(working)
+                }
+            }
+            if let failure {
+                Text(failure).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .alert(DeviceIdentity.removeTitle(deviceName), isPresented: $asking) {
+            Button(DeviceIdentity.removeButton, role: .destructive) { remove() }
+            Button(L.t("Vazgeç"), role: .cancel) {}
+        } message: {
+            Text(DeviceIdentity.removeText)
+        }
+    }
+
+    private func remove() {
+        working = true
+        failure = nil
+        Task {
+            do {
+                try await app.removeOldRecord(deviceId: deviceId)
+                done = true
+            } catch {
+                failure = DeviceIdentity.removeErrorText(error)
+            }
+            working = false
         }
     }
 }

@@ -183,7 +183,16 @@ async fn execute_unredacted(context: ExecutionContext<'_>, action: AgentAction) 
     };
 
     match action {
-        AgentAction::SystemInfo => system_ops::info(),
+        AgentAction::SystemInfo => {
+            #[allow(unused_mut)]
+            let mut info = system_ops::info()?;
+            // Whether admin actions work without the agent being elevated.
+            #[cfg(windows)]
+            {
+                info["windowsHelper"] = json!(crate::windows_helper::available().await);
+            }
+            Ok(info)
+        }
         AgentAction::LogQuery {
             source,
             path,

@@ -247,6 +247,14 @@ final class AppModel: ObservableObject {
         lastSync = nil
     }
 
+    /// "Eski kaydı kaldır" on an old record of a re-enrolled machine (CenterCore DeviceIdentity).
+    func removeOldRecord(deviceId: String) async throws {
+        guard let token else { throw GatewayError(.unauthorized, 401, "", L.t("Önce oturum aç.")) }
+        try await gateway.revokeDevice(token: token, deviceId: deviceId)
+        lastFleet = .distantPast
+        lastSync = nil
+    }
+
     func sync() async {
         guard let token else { return }
         let gateway = self.gateway

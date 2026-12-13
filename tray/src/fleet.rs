@@ -209,6 +209,12 @@ pub struct FleetItem {
     /// The agent's operation journal (P6b): "ok" or "corrupt"; None for an
     /// older agent or an SSH server.
     pub operation_journal: Option<String>,
+    /// An old record of a machine that enrolled again: the newer record's id
+    /// (docs/DEVICE_IDENTITY.md); None otherwise and from older gateways.
+    pub superseded_by: Option<String>,
+    /// An update request waits for this device, offline for more than 10
+    /// minutes; false from older gateways (see `shown_update_view`).
+    pub update_offline: bool,
 }
 
 impl FleetItem {
@@ -519,7 +525,14 @@ impl Monitor {
                 tx_rate,
                 cpu_history: points.iter().map(|p| p.1).collect(),
                 memory_history: points.iter().map(|p| p.2).collect(),
-                update_view: item.update.as_ref().map(|u| update_view(u, now)),
+                update_view: shown_update_view(
+                    item.update.as_ref(),
+                    item.update_offline,
+                    item.superseded_by.is_some(),
+                    item.online,
+                    item.last_seen_at.as_deref(),
+                    now,
+                ),
                 ..card_for(item, now)
             });
         }
@@ -1030,7 +1043,8 @@ pub struct UpdateView {
     /// 0–100; None for an animated (indeterminate) bar.
     pub percent: Option<f64>,
     pub running: bool,
-    /// "accent" while running, "ok" when done, "danger" when failed.
+    /// "accent" while running, "ok" when done, "danger" when failed,
+    /// "muted" for the offline line.
     pub tone: &'static str,
     pub text: String,
     /// "1 dk 20 sn": since the start, to now or to the end.
@@ -1132,11 +1146,89 @@ pub fn update_view(update: &UpdateProgress, now: f64) -> UpdateView {
     }
 }
 
-/// The progress views of the devices that have one, by device id.
+/// What the window says after "Eski kaydı kaldır" (docs/DEVICE_IDENTITY.md).
+pub fn revoke_text(device: &str, result: &Result<(), ApiError>) -> Result<String, String> {
+    match result {
+        Ok(()) => Ok(format!("{device}: eski kayıt kaldırıldı.")),
+        Err(ApiError::Http { code, .. }) if code == "device_online" => Err(format!(
+            "{device} yeniden bağlandı; bağlı bir cihaz buradan kaldırılmaz."
+        )),
+        Err(ApiError::Http { status: 403, .. }) => {
+            Err("Bunun için yönetici veya sahip rolü gerekir.".into())
+        }
+        Err(ApiError::Http { code, .. }) if code == "device_not_found" => {
+            Err(format!("{device} bulunamadı."))
+        }
+        Err(e) => Err(format!(
+            "{device}: eski kayıt kaldırılamadı: {}",
+            e.message()
+        )),
+    }
+}
+
+/// No update progress is shown for a device offline longer than this.
+pub const OFFLINE_UPDATE_SECS: f64 = 600.0;
+/// Said instead of a progress bar on such a device (docs/DEVICE_IDENTITY.md).
+pub const OFFLINE_UPDATE_TEXT: &str = "Çevrimdışı — güncelleme bağlanınca yapılacak";
+
+/// Not connected, and last seen (or never seen) more than
+/// `OFFLINE_UPDATE_SECS` ago.
+pub fn offline_too_long(online: bool, last_seen_at: Option<&str>, now: f64) -> bool {
+    if online {
+        return false;
+    }
+    match last_seen_at.and_then(epoch_seconds) {
+        Some(seen) => now - seen > OFFLINE_UPDATE_SECS,
+        None => true,
+    }
+}
+
+/// The update line of a device: never a "waiting for the update" bar for an
+/// old record (None: the window shows the old-record note) or for a device
+/// offline for more than 10 minutes (one muted line, stage "offline", that it
+/// will be done when it connects). Older gateways still send the running
+/// stage of such a device; newer ones send `updateOffline` instead.
+pub fn shown_update_view(
+    update: Option<&UpdateProgress>,
+    update_offline: bool,
+    superseded: bool,
+    online: bool,
+    last_seen_at: Option<&str>,
+    now: f64,
+) -> Option<UpdateView> {
+    if superseded {
+        return None;
+    }
+    let long_offline = offline_too_long(online, last_seen_at, now);
+    if update_offline || (long_offline && update.is_some_and(update_running)) {
+        return Some(UpdateView {
+            stage: "offline".into(),
+            percent: None,
+            running: false,
+            tone: "muted",
+            text: OFFLINE_UPDATE_TEXT.into(),
+            elapsed: String::new(),
+            updated_at: None,
+        });
+    }
+    update.map(|u| update_view(u, now))
+}
+
+/// The update lines of the devices that have one, by device id.
 pub fn update_views(devices: &[Device], now: f64) -> HashMap<String, UpdateView> {
     devices
         .iter()
-        .filter_map(|d| Some((d.id.clone(), update_view(d.update.as_ref()?, now))))
+        .filter_map(|d| {
+            let view = shown_update_view(
+                d.update.as_ref(),
+                d.update_offline,
+                d.superseded_by.is_some(),
+                d.online,
+                d.last_seen_at.as_deref(),
+                now,
+            )?;
+            Some((d.id.clone(), view))
+        })
         .collect()
 }
 
@@ -1556,6 +1648,7 @@ mod tests {
         let devices = [
             Device {
                 id: "a".into(),
+                online: true,
                 update: Some(progress("installing", Some(70.0), None)),
                 ..Device::default()
             },
@@ -1583,6 +1676,102 @@ mod tests {
             monitor.view.cards[0].update_view.as_ref().unwrap().text,
             "Yeniden başlatılıyor…"
         );
+    }
+
+    #[test]
+    fn long_offline_and_old_records_never_show_a_waiting_bar() {
+        let now = epoch_seconds("2026-12-13T12:00:00Z").unwrap();
+        let waiting = progress("waiting_app", Some(5.0), None);
+        let ten_min_ago = Some("2026-12-13T11:49:00Z");
+        assert!(!offline_too_long(true, None, now));
+        assert!(!offline_too_long(false, Some("2026-12-13T11:55:00Z"), now));
+        assert!(offline_too_long(false, ten_min_ago, now));
+        assert!(offline_too_long(false, None, now));
+        // An older gateway still sends the running stage of a long-offline device.
+        let view =
+            shown_update_view(Some(&waiting), false, false, false, ten_min_ago, now).unwrap();
+        assert_eq!(
+            (view.stage.as_str(), view.running, view.tone),
+            ("offline", false, "muted")
+        );
+        assert_eq!(view.text, OFFLINE_UPDATE_TEXT);
+        // A newer gateway sends updateOffline and no progress.
+        assert_eq!(
+            shown_update_view(None, true, false, false, ten_min_ago, now)
+                .unwrap()
+                .stage,
+            "offline"
+        );
+        // Online or briefly offline: as before. Nothing at all for an old record.
+        assert_eq!(
+            shown_update_view(Some(&waiting), false, false, true, None, now)
+                .unwrap()
+                .stage,
+            "waiting_app"
+        );
+        assert!(shown_update_view(Some(&waiting), true, true, false, ten_min_ago, now).is_none());
+        // A failed update is still shown.
+        let failed = progress("failed", None, Some("timeout"));
+        assert_eq!(
+            shown_update_view(Some(&failed), false, false, false, ten_min_ago, now)
+                .unwrap()
+                .tone,
+            "danger"
+        );
+        // The device list and the cards both apply it.
+        let old = Device {
+            id: "old".into(),
+            update: Some(waiting.clone()),
+            superseded_by: Some("new".into()),
+            ..Device::default()
+        };
+        let offline = Device {
+            id: "off".into(),
+            update: Some(waiting.clone()),
+            last_seen_at: ten_min_ago.map(str::to_owned),
+            ..Device::default()
+        };
+        let views = update_views(&[old, offline], now);
+        assert!(!views.contains_key("old"));
+        assert_eq!(views["off"].stage, "offline");
+        let parsed: FleetItem = serde_json::from_value(json!({
+            "id": "old", "name": "PC", "supersededBy": "new", "updateOffline": true
+        }))
+        .unwrap();
+        assert_eq!(parsed.superseded_by.as_deref(), Some("new"));
+        assert!(parsed.update_offline);
+        let device: Device = serde_json::from_value(json!({
+            "id": "old", "name": "PC", "supersededBy": "new", "updateOffline": true,
+            "last_seen_at": "2026-12-10T10:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(device.superseded_by.as_deref(), Some("new"));
+        assert!(device.update_offline);
+        assert_eq!(device.last_seen_at.as_deref(), Some("2026-12-10T10:00:00Z"));
+    }
+
+    #[test]
+    fn revoke_texts() {
+        assert_eq!(
+            revoke_text("PC", &Ok(())).unwrap(),
+            "PC: eski kayıt kaldırıldı."
+        );
+        let online = revoke_text(
+            "PC",
+            &Err(ApiError::Http {
+                status: 409,
+                code: "device_online".into(),
+            }),
+        );
+        assert!(online.unwrap_err().contains("yeniden bağlandı"));
+        let forbidden = revoke_text(
+            "PC",
+            &Err(ApiError::Http {
+                status: 403,
+                code: "admin_role_required".into(),
+            }),
+        );
+        assert!(forbidden.unwrap_err().contains("yönetici"));
     }
 
     fn device(id: &str, available: Option<bool>, requested: Option<&str>) -> Device {

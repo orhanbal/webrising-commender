@@ -94,7 +94,7 @@ public static class LocalTaskReader
     private static string Message((int Code, string Output, string Error) r)
     {
         var text = (r.Error.Trim().Length > 0 ? r.Error : r.Output).Trim();
-        if (LocalTasks.Denied(r.Error + r.Output)) return L.T("Bu görevi değiştirmek için yönetici izni gerekiyor. WECOMMANDER'ı yönetici olarak açıp yeniden dene.");
+        if (LocalTasks.Denied(r.Error + r.Output)) return AdminHelper.NeedsApproval;
         return text.Length > 0 ? text : L.F("schtasks {0} koduyla bitti.", r.Code);
     }
 
@@ -108,6 +108,28 @@ public static class LocalTaskReader
         }
         catch (Exception e) { return e.Message; }
     }
+
+    /// <summary>Runs schtasks as this user: (null or why not, refused for want of admin rights).</summary>
+    public static (string? Error, bool Denied) Attempt(IReadOnlyList<string> args)
+    {
+        try
+        {
+            var r = Exec(Schtasks, args);
+            return r.Code == 0 ? (null, false) : (Message(r), LocalTasks.Denied(r.Error + r.Output));
+        }
+        catch (Exception e) { return (e.Message, false); }
+    }
+
+    /// <summary>
+    /// A change of the Zamanlayıcılar screen: directly, else through the
+    /// Yönetici yardımcısı; NeedsApproval when only a UAC prompt can do it.
+    /// </summary>
+    public static Task<AdminActionResult> DoAsync(IReadOnlyList<string> args, AdminHelperClient? helper) =>
+        AdminHelper.RunTaskAsync(args, Attempt, helper);
+
+    /// <summary>The same schtasks command with one UAC prompt ("Yönetici onayıyla yap").</summary>
+    public static Task<AdminActionResult> DoElevatedAsync(IReadOnlyList<string> args) =>
+        AdminHelper.RunElevatedAsync(new ProcessRunner(), Schtasks, args);
 
     public static string? Run(LocalTask t) => Do(LocalTasks.Run(t.Path));
     public static string? SetEnabled(LocalTask t, bool on) => Do(LocalTasks.SetEnabled(t.Path, on));

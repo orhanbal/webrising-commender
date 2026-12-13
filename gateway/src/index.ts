@@ -46,7 +46,11 @@ import { auditRetentionDays, db, housekeeping, migrate, ready } from "./db.js";
 import { getPublicPlans, publicPaddleConfig, createPaddleCheckout, createPaddlePortal, consumePaddleWebhook, syncPlanCatalog } from "./paddle.js";
 import { downloadLocation, downloadQrSvg, getDownloads, parseDownloadPlatform, peekMacosBuild, peekReleaseTag } from "./downloads.js";
 import { fleetHealth, hasCapability, sshFleetHealth, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
-import { appReport, UPDATE_COLUMNS, updateProgress, updateRunning, publishUpdateLine, storeUpdateAvailable } from "./device-update.js";
+import {
+  appReport, UPDATE_COLUMNS, updateProgress, updateRunning, publishUpdateLine, storeUpdateAvailable,
+  offlineTooLong, updateWaitsForDevice,
+} from "./device-update.js";
+import { parseMachineKey, supersededBy } from "./device-identity.js";
 import { readLive } from "./live-activity.js";
 import { scrubUserPaths } from "./scrub.js";
 import { appErrorFingerprint, recordAppErrorKind } from "./app-error-alerts.js";
@@ -2217,9 +2221,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         name: z.string().trim().min(1).max(120).nullish(),
         hostname: z.string().max(255).default(""),
         platform: z.string().max(100).default(""),
+        // Salted SHA-256 of the OS machine id (docs/DEVICE_IDENTITY.md); a hint, never proof.
+        machineKey: z.unknown().optional(),
       }).parse(await readJson(req));
+      const machineKey = parseMachineKey(body.machineKey);
 
       const client = await db.connect();
+      let replacedDeviceId: string | null = null;
       try {
         await client.query("begin");
         const pairing = await client.query<{ id: string; organization_id: string }>(
@@ -2235,17 +2243,51 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         await client.query("select id from organizations where id=$1 for update", [
           code.organization_id,
         ]);
-        if (!(await requireCapacity(code.organization_id, "device", res, client))) {
-          await client.query("rollback");
-          return;
-        }
 
-        const deviceId = crypto.randomUUID();
+        // One machine, one record: the same machine enrolling again into the
+        // SAME account (after a reinstall, or with a missing agent.json) gets
+        // its existing record back with new credentials, so its trust,
+        // run_as, allowlists, alerts, monitors and history stay. The pairing
+        // code is the human approval, as for any enrollment; the key is
+        // only ever matched within the code's own organization.
+        const existing = machineKey && body.platform
+          ? await client.query<{ id: string; hostname: string; name: string }>(
+            `select id,hostname,name from devices
+              where organization_id=$1 and machine_key=$2 and platform=$3 and revoked_at is null
+              order by created_at desc limit 1
+              for update`,
+            [code.organization_id, machineKey, body.platform],
+          )
+          : null;
+        const previous = existing?.rows[0];
+        const deviceId = previous?.id ?? crypto.randomUUID();
         const token = randomToken(32);
-        await client.query(
-          "insert into devices(id,organization_id,name,hostname,platform,token_hash) values($1,$2,$3,$4,$5,$6)",
-          [deviceId, code.organization_id, body.name || body.hostname || "Unnamed device", body.hostname, body.platform, sha256(token)],
-        );
+        if (previous) {
+          // The old token stops working at once; the name chosen in the apps stays.
+          await client.query(
+            `update devices set token_hash=$2, hostname=$3, machine_key=$4
+              where id=$1`,
+            [deviceId, sha256(token), body.hostname, machineKey],
+          );
+          await client.query(
+            "insert into audit_logs(organization_id,actor,device_id,tool,risk,outcome,detail) values($1,'system',$2,'device.re_enroll','high','success',$3)",
+            [code.organization_id, deviceId, JSON.stringify({
+              reason: "same_machine_key", platform: body.platform,
+              hostname: body.hostname, previousHostname: previous.hostname,
+            })],
+          );
+          replacedDeviceId = deviceId;
+        } else {
+          if (!(await requireCapacity(code.organization_id, "device", res, client))) {
+            await client.query("rollback");
+            return;
+          }
+          await client.query(
+            "insert into devices(id,organization_id,name,hostname,platform,token_hash,machine_key) values($1,$2,$3,$4,$5,$6,$7)",
+            [deviceId, code.organization_id, body.name || body.hostname || "Unnamed device", body.hostname, body.platform,
+              sha256(token), machineKey],
+          );
+        }
 
         let wsUrl =
           publicBaseUrl.replace(/^http:/, "ws:").replace(/^https:/, "wss:") +
@@ -2265,9 +2307,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
 
         await client.query("update pairing_codes set used_at=now() where id=$1", [code.id]);
         await client.query("commit");
+        // An agent still connected with the replaced token is dropped; it
+        // cannot connect again with that token.
+        if (replacedDeviceId) await deviceRouter.disconnect(replacedDeviceId).catch(() => false);
 
         return void json(res, 201, {
           deviceId,
+          ...(replacedDeviceId ? { replaced: true } : {}),
           deviceToken: token,
           approvalKey: deviceApprovalKeyForAgent(deviceId),
           gatewayWsUrl: wsUrl,
@@ -4713,7 +4759,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
                 trust_full_until,run_as,root_capable,safety_net,safety_net_allow_power,
                 capabilities ? 'agent-root' as agent_root,
                 update_requested_at,${UPDATE_COLUMNS},
-                app_store,store_update_available,store_checked_at,operation_journal
+                app_store,store_update_available,store_checked_at,operation_journal,machine_key
            from devices
           where organization_id=$1
           order by created_at desc`,
@@ -4722,17 +4768,25 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const online = await deviceRouter.onlineStatuses(result.rows.map((row) => row.id));
       const latest = releaseBuild(peekReleaseTag());
       const latestMac = peekMacosBuild();
+      const now = Date.now();
+      // An old record of a re-enrolled machine (docs/DEVICE_IDENTITY.md); computed, nothing is deleted.
+      const superseded = supersededBy(result.rows, online, now);
       return void json(res, 200, {
         items: result.rows.map(({ update_stage: _s, update_percent: _p, update_message: _m, update_started_at: _a,
           update_progress_at: _g, update_from_version: _f,
           app_store: appStore, store_update_available: storeUpdate, store_checked_at: storeChecked,
-          operation_journal: operationJournal, ...row }) => {
-          const update = updateProgress({ ...row, update_stage: _s, update_percent: _p, update_message: _m,
-            update_started_at: _a, update_progress_at: _g, update_from_version: _f });
+          operation_journal: operationJournal, machine_key: _machineKey, ...row }) => {
+          const stored = { ...row, update_stage: _s, update_percent: _p, update_message: _m,
+            update_started_at: _a, update_progress_at: _g, update_from_version: _f };
+          const offlineLong = offlineTooLong(online.has(row.id), row.last_seen_at, now);
+          const update = updateProgress(stored, now, offlineLong);
           const running = update !== null && update.stage !== "done" && update.stage !== "failed";
           return {
             ...row,
             online: online.has(row.id),
+            supersededBy: superseded.get(row.id) ?? null,
+            // "Çevrimdışı — güncelleme bağlanınca yapılacak" instead of a progress bar.
+            updateOffline: updateWaitsForDevice(stored, offlineLong, now),
             // Mac apps and their agent number their own builds (macos-preview-N).
             update_available: appStore
               ? storeUpdateAvailable(storeUpdate, storeChecked)
@@ -4756,7 +4810,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!requireRole(principal!, "viewer", res)) return;
       const items = await fleetHealth(principal!.organizationId, {
         devices: async (organizationId) => (await db.query(
-          `select id,name,platform,agent_version,capabilities,root_capable,last_seen_at,operation_journal,${UPDATE_COLUMNS}
+          `select id,name,hostname,platform,agent_version,capabilities,root_capable,last_seen_at,created_at,machine_key,
+                  operation_journal,${UPDATE_COLUMNS}
              from devices where organization_id=$1 and revoked_at is null order by name, created_at`,
           [organizationId],
         )).rows,
@@ -5759,13 +5814,20 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!requireRole(principal!, "admin", res)) return;
       const deviceId = revokeMatch[1]!;
       const orgId = principal!.organizationId;
+      // From an app (center token) only a record that is not connected: the
+      // apps offer it for an old record of a re-enrolled machine. The web
+      // dashboard (browser session) and API tokens may revoke any device.
+      if (principal!.authKind === "center" && (await deviceRouter.isOnline(deviceId))) {
+        return void json(res, 409, { error: "device_online" });
+      }
       const revoked = await db.query(
         "update devices set revoked_at=coalesce(revoked_at,now()) where id=$1 and organization_id=$2 returning id,revoked_at",
         [deviceId, orgId],
       );
       if (!revoked.rowCount) return void json(res, 404, { error: "device_not_found" });
       await deviceRouter.disconnect(deviceId);
-      await auditControl(principal!, deviceId, "device.revoke", "high", "success");
+      await auditControl(principal!, deviceId, "device.revoke", "high", "success",
+        principal!.authKind === "center" ? JSON.stringify({ via: "app" }) : "");
       return void json(res, 200, { ok: true, item: revoked.rows[0] });
     }
 

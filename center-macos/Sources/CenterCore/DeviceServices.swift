@@ -672,7 +672,7 @@ public enum DeviceServices {
 
     public static var truncatedText: String { L.t("İlk 1000 servis gösteriliyor.") }
     public static var noPrivilegeText: String { L.t("Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.") }
-    public static var windowsNoPrivilegeText: String { L.t("Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.") }
+    public static var windowsNoPrivilegeText: String { L.t("Değişiklik için yönetici yetkisi gerekiyor: o bilgisayardaki WECOMMANDER'da Ayarlar → Yönetici yardımcısı'nı kur.") }
     public static var emptyText: String { L.t("Bu cihazda servis yok.") }
     public static var noMatchText: String { L.t("Eşleşen servis yok.") }
     public static var loadingText: String { L.t("Servisler okunuyor…") }

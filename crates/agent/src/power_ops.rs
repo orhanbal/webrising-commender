@@ -4,7 +4,7 @@
 //! Linux runs `wc_server::machine_power` (systemd-run, or a detached
 //! `shutdown` without systemd) through server_ops.rs. Windows runs
 //! `shutdown.exe /r|/s /t <s> /c "WECOMMANDER"` (needs the agent elevated or
-//! LocalSystem). macOS runs `sleep <s>; /sbin/shutdown -r|-h now` as root or
+//! LocalSystem, or else the admin helper, windows_helper.rs). macOS runs `sleep <s>; /sbin/shutdown -r|-h now` as root or
 //! through `sudo -n`, in its own process group, so the answer leaves first.
 //!
 //! `confirm_name` must equal (exact, case-sensitive, trimmed) this machine's
@@ -235,6 +235,17 @@ pub async fn windows(
         return Ok(value);
     }
     if !probe.admin {
+        // Not elevated: the admin helper (windows_helper.rs) restarts or
+        // shuts down with the same delay when it is installed.
+        if crate::windows_helper::available().await {
+            crate::windows_helper::helper_call(&crate::windows_helper::HelperRequest::Power {
+                action: action.to_owned(),
+                delay_seconds: delay,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            return Ok(value);
+        }
         return Err(crate::windows_services::NEEDS_ADMIN.into());
     }
     let program = std::env::var_os("SystemRoot")

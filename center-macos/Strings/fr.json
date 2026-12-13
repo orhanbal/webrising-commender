@@ -800,5 +800,12 @@
  "İndiriliyor… %{0}": "Téléchargement… {0} %",
  "İndirildi: {0}": "Téléchargé : {0}",
  "İndirilemedi: {0}": "Échec du téléchargement : {0}",
- "Telefonun kamerasıyla tara; Android uygulaması iner.": "Scannez avec l’appareil photo du téléphone pour télécharger l’application Android."
+ "Telefonun kamerasıyla tara; Android uygulaması iner.": "Scannez avec l’appareil photo du téléphone pour télécharger l’application Android.",
+ "Bu cihaz yeniden kaydedilmiş — eski kayıt": "Cet appareil a été réenregistré — ancien enregistrement",
+ "Eski kaydı kaldır": "Supprimer l’ancien enregistrement",
+ "{0} eski kaydı kaldırılsın mı?": "Supprimer l’ancien enregistrement de {0} ?",
+ "Bilgisayar yeni kaydıyla bağlı; bu eski kayıt bir günden uzun süredir çevrimdışı. Kaldırınca eski kaydın erişimi iptal edilir (geçmişi denetim kaydında kalır). Bilgisayarın kendisi etkilenmez.": "L’ordinateur est connecté sous son enregistrement plus récent ; cet ancien enregistrement est hors ligne depuis plus d’un jour. Le supprimer révoque l’ancien enregistrement (son historique reste dans le journal d’audit). L’ordinateur lui-même n’est pas concerné.",
+ "Eski kayıt kaldırıldı.": "L’ancien enregistrement a été supprimé.",
+ "Çevrimdışı — güncelleme bağlanınca yapılacak": "Hors ligne — la mise à jour se fera à la connexion",
+ "Bu cihaz yeniden bağlandı; kaldırılmadı.": "Cet appareil est de nouveau connecté ; il n’a pas été supprimé."
 }

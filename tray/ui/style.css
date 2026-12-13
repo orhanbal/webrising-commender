@@ -142,6 +142,7 @@ legend { font-size: 13px; padding: 0; margin-bottom: 6px; }
 .utext { margin-top: 4px; }
 .utext.ok { color: var(--ok); }
 .utext.danger { color: var(--danger); }
+.utext.muted { color: var(--muted); }
 button.current:disabled { color: var(--muted); }
 .updating { margin: 0 0 8px; color: var(--accent); font-weight: 600; }
 

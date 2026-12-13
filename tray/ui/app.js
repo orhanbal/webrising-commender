@@ -151,7 +151,7 @@ function renderDevices() {
           .filter(Boolean).join(" · ")),
       actionRow([...(d.online ? deviceButtons(d) : []), permsButton({ kind: "device", id: d.id, name: d.name })]),
       journalNode(d),
-      updateControls(d, progressFor(d.id))))));
+      d.supersededBy ? supersededNode(d) : updateControls(d, progressFor(d.id))))));
 }
 
 // ---- remote agent update ("Güncelle") ----
@@ -226,7 +226,8 @@ function updateRunning(id) {
 // (unknown) shows nothing.
 function updateControls(d, view) {
   const progress = progressNode(view);
-  if (view && view.running) return el("div", { class: "update" }, progress);
+  // Offline for more than 10 minutes: one muted line, no bar and no button (fleet.rs shown_update_view).
+  if (view && (view.running || view.stage === "offline")) return el("div", { class: "update" }, progress);
   const result = outcomeNode(updateResults[d.id]);
   let action = null;
   if (d.updateAvailable === true) {
@@ -443,8 +444,47 @@ function monitorCard(c) {
   if (actions) body.push(actions);
   const journalWarning = journalNode({ id: c.id, name: c.name, operationJournal: c.operationJournal || device.operationJournal });
   if (journalWarning) body.push(journalWarning);
+  const merged = Object.assign({ id: c.id, name: c.name, online: c.online }, device);
+  if (c.supersededBy) merged.supersededBy = c.supersededBy;
   return el("li", { class: "item mon" }, head, ...body,
-    updateControls(Object.assign({ id: c.id, name: c.name, online: c.online }, device), progressFor(c.id, c.updateView)));
+    merged.supersededBy ? supersededNode(merged) : updateControls(merged, progressFor(c.id, c.updateView)));
+}
+
+// ---- An old record of a machine that enrolled again (docs/DEVICE_IDENTITY.md) ----
+// The gateway marks it (supersededBy: the newer record); nothing is removed
+// automatically. Admins and owners remove it here after a confirmation (the
+// gateway's normal revoke; an app may not revoke a connected device).
+const oldRecord = { confirm: null, busy: new Set(), result: {} };
+
+function supersededNode(d) {
+  const node = el("div", { class: "update superseded", "data-superseded": d.id });
+  const redraw = () => document.querySelectorAll(".superseded").forEach((n) => {
+    if (n.dataset.superseded === d.id) n.replaceWith(supersededNode(d));
+  });
+  const result = oldRecord.result[d.id];
+  const busyNow = oldRecord.busy.has(d.id);
+  node.append(el("div", { class: "small warntext" }, "Bu cihaz yeniden kaydedilmiş — eski kayıt"));
+  if (result) node.append(el("div", { class: "small " + (result.ok ? "oktext" : "dangertext") }, result.text));
+  if (!canUpdate() || (result && result.ok)) return node;
+  if (oldRecord.confirm === d.id) {
+    node.append(el("p", { class: "small" }, `${d.name} eski kaydı kaldırılsın mı? Bilgisayar yeni kaydıyla bağlı; bu eski kayıt bir günden uzun süredir çevrimdışı. Kaldırınca eski kaydın erişimi iptal edilir (geçmişi denetim kaydında kalır). Bilgisayarın kendisi etkilenmez.`),
+      el("div", { class: "row" },
+        el("button", { class: "danger mini", disabled: busyNow, onclick: async () => {
+          oldRecord.busy.add(d.id); delete oldRecord.result[d.id]; redraw();
+          try {
+            oldRecord.result[d.id] = { ok: true, text: await invoke("device_revoke", { id: d.id, name: d.name }) };
+          } catch (error) {
+            oldRecord.result[d.id] = { ok: false, text: errorText(error) };
+          }
+          oldRecord.busy.delete(d.id); oldRecord.confirm = null;
+          redraw();
+        } }, busyNow ? "Kaldırılıyor…" : "Eski kaydı kaldır"),
+        el("button", { class: "mini", disabled: busyNow, onclick: () => { oldRecord.confirm = null; redraw(); } }, "Vazgeç")));
+  } else {
+    node.append(el("div", { class: "row" }, el("button", { class: "mini", disabled: busyNow,
+      onclick: () => { oldRecord.confirm = d.id; redraw(); } }, busyNow ? "Kaldırılıyor…" : "Eski kaydı kaldır")));
+  }
+  return node;
 }
 
 // ---- Yeniden başlat / Kapat (power.rs) ----

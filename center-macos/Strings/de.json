@@ -800,5 +800,12 @@
  "İndiriliyor… %{0}": "Wird geladen… {0} %",
  "İndirildi: {0}": "Heruntergeladen: {0}",
  "İndirilemedi: {0}": "Download fehlgeschlagen: {0}",
- "Telefonun kamerasıyla tara; Android uygulaması iner.": "Mit der Handykamera scannen, um die Android-App zu laden."
+ "Telefonun kamerasıyla tara; Android uygulaması iner.": "Mit der Handykamera scannen, um die Android-App zu laden.",
+ "Bu cihaz yeniden kaydedilmiş — eski kayıt": "Dieses Gerät wurde neu registriert — alter Eintrag",
+ "Eski kaydı kaldır": "Alten Eintrag entfernen",
+ "{0} eski kaydı kaldırılsın mı?": "Alten Eintrag von {0} entfernen?",
+ "Bilgisayar yeni kaydıyla bağlı; bu eski kayıt bir günden uzun süredir çevrimdışı. Kaldırınca eski kaydın erişimi iptal edilir (geçmişi denetim kaydında kalır). Bilgisayarın kendisi etkilenmez.": "Der Computer ist über seinen neueren Eintrag verbunden; dieser alte Eintrag ist seit mehr als einem Tag offline. Beim Entfernen wird der alte Eintrag widerrufen (sein Verlauf bleibt im Prüfprotokoll). Der Computer selbst ist nicht betroffen.",
+ "Eski kayıt kaldırıldı.": "Der alte Eintrag wurde entfernt.",
+ "Çevrimdışı — güncelleme bağlanınca yapılacak": "Offline — das Update läuft, sobald es sich verbindet",
+ "Bu cihaz yeniden bağlandı; kaldırılmadı.": "Dieses Gerät ist wieder verbunden; es wurde nicht entfernt."
 }

@@ -219,17 +219,22 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
     public let powerOperation: PowerOperation?
     /// The agent's operation journal (P6b): "ok" or "corrupt"; nil for an older agent or an SSH server.
     public let operationJournal: String?
+    /// An old record of a machine that enrolled again: the newer record's id (DeviceIdentity.swift).
+    public let supersededBy: String?
+    /// An update request waits for this device, offline for more than 10 minutes.
+    public let updateOffline: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, name, platform, agentVersion, online, health, error, update, status, rttMs, lastSeenAt
-        case kind, via, canEndProcesses, canPower, powerOperation, operationJournal
+        case kind, via, canEndProcesses, canPower, powerOperation, operationJournal, supersededBy, updateOffline
     }
 
     public init(id: String, name: String, platform: String? = nil, agentVersion: String? = nil, online: Bool,
                 health: FleetHealth? = nil, error: String? = nil, update: DeviceUpdateProgress? = nil,
                 status: FleetStatus? = nil, rttMs: Double? = nil, lastSeenAt: String? = nil,
                 kind: FleetItemKind = .agent, via: String? = nil, canEndProcesses: Bool = false,
-                canPower: Bool = false, powerOperation: PowerOperation? = nil, operationJournal: String? = nil) {
+                canPower: Bool = false, powerOperation: PowerOperation? = nil, operationJournal: String? = nil,
+                supersededBy: String? = nil, updateOffline: Bool = false) {
         self.id = id; self.name = name; self.platform = platform; self.agentVersion = agentVersion
         self.online = online; self.health = health; self.error = error; self.update = update
         self.status = status ?? Self.derivedStatus(online: online, health: health)
@@ -238,6 +243,7 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
         self.canEndProcesses = kind == .ssh ? false : canEndProcesses
         self.canPower = canPower; self.powerOperation = powerOperation
         self.operationJournal = operationJournal
+        self.supersededBy = supersededBy; self.updateOffline = updateOffline
     }
 
     public init(from decoder: Decoder) throws {
@@ -272,6 +278,8 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
         canPower = (try? c.decodeIfPresent(Bool.self, forKey: .canPower)) ?? false
         powerOperation = try? c.decodeIfPresent(PowerOperation.self, forKey: .powerOperation)
         operationJournal = try? c.decodeIfPresent(String.self, forKey: .operationJournal)
+        supersededBy = (try? c.decodeIfPresent(String.self, forKey: .supersededBy)).flatMap { $0.isEmpty ? nil : $0 }
+        updateOffline = (try? c.decodeIfPresent(Bool.self, forKey: .updateOffline)) ?? false
     }
 
     /// A saved SSH server (no agent: no Süreçler, no Güncelle, no version, ping or network speed).
@@ -334,6 +342,15 @@ extension GatewayClient {
         let json = try await sendJSON("GET", "/api/fleet/health", token: token, body: nil) as? [String: Any]
         guard let json else { throw GatewayError(.network, 0, "bad_response", L.t("Sunucudan beklenmeyen yanıt.")) }
         return try decode([FleetItem].self, json["items"] ?? [Any]())
+    }
+
+    /// "Eski kaydı kaldır": revokes an old record of a re-enrolled machine (the server's normal
+    /// revoke; admin). 409 device_online (it connected again) and 403 come as a GatewayError.
+    public func revokeDevice(token: String, deviceId: String) async throws {
+        guard let uuid = UUID(uuidString: deviceId) else {
+            throw GatewayError(.http, 404, "device_not_found", L.t("Cihaz bulunamadı."))
+        }
+        _ = try await sendJSON("POST", "/api/devices/\(uuid.uuidString.lowercased())/revoke", token: token, body: [:])
     }
 
     /// Asks the server to update one device's agent (admin or owner). Throws the

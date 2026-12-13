@@ -545,7 +545,7 @@
     <string name="service_logs_level_warning">Uyarı ve üstü</string>
     <string name="service_logs_repeated">Tekrarlanan: %1$d× %2$s</string>
     <string name="service_logs_truncated">Daha eski kayıtlar gösterilmiyor.</string>
-    <string name="services_no_privilege_windows">Değişiklik için ajanın Windows\'ta yönetici olarak çalışması gerekir.</string>
+    <string name="services_no_privilege_windows">Değişiklik için yönetici yetkisi gerekiyor: o bilgisayardaki WECOMMANDER\'da Ayarlar → Yönetici yardımcısı\'nı kur.</string>
     <string name="service_status_paused">Duraklatıldı</string>
     <string name="service_boot_automatic">Otomatik başlar</string>
     <string name="service_boot_manual">Elle başlatılır</string>
@@ -1059,4 +1059,12 @@
     <string name="downloads_share">Bağlantıyı paylaş</string>
     <string name="downloads_share_help">Bağlantıyı o bilgisayara gönder; her zaman en yeni pakete götürür.</string>
     <string name="downloads_share_subject">WECOMMANDER — %1$s</string>
+    <!-- docs/DEVICE_IDENTITY.md: yeniden kaydedilmiş bir bilgisayarın eski kaydı. -->
+    <string name="superseded_notice">Bu cihaz yeniden kaydedilmiş — eski kayıt</string>
+    <string name="superseded_remove">Eski kaydı kaldır</string>
+    <string name="superseded_remove_title">%1$s eski kaydı kaldırılsın mı?</string>
+    <string name="superseded_remove_body">Bilgisayar yeni kaydıyla bağlı; bu eski kayıt bir günden uzun süredir çevrimdışı. Kaldırınca eski kaydın erişimi iptal edilir (geçmişi denetim kaydında kalır). Bilgisayarın kendisi etkilenmez.</string>
+    <string name="superseded_removed">%1$s eski kaydı kaldırıldı.</string>
+    <string name="superseded_remove_online">Bu cihaz yeniden bağlandı; kaldırılmadı.</string>
+    <string name="update_offline_waiting">Çevrimdışı — güncelleme bağlanınca yapılacak</string>
 </resources>

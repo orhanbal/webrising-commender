@@ -190,6 +190,8 @@ private fun MonitorDevices(
     var powerAsk by remember { mutableStateOf<Pair<FleetItem, PowerAction>?>(null) }
     // "Günlüğü sıfırla" (P6b): the card whose corrupt journal the person wants to reset, until confirmed.
     var journalAsk by remember { mutableStateOf<FleetItem?>(null) }
+    // "Eski kaydı kaldır": the old record the person wants to remove, until confirmed.
+    var removeAsk by remember { mutableStateOf<FleetItem?>(null) }
     var confirmAll by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf(model.fleetFilter) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -255,6 +257,7 @@ private fun MonitorDevices(
                         onOperations = { onOperations(PermissionRef.of(item)) },
                         onPower = if (showsPower(item, state.me?.role)) { action -> powerAsk = item to action } else null,
                         onResetJournal = { journalAsk = item },
+                        onRemoveOld = if (canUpdate) { { removeAsk = item } } else null,
                     )
                 }
             }
@@ -263,6 +266,10 @@ private fun MonitorDevices(
 
     journalAsk?.let { item ->
         JournalResetDialog(item.name, onDismiss = { journalAsk = null }) { model.resetOperationJournal(item.id, item.name) }
+    }
+
+    removeAsk?.let { item ->
+        RemoveOldRecordDialog(item.name, onDismiss = { removeAsk = null }) { model.removeOldRecord(item.id, item.name) }
     }
 
     powerAsk?.let { (item, action) ->
@@ -366,6 +373,8 @@ fun MonitorCard(
     onPower: ((PowerAction) -> Unit)? = null,
     /** "Günlüğü sıfırla" under the red "İşlem günlüğü bozuk" line (P6b); null: the line without the button. */
     onResetJournal: (() -> Unit)? = null,
+    /** "Eski kaydı kaldır" on an old record of a re-enrolled machine (admins); null: the note without the button. */
+    onRemoveOld: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Card(
@@ -462,8 +471,22 @@ fun MonitorCard(
                     )
                 }
             } else {
-                // No agent on an SSH server: no version, no update.
-                UpdateControls(device, device?.agentVersion ?: item.agentVersion, canUpdate, updating, progress, onUpdate)
+                // No agent on an SSH server: no version, no update. An old record or a device offline
+                // for more than 10 minutes never shows a "waiting for the update" bar.
+                val shown = cardUpdate(
+                    item.supersededBy ?: device?.supersededBy,
+                    item.updateOffline || device?.updateOffline == true,
+                    progress, item.online, item.lastSeenAt ?: device?.lastSeenAt, System.currentTimeMillis(),
+                )
+                when (shown) {
+                    CardUpdate.Superseded -> SupersededNotice(device?.agentVersion ?: item.agentVersion, onRemoveOld)
+                    CardUpdate.OfflineWaiting -> UpdateControls(
+                        device, device?.agentVersion ?: item.agentVersion, canUpdate, updating, null, onUpdate, offlineWaiting = true,
+                    )
+                    is CardUpdate.Normal -> UpdateControls(
+                        device, device?.agentVersion ?: item.agentVersion, canUpdate, updating, shown.progress, onUpdate,
+                    )
+                }
             }
             // P6b: a corrupt operation journal blocks new high-risk actions until a person resets it.
             if (!item.isSsh && OperationJournal.isCorrupt(item.operationJournal ?: device?.operationJournal)) {
@@ -721,10 +744,12 @@ fun UpdateControls(
     updating: Boolean,
     progress: UpdateProgress?,
     onUpdate: (Device) -> Unit,
+    /** "Çevrimdışı — güncelleme bağlanınca yapılacak" instead of the button, the bar and "bekleniyor". */
+    offlineWaiting: Boolean = false,
 ) {
-    val pending = progress == null && device?.updateRequestedAt != null
-    val button = updateButton(device, progress)
-    if (agentVersion == null && button == UpdateButton.Hidden && !pending && progress == null) return
+    val pending = !offlineWaiting && progress == null && device?.updateRequestedAt != null
+    val button = if (offlineWaiting) UpdateButton.Hidden else updateButton(device, progress)
+    if (agentVersion == null && button == UpdateButton.Hidden && !pending && progress == null && !offlineWaiting) return
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             agentVersion?.let {
@@ -760,8 +785,49 @@ fun UpdateControls(
                 )
             }
         }
+        if (offlineWaiting) {
+            Text(
+                stringResource(R.string.update_offline_waiting), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         progress?.let { UpdateProgressView(it) }
     }
+}
+
+/** An old record of a machine that enrolled again: the note and, for admins, "Eski kaydı kaldır". */
+@Composable
+fun SupersededNotice(agentVersion: String?, onRemove: (() -> Unit)?) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        agentVersion?.let {
+            Text(
+                stringResource(R.string.agent_version, it), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(stringResource(R.string.superseded_notice), style = MaterialTheme.typography.bodyMedium, color = Brand.Warning)
+        if (onRemove != null) {
+            OutlinedButton(
+                onClick = onRemove,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                modifier = Modifier.height(34.dp),
+            ) { Text(stringResource(R.string.superseded_remove)) }
+        }
+    }
+}
+
+/** The confirmation before "Eski kaydı kaldır". */
+@Composable
+fun RemoveOldRecordDialog(name: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.superseded_remove_title, name)) },
+        text = { Text(stringResource(R.string.superseded_remove_body)) },
+        confirmButton = {
+            TextButton(onClick = { onDismiss(); onConfirm() }) { Text(stringResource(R.string.superseded_remove), color = Brand.Danger) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 @Composable

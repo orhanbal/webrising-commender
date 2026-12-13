@@ -20,7 +20,8 @@
 //   has to run the installer there (or allow root once).
 
 import type { AgentAction } from "./protocol.js";
-import { updateProgress, type UpdateProgress, type UpdateRow } from "./device-update.js";
+import { offlineTooLong, updateProgress, updateWaitsForDevice, type UpdateProgress, type UpdateRow } from "./device-update.js";
+import { supersededBy } from "./device-identity.js";
 import type { PowerView } from "./machine-power.js";
 
 export type FleetDeviceRow = {
@@ -33,6 +34,10 @@ export type FleetDeviceRow = {
   last_seen_at?: Date | string | null;
   /** P6b: "ok" | "corrupt" from the agent's hello (null: older agent). */
   operation_journal?: string | null;
+  /** For `supersededBy` (device-identity.ts); optional for callers that do not need it. */
+  hostname?: string | null;
+  created_at?: Date | string | null;
+  machine_key?: string | null;
 } & Partial<UpdateRow>;
 
 export type FleetHealth = {
@@ -123,6 +128,16 @@ export type FleetItem = {
   health: FleetHealth | null;
   error: string | null;
   update: UpdateProgress | null;
+  /**
+   * Agent only: an update request waits for this device, offline for more
+   * than 10 minutes ("Çevrimdışı — güncelleme bağlanınca yapılacak"; no bar).
+   */
+  updateOffline?: boolean;
+  /**
+   * Agent only: this is an old record of a machine that enrolled again (the
+   * newer record's id); the apps offer "Eski kaydı kaldır". Null otherwise.
+   */
+  supersededBy?: string | null;
   /** ssh only: the computer (WECOMMANDER app) that reaches this server. */
   via?: string | null;
 };
@@ -300,7 +315,16 @@ function shortError(error: unknown) {
 export async function collectFleet(organizationId: string, deps: FleetDeps): Promise<FleetItem[]> {
   const rows = await deps.devices(organizationId);
   const online = await deps.online(rows.map((r) => r.id));
+  const now = deps.now();
+  const superseded = supersededBy(rows, online, now);
   return Promise.all(rows.map(async (row): Promise<FleetItem> => {
+    const stored: UpdateRow = {
+      update_stage: row.update_stage ?? null, update_percent: row.update_percent ?? null,
+      update_message: row.update_message ?? null, update_started_at: row.update_started_at ?? null,
+      update_progress_at: row.update_progress_at ?? null, update_from_version: row.update_from_version ?? null,
+      agent_version: row.agent_version,
+    };
+    const offlineLong = offlineTooLong(online.has(row.id), row.last_seen_at, now);
     const base = {
       kind: "agent" as const,
       id: row.id, name: row.name, platform: row.platform, agentVersion: row.agent_version,
@@ -312,12 +336,9 @@ export async function collectFleet(organizationId: string, deps: FleetDeps): Pro
       ...(row.operation_journal === "ok" || row.operation_journal === "corrupt"
         ? { operationJournal: row.operation_journal as "ok" | "corrupt" } : {}),
       powerOperation: null,
-      update: updateProgress({
-        update_stage: row.update_stage ?? null, update_percent: row.update_percent ?? null,
-        update_message: row.update_message ?? null, update_started_at: row.update_started_at ?? null,
-        update_progress_at: row.update_progress_at ?? null, update_from_version: row.update_from_version ?? null,
-        agent_version: row.agent_version,
-      }),
+      update: updateProgress(stored, now, offlineLong),
+      updateOffline: updateWaitsForDevice(stored, offlineLong, now),
+      supersededBy: superseded.get(row.id) ?? null,
     };
     if (!base.online) return { ...base, status: "offline", health: null, error: null };
     const ask = async (): Promise<FleetItem> => {

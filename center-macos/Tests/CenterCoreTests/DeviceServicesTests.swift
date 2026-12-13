@@ -477,9 +477,9 @@ final class DeviceServicesTests: XCTestCase {
                        "wuauserv: Durmuş · Otomatik başlar")
 
         XCTAssertEqual(DeviceServices.subjectNoPrivilegeText(.device(id: deviceId, name: "pc"), windows: true),
-                       "Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.")
+                       "Değişiklik için yönetici yetkisi gerekiyor: o bilgisayardaki WECOMMANDER'da Ayarlar → Yönetici yardımcısı'nı kur.")
         XCTAssertEqual(DeviceServices.subjectNoPrivilegeText(.device(id: deviceId, name: "pc", platform: "windows")),
-                       "Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.")
+                       "Değişiklik için yönetici yetkisi gerekiyor: o bilgisayardaki WECOMMANDER'da Ayarlar → Yönetici yardımcısı'nı kur.")
         XCTAssertEqual(DeviceServices.subjectNoPrivilegeText(.device(id: deviceId, name: "web")),
                        "Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.")
 

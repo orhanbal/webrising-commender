@@ -6,6 +6,7 @@ mod fs_ops;
 mod hardware_ops;
 mod image_ops;
 mod log_ops;
+mod machine_key;
 mod macos_security;
 mod macos_services;
 mod operation_journal;
@@ -27,6 +28,9 @@ mod system_ops;
 mod task_manager;
 mod terminal;
 mod terminal_history;
+mod windows_helper;
+#[cfg(windows)]
+mod windows_helper_host;
 #[cfg(windows)]
 mod windows_job;
 mod windows_security;
@@ -169,8 +173,37 @@ enum Command {
     },
     #[cfg(windows)]
     Service,
+    /// The admin helper's LocalSystem service (started by the Service
+    /// Control Manager from %ProgramFiles%\WECOMMANDER Helper only).
+    #[cfg(windows)]
+    HelperService,
+    /// Install, update, remove or show the Windows admin helper
+    /// ("Yönetici yardımcısı", docs/AI_PERMISSIONS.md).
+    #[cfg(windows)]
+    Helper {
+        #[command(subcommand)]
+        action: HelperCommand,
+    },
     PrintConfig,
     Doctor,
+}
+
+#[cfg(windows)]
+#[derive(Subcommand)]
+enum HelperCommand {
+    /// (Elevated) copy this exe to %ProgramFiles%\WECOMMANDER Helper, add the
+    /// owner, create or update the service and start it.
+    Install {
+        /// The machine owner's user SID (S-1-5-21-… or S-1-12-1-…).
+        #[arg(long)]
+        owner_sid: String,
+    },
+    /// (Elevated) re-install for the existing owners when installed; else nothing.
+    Update,
+    /// (Elevated) stop and delete the service and remove its folders.
+    Uninstall,
+    /// Print {"installed","running","version","owners"} (no admin needed).
+    Status,
 }
 
 fn print_allowed_roots(roots: &[PathBuf], saved: bool, json: bool) -> Result<()> {
@@ -227,7 +260,14 @@ async fn agent_main() -> Result<()> {
         tracing_subscriber::EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| "info,webrising_commender=info".into()),
     );
-    if matches!(cli.command, Command::McpStdio { .. }) {
+    #[cfg(windows)]
+    let json_stdout = matches!(
+        cli.command,
+        Command::McpStdio { .. } | Command::Helper { .. }
+    );
+    #[cfg(not(windows))]
+    let json_stdout = matches!(cli.command, Command::McpStdio { .. });
+    if json_stdout {
         builder.with_writer(std::io::stderr).init();
     } else {
         builder.init();
@@ -346,6 +386,21 @@ async fn agent_main() -> Result<()> {
         }
         #[cfg(windows)]
         Command::Service => windows_service_host::dispatch(config_path),
+        #[cfg(windows)]
+        Command::HelperService => windows_helper_host::dispatch(),
+        #[cfg(windows)]
+        Command::Helper { action } => {
+            let value = match action {
+                HelperCommand::Install { owner_sid } => {
+                    windows_helper_host::install(Some(&owner_sid))?
+                }
+                HelperCommand::Update => windows_helper_host::update()?,
+                HelperCommand::Uninstall => windows_helper_host::uninstall()?,
+                HelperCommand::Status => windows_helper_host::status().await,
+            };
+            println!("{value}");
+            Ok(())
+        }
         Command::PrintConfig => {
             let config = AgentConfig::load(&config_path)?;
             println!("{}", config.masked_json()?);
@@ -392,7 +447,9 @@ async fn enroll(
             "pairingCode": pairing_code,
             "name": name,
             "hostname": hostname,
-            "platform": platform
+            "platform": platform,
+            // docs/DEVICE_IDENTITY.md: a re-enrolled machine keeps its device record.
+            "machineKey": machine_key::get()
         }))
         .send()
         .await
@@ -674,6 +731,12 @@ async fn connected_loop(
     if root_capable {
         hello_capabilities.push("root-capable".into());
     }
+    // The Windows admin helper answers: service, power and task changes
+    // work without the agent being elevated (windows_helper.rs).
+    #[cfg(windows)]
+    if windows_helper::available().await {
+        hello_capabilities.push("windows-helper".into());
+    }
     if agent_root {
         hello_capabilities.push("agent-root".into());
     }
@@ -706,6 +769,7 @@ async fn connected_loop(
             root_capable,
             agent_root,
             operation_journal: operation_journal.to_owned(),
+            machine_key: machine_key::get(),
         },
     )
     .await?;

@@ -39,6 +39,12 @@ Name: "{group}\WECOMMANDER Panel"; Filename: "https://wecommander.app/dashboard"
 ; One-time elevated migration. Stops/deletes only the known legacy service,
 ; while preserving each user's enrolled device config in AppData.
 Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\Migrate-Legacy-Service.ps1"""; Flags: runhidden waituntilterminated
+; Upgrade: when the admin helper (WECOMMANDER-Helper) is installed, copy the
+; new exe to %ProgramFiles%\WECOMMANDER Helper and restart it for the same
+; owners (helper.json). Does nothing when the helper is not installed.
+Filename: "{app}\webrising-commender.exe"; Parameters: "helper update"; Flags: runhidden waituntilterminated
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\WECOMMANDER-Onboarding.ps1"""; Description: "Cihazımı bağla / Connect my device"; Flags: postinstall skipifsilent nowait runasoriginaluser
 [UninstallRun]
+; Remove the admin helper service and its folders when it exists (a no-op otherwise).
+Filename: "{app}\webrising-commender.exe"; Parameters: "helper uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "remove-admin-helper"
 Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\Uninstall-User-Agent.ps1"""; Flags: runhidden; RunOnceId: "remove-user-agent-task"

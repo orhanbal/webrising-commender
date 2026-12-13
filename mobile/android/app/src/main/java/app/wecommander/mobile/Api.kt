@@ -134,6 +134,15 @@ class Api(base: String, private val token: String? = null) {
     }
 
     /**
+     * "Eski kaydı kaldır": revokes an old record of a re-enrolled machine (the gateway's normal
+     * revoke; admin). 409 device_online (it connected again) and 403 come as [Error.Http].
+     */
+    fun revokeDevice(deviceId: String) {
+        requireId(deviceId)
+        request("POST", "/api/devices/${deviceId.lowercase()}/revoke", JSONObject())
+    }
+
+    /**
      * Canlı Akış: a long poll (the gateway answers within ~25 s, at once when lines exist),
      * so this one call reads for up to 40 s. 403 (not admin/owner) comes as [Error.Http].
      */
@@ -553,6 +562,12 @@ data class Device(
     val update: UpdateProgress? = null,
     /** P6b: "ok" or "corrupt"; null: an older agent or not known. */
     val operationJournal: String? = null,
+    /** When it was last connected (ISO time); null: never or an older gateway. */
+    val lastSeenAt: String? = null,
+    /** An old record of a machine that enrolled again: the newer record's id (docs/DEVICE_IDENTITY.md). */
+    val supersededBy: String? = null,
+    /** An update request waits for this device, offline for more than 10 minutes. */
+    val updateOffline: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = Device(
@@ -574,6 +589,9 @@ data class Device(
             updateRequestedAt = json.optNullable("update_requested_at") ?: json.optNullable("updateRequestedAt"),
             update = json.optJSONObject("update")?.let(UpdateProgress::from),
             operationJournal = json.optNullable("operationJournal"),
+            lastSeenAt = json.optNullable("last_seen_at") ?: json.optNullable("lastSeenAt"),
+            supersededBy = json.optNullable("supersededBy"),
+            updateOffline = json.optBooleanOrNull("updateOffline") ?: false,
         )
     }
 }

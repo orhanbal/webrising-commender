@@ -11,6 +11,12 @@ Transport: JSON messages over authenticated WebSocket.
 {"type":"result","requestId":"...","ok":false,"error":{"code":"...","message":"..."}}
 ```
 
+`hello` may also carry `machineKey` (64 hex characters): the salted SHA-256 of
+the OS machine id, also sent on `POST /api/agent/enroll`. The gateway stores it
+on the device (backfilling older records) and uses it so a machine that
+enrolls again into the same account keeps its device record. See
+[DEVICE_IDENTITY.md](DEVICE_IDENTITY.md).
+
 ## Gateway -> Agent
 
 ```json

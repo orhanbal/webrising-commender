@@ -593,6 +593,32 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * "Eski kaydı kaldır", after the person confirmed it: revokes an old record of a re-enrolled
+     * machine (docs/DEVICE_IDENTITY.md); then reads the devices again.
+     */
+    fun removeOldRecord(deviceId: String, deviceName: String) {
+        val api = store.api() ?: return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { api.revokeDevice(deviceId) }
+                _state.update { it.copy(message = app.getString(R.string.superseded_removed, deviceName)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                when {
+                    e is Api.Error.Unauthorized -> fail(e)
+                    e is Api.Error.Http && e.code == "device_online" ->
+                        _state.update { it.copy(error = app.getString(R.string.superseded_remove_online)) }
+                    e is Api.Error.Http && e.status == 403 -> _state.update { it.copy(error = app.getString(R.string.error_role)) }
+                    else -> _state.update { it.copy(error = errorText(app, e)) }
+                }
+            }
+            sync(full = true)
+            pollMonitor()
+        }
+    }
+
     /** A message from a screen (shown as a snackbar). */
     fun showError(text: String) = _state.update { it.copy(error = text) }
 

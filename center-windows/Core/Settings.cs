@@ -35,6 +35,11 @@ public sealed class Settings
     /// (scheduled task, service, Program Files setup) was already shown.
     /// </summary>
     [JsonPropertyName("legacyCleanupPrompted")] public bool LegacyCleanupPrompted { get; set; }
+    /// <summary>
+    /// The one-time offer to install the Yönetici yardımcısı (admin helper
+    /// service) was answered: installed or "Şimdi değil". Settings still offer it.
+    /// </summary>
+    [JsonPropertyName("adminHelperOfferAnswered")] public bool AdminHelperOfferAnswered { get; set; }
     /// <summary>Terminal text size in points (8–32).</summary>
     [JsonPropertyName("terminalFontSize")] public int TerminalFontSize { get; set; } = 13;
     /// <summary>"dark" or "light".</summary>
