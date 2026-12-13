@@ -417,7 +417,7 @@ public enum Remediations {
     // MARK: actions
 
     /// Approve / reject need an operator or higher (the server checks again); an unknown role is let through.
-    public static func canDecide(role: String?) -> Bool { DeviceWorkspace.allows(role, least: 1) }
+    public static func canDecide(role: String?) -> Bool { DeviceFiles.allows(role, least: 1) }
 
     /// Onayla: a pending proposal whose detail (with a valid stepsHash) is on screen.
     public static func canApprove(_ p: RemediationProposal, role: String?, now: Date) -> Bool {
@@ -551,7 +551,7 @@ public enum Remediations {
 
     /// "Günlüğü sıfırla" is offered to operators and higher on an agent device (not an SSH server).
     public static func canResetJournal(deviceId: String, role: String?) -> Bool {
-        journalResetPath(deviceId: deviceId) != nil && DeviceWorkspace.allows(role, least: 1)
+        journalResetPath(deviceId: deviceId) != nil && DeviceFiles.allows(role, least: 1)
     }
 
     public static var journalTitle: String { L.t("İşlem günlüğü bozuk") }
