@@ -9,6 +9,7 @@ mod agent;
 mod alerts;
 mod api;
 mod containers;
+mod downloads;
 mod embedded;
 mod endpoints;
 mod fleet;
@@ -2267,6 +2268,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     )?;
     let dashboard =
         MenuItem::with_id(app, "dashboard", "Paneli tarayıcıda aç", true, None::<&str>)?;
+    let downloads = MenuItem::with_id(app, "downloads", "Uygulamaları indir", true, None::<&str>)?;
     let notifications = app
         .state::<AppState>()
         .inner
@@ -2296,6 +2298,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &stop_autonomy,
             &PredefinedMenuItem::separator(app)?,
             &dashboard,
+            &downloads,
             &notify_item,
             &PredefinedMenuItem::separator(app)?,
             &agent_item,
@@ -2352,6 +2355,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "dashboard" => {
                 let _ = open_dashboard(app.clone(), None);
+            }
+            // "Uygulamaları indir": the panel opens on its download list.
+            "downloads" => {
+                show_main(app);
+                let _ = app.emit("open-downloads", ());
             }
             "notify" => {
                 let state = app.state::<AppState>();
@@ -2595,6 +2603,10 @@ fn main() {
             endpoints::endpoint_delete,
             endpoints::endpoint_run,
             endpoints::endpoint_test,
+            downloads::downloads_list,
+            downloads::downloads_qr,
+            downloads::downloads_fetch,
+            downloads::downloads_reveal,
             refresh,
             hide_panel,
             default_name,

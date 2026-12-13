@@ -266,6 +266,9 @@ public partial class App
         var whatsNew = new HyperlinkButton { Content = L.T("Yenilikler") };
         whatsNew.Click += (_, _) => { CloseDockPanels(); ShowWhatsNew(); };
         body.Children.Add(whatsNew);
+        var downloads = new HyperlinkButton { Content = L.T("Uygulamaları indir") };
+        downloads.Click += (_, _) => { CloseDockPanels(); AppDownloadsWindow.Show(Settings.Server); };
+        body.Children.Add(downloads);
         return new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 }

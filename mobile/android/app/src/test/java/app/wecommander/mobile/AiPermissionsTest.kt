@@ -207,15 +207,14 @@ class AiPermissionsTest {
     }
 
     @Test
-    fun allowlistNeedsAPatternAndThePassword() {
-        assertFalse(canAddAllowlist("  ", "pw", false))
-        assertFalse(canAddAllowlist("df -h", "", false))
-        assertFalse(canAddAllowlist("df -h", "pw", true))
-        assertTrue(canAddAllowlist(" df -h ", "pw", false))
+    fun allowlistNeedsOnlyAPattern() {
+        assertFalse(canAddAllowlist("  ", false))
+        assertFalse(canAddAllowlist("df -h", true))
+        assertTrue(canAddAllowlist(" df -h ", false))
         assertNull(allowlistPattern("x".repeat(ALLOWLIST_PATTERN_MAX + 1)))
-        val body = allowlistAddBody(" df -h ", "pw")
+        val body = allowlistAddBody(" df -h ")
         assertEquals("df -h", body.getString("pattern"))
-        assertEquals("pw", body.getString("currentPassword"))
+        assertFalse(body.has("currentPassword"))
     }
 
     @Test

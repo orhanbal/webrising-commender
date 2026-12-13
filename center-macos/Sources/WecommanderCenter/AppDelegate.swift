@@ -401,6 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(stop)
         menu.addItem(.separator())
         menu.addItem(item(L.t("Paneli tarayıcıda aç"), #selector(menuDashboard)))
+        menu.addItem(item(L.t("Uygulamaları indir"), #selector(menuAppDownloads)))
         if model.isEmbedded {
             let update = item(model.agentUpdateAvailable ? L.t("Yeni sürüm var — Uygulamayı güncelle") : L.t("Güncellemeleri denetle"), #selector(menuCheckUpdates))
             update.isEnabled = !model.updating
@@ -453,6 +454,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         Task { await servers.toggleTunnel(tunnel) }
     }
     @objc private func menuDashboard() { model.openDashboard() }
+    @objc private func menuAppDownloads() { showAppDownloads() }
+
+    /// "Uygulamaları indir": the other apps' packages, without the website.
+    func showAppDownloads() {
+        AppDownloadsWindow.show(server: model.settings.server, installedVersion: model.appBuild.map(AppVersion.of))
+    }
     @objc private func menuCheckUpdates() { showPanel(); model.updateAgent() }
     @objc private func menuAllowNotifications() { Notifier.openSettings() }
     @objc private func menuToggleNotifications() { model.update { $0.notifications.toggle() } }

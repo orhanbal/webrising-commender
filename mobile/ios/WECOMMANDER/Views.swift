@@ -435,6 +435,13 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    NavigationLink {
+                        PhoneAppDownloadsView()
+                    } label: {
+                        Label(L.t("Uygulamaları indir"), systemImage: "arrow.down.circle")
+                    }
+                }
+                Section {
                     LabeledContent(L.t("Sunucu adresi"), value: model.server)
                     if let url = URL(string: model.server + "/approvals") {
                         Link(L.t("Web panelinde aç"), destination: url)

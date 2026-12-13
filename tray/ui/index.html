@@ -18,6 +18,12 @@
 </div>
 <div id="banner" class="banner" hidden></div>
 <div id="error" class="error" role="alert" hidden></div>
+<!-- "Uygulamaları indir" (downloads.rs): the other WECOMMANDER apps, from the tray menu, Ayarlar or the sign-in page. -->
+<div id="downloadsCard" class="card" hidden>
+  <div class="meta"><strong>Uygulamaları indir</strong><button id="downloadsClose" class="mini">Kapat</button></div>
+  <p class="small muted">Diğer cihazların için WECOMMANDER: doğrulanmış en yeni paketler, doğrudan buradan.</p>
+  <div id="downloadsBody"></div>
+</div>
 
 <section id="signedOut" hidden>
   <h1>Oturum aç</h1>
@@ -27,6 +33,7 @@
   <label for="centerName">Bu bilgisayarın adı</label>
   <input id="centerName" type="text" maxlength="80" autocomplete="off">
   <button id="connect" class="primary">Tarayıcıda oturum aç</button>
+  <p><button id="openDownloadsOut" class="link">Uygulamaları indir</button></p>
 </section>
 
 <section id="linking" hidden>
@@ -570,7 +577,6 @@
           <input type="text" id="permPattern" class="mono grow" placeholder="df -h" maxlength="512" aria-label="Komut kalıbı" autocomplete="off" spellcheck="false">
           <button id="permAdd">Ekle</button>
         </div>
-        <p id="permAddHint" class="small muted" hidden>Eklemek için aşağıya mevcut şifreni yaz.</p>
       </fieldset>
 
       <label id="permPasswordBox" hidden>Mevcut şifren
@@ -613,6 +619,7 @@
     </div>
     <div class="row">
       <button id="openDashboard">Paneli tarayıcıda aç</button>
+      <button id="openDownloads">Uygulamaları indir</button>
       <button id="disconnect" class="danger">Oturumu kapat</button>
     </div>
     <div id="disconnectConfirm" class="card warn" hidden>

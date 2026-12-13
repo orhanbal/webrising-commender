@@ -127,15 +127,15 @@ public class AiPermissionsTests
     }
 
     [Fact]
-    public void AddingACommandNeedsTheCommandAndThePassword()
+    public void AddingACommandNeedsOnlyTheCommand()
     {
-        Assert.False(AiPermissions.CanAdd("df -h", ""));
-        Assert.False(AiPermissions.CanAdd("  ", "pw"));
-        Assert.False(AiPermissions.CanAdd(new string('a', 513), "pw"));
-        Assert.True(AiPermissions.CanAdd("df -h", "pw"));
-        var r = AiPermissions.AddRequest(Ssh(), "  df -h ", "pw");
+        Assert.True(AiPermissions.CanAdd("df -h"));
+        Assert.False(AiPermissions.CanAdd("  "));
+        Assert.False(AiPermissions.CanAdd(null));
+        Assert.False(AiPermissions.CanAdd(new string('a', 513)));
+        var r = AiPermissions.AddRequest(Ssh(), "  df -h ");
         Assert.Equal(("POST", $"/api/ssh-targets/{TargetId}/command-allowlist"), (r.Method, r.Path));
-        Assert.Equal("""{"pattern":"df -h","currentPassword":"pw"}""", r.Body.ToJsonString());
+        Assert.Equal("""{"pattern":"df -h"}""", r.Body.ToJsonString());
         var list = AiPermissions.ParseAllowlist(JsonNode.Parse("""{"items":[{"id":"a1","pattern":"df -h","created_at":"2026-01-01T00:00:00Z"},{"id":"","pattern":"x"},{"pattern":"y"},3]}"""));
         Assert.Equal(new List<AllowlistEntry> { new("a1", "df -h") }, list);
         Assert.Empty(AiPermissions.ParseAllowlist(JsonNode.Parse("{}")));

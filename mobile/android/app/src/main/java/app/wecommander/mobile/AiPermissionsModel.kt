@@ -110,15 +110,15 @@ class AiPermissionsModel(
         }
     }
 
-    /** Ekle: adds at once (not on Kaydet); needs the password. */
-    fun addPattern(pattern: String, password: String, done: (Boolean) -> Unit) {
+    /** Ekle: adds at once (not on Kaydet); needs no password. */
+    fun addPattern(pattern: String, done: (Boolean) -> Unit) {
         val ref = _state.value.ref ?: return
         val api = api() ?: return
-        if (allowlistPattern(pattern) == null || password.isEmpty()) return
+        if (allowlistPattern(pattern) == null) return
         _state.update { it.copy(busy = true, error = null, saved = null) }
         scope.launch {
             val ok = try {
-                io { api.addCommandAllowlist(ref, pattern, password) }
+                io { api.addCommandAllowlist(ref, pattern) }
                 val allow = io { api.commandAllowlist(ref) }
                 _state.update { if (it.ref == ref) it.copy(allowlist = allow) else it }
                 true

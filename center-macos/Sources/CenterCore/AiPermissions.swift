@@ -8,7 +8,8 @@ import CryptoKit
 // allowlist of one agent device or one shared SSH server. Same texts and rules
 // as the web dialog (gateway/ui/src/pages/AiPermissions.tsx), except that the
 // apps sign in as a Center and so ask for the password on every widening
-// change, adding an allowed command included. The Mac and iPhone screens only
+// change. Adding an allowed command needs no password (owner decision,
+// 13 Dec 2026). The Mac and iPhone screens only
 // draw this; the rules, requests and error texts live here and are tested.
 
 /// What the screen edits: an agent device or a shared SSH server.
@@ -285,9 +286,9 @@ public enum AiPermissions {
         return p.isEmpty || p.count > maxPattern ? nil : p
     }
 
-    /// "Ekle" works: a command and the password (adding always widens).
-    public static func canAdd(pattern: String, password: String, busy: Bool = false) -> Bool {
-        !busy && cleanPattern(pattern) != nil && !password.isEmpty
+    /// "Ekle" works with a command alone: adding needs no password.
+    public static func canAdd(pattern: String, busy: Bool = false) -> Bool {
+        !busy && cleanPattern(pattern) != nil
     }
 
     /// What a failed request says on the screen.
@@ -440,9 +441,9 @@ extension GatewayClient {
         return try await items(base + "/command-allowlist", token: token)
     }
 
-    public func addAllowedCommand(token: String, subject: AiPermissionSubject, pattern: String, password: String) async throws {
+    public func addAllowedCommand(token: String, subject: AiPermissionSubject, pattern: String) async throws {
         guard let base = subject.basePath, let p = AiPermissions.cleanPattern(pattern) else { throw Self.invalidRequest }
-        _ = try await sendJSON("POST", base + "/command-allowlist", token: token, body: ["pattern": p, "currentPassword": password])
+        _ = try await sendJSON("POST", base + "/command-allowlist", token: token, body: ["pattern": p])
     }
 
     public func removeAllowedCommand(token: String, subject: AiPermissionSubject, id: String) async throws {

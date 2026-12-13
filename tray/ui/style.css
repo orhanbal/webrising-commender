@@ -326,3 +326,6 @@ div.logtext .warn { color: var(--warn); }
 .remconfirm input { width: 100%; margin: 6px 0; }
 .journal { margin-top: 8px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--danger); }
 .journal .row { margin-top: 6px; }
+
+/* "Uygulamaları indir": the QR code of the short Android link (white, from the gateway). */
+.qr { display: block; margin: 6px 0; border-radius: 4px; background: #fff; }

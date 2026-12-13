@@ -239,8 +239,8 @@ set on the web **Devices** page under *SSH servers* (grouped by the computer the
   `safety_net_allow_power`; the allowlist in `connector_target_command_allowlist`. Unsharing a
   host on the computer deletes them; sharing it again starts at standard / user / safety net on.
 - **Who:** only the owner of that computer (SSH targets are personal), with the admin role, from
-  a browser session (CSRF); widening (full, root, safety net off, power allowed) needs the current
-  password. Audited (`ssh_target.trust_level|run_as|safety_net`, `ssh_command_allowlist.add|
+  a browser session (CSRF) or the signed-in app; widening (full, root, safety net off, power
+  allowed) needs the current password, adding or removing an allowlist command does not. Audited (`ssh_target.trust_level|run_as|safety_net`, `ssh_command_allowlist.add|
   remove`) and widening is e-mailed to admins and owners. REST: `GET /api/ssh-targets`,
   `PUT /api/ssh-targets/:target/trust|run-as|safety-net`, `GET|POST /api/ssh-targets/:target/
   command-allowlist`, `DELETE …/command-allowlist/:id`.

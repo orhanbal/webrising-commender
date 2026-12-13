@@ -6,6 +6,8 @@
  * agent) and `macos-preview-N` (Mac app) releases, so the download page
  * lists the same packages from the same releases.
  */
+import { qrSvg } from "./qr.js";
+
 const releasesPage = "https://github.com/orhanbal/webrising-commender/releases";
 /** The GitHub releases API of the repository (the growth console reads download counts from it too). */
 export const githubReleasesApi = "https://api.github.com/repos/orhanbal/webrising-commender/releases";
@@ -99,4 +101,30 @@ export function peekReleaseTag(): string | null {
 export function peekMacosBuild(): number | null {
   if (!cache || cache.expiresAt <= Date.now()) void getDownloads().catch(() => undefined);
   return cache?.value.macosBuild ?? null;
+}
+
+/** Platforms with a short `/download/<platform>` address and a QR code. */
+export const downloadPlatforms = ["windows", "macos", "linux", "android"] as const;
+export type DownloadPlatform = (typeof downloadPlatforms)[number];
+
+export function parseDownloadPlatform(value: string): DownloadPlatform | null {
+  return (downloadPlatforms as readonly string[]).includes(value) ? value as DownloadPlatform : null;
+}
+
+/** Where `/download/<platform>` sends the browser: the newest verified package, else the releases page. */
+export function downloadLocation(info: ReleaseInfo, platform: DownloadPlatform): string {
+  return info.assets.find(a => a.platform === platform)?.url ?? info.releaseUrl;
+}
+
+const qrCache = new Map<string, string>();
+/**
+ * An SVG QR code of the short public download address of `platform`
+ * (`${publicBaseUrl}/download/<platform>`), shown by the apps so a phone can
+ * scan it. Depends only on the address, so it is cached for the process.
+ */
+export function downloadQrSvg(publicBaseUrl: string, platform: DownloadPlatform): { url: string; svg: string } {
+  const url = `${publicBaseUrl.replace(/\/+$/, "")}/download/${platform}`;
+  let svg = qrCache.get(url);
+  if (!svg) { svg = qrSvg(url); qrCache.set(url, svg); }
+  return { url, svg };
 }

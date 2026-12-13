@@ -184,11 +184,11 @@ final class AiPermissionsTests: XCTestCase {
         let s = subject(kind: .ssh)
         let list = try await client.commandAllowlist(token: "t", subject: s)
         XCTAssertEqual(list, [AllowedCommand(id: entry, pattern: "df -h")])
-        try await client.addAllowedCommand(token: "t", subject: s, pattern: "  uptime ", password: "pw")
+        try await client.addAllowedCommand(token: "t", subject: s, pattern: "  uptime ")
         try await client.removeAllowedCommand(token: "t", subject: s, id: entry)
         XCTAssertEqual(transport.calls.map(\.method), ["GET", "POST", "DELETE"])
         XCTAssertEqual(transport.calls[1].body?["pattern"] as? String, "uptime")
-        XCTAssertEqual(transport.calls[1].body?["currentPassword"] as? String, "pw")
+        XCTAssertNil(transport.calls[1].body?["currentPassword"], "adding needs no password")
         XCTAssertEqual(transport.calls[2].path, "/api/ssh-targets/\(targetId)/command-allowlist/\(entry)")
         do {
             try await client.removeAllowedCommand(token: "t", subject: s, id: "../x")
@@ -197,11 +197,10 @@ final class AiPermissionsTests: XCTestCase {
         XCTAssertEqual(transport.calls.count, 3)
     }
 
-    func testAddingNeedsACommandAndThePassword() {
-        XCTAssertFalse(AiPermissions.canAdd(pattern: "df -h", password: ""))
-        XCTAssertFalse(AiPermissions.canAdd(pattern: "   ", password: "pw"))
-        XCTAssertTrue(AiPermissions.canAdd(pattern: "df -h", password: "pw"))
-        XCTAssertFalse(AiPermissions.canAdd(pattern: "df -h", password: "pw", busy: true))
+    func testAddingNeedsOnlyACommand() {
+        XCTAssertTrue(AiPermissions.canAdd(pattern: "df -h"))
+        XCTAssertFalse(AiPermissions.canAdd(pattern: "   "))
+        XCTAssertFalse(AiPermissions.canAdd(pattern: "df -h", busy: true))
         XCTAssertNil(AiPermissions.cleanPattern(String(repeating: "a", count: 513)))
         XCTAssertEqual(AiPermissions.cleanPattern(String(repeating: "a", count: 512))?.count, 512)
     }

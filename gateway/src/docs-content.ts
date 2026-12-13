@@ -122,6 +122,9 @@ const install = doc({
         ["Linux desktop (x86_64, WebKitGTK 4.1)", "The Linux Management Center: approvals, devices and SSH servers shared with AI", "curl -fsSL https://wecommander.app/install/center.sh | sh"],
       ],
     } },
+    { h3: "From inside the apps" },
+    { p: "Every WECOMMANDER app lists the other apps itself, so you never need this website for it: open Settings (in the tray app, its menu) and choose \u201cDownload the apps\u201d (Uygulamalar\u0131 indir). It shows the Windows, macOS, Linux agent and Android packages of the newest verified release with their size and release, and marks the one for the device you are using. On a computer, Download saves the file into your Downloads folder, and a QR code of https://wecommander.app/download/android lets your phone fetch the Android app. On Android, Download installs the newest APK, and Share link sends a computer's package to that computer. The iPhone app is not downloadable yet; it is installed from a Mac with Xcode until it is in the App Store." },
+    { p: "Short addresses that always point to the newest verified package: https://wecommander.app/download/windows, /download/macos, /download/linux and /download/android." },
     { h2: "Windows" },
     { ol: [
       "Open PowerShell (no administrator window needed) and run the command below, or download the installer from the Download page in the dashboard and double-click it. If Windows asks, choose \u201cRun anyway\u201d.",
@@ -1575,7 +1578,7 @@ const aiPermissions = doc({
       "Full: no per-call approval for any high-risk tool on the device, including Docker container actions and changes to scheduled tasks that run on it. WECOMMANDER's own containers are still never stopped, scheduled tasks on SSH servers still need an approval, and the safety net still applies. When a time-limited full trust expires, the device returns to standard.",
     ] },
     { h2: "Allowed commands" },
-    { p: "Under standard trust, routine commands can run without asking. Add patterns in the device's AI permissions (admin, browser session only). The rules are strict and fail closed:" },
+    { p: "Under standard trust, routine commands can run without asking. Add patterns in the device's AI permissions (admin, in the browser or the signed-in desktop and phone apps; no password needed, every change is audited; never an AI client or API key). The rules are strict and fail closed:" },
     { ul: [
       "Only process_exec is ever allowed this way; tasks, terminals, deletes and kills always need approval.",
       "A pattern matches when its words are an exact prefix of the command's words: systemctl status matches systemctl status nginx but not systemctl stop nginx.",

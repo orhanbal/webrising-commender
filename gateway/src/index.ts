@@ -44,7 +44,7 @@ import {
 } from "./billing.js";
 import { auditRetentionDays, db, housekeeping, migrate, ready } from "./db.js";
 import { getPublicPlans, publicPaddleConfig, createPaddleCheckout, createPaddlePortal, consumePaddleWebhook, syncPlanCatalog } from "./paddle.js";
-import { getDownloads, peekMacosBuild, peekReleaseTag } from "./downloads.js";
+import { downloadLocation, downloadQrSvg, getDownloads, parseDownloadPlatform, peekMacosBuild, peekReleaseTag } from "./downloads.js";
 import { fleetHealth, hasCapability, sshFleetHealth, installerAction, releaseBuild, updateAvailable, updateVia } from "./fleet.js";
 import { appReport, UPDATE_COLUMNS, updateProgress, updateRunning, publishUpdateLine, storeUpdateAvailable } from "./device-update.js";
 import { readLive } from "./live-activity.js";
@@ -660,14 +660,14 @@ function canChangePermissions(principal: Principal) {
 }
 
 /** Who may change a command allowlist: a browser session, or the signed-in
- *  desktop app — where adding a command (which widens what AI may run without
- *  approval) needs the current password, as raising trust does. Removing
- *  one only narrows. Never an AI client or API key. */
-async function allowlistChangeAllowed(principal: Principal, adding: boolean, password: string | undefined) {
+ *  desktop/phone app (Management Center). Adding and removing need no
+ *  password (owner decision, 13 Dec 2026): the person is already signed in
+ *  and every change is audited. Never an AI client or API key. Raising trust
+ *  still needs the password (trustRaiseNeedsPassword). */
+function allowlistChangeAllowed(principal: Principal) {
   if (principal.authKind === "session" && principal.userId) return "ok";
-  if (principal.authKind !== "center" || !principal.userId) return "browser_session_required";
-  if (!adding) return "ok";
-  return (await reauthenticated(principal.userId, password)) ? "ok" : "reauthentication_failed";
+  if (principal.authKind === "center" && principal.userId) return "ok";
+  return "browser_session_required";
 }
 
 const TRUST_ORDER = { strict: 0, standard: 1, full: 2 } as const;
@@ -1112,12 +1112,22 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (req.method === "GET" && url.pathname === "/api/public/downloads") {
       return void json(res,200,await getDownloads());
     }
-    // A short address to type on a phone: the newest verified Android APK.
-    if (req.method === "GET" && url.pathname === "/download/android") {
-      const downloads = await getDownloads();
-      const apk = downloads.assets.find(a => a.platform === "android");
-      res.writeHead(302, { ...securityHeaders(), "location": apk?.url ?? downloads.releaseUrl, "cache-control": "no-store" });
+    // Short addresses to type on a phone or scan: the newest verified package
+    // of each platform (/download/android|windows|macos|linux).
+    const shortDownload = req.method === "GET" ? /^\/download\/([a-z]+)$/.exec(url.pathname) : null;
+    const shortPlatform = shortDownload ? parseDownloadPlatform(shortDownload[1] ?? "") : null;
+    if (shortPlatform) {
+      res.writeHead(302, { ...securityHeaders(), "location": downloadLocation(await getDownloads(), shortPlatform), "cache-control": "no-store" });
       return void res.end();
+    }
+    // The QR code of such a short address, shown by the apps' download screens.
+    const qrDownload = req.method === "GET" ? /^\/api\/public\/download-qr\/([a-z]+)\.svg$/.exec(url.pathname) : null;
+    if (qrDownload) {
+      const platform = parseDownloadPlatform(qrDownload[1] ?? "");
+      if (!platform) return void json(res, 404, { error: "unknown_platform" });
+      res.writeHead(200, { ...securityHeaders(), "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=3600",
+        "content-security-policy": "default-src 'none'; frame-ancestors 'none'" });
+      return void res.end(downloadQrSvg(publicBaseUrl, platform).svg);
     }
     if (req.method === "GET" && url.pathname === "/api/public/partner-program") {
       return void json(res,200,{program:publicProgram()});
@@ -5492,8 +5502,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const entryId = sshTargetMatch[3];
       // Changes: a browser session, or the signed-in desktop app for trust,
       // run as and the safety net (widening always needs the password there).
-      // The command allowlist stays browser-only. No AI client or API key.
-      // The password check for adding an allowed command comes below.
+      // The command allowlist: a browser session or the signed-in app, no
+      // password needed (currentPassword from older apps is ignored). Never an
+      // AI client or API key.
       if (req.method !== "GET" && !canChangePermissions(principal!)) {
         return void json(res, 403, { error: "browser_session_required" });
       }
@@ -5511,13 +5522,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       if (what === "command-allowlist") {
         if (req.method === "DELETE") {
-          const allowed = await allowlistChangeAllowed(principal!, false, undefined);
+          const allowed = allowlistChangeAllowed(principal!);
           if (allowed !== "ok") return void json(res, 403, { error: allowed });
         }
         if (req.method === "POST" && !entryId) {
-          const body = z.object({ pattern: z.string().max(512), currentPassword: z.string().min(1).max(256).optional() })
+          const body = z.object({ pattern: z.string().max(512), currentPassword: z.string().max(256).optional() })
             .parse(await readJson(req));
-          const allowed = await allowlistChangeAllowed(principal!, true, body.currentPassword);
+          const allowed = allowlistChangeAllowed(principal!);
           if (allowed !== "ok") return void json(res, 403, { error: allowed });
           const pattern = normalizePattern(body.pattern);
           if (!pattern) return void json(res, 400, { error: "pattern_not_allowed" });
@@ -5759,8 +5770,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
 
     // Per-device allowlist of routine commands that skip per-call approval.
-    // Reading needs admin; changing it needs an admin *browser session*, so an
-    // AI client or automation token can never widen its own permissions.
+    // Reading needs admin; changing it needs an admin browser session or the
+    // signed-in app (no password), so an AI client or automation token can
+    // never widen its own permissions.
     const allowlistMatchRoute = url.pathname.match(
       /^\/api\/devices\/([0-9a-f-]{36})\/command-allowlist(?:\/([0-9a-f-]{36}))?$/i,
     );
@@ -5784,13 +5796,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         return void json(res, 200, { items: rows.rows });
       }
       if (req.method === "DELETE") {
-        const allowed = await allowlistChangeAllowed(principal!, false, undefined);
+        const allowed = allowlistChangeAllowed(principal!);
         if (allowed !== "ok") return void json(res, 403, { error: allowed });
       }
       if (req.method === "POST" && !entryId) {
-        const body = z.object({ pattern: z.string().max(512), currentPassword: z.string().min(1).max(256).optional() })
+        const body = z.object({ pattern: z.string().max(512), currentPassword: z.string().max(256).optional() })
           .parse(await readJson(req));
-        const allowed = await allowlistChangeAllowed(principal!, true, body.currentPassword);
+        const allowed = allowlistChangeAllowed(principal!);
         if (allowed !== "ok") return void json(res, 403, { error: allowed });
         const pattern = normalizePattern(body.pattern);
         if (!pattern) return void json(res, 400, { error: "pattern_not_allowed" });
