@@ -241,5 +241,35 @@ public class AlertsTests
         Assert.Equal("""{"push":false}""", Alerts.PreferencesBody(push: false).ToJsonString());
         Assert.Equal("""{"email":true,"minSeverity":"critical"}""", Alerts.PreferencesBody(email: true, minSeverity: "critical").ToJsonString());
         Assert.Equal("/api/alerts?state=open&limit=100", Alerts.ListPath("open", null, 100));
+        Assert.Equal("""{"endpointCheckId":"9999aaaa-0000-4000-8000-000000000001","minutes":480}""",
+            Alerts.EndpointMuteBody("9999AAAA-0000-4000-8000-000000000001", 480).ToJsonString());
+        Assert.Equal("""{"endpointCheckId":"c1","minutes":43200}""", Alerts.EndpointMuteBody("c1", 999_999).ToJsonString());
+    }
+
+    [Fact]
+    public void EndpointCheckMutesAreListedByNameAndQuietOnlyThatCheck()
+    {
+        var settings = AlertJson.Settings("""
+            {"rules":[],"targets":[{"kind":"agent","deviceId":"d1","name":"venture","rules":[],"mutedUntil":null}],
+             "mutes":[{"id":"m1","deviceId":null,"sshTargetId":null,"endpointCheckId":"9999aaaa-0000-4000-8000-000000000001",
+                       "targetName":"API sağlık","until":"2026-12-12T20:00:00.000Z","createdBy":"admin@example.test"},
+                      {"id":"m2","deviceId":null,"sshTargetId":null,"endpointCheckId":"9999aaaa-0000-4000-8000-000000000002",
+                       "targetName":"","until":"2026-12-12T20:00:00.000Z"}],
+             "workspaceMutedUntil":null,"preferences":{"push":true,"email":false,"minSeverity":"warning"},"canEdit":true}
+            """)!;
+        var mute = settings.Mutes[0];
+        Assert.True(mute.IsEndpoint);
+        Assert.False(mute.IsWorkspace);
+        Assert.Equal("Uç nokta: API sağlık", Alerts.MuteName(mute));
+        Assert.Equal("Uç nokta: Bu uç nokta artık yok.", Alerts.MuteName(settings.Mutes[1]));
+        var endpoint = Item("e1", rule: "endpoint_down", device: null);
+        endpoint.EndpointCheckId = "9999AAAA-0000-4000-8000-000000000001";
+        Assert.True(Alerts.IsMuted(endpoint, settings, Now));
+        Assert.False(Alerts.ShouldNotify(endpoint, settings, Now));
+        Assert.False(Alerts.IsMuted(endpoint, settings, DateTimeOffset.Parse("2026-12-12T20:00:01Z")));
+        var other = Item("e2", rule: "endpoint_down", device: null);
+        other.EndpointCheckId = "9999aaaa-0000-4000-8000-000000000003";
+        Assert.False(Alerts.IsMuted(other, settings, Now));
+        Assert.False(Alerts.IsMuted(Item("d"), settings, Now), "a check's mute does not quiet a device");
     }
 }

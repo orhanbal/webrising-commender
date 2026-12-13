@@ -1085,8 +1085,8 @@ export async function migrate() {
       created_at timestamptz not null default now(),
       check (not (device_id is not null and ssh_target_id is not null))
     );
-    create unique index if not exists alert_mutes_scope_uidx
-      on alert_mutes(organization_id,(coalesce(device_id::text,'')),(coalesce(ssh_target_id,'')));
+    -- alert_mutes' unique index (alert_mutes_target_uidx) is made below, once
+    -- endpoint_checks exists: a mute may name an endpoint check too.
     create table if not exists alert_preferences (
       user_id uuid not null references users(id) on delete cascade,
       organization_id uuid not null references organizations(id) on delete cascade,
@@ -1171,6 +1171,15 @@ export async function migrate() {
       check (num_nonnulls(device_id, ssh_target_id, endpoint_check_id) = 1);
     create index if not exists alert_events_endpoint_idx
       on alert_events(endpoint_check_id) where endpoint_check_id is not null;
+    -- A mute names a device, an SSH server, an endpoint check or (none) the workspace.
+    alter table alert_mutes add column if not exists endpoint_check_id uuid references endpoint_checks(id) on delete cascade;
+    alter table alert_mutes drop constraint if exists alert_mutes_check;
+    alter table alert_mutes drop constraint if exists alert_mutes_target_check;
+    alter table alert_mutes add constraint alert_mutes_target_check
+      check (num_nonnulls(device_id, ssh_target_id, endpoint_check_id) <= 1);
+    drop index if exists alert_mutes_scope_uidx;
+    create unique index if not exists alert_mutes_target_uidx
+      on alert_mutes(organization_id,(coalesce(device_id::text,'')),(coalesce(ssh_target_id,'')),(coalesce(endpoint_check_id::text,'')));
 
     -- B03 (docs/OPERATION_STATE_MACHINE.md): every approval-gated high-risk
     -- operation and its delivery state (operations.ts). The id is a UUIDv7 made

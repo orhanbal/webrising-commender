@@ -2619,6 +2619,8 @@ fn main() {
             endpoints::endpoint_detail,
             endpoints::endpoint_save,
             endpoints::endpoint_set_enabled,
+            endpoints::endpoint_mute,
+            endpoints::endpoint_unmute,
             endpoints::endpoint_delete,
             endpoints::endpoint_run,
             endpoints::endpoint_test,

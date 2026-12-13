@@ -3,7 +3,8 @@
 // checks local HTTP, TCP and TLS servers on the agent's machine (a self-signed
 // certificate: tls_untrusted with its expiry, and a tls_expiry alert); the
 // scheduler runs a new check by itself; endpoint_down opens after 2 failures
-// and resolves on the first success; results, Dene (not stored), pause,
+// and resolves on the first success; muting one check (it keeps running and
+// its alerts open, nothing is sent; admin only, audited); results, Dene (not stored), pause,
 // delete, the 50-check limit, RBAC (a viewer reads only), an older agent
 // (agent_update_required), endpoint_checks_list and incident_context over MCP.
 //
@@ -153,7 +154,7 @@ try {
     name: "E2E web", kind: "http", target: `http://127.0.0.1:${webPort}/health`, via: viaDevice, intervalSeconds: 60, timeoutMs: 5000,
     http: { method: "GET", expectStatus: "2xx", contains: "healthy", followRedirects: true } } })).check;
   createdChecks.push(web1.id);
-  assert.deepEqual(Object.keys(web1).sort(), ["createdAt", "enabled", "http", "id", "intervalSeconds", "kind", "last", "name", "openAlert",
+  assert.deepEqual(Object.keys(web1).sort(), ["createdAt", "enabled", "http", "id", "intervalSeconds", "kind", "last", "muteId", "mutedUntil", "name", "openAlert",
     "state", "target", "timeoutMs", "tlsWarnDays", "updatedAt", "uptime24h", "via"]);
   assert.deepEqual(web1.via, viaDevice);
   assert.equal(web1.state, "unknown");
@@ -206,6 +207,40 @@ try {
   const results = await ok(`/api/endpoint-checks/${web1.id}/results?hours=24`, { headers: viewer });
   assert.deepEqual(results.results.map((r) => r.ok), [true, false, false, true], "newest first");
   console.log("endpoint-e2e: resolved on the first success; incident_context shows the failures and the recovery");
+
+  // 5b. Mute one check: admin only; it keeps running and its alert still opens (claimed, nothing sent); listed with its name; unmuted.
+  assert.equal((await request("/api/alert-settings/mutes", { method: "POST", headers: viewer, body: { endpointCheckId: web1.id, minutes: 60 } })).status, 403);
+  const checkMute = await ok("/api/alert-settings/mutes", { method: "POST", body: { endpointCheckId: web1.id, minutes: 60 } });
+  assert.equal(checkMute.endpointCheckId, web1.id);
+  assert.ok(Date.parse(checkMute.until) > Date.now() + 55 * 60_000);
+  const mutedListed = (await ok("/api/endpoint-checks", { headers: viewer })).checks.find((c) => c.id === web1.id);
+  assert.deepEqual([mutedListed.mutedUntil, mutedListed.muteId], [checkMute.until, checkMute.id]);
+  const mutedSettings = await ok("/api/alert-settings", { headers: viewer });
+  assert.deepEqual(mutedSettings.mutes.filter((m) => m.endpointCheckId === web1.id).map((m) => [m.id, m.targetName, m.deviceId, m.sshTargetId]),
+    [[checkMute.id, "E2E web", null, null]]);
+  assert.equal(mutedSettings.workspaceMutedUntil, null, "a check's mute is not the workspace's");
+  const unknownCheck = await request("/api/alert-settings/mutes", { method: "POST", body: { endpointCheckId: crypto.randomUUID(), minutes: 60 } });
+  assert.deepEqual([unknownCheck.status, unknownCheck.body.error], [404, "check_not_found"]);
+  healthy = false;
+  await ok(`/api/endpoint-checks/${web1.id}/run`, { method: "POST" });
+  await ok(`/api/endpoint-checks/${web1.id}/run`, { method: "POST" });
+  const mutedDown = await openDown();
+  assert.ok(mutedDown, "a muted check's alert still opens");
+  const claimed = (await db.query("select notified_state from alert_events where id=$1", [mutedDown.id])).rows[0];
+  assert.equal(claimed.notified_state, "open", "its notification was claimed (and skipped), not left for later");
+  await ok(`/api/alert-settings/mutes/${checkMute.id}`, { method: "DELETE" });
+  const unmutedCheck = (await ok(`/api/endpoint-checks/${web1.id}`)).check;
+  assert.deepEqual([unmutedCheck.mutedUntil, unmutedCheck.muteId], [null, null]);
+  healthy = true;
+  await ok(`/api/endpoint-checks/${web1.id}/run`, { method: "POST" });
+  assert.equal((await ok(`/api/alerts/${mutedDown.id}`)).state, "resolved");
+  const muteAudit = (await db.query(
+    "select tool,detail from audit_logs where organization_id=$1 and tool in ('alerts.mute','alerts.unmute') and created_at > now() - interval '10 minutes'",
+    [organizationId])).rows;
+  for (const tool of ["alerts.mute", "alerts.unmute"]) {
+    assert.ok(muteAudit.some((r) => r.tool === tool && String(r.detail).includes(web1.id)), `${tool} audited with the check`);
+  }
+  console.log("endpoint-e2e: muted one check: it kept running, its alert opened quietly; listed as \"E2E web\"; unmuted; audited");
 
   // 6. TCP and TLS checks through the device.
   const tcpCheck = (await ok("/api/endpoint-checks", { method: "POST", body: { name: "E2E tcp", kind: "tcp", target: `127.0.0.1:${tcpPort}`, via: viaDevice } })).check;
@@ -305,9 +340,11 @@ try {
     console.log(`endpoint-e2e: network and security ok for a viewer (${network.ports.ports.length} ports, tls_certificates ${tls.status}); other workspace 404; older agent agent_update_required`);
   }
 
-  // 12. Delete: gone, audited.
+  // 12. Delete: gone, audited; a deleted check's mute goes with it.
+  await ok("/api/alert-settings/mutes", { method: "POST", body: { endpointCheckId: tcpCheck.id, minutes: 30 } });
   for (const id of createdChecks.splice(0)) assert.deepEqual(await ok(`/api/endpoint-checks/${id}`, { method: "DELETE" }), { ok: true });
   assert.equal((await request(`/api/endpoint-checks/${web1.id}`)).status, 404);
+  assert.equal((await db.query("select count(*)::int as n from alert_mutes where endpoint_check_id=$1", [tcpCheck.id])).rows[0].n, 0);
   const audit = (await db.query(
     "select tool from audit_logs where organization_id=$1 and tool like 'app.endpoint_check_%' and created_at > now() - interval '10 minutes'", [organizationId])).rows;
   for (const tool of ["app.endpoint_check_create", "app.endpoint_check_update", "app.endpoint_check_delete", "app.endpoint_check_run", "app.endpoint_check_test"]) {

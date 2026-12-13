@@ -118,6 +118,7 @@ struct EndpointsPage: View {
                         EndpointKindBadge(kind: check.kind)
                         Text(EndpointChecks.stateText(check.state)).font(.caption)
                             .foregroundStyle(EndpointColors.state(check.state))
+                        if check.isMuted(now: app.now) { EndpointMutedBadge(until: check.mutedUntil, now: app.now) }
                     }
                     Text(check.target).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
@@ -235,6 +236,20 @@ enum EndpointColors {
     }
 }
 
+/// "Sessizde": the check's alerts open but send no push or e-mail until the mute ends.
+struct EndpointMutedBadge: View {
+    let until: Date?
+    let now: Date
+    var body: some View {
+        Text(L.t("Sessizde"))
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(LiveColors.warning)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(LiveColors.warning.opacity(0.7)))
+            .help(until.map { ServerAlerts.mutedUntilText($0, now: now) } ?? "")
+    }
+}
+
 struct EndpointKindBadge: View {
     let kind: String
     var body: some View {
@@ -259,6 +274,18 @@ struct EndpointDetailSheet: View {
     @State private var running = false
     @State private var ran: EndpointResult?
     @State private var runError: String?
+    /// After "Sessize al" / "Sessizliği kaldır" here (nil: as the list said).
+    @State private var mute: EndpointMute?
+    @State private var muting = false
+    @State private var customMute = false
+    @State private var customHours = 2
+
+    private var mutedUntil: Date? {
+        let until: Date? = mute != nil ? mute?.until : check.mutedUntil
+        guard let until, until > app.now else { return nil }
+        return until
+    }
+    private var muteId: String? { mute != nil ? mute?.id : check.muteId }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -285,6 +312,7 @@ struct EndpointDetailSheet: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(alert.severity == ServerAlerts.critical ? LiveColors.danger : LiveColors.warning)
             }
+            muteRow
             if let ran {
                 Text(L.f("Şimdi denendi: {0}", EndpointChecks.resultText(ran)))
                     .font(.callout).foregroundStyle(ran.ok ? LiveColors.success : LiveColors.danger)
@@ -334,6 +362,71 @@ struct EndpointDetailSheet: View {
         .padding(14)
         .frame(minWidth: 680, idealWidth: 780, minHeight: 480, idealHeight: 620)
         .task { await load() }
+    }
+
+    /// "Sessize al" (1 / 8 / 24 saat, Özel) or "Sessizliği kaldır"; admins only.
+    @ViewBuilder
+    private var muteRow: some View {
+        if let until = mutedUntil {
+            HStack(spacing: 8) {
+                Text(L.f("{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.", ServerAlertContexts.timeText(until, now: app.now)))
+                    .font(.callout).foregroundStyle(LiveColors.warning).fixedSize(horizontal: false, vertical: true)
+                if canEdit, let id = muteId {
+                    Button(L.t("Sessizliği kaldır")) { Task { await unmute(id) } }.disabled(muting)
+                }
+            }
+        } else if canEdit {
+            HStack(spacing: 8) {
+                Menu(L.t("Sessize al")) {
+                    ForEach(ServerAlerts.muteChoices, id: \.self) { minutes in
+                        Button(ServerAlerts.muteChoiceText(minutes)) { Task { await muteFor(minutes) } }
+                    }
+                    Button(L.t("Özel")) { customMute = true }
+                }
+                .fixedSize()
+                .disabled(muting)
+                .help(L.t("Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez."))
+                if customMute {
+                    Stepper(value: $customHours, in: 1...(ServerAlerts.maxMuteMinutes / 60)) { Text(L.f("{0} saat", customHours)) }
+                        .fixedSize()
+                    Button(L.t("Sessize al")) { Task { await muteFor(customHours * 60) } }.disabled(muting)
+                }
+            }
+        }
+    }
+
+    private func muteFor(_ minutes: Int) async {
+        guard let token = app.token else { return }
+        let gateway = app.gateway
+        muting = true
+        defer { muting = false }
+        do {
+            mute = try await gateway.muteEndpointCheck(token: token, id: check.id, minutes: minutes)
+            customMute = false
+            runError = nil
+            changed()
+        } catch let error as GatewayError {
+            runError = EndpointChecks.errorText(code: error.code, field: error.field, fallback: error.message)
+        } catch {
+            runError = error.localizedDescription
+        }
+    }
+
+    private func unmute(_ id: String) async {
+        guard let token = app.token else { return }
+        let gateway = app.gateway
+        muting = true
+        defer { muting = false }
+        do {
+            try await gateway.removeServerAlertMute(token: token, id: id)
+            mute = EndpointMute()
+            runError = nil
+            changed()
+        } catch let error as GatewayError {
+            runError = EndpointChecks.errorText(code: error.code, field: error.field, fallback: error.message)
+        } catch {
+            runError = error.localizedDescription
+        }
     }
 
     private var viaText: String {

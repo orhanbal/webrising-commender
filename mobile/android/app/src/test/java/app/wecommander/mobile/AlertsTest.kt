@@ -236,6 +236,32 @@ class AlertsTest {
     }
 
     @Test
+    fun endpointCheckMutes() {
+        val s = parseAlertSettings(
+            JSONObject(
+                """{"rules":[],"targets":[],"workspaceMutedUntil":null,"canEdit":true,"preferences":{},
+                  "mutes":[{"id":"m1","deviceId":null,"sshTargetId":null,"endpointCheckId":"9999aaaa-0000-4000-8000-000000000001",
+                            "targetName":"API sağlık","until":"2026-12-12T20:00:00.000Z","createdBy":"admin@example.test"}]}""",
+            ),
+        )
+        val mute = s.mutes.single()
+        assertTrue(mute.isEndpoint)
+        assertFalse("a check's mute is not the workspace's", mute.isWorkspace)
+        assertEquals("API sağlık", mute.targetName)
+        val endpoint = item("9", rule = "endpoint_down", deviceId = null).copy(endpointCheckId = "9999AAAA-0000-4000-8000-000000000001")
+        assertTrue(alertMuted(endpoint, s, now))
+        assertFalse(alertNotifies(endpoint, s, now))
+        assertFalse(alertMuted(endpoint.copy(endpointCheckId = "9999aaaa-0000-4000-8000-000000000002"), s, now))
+        assertFalse("devices are not muted by a check's mute", alertMuted(item("10"), s, now))
+        assertFalse(alertMuted(endpoint, s, parseTime("2026-12-12T20:00:01Z")))
+        assertEquals(
+            JSONObject("""{"endpointCheckId":"9999aaaa-0000-4000-8000-000000000001","minutes":480}""").toString(),
+            endpointMuteBody("9999AAAA-0000-4000-8000-000000000001", 480).toString(),
+        )
+        assertEquals(ALERT_MUTE_MAX_MINUTES, endpointMuteBody("c", 999_999).getInt("minutes"))
+    }
+
+    @Test
     fun requestBodies() {
         val device = PermissionRef(PermissionKind.Device, "11111111-1111-1111-1111-11111111ABCD")
         val ssh = PermissionRef(PermissionKind.Ssh, "ssh-0123456789abcdef01234567")

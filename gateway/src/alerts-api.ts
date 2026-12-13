@@ -2,7 +2,8 @@
 //
 // Every member (viewer and up) reads alerts and may acknowledge one:
 // acknowledging only says "someone is on it" and changes nothing on a machine
-// (audited). Admins change rules and mutes (audited). Everyone sets their own
+// (audited). Admins change rules and mutes (audited). A mute names a device,
+// an SSH server, one endpoint check or (none of them) the whole workspace. Everyone sets their own
 // notification preferences. Everything is scoped to the caller's workspace;
 // an SSH server's alerts are visible only to the person whose computer shares
 // it (as the SSH server itself is, targets_list).
@@ -144,9 +145,12 @@ export async function getAlert(query: Query, organizationId: string, userId: str
 const muteSchema = z.object({
   deviceId: z.string().uuid().optional(),
   sshTargetId: z.string().regex(/^ssh-[0-9a-f]{24}$/).optional(),
+  /** One endpoint check: it keeps running and its alerts open; only push and e-mail stay quiet. */
+  endpointCheckId: z.string().uuid().optional(),
   /** 1 minute to 30 days. */
   minutes: z.number().int().min(1).max(43_200),
-}).strict().refine((v) => !(v.deviceId && v.sshTargetId), "deviceId or sshTargetId, not both");
+}).strict().refine((v) => [v.deviceId, v.sshTargetId, v.endpointCheckId].filter(Boolean).length <= 1,
+  "one of deviceId, sshTargetId or endpointCheckId, not more");
 
 const preferencesSchema = z.object({
   push: z.boolean().optional(),
@@ -176,6 +180,11 @@ async function deviceInOrg(query: Query, organizationId: string, deviceId: strin
   return Boolean(r.rowCount);
 }
 
+async function checkInOrg(query: Query, organizationId: string, checkId: string) {
+  const r = await query("select 1 from endpoint_checks where id=$1 and organization_id=$2", [checkId, organizationId]);
+  return Boolean(r.rowCount);
+}
+
 type OverrideRow = { device_id: string | null; ssh_target_id: string | null; rule: string; enabled: boolean | null;
   threshold: number | null; clear_below: number | null; samples: number | null; updated_by: string; updated_at: string };
 
@@ -198,15 +207,16 @@ function effective(org: Map<string, OverrideRow>, target?: Map<string, OverrideR
 
 async function settings(ctx: AlertsContext, principal: Principal, userId: string | null) {
   const org = principal.organizationId;
-  const [devices, ssh, overrides, mutes, prefs] = await Promise.all([
+  const [devices, ssh, overrides, mutes, prefs, checks] = await Promise.all([
     ctx.query("select id,name from devices where organization_id=$1 and revoked_at is null order by name, created_at", [org]),
     userId ? ctx.query(
       `select t.target_id,t.name from connector_targets t join management_centers c on c.id=t.center_id and c.revoked_at is null
         where t.organization_id=$1 and c.user_id=$2::uuid order by t.name, t.target_id`, [org, userId]) : Promise.resolve({ rows: [], rowCount: 0 }),
     ctx.query("select device_id,ssh_target_id,rule,enabled,threshold,clear_below,samples,updated_by,updated_at from alert_rule_overrides where organization_id=$1", [org]),
-    ctx.query("select id,device_id,ssh_target_id,until,created_by from alert_mutes where organization_id=$1 and until>now() order by until", [org]),
+    ctx.query("select id,device_id,ssh_target_id,endpoint_check_id,until,created_by from alert_mutes where organization_id=$1 and until>now() order by until", [org]),
     userId ? ctx.query("select push,email,min_severity from alert_preferences where user_id=$1 and organization_id=$2", [userId, org])
       : Promise.resolve({ rows: [], rowCount: 0 }),
+    ctx.query("select id,name from endpoint_checks where organization_id=$1", [org]),
   ]);
   const sshIds = new Set(ssh.rows.map((r: any) => r.target_id as string));
   const orgLayer = new Map<string, OverrideRow>();
@@ -222,10 +232,13 @@ async function settings(ctx: AlertsContext, principal: Principal, userId: string
   const names = new Map<string, string>([
     ...devices.rows.map((d: any): [string, string] => [`d:${d.id}`, d.name]),
     ...ssh.rows.map((t: any): [string, string] => [`s:${t.target_id}`, t.name]),
+    ...checks.rows.map((c: any): [string, string] => [`e:${c.id}`, c.name]),
   ]);
+  const muteKey = (m: any) => m.device_id ? `d:${m.device_id}` : m.ssh_target_id ? `s:${m.ssh_target_id}`
+    : m.endpoint_check_id ? `e:${m.endpoint_check_id}` : null;
   const visibleMutes = mutes.rows.filter((m: any) => !m.ssh_target_id || sshIds.has(m.ssh_target_id));
-  const muteOf = (key: string) => visibleMutes.find((m: any) => (m.device_id ? `d:${m.device_id}` : m.ssh_target_id ? `s:${m.ssh_target_id}` : null) === key);
-  const orgMute = visibleMutes.find((m: any) => !m.device_id && !m.ssh_target_id);
+  const muteOf = (key: string) => visibleMutes.find((m: any) => muteKey(m) === key);
+  const orgMute = visibleMutes.find((m: any) => muteKey(m) === null);
   const pref = prefs.rows[0];
   return {
     rules: effective(orgLayer),
@@ -235,11 +248,14 @@ async function settings(ctx: AlertsContext, principal: Principal, userId: string
       ...ssh.rows.map((t: any) => ({ kind: "ssh", deviceId: null, sshTargetId: t.target_id, name: t.name,
         rules: effective(orgLayer, targetLayers.get(`s:${t.target_id}`), true), mutedUntil: iso(muteOf(`s:${t.target_id}`)?.until) })),
     ],
-    mutes: visibleMutes.map((m: any) => ({
-      id: m.id, deviceId: m.device_id ?? null, sshTargetId: m.ssh_target_id ?? null,
-      targetName: m.device_id ? names.get(`d:${m.device_id}`) ?? "" : m.ssh_target_id ? names.get(`s:${m.ssh_target_id}`) ?? "" : "",
-      until: iso(m.until), createdBy: m.created_by,
-    })),
+    mutes: visibleMutes.map((m: any) => {
+      const key = muteKey(m);
+      return {
+        id: m.id, deviceId: m.device_id ?? null, sshTargetId: m.ssh_target_id ?? null, endpointCheckId: m.endpoint_check_id ?? null,
+        targetName: key ? names.get(key) ?? "" : "",
+        until: iso(m.until), createdBy: m.created_by,
+      };
+    }),
     workspaceMutedUntil: iso(orgMute?.until),
     preferences: { push: pref?.push ?? true, email: pref?.email ?? false, minSeverity: pref?.min_severity ?? "warning" },
     canEdit: roleAtLeast(principal, "admin"),
@@ -373,33 +389,37 @@ export async function handleAlerts(method: string, url: URL, principal: Principa
     try { body = muteSchema.parse(await readBody()); } catch (error) { return bad(error); }
     const deviceId = body.deviceId?.toLowerCase() ?? null;
     const sshTargetId = body.sshTargetId ?? null;
+    const endpointCheckId = body.endpointCheckId?.toLowerCase() ?? null;
     if (deviceId && !(await deviceInOrg(ctx.query, org, deviceId))) return { status: 404, body: { error: "device_not_found" } };
     if (sshTargetId && !(await sshVisible(ctx.query, org, userId, sshTargetId))) return { status: 404, body: { error: "target_not_found" } };
+    if (endpointCheckId && !(await checkInOrg(ctx.query, org, endpointCheckId))) return { status: 404, body: { error: "check_not_found" } };
     const saved = await ctx.query(
-      `insert into alert_mutes(organization_id,device_id,ssh_target_id,until,created_by)
-       values($1,$2,$3,now()+($4::int * interval '1 minute'),$5)
-       on conflict (organization_id,(coalesce(device_id::text,'')),(coalesce(ssh_target_id,''))) do update set
+      `insert into alert_mutes(organization_id,device_id,ssh_target_id,endpoint_check_id,until,created_by)
+       values($1,$2,$3,$4,now()+($5::int * interval '1 minute'),$6)
+       on conflict (organization_id,(coalesce(device_id::text,'')),(coalesce(ssh_target_id,'')),(coalesce(endpoint_check_id::text,''))) do update set
          until=excluded.until, created_by=excluded.created_by, created_at=now()
        returning id,until`,
-      [org, deviceId, sshTargetId, body.minutes, (principal.email || principal.actor).slice(0, 200)],
+      [org, deviceId, sshTargetId, endpointCheckId, body.minutes, (principal.email || principal.actor).slice(0, 200)],
     );
     const row = saved.rows[0];
     await ctx.audit(principal, deviceId, "alerts.mute", "medium", "success",
-      JSON.stringify({ minutes: body.minutes, ...(sshTargetId ? { target: sshTargetId } : {}), ...(!deviceId && !sshTargetId ? { scope: "workspace" } : {}) }));
-    return { status: 200, body: { id: row.id, deviceId, sshTargetId, until: iso(row.until) } };
+      JSON.stringify({ minutes: body.minutes, ...(sshTargetId ? { target: sshTargetId } : {}), ...(endpointCheckId ? { check: endpointCheckId } : {}),
+        ...(!deviceId && !sshTargetId && !endpointCheckId ? { scope: "workspace" } : {}) }));
+    return { status: 200, body: { id: row.id, deviceId, sshTargetId, endpointCheckId, until: iso(row.until) } };
   }
 
   const mute = mutePath.exec(path);
   if (method === "DELETE" && mute) {
     if (!roleAtLeast(principal, "admin")) return forbidden("admin");
     const id = mute[1]!.toLowerCase();
-    const found = (await ctx.query("select device_id,ssh_target_id from alert_mutes where id=$1 and organization_id=$2", [id, org])).rows[0];
+    const found = (await ctx.query("select device_id,ssh_target_id,endpoint_check_id from alert_mutes where id=$1 and organization_id=$2", [id, org])).rows[0];
     if (!found || (found.ssh_target_id && !(await sshVisible(ctx.query, org, userId, found.ssh_target_id)))) {
       return { status: 404, body: { error: "mute_not_found" } };
     }
     await ctx.query("delete from alert_mutes where id=$1 and organization_id=$2", [id, org]);
     await ctx.audit(principal, found.device_id ?? null, "alerts.unmute", "medium", "success",
-      JSON.stringify({ mute: id, ...(found.ssh_target_id ? { target: found.ssh_target_id } : {}) }));
+      JSON.stringify({ mute: id, ...(found.ssh_target_id ? { target: found.ssh_target_id } : {}),
+        ...(found.endpoint_check_id ? { check: found.endpoint_check_id } : {}) }));
     return { status: 200, body: { ok: true } };
   }
 

@@ -733,6 +733,14 @@
     <string name="endpoints_deleted">%1$s deleted.</string>
     <string name="endpoints_paused_done">%1$s paused; it won\'t be checked.</string>
     <string name="endpoints_resumed">%1$s resumed.</string>
+    <string name="endpoints_mute">Mute</string>
+    <string name="endpoints_unmute">Unmute</string>
+    <string name="endpoints_muted_badge">Muted</string>
+    <string name="endpoints_muted_until">Muted until %1$s: no phone notification or e-mail.</string>
+    <string name="endpoints_mute_help">The check keeps running and its alerts still open, but no phone notification or e-mail is sent until the mute ends.</string>
+    <string name="endpoints_muted_done">%1$s muted.</string>
+    <string name="endpoints_unmuted_done">%1$s unmuted.</string>
+    <string name="alerts_mute_endpoint">Endpoint: %1$s</string>
     <string name="endpoints_empty">No endpoints yet. Add a website, API or port; it\'s checked regularly and an alert opens when something\'s wrong.</string>
     <string name="endpoints_gone">This endpoint no longer exists.</string>
     <string name="endpoints_details">Details</string>

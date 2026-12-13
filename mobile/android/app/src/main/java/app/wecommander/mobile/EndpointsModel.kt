@@ -179,6 +179,40 @@ class EndpointsModel(
         }
     }
 
+    // ---- mute / unmute (alert-settings mutes with endpointCheckId) ----
+
+    /** Sessize al: the check keeps running and its alerts open; no push or e-mail until then. */
+    fun mute(check: EndpointCheck, minutes: Int) = muteChange(check) {
+        it.addAlertMute(endpointMuteBody(check.id, minutes))
+        app.getString(R.string.endpoints_muted_done, check.name)
+    }
+
+    /** Sessizliği kaldır. */
+    fun unmute(check: EndpointCheck) {
+        val muteId = check.muteId ?: return
+        muteChange(check) {
+            it.removeAlertMute(muteId)
+            app.getString(R.string.endpoints_unmuted_done, check.name)
+        }
+    }
+
+    private fun muteChange(check: EndpointCheck, send: (Api) -> String) {
+        val api = api() ?: return
+        if (check.id in _state.value.busy) return
+        _state.update { it.copy(busy = it.busy + check.id) }
+        scope.launch {
+            try {
+                val done = io { send(api) }
+                _state.update { it.copy(message = done) }
+                load()
+            } catch (e: Exception) {
+                if (e is Api.Error.Unauthorized) unauthorized(e)
+                else _state.update { it.copy(message = text(e)) }
+            }
+            _state.update { it.copy(busy = it.busy - check.id) }
+        }
+    }
+
     fun delete(check: EndpointCheck) {
         val api = api() ?: return
         if (check.id in _state.value.busy) return

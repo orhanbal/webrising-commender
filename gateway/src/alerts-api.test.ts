@@ -13,6 +13,8 @@ const EVENT_A = "11111111-1111-4111-8111-111111111111";
 const EVENT_B = "22222222-2222-4222-8222-222222222222";
 const RESOLVED_A = "33333333-3333-4333-8333-333333333333";
 const DEVICE_A = "44444444-4444-4444-8444-444444444444";
+const CHECK_A = "88888888-8888-4888-8888-888888888888";
+const CHECK_MUTE = "99999999-9999-4999-8999-999999999999";
 
 type Event = { id: string; organization_id: string; device_id: string | null; ssh_target_id: string | null; state: string; rule: string };
 
@@ -46,6 +48,21 @@ function fakeDb() {
       return { rows: ok ? [{}] : [], rowCount: ok ? 1 : 0 };
     }
     if (/returning push,email,min_severity/.test(text)) return { rows: [{ push: values[2] ?? true, email: values[3] ?? false, min_severity: values[4] ?? "warning" }], rowCount: 1 };
+    if (/from endpoint_checks where id=\$1 and organization_id=\$2/.test(text)) {
+      const ok = values[0] === CHECK_A && values[1] === ORG_A;
+      return { rows: ok ? [{}] : [], rowCount: ok ? 1 : 0 };
+    }
+    if (/select id,name from endpoint_checks where organization_id=\$1/.test(text)) {
+      return values[0] === ORG_A ? { rows: [{ id: CHECK_A, name: "API sağlık" }], rowCount: 1 } : { rows: [], rowCount: 0 };
+    }
+    if (/from alert_mutes where organization_id=\$1 and until>now\(\)/.test(text)) {
+      return values[0] === ORG_A ? { rows: [{ id: CHECK_MUTE, device_id: null, ssh_target_id: null, endpoint_check_id: CHECK_A,
+        until: "2026-12-12T18:00:00Z", created_by: "admin@example.test" }], rowCount: 1 } : { rows: [], rowCount: 0 };
+    }
+    if (/from alert_mutes where id=\$1 and organization_id=\$2/.test(text)) {
+      const ok = values[0] === CHECK_MUTE && values[1] === ORG_A;
+      return { rows: ok ? [{ device_id: null, ssh_target_id: null, endpoint_check_id: CHECK_A }] : [], rowCount: ok ? 1 : 0 };
+    }
     if (/insert into alert_mutes/.test(text)) return { rows: [{ id: "66666666-6666-4666-8666-666666666666", until: "2026-12-12T11:00:00Z" }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
   };
@@ -58,13 +75,14 @@ function principal(role: Role, org = ORG_A, over: Partial<Principal> = {}): Prin
 
 async function call(method: string, path: string, who: Principal, body: unknown = undefined, db = fakeDb()) {
   const audits: string[] = [];
+  const details: string[] = [];
   const reply = await handleAlerts(method, new URL("http://x" + path), who, async () => body, {
     query: db.query,
     userId: async (p) => p.userId ?? null,
-    audit: async (_p, _d, tool, _r, outcome) => { audits.push(`${tool}:${outcome}`); },
+    audit: async (_p, _d, tool, _r, outcome, detail) => { audits.push(`${tool}:${outcome}`); details.push(detail); },
     sampleNow: async (options) => ({ ran: true, ...options }),
   });
-  return { status: reply?.status, body: reply?.body as any, audits, db };
+  return { status: reply?.status, body: reply?.body as any, audits, details, db };
 }
 
 test("viewers read alerts of their own workspace only", async () => {
@@ -140,6 +158,38 @@ test("rules and mutes need admin; preferences are the caller's own; the sample r
   assert.equal((await call("POST", "/api/alerts/sample-round", principal("owner"))).status, 403);
   const sampled = await call("POST", "/api/alerts/sample-round", control, { deep: true });
   assert.deepEqual(sampled.body, { ran: true, deep: true });
+});
+
+test("one endpoint check can be muted and unmuted (admin, audited) and the list names it", async () => {
+  for (const role of ["viewer", "operator"] as const) {
+    assert.equal((await call("POST", "/api/alert-settings/mutes", principal(role), { endpointCheckId: CHECK_A, minutes: 60 })).status, 403);
+    assert.equal((await call("DELETE", `/api/alert-settings/mutes/${CHECK_MUTE}`, principal(role))).status, 403);
+  }
+  const mute = await call("POST", "/api/alert-settings/mutes", principal("admin"), { endpointCheckId: CHECK_A, minutes: 480 });
+  assert.equal(mute.status, 200);
+  assert.deepEqual(mute.body, { id: "66666666-6666-4666-8666-666666666666", deviceId: null, sshTargetId: null, endpointCheckId: CHECK_A,
+    until: "2026-12-12T11:00:00.000Z" });
+  const insert = mute.db.queries.find((q) => /insert into alert_mutes/.test(q.text))!;
+  assert.deepEqual(insert.values.slice(0, 5), [ORG_A, null, null, CHECK_A, 480]);
+  assert.match(insert.text, /coalesce\(endpoint_check_id::text,''\)/, "one mute per check: a new one replaces it");
+  assert.deepEqual(mute.audits, ["alerts.mute:success"]);
+  assert.deepEqual(JSON.parse(mute.details[0]!), { minutes: 480, check: CHECK_A });
+
+  const other = await call("POST", "/api/alert-settings/mutes", principal("owner", ORG_B), { endpointCheckId: CHECK_A, minutes: 60 });
+  assert.deepEqual([other.status, other.body.error], [404, "check_not_found"], "another workspace's check");
+  const both = await call("POST", "/api/alert-settings/mutes", principal("admin"), { endpointCheckId: CHECK_A, deviceId: DEVICE_A, minutes: 60 });
+  assert.equal(both.status, 400, "one target at a time");
+
+  const settings = await call("GET", "/api/alert-settings", principal("viewer"));
+  assert.deepEqual(settings.body.mutes, [{ id: CHECK_MUTE, deviceId: null, sshTargetId: null, endpointCheckId: CHECK_A, targetName: "API sağlık",
+    until: "2026-12-12T18:00:00.000Z", createdBy: "admin@example.test" }]);
+  assert.equal(settings.body.workspaceMutedUntil, null, "a check's mute is not the workspace's");
+
+  const unmuted = await call("DELETE", `/api/alert-settings/mutes/${CHECK_MUTE}`, principal("owner"));
+  assert.deepEqual([unmuted.status, unmuted.body], [200, { ok: true }]);
+  assert.deepEqual(unmuted.audits, ["alerts.unmute:success"]);
+  assert.deepEqual(JSON.parse(unmuted.details[0]!), { mute: CHECK_MUTE, check: CHECK_A });
+  assert.ok(unmuted.db.queries.some((q) => /delete from alert_mutes where id=\$1/.test(q.text)));
 });
 
 test("settings: effective rules for the workspace and per target, mutes and my preferences", async () => {

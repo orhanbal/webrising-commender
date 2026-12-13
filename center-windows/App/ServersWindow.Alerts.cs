@@ -404,7 +404,7 @@ public sealed partial class ServersWindow
             var line = new Grid { ColumnSpacing = 12 };
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var who = mute.IsWorkspace ? L.T("Tüm çalışma alanı") : mute.TargetName;
+            var who = Alerts.MuteName(mute);
             line.Children.Add(new TextBlock
             {
                 Text = who + " · " + (mute.Until is { } u ? Alerts.MutedUntilText(u, now) : ""),

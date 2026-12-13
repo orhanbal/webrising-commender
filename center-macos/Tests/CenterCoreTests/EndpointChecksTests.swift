@@ -21,7 +21,7 @@ final class EndpointChecksTests: XCTestCase {
            "createdAt":"2026-12-12T10:00:00.000Z","updatedAt":"2026-12-12T10:05:00.000Z",
            "last":{"checkId":"c-2","at":"2026-12-12T10:06:00.000Z","ok":true,"latencyMs":120.4,"status":200,
                    "tlsExpiresAt":"2027-01-23T00:00:00.000Z","tlsIssuer":"R11","tlsSubject":"CN=example.com"},
-           "state":"up","uptime24h":0.995,"openAlert":null},
+           "state":"up","uptime24h":0.995,"openAlert":null,"mutedUntil":"2026-12-12T20:00:00.000Z","muteId":"m-1"},
           {"id":"c-1","name":"db","kind":"tcp","target":"10.0.0.5:5432","via":{"kind":"device","id":"dev-1"},
            "intervalSeconds":60,"timeoutMs":5000,"enabled":true,"tlsWarnDays":14,
            "last":{"checkId":"c-1","at":"2026-12-12T10:06:00.000Z","ok":false,"latencyMs":null,"error":"timeout"},
@@ -58,6 +58,34 @@ final class EndpointChecksTests: XCTestCase {
         XCTAssertEqual(web.last?.tlsIssuer, "R11")
         XCTAssertEqual(web.uptime24h, 0.995)
         XCTAssertNotNil(web.tlsExpiresAt)
+        XCTAssertEqual(web.muteId, "m-1")
+        let mutedUntil = try XCTUnwrap(web.mutedUntil)
+        XCTAssertTrue(web.isMuted(now: mutedUntil.addingTimeInterval(-1)))
+        XCTAssertFalse(web.isMuted(now: mutedUntil.addingTimeInterval(1)))
+        XCTAssertNil(db.mutedUntil)
+        XCTAssertNil(db.muteId)
+        XCTAssertFalse(db.isMuted(now: mutedUntil))
+    }
+
+    func testMutesOneCheck() async throws {
+        let checkId = "9999aaaa-0000-4000-8000-000000000001"
+        let fake = FakeTransport { _ in
+            (200, "{\"id\":\"m-1\",\"deviceId\":null,\"sshTargetId\":null,\"endpointCheckId\":\"\(checkId)\",\"until\":\"2026-12-12T20:00:00.000Z\"}")
+        }
+        let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
+        let mute = try await client.muteEndpointCheck(token: "t", id: checkId.uppercased(), minutes: 480)
+        XCTAssertEqual(mute.id, "m-1")
+        XCTAssertNotNil(mute.until)
+        XCTAssertEqual(fake.calls.map(\.method), ["POST"])
+        XCTAssertEqual(fake.calls.map(\.path), ["/api/alert-settings/mutes"])
+        XCTAssertEqual(fake.calls.first?.body as NSDictionary?, ["endpointCheckId": checkId, "minutes": 480] as NSDictionary)
+        XCTAssertEqual(EndpointChecks.parseMute(nil), EndpointMute())
+        do {
+            _ = try await client.muteEndpointCheck(token: "t", id: "../x", minutes: 60)
+            XCTFail("expected a refusal")
+        } catch let error as GatewayError {
+            XCTAssertEqual(error.code, "invalid_request")
+        }
     }
 
     func testParsesOddValuesWithoutFailing() {

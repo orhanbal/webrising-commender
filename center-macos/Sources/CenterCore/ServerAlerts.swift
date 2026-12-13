@@ -183,14 +183,17 @@ public struct ServerAlertMute: Decodable, Equatable, Identifiable, Sendable {
     public var targetName: String
     public var until: Date?
     public var createdBy: String?
+    /// One endpoint check (Uç noktalar): `targetName` is the check's name.
+    public var endpointCheckId: String?
 
     public init(id: String, deviceId: String? = nil, sshTargetId: String? = nil, targetName: String = "",
-                until: Date? = nil, createdBy: String? = nil) {
+                until: Date? = nil, createdBy: String? = nil, endpointCheckId: String? = nil) {
         self.id = id; self.deviceId = deviceId; self.sshTargetId = sshTargetId; self.targetName = targetName
-        self.until = until; self.createdBy = createdBy
+        self.until = until; self.createdBy = createdBy; self.endpointCheckId = endpointCheckId
     }
 
-    public var isWorkspace: Bool { deviceId == nil && sshTargetId == nil }
+    public var isWorkspace: Bool { deviceId == nil && sshTargetId == nil && endpointCheckId == nil }
+    public var isEndpoint: Bool { endpointCheckId != nil }
 }
 
 public struct ServerAlertPreferences: Decodable, Equatable, Sendable {
@@ -484,6 +487,19 @@ public enum ServerAlerts {
         return body
     }
 
+    /// POST /api/alert-settings/mutes for one endpoint check: it keeps running and its alerts
+    /// still open; only push and e-mail stay quiet until then.
+    public static func endpointMuteBody(checkId: String, minutes: Int) -> [String: Any] {
+        ["endpointCheckId": checkId.lowercased(), "minutes": min(max(minutes, 1), maxMuteMinutes)]
+    }
+
+    /// The Alarm settings mute list's name: the whole workspace, an endpoint check or a device/server.
+    public static func muteName(_ mute: ServerAlertMute) -> String {
+        if mute.isWorkspace { return L.t("Tüm çalışma alanı") }
+        if mute.isEndpoint { return L.f("Uç nokta: {0}", mute.targetName.isEmpty ? L.t("Bu uç nokta artık yok.") : mute.targetName) }
+        return mute.targetName
+    }
+
     public static func preferencesBody(push: Bool? = nil, email: Bool? = nil, minSeverity: String? = nil) -> [String: Any] {
         var body: [String: Any] = [:]
         if let push { body["push"] = push }
@@ -498,6 +514,9 @@ public enum ServerAlerts {
         guard let settings else { return false }
         if let w = settings.workspaceMutedUntil, w > now { return true }
         if let t = settings.target(of: item)?.mutedUntil, t > now { return true }
+        if let check = item.endpointCheckId?.lowercased() {
+            return settings.mutes.contains { ($0.until ?? .distantPast) > now && $0.endpointCheckId?.lowercased() == check }
+        }
         return false
     }
 

@@ -2245,5 +2245,14 @@
  "{0} kaldırılsın mı?": "{0} entfernen?",
  "Öneriler · {0}": "Vorschläge · {0}",
  "Bu cihaz için yapay zekânın önerdiği düzeltmeler": "Von der KI vorgeschlagene Korrekturen für dieses Gerät",
- "Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.": "Nur ein Administrator kann den Vorschlag genehmigen; Sie können ihn ablehnen."
+ "Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.": "Nur ein Administrator kann den Vorschlag genehmigen; Sie können ihn ablehnen.",
+ "Sessize al": "Stummschalten",
+ "Sessizliği kaldır": "Stummschaltung aufheben",
+ "Sessizde": "Stumm",
+ "Özel": "Eigene",
+ "{0} sessize alınsın": "{0} stummschalten",
+ "{0} için sessizlik kaldırıldı.": "Stummschaltung für {0} aufgehoben.",
+ "Uç nokta: {0}": "Endpunkt: {0}",
+ "Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez.": "Die Prüfung läuft weiter und ihre Alarme werden weiterhin ausgelöst, aber bis zum Ende der Stummschaltung werden keine Telefonbenachrichtigungen oder E-Mails gesendet.",
+ "{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.": "Stumm bis {0}: keine Telefonbenachrichtigung und keine E-Mail."
 }

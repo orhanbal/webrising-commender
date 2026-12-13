@@ -78,8 +78,11 @@ public sealed class AlertMute
     [JsonPropertyName("targetName")] public string TargetName { get; set; } = "";
     [JsonPropertyName("until")] public DateTimeOffset? Until { get; set; }
     [JsonPropertyName("createdBy")] public string? CreatedBy { get; set; }
+    /// <summary>One endpoint check (Uç noktalar): <see cref="TargetName"/> is the check's name.</summary>
+    [JsonPropertyName("endpointCheckId")] public string? EndpointCheckId { get; set; }
 
-    [JsonIgnore] public bool IsWorkspace => DeviceId is null && SshTargetId is null;
+    [JsonIgnore] public bool IsWorkspace => DeviceId is null && SshTargetId is null && EndpointCheckId is null;
+    [JsonIgnore] public bool IsEndpoint => EndpointCheckId is not null;
 }
 
 public sealed class AlertPreferences
@@ -306,6 +309,22 @@ public static class Alerts
         return body;
     }
 
+    /// <summary>
+    /// POST /api/alert-settings/mutes for one endpoint check: it keeps running and
+    /// its alerts still open; only push and e-mail stay quiet until then.
+    /// </summary>
+    public static JsonObject EndpointMuteBody(string checkId, int minutes) => new()
+    {
+        ["endpointCheckId"] = checkId.ToLowerInvariant(),
+        ["minutes"] = Math.Clamp(minutes, 1, MaxMuteMinutes),
+    };
+
+    /// <summary>The Alarm settings mute list's name: the whole workspace, an endpoint check or a device/server.</summary>
+    public static string MuteName(AlertMute mute) =>
+        mute.IsWorkspace ? L.T("Tüm çalışma alanı")
+        : mute.IsEndpoint ? L.F("Uç nokta: {0}", mute.TargetName.Length > 0 ? mute.TargetName : L.T("Bu uç nokta artık yok."))
+        : mute.TargetName;
+
     public static JsonObject PreferencesBody(bool? push = null, bool? email = null, string? minSeverity = null)
     {
         var body = new JsonObject();
@@ -317,11 +336,13 @@ public static class Alerts
 
     // ---- notification filter ----
 
-    /// <summary>Muted: the whole workspace or this device or server, until a time still ahead.</summary>
+    /// <summary>Muted: the whole workspace or this device, server or endpoint check, until a time still ahead.</summary>
     public static bool IsMuted(AlertItem item, AlertSettings? settings, DateTimeOffset now)
     {
         if (settings is null) return false;
         if (settings.WorkspaceMutedUntil is { } w && w > now) return true;
+        if (item.EndpointCheckId is { } check)
+            return settings.Mutes.Any(m => m.Until is { } u && u > now && string.Equals(m.EndpointCheckId, check, StringComparison.OrdinalIgnoreCase));
         return settings.TargetOf(item)?.MutedUntil is { } t && t > now;
     }
 

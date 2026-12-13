@@ -2245,5 +2245,14 @@
  "{0} kaldırılsın mı?": "Supprimer {0} ?",
  "Öneriler · {0}": "Propositions · {0}",
  "Bu cihaz için yapay zekânın önerdiği düzeltmeler": "Corrections proposées par l’IA pour cet appareil",
- "Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.": "Seul un administrateur peut approuver la proposition ; vous pouvez la refuser."
+ "Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.": "Seul un administrateur peut approuver la proposition ; vous pouvez la refuser.",
+ "Sessize al": "Mettre en sourdine",
+ "Sessizliği kaldır": "Réactiver les notifications",
+ "Sessizde": "En sourdine",
+ "Özel": "Personnalisé",
+ "{0} sessize alınsın": "Mettre {0} en sourdine",
+ "{0} için sessizlik kaldırıldı.": "{0} n'est plus en sourdine.",
+ "Uç nokta: {0}": "Point de terminaison : {0}",
+ "Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez.": "Le contrôle continue de s'exécuter et ses alertes s'ouvrent toujours, mais aucune notification sur le téléphone ni aucun e-mail n'est envoyé avant la fin de la sourdine.",
+ "{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.": "En sourdine jusqu'au {0} : ni notification sur le téléphone ni e-mail."
 }

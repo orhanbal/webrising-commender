@@ -85,6 +85,22 @@ public sealed partial class ServersWindow
         Child = new TextBlock { Text = Endpoints.KindText(kind), FontSize = 11, FontWeight = FontWeights.SemiBold },
     };
 
+    /// <summary>"Sessizde": no push or e-mail for this check's alerts until the mute ends.</summary>
+    private static Border MutedBadge(EndpointCheck check)
+    {
+        var badge = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 1, 6, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            BorderBrush = new SolidColorBrush(FleetWarning),
+            BorderThickness = new Thickness(1),
+            Child = new TextBlock { Text = L.T("Sessizde"), FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(FleetWarning) },
+        };
+        if (check.MutedUntil is { } until) ToolTipService.SetToolTip(badge, Alerts.MutedUntilText(until, DateTimeOffset.UtcNow));
+        return badge;
+    }
+
     private static string ViaText(EndpointVia via)
     {
         if (!via.IsDevice) return L.T("Ağ geçidinden");
@@ -214,6 +230,7 @@ public sealed partial class ServersWindow
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         head.Children.Add(new TextBlock { Text = check.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(KindBadge(check.Kind));
+        if (check.IsMuted(now)) head.Children.Add(MutedBadge(check));
         text.Children.Add(head);
         text.Children.Add(new TextBlock { Text = check.Target, FontFamily = MonoFont, FontSize = 12, Foreground = Secondary, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true });
         var meta = new List<string> { Endpoints.StateText(check.State) };
@@ -266,6 +283,49 @@ public sealed partial class ServersWindow
         await AfterEndpointChange(saved.Id);
     }
 
+    /// <summary>Sessize al: 1 / 8 / 24 saat or a custom number of hours; the check keeps running.</summary>
+    private async Task MuteEndpoint(EndpointCheck check)
+    {
+        var content = new StackPanel { Spacing = 8 };
+        content.Children.Add(new TextBlock
+        {
+            Text = L.T("Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez."),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var choices = new RadioButtons();
+        foreach (var minutes in Alerts.MuteChoices) choices.Items.Add(Alerts.MuteChoiceText(minutes));
+        choices.Items.Add(L.T("Özel"));
+        choices.SelectedIndex = 0;
+        var custom = new NumberBox
+        {
+            Header = L.T("Saat (en çok 720)"), Value = 2, Minimum = 1, Maximum = Alerts.MaxMuteMinutes / 60,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact, Width = 160, Visibility = Visibility.Collapsed,
+        };
+        choices.SelectionChanged += (_, _) => custom.Visibility = choices.SelectedIndex == Alerts.MuteChoices.Length ? Visibility.Visible : Visibility.Collapsed;
+        content.Children.Add(choices);
+        content.Children.Add(custom);
+        var dialog = Dialog(L.F("{0} sessize alınsın", check.Name), content, L.T("Sessize al"));
+        if (await ShowDialog(dialog) != ContentDialogResult.Primary) return;
+        int minutes;
+        if (choices.SelectedIndex >= 0 && choices.SelectedIndex < Alerts.MuteChoices.Length) minutes = Alerts.MuteChoices[choices.SelectedIndex];
+        else if (!double.IsNaN(custom.Value)) minutes = (int)Math.Round(custom.Value * 60);
+        else return;
+        if (ScheduledCredentials() is not { } c) return;
+        await c.Gateway.AddAlertMuteAsync(c.Token, Alerts.EndpointMuteBody(check.Id, minutes));
+        Show(L.F("{0} sessize alındı.", check.Name), InfoBarSeverity.Success);
+        await AfterEndpointChange(check.Id);
+    }
+
+    /// <summary>Sessizliği kaldır.</summary>
+    private async Task UnmuteEndpoint(EndpointCheck check)
+    {
+        if (check.MuteId is not { } muteId) return;
+        if (ScheduledCredentials() is not { } c) return;
+        await c.Gateway.RemoveAlertMuteAsync(c.Token, muteId);
+        Show(L.F("{0} için sessizlik kaldırıldı.", check.Name), InfoBarSeverity.Success);
+        await AfterEndpointChange(check.Id);
+    }
+
     private async Task DeleteEndpoint(EndpointCheck check)
     {
         var dialog = Dialog(L.F("{0} silinsin mi?", check.Name), new TextBlock { Text = L.T("Kontrol ve sonuçları silinir; bu geri alınamaz."), TextWrapping = TextWrapping.Wrap }, L.T("Sil"));
@@ -311,6 +371,14 @@ public sealed partial class ServersWindow
         };
         if (check.Last is { } last) facts.Add(L.F("Son sonuç: {0}", Endpoints.ResultSummary(last)));
         body.Children.Add(new TextBlock { Text = string.Join(" · ", facts), Foreground = Secondary, TextWrapping = TextWrapping.Wrap });
+        if (check.IsMuted(now) && check.MutedUntil is { } mutedUntil)
+            body.Children.Add(new InfoBar
+            {
+                IsOpen = true,
+                IsClosable = false,
+                Severity = InfoBarSeverity.Warning,
+                Message = L.F("{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.", mutedUntil.ToLocalTime().ToString("g", L.Culture)),
+            });
         if (check.OpenAlert is { } alert)
             body.Children.Add(new InfoBar
             {
@@ -398,6 +466,10 @@ public sealed partial class ServersWindow
             actions.Add(run);
             actions.Add(ActionButton(check.Enabled ? L.T("Duraklat") : L.T("Sürdür"), check.Enabled ? IconName.Stop : IconName.Play,
                 () => _ = Endpoint(() => SetEndpointEnabled(check, !check.Enabled))));
+            if (check.IsMuted(now) && check.MuteId is not null)
+                actions.Add(ActionButton(L.T("Sessizliği kaldır"), IconName.Notification, () => _ = Endpoint(() => UnmuteEndpoint(check))));
+            else
+                actions.Add(ActionButton(L.T("Sessize al"), IconName.Clock, () => _ = Endpoint(() => MuteEndpoint(check))));
             actions.Add(ActionButton(L.T("Düzenle"), IconName.Edit, () => _ = Endpoint(() => EditEndpoint(check))));
             actions.Add(ActionButton(L.T("Sil"), IconName.Delete, () => _ = Endpoint(() => DeleteEndpoint(check))));
         }

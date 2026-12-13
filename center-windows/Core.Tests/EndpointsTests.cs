@@ -23,7 +23,7 @@ public class EndpointsTests
                "createdAt":"2026-12-01T00:00:00.000Z","updatedAt":"2026-12-02T00:00:00.000Z",
                "last":{"checkId":"c1","at":"2026-12-12T11:59:00.000Z","ok":true,"latencyMs":182,"status":204,
                        "tlsExpiresAt":"2027-01-23T12:00:00.000Z","tlsIssuer":"R11","tlsSubject":"CN=example.com"},
-               "state":"up","uptime24h":0.995,"openAlert":null},
+               "state":"up","uptime24h":0.995,"openAlert":null,"mutedUntil":"2026-12-12T20:00:00.000Z","muteId":"m1"},
               {"id":"c2","name":"DB","kind":"tcp","target":"10.0.0.5:5432","via":{"kind":"device","id":"d-1"},
                "intervalSeconds":60,"timeoutMs":3000,"enabled":false,"tlsWarnDays":14,
                "last":{"checkId":"c2","at":"2026-12-12T11:00:00.000Z","ok":false,"latencyMs":null,"error":"timeout"},
@@ -41,6 +41,10 @@ public class EndpointsTests
         Assert.Equal("R11", site.Last.TlsIssuer);
         Assert.Equal(0.995, site.Uptime24h);
         Assert.Null(site.OpenAlert);
+        Assert.Equal(DateTimeOffset.Parse("2026-12-12T20:00:00Z"), site.MutedUntil);
+        Assert.Equal("m1", site.MuteId);
+        Assert.True(site.IsMuted(Now));
+        Assert.False(site.IsMuted(DateTimeOffset.Parse("2026-12-12T20:00:01Z")));
         var db = list.Checks[1];
         Assert.True(db.Via.IsDevice);
         Assert.Equal("d-1", db.Via.Id);
@@ -49,6 +53,8 @@ public class EndpointsTests
         Assert.Equal("timeout", db.Last.Error);
         Assert.Equal("endpoint_down", db.OpenAlert!.Rule);
         Assert.Null(db.Uptime24h);
+        Assert.Null(db.MutedUntil);
+        Assert.False(db.IsMuted(Now));
         Assert.Equal("2xx-3xx", list.Checks[2].Http!.ExpectStatus);
         Assert.Null(list.Checks[2].Last);
         Assert.Equal(Endpoints.DefaultInterval, list.Checks[2].IntervalSeconds);

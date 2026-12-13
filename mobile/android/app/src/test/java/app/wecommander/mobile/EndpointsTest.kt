@@ -24,7 +24,8 @@ class EndpointsTest {
                    "http":{"method":"HEAD","expectStatus":204,"contains":"ok","followRedirects":false},"tlsWarnDays":14,
                    "last":{"checkId":"c1","at":"2026-12-12T11:59:00.000Z","ok":true,"latencyMs":182,"status":204,
                            "tlsExpiresAt":"2027-01-23T12:00:00.000Z","tlsIssuer":"R11","tlsSubject":"CN=example.com"},
-                   "state":"up","uptime24h":0.995,"openAlert":null},
+                   "state":"up","uptime24h":0.995,"openAlert":null,
+                   "mutedUntil":"2026-12-12T20:00:00.000Z","muteId":"m1"},
                   {"id":"c2","name":"DB","kind":"tcp","target":"10.0.0.5:5432","via":{"kind":"device","id":"d-1"},
                    "intervalSeconds":60,"timeoutMs":3000,"enabled":false,
                    "last":{"ok":false,"latencyMs":null,"error":"timeout"},
@@ -49,6 +50,10 @@ class EndpointsTest {
         assertEquals(0.995, site.uptime24h!!, 0.0)
         assertNull(site.openAlert)
         assertNull(site.viaDeviceId)
+        assertEquals(parseTime("2026-12-12T20:00:00Z"), site.mutedUntil)
+        assertEquals("m1", site.muteId)
+        assertTrue(site.isMuted(now))
+        assertFalse(site.isMuted(parseTime("2026-12-12T20:00:01Z")))
         val db = checks[1]
         assertEquals("d-1", db.viaDeviceId)
         assertFalse(db.enabled)
@@ -57,6 +62,9 @@ class EndpointsTest {
         assertEquals("timeout", dbLast.error)
         assertEquals("critical", db.openAlert!!.severity)
         assertNull(db.uptime24h)
+        assertNull(db.mutedUntil)
+        assertNull(db.muteId)
+        assertFalse(db.isMuted(now))
         assertEquals("2xx-3xx", checks[2].http!!.expectStatus)
         assertEquals("unknown", checks[2].state)
         assertEquals(ENDPOINT_DEFAULT_INTERVAL, checks[2].intervalSeconds)

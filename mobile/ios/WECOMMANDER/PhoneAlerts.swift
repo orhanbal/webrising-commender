@@ -287,7 +287,10 @@ enum PhoneAlerts {
         let sshTargetId: String?
         let targetName: String
         let until: Date
-        var isWorkspace: Bool { deviceId == nil && sshTargetId == nil }
+        /// One endpoint check (Uç noktalar): `targetName` is the check's name.
+        var endpointCheckId: String? = nil
+        var isWorkspace: Bool { deviceId == nil && sshTargetId == nil && endpointCheckId == nil }
+        var isEndpoint: Bool { endpointCheckId != nil }
     }
 
     struct Preferences: Equatable {
@@ -318,7 +321,8 @@ enum PhoneAlerts {
                 guard let id = PhoneAlerts.string(m["id"]) else { return nil }
                 return Mute(id: id, deviceId: PhoneAlerts.string(m["deviceId"]), sshTargetId: PhoneAlerts.string(m["sshTargetId"]),
                             targetName: m["targetName"] as? String ?? "",
-                            until: PhoneAlerts.date(m["until"]) ?? Date(timeIntervalSince1970: 0))
+                            until: PhoneAlerts.date(m["until"]) ?? Date(timeIntervalSince1970: 0),
+                            endpointCheckId: PhoneAlerts.string(m["endpointCheckId"]))
             }
             workspaceMutedUntil = PhoneAlerts.date(o["workspaceMutedUntil"])
             let p = o["preferences"] as? [String: Any] ?? [:]
@@ -328,7 +332,7 @@ enum PhoneAlerts {
         }
     }
 
-    /// The alert's device or server is muted now (or the whole workspace is).
+    /// The alert's device, server or endpoint check is muted now (or the whole workspace is).
     static func muted(_ item: Item, settings: Settings?, now: Date) -> Bool {
         guard let settings else { return false }
         if let until = settings.workspaceMutedUntil, until > now { return true }
@@ -337,6 +341,8 @@ enum PhoneAlerts {
                 || (item.sshTargetId != nil && sshTargetId == item.sshTargetId)
         }
         if settings.targets.contains(where: { same($0.deviceId, $0.sshTargetId) && ($0.mutedUntil ?? .distantPast) > now }) { return true }
+        if let check = item.endpointCheckId?.lowercased(),
+           settings.mutes.contains(where: { $0.endpointCheckId?.lowercased() == check && $0.until > now }) { return true }
         return settings.mutes.contains { same($0.deviceId, $0.sshTargetId) && $0.until > now }
     }
 

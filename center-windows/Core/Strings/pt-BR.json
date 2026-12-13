@@ -2245,5 +2245,14 @@
  "{0} kaldırılsın mı?": "Remover {0}?",
  "Öneriler · {0}": "Propostas · {0}",
  "Bu cihaz için yapay zekânın önerdiği düzeltmeler": "Correções que a IA propôs para este dispositivo",
- "Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.": "Somente um administrador pode aprovar a proposta; você pode rejeitá-la."
+ "Öneriyi yalnız yönetici onaylayabilir; siz reddedebilirsiniz.": "Somente um administrador pode aprovar a proposta; você pode rejeitá-la.",
+ "Sessize al": "Silenciar",
+ "Sessizliği kaldır": "Reativar notificações",
+ "Sessizde": "Silenciado",
+ "Özel": "Personalizado",
+ "{0} sessize alınsın": "Silenciar {0}",
+ "{0} için sessizlik kaldırıldı.": "{0} não está mais silenciado.",
+ "Uç nokta: {0}": "Endpoint: {0}",
+ "Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez.": "A verificação continua rodando e seus alertas ainda abrem, mas nenhuma notificação no celular ou e-mail é enviada até o silêncio terminar.",
+ "{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.": "Silenciado até {0}: sem notificação no celular nem e-mail."
 }

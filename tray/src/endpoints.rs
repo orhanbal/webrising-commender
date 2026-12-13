@@ -97,6 +97,10 @@ pub struct Check {
     pub state: String,
     pub uptime24h: Option<f64>,
     pub open_alert: Option<OpenAlert>,
+    /// Muted until: the check runs and its alerts open, but no push or e-mail goes out.
+    pub muted_until: Option<String>,
+    /// That mute's id ("Sessizliği kaldır").
+    pub mute_id: Option<String>,
 }
 
 impl Default for Check {
@@ -116,6 +120,8 @@ impl Default for Check {
             state: "unknown".into(),
             uptime24h: None,
             open_alert: None,
+            muted_until: None,
+            mute_id: None,
         }
     }
 }
@@ -134,6 +140,14 @@ impl Check {
 
     pub fn is_down(&self) -> bool {
         self.state() == "down"
+    }
+
+    /// Muted now ("Sessizde").
+    pub fn is_muted(&self, now: f64) -> bool {
+        self.muted_until
+            .as_deref()
+            .and_then(crate::fleet::epoch_seconds)
+            .is_some_and(|t| t > now)
     }
 
     pub fn shown_name(&self) -> &str {
@@ -663,6 +677,10 @@ pub struct CheckRow {
     /// "Kritik · Erişilemeyen uç nokta" while an alarm is open.
     pub alert_text: Option<String>,
     pub alert_critical: bool,
+    /// Muted now: "sessiz · bitiş: …" (no push or e-mail until then).
+    pub muted_text: Option<String>,
+    /// The mute to remove ("Sessizliği kaldır").
+    pub mute_id: Option<String>,
     /// The editor's fields ("Düzenle").
     pub draft: Draft,
 }
@@ -726,6 +744,14 @@ pub fn row(check: &Check, now: f64, device_name: Option<&str>) -> CheckRow {
             .open_alert
             .as_ref()
             .is_some_and(|a| a.severity == "critical"),
+        muted_text: check
+            .is_muted(now)
+            .then(|| crate::alerts::muted_until_text(check.muted_until.as_deref())),
+        mute_id: check
+            .is_muted(now)
+            .then(|| check.mute_id.clone())
+            .flatten()
+            .filter(|id| valid_id(id)),
         draft: Draft::from_check(check),
     }
 }
@@ -1003,6 +1029,54 @@ pub async fn endpoint_set_enabled(
     })
 }
 
+/// POST /api/alert-settings/mutes for one check: it keeps running and its
+/// alerts still open; only push and e-mail stay quiet until then.
+pub fn mute_body(id: &str, minutes: u32) -> Value {
+    json!({
+        "endpointCheckId": id.to_ascii_lowercase(),
+        "minutes": minutes.clamp(1, crate::alerts::MAX_MUTE_MINUTES),
+    })
+}
+
+/// "Sessize al": 1 / 8 / 24 saat or a custom number of minutes.
+#[tauri::command]
+pub async fn endpoint_mute(
+    app: tauri::AppHandle,
+    id: String,
+    name: String,
+    minutes: u32,
+) -> Result<String, String> {
+    checked_id(&id)?;
+    send(
+        &app,
+        reqwest::Method::POST,
+        "/api/alert-settings/mutes",
+        Some(mute_body(&id, minutes)),
+    )
+    .await?;
+    Ok(format!("{name} sessize alındı."))
+}
+
+/// "Sessizliği kaldır".
+#[tauri::command]
+pub async fn endpoint_unmute(
+    app: tauri::AppHandle,
+    mute_id: String,
+    name: String,
+) -> Result<String, String> {
+    if !valid_id(&mute_id) {
+        return Err("Sessize alma bulunamadı (kaldırılmış olabilir).".into());
+    }
+    send(
+        &app,
+        reqwest::Method::DELETE,
+        &format!("/api/alert-settings/mutes/{mute_id}"),
+        None,
+    )
+    .await?;
+    Ok(format!("{name} için sessizlik kaldırıldı."))
+}
+
 /// "Sil" (the window asked first).
 #[tauri::command]
 pub async fn endpoint_delete(
@@ -1068,7 +1142,8 @@ mod tests {
              "last": {"checkId": "c-2", "at": "2026-12-12T10:06:00.000Z", "ok": true, "latencyMs": 120.4,
                       "status": 200, "tlsExpiresAt": "2027-01-23T00:00:00.000Z", "tlsIssuer": "R11",
                       "tlsSubject": "CN=example.com"},
-             "state": "up", "uptime24h": 0.995, "openAlert": null},
+             "state": "up", "uptime24h": 0.995, "openAlert": null,
+             "mutedUntil": "2099-01-01T00:00:00.000Z", "muteId": "9999aaaa-0000-4000-8000-000000000009"},
             {"id": "c-1", "name": "db", "kind": "tcp", "target": "10.0.0.5:5432",
              "via": {"kind": "device", "id": "dev-1"}, "intervalSeconds": 60, "timeoutMs": 5000,
              "enabled": true, "tlsWarnDays": 14,
@@ -1081,6 +1156,42 @@ mod tests {
             {"name": "no id"},
             "junk"
         ]})
+    }
+
+    #[test]
+    fn muted_checks_show_a_badge_and_the_mute_to_remove() {
+        let checks = parse_list(&sample());
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-12T12:00:00Z")
+            .unwrap()
+            .timestamp() as f64;
+        let web = checks.iter().find(|c| c.id == "c-2").unwrap();
+        assert!(web.is_muted(now));
+        let row = row(web, now, None);
+        assert!(row
+            .muted_text
+            .as_deref()
+            .is_some_and(|t| t.starts_with("sessiz · bitiş: ")));
+        assert_eq!(
+            row.mute_id.as_deref(),
+            Some("9999aaaa-0000-4000-8000-000000000009")
+        );
+        let db = checks.iter().find(|c| c.id == "c-1").unwrap();
+        assert!(!db.is_muted(now));
+        let db_row = super::row(db, now, None);
+        assert_eq!((db_row.muted_text, db_row.mute_id), (None, None));
+        // An ended mute is no longer shown.
+        let later = chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:01Z")
+            .unwrap()
+            .timestamp() as f64;
+        assert!(!web.is_muted(later));
+        assert_eq!(
+            mute_body("9999AAAA-0000-4000-8000-000000000001", 999_999),
+            json!({"endpointCheckId": "9999aaaa-0000-4000-8000-000000000001", "minutes": 43_200})
+        );
+        assert_eq!(
+            mute_body("c", 0),
+            json!({"endpointCheckId": "c", "minutes": 1})
+        );
     }
 
     #[test]

@@ -341,9 +341,14 @@ data class AlertMute(
     val targetName: String,
     val until: Long,
     val createdBy: String?,
+    /** One endpoint check (Uç noktalar); targetName is the check's name. */
+    val endpointCheckId: String? = null,
 ) {
     /** The whole workspace. */
-    val isWorkspace: Boolean get() = deviceId == null && sshTargetId == null
+    val isWorkspace: Boolean get() = deviceId == null && sshTargetId == null && endpointCheckId == null
+
+    /** An endpoint check's mute. */
+    val isEndpoint: Boolean get() = endpointCheckId != null
 }
 
 data class AlertPreferences(val push: Boolean = true, val email: Boolean = false, val minSeverity: String = "warning")
@@ -384,6 +389,7 @@ fun parseAlertSettings(json: JSONObject): AlertSettings {
             AlertMute(
                 id = id, deviceId = m.optNullable("deviceId"), sshTargetId = m.optNullable("sshTargetId"),
                 targetName = m.optString("targetName"), until = m.timeOrNull("until") ?: 0L, createdBy = m.optNullable("createdBy"),
+                endpointCheckId = m.optNullable("endpointCheckId"),
             )
         },
         workspaceMutedUntil = json.timeOrNull("workspaceMutedUntil"),
@@ -396,7 +402,7 @@ fun parseAlertSettings(json: JSONObject): AlertSettings {
     )
 }
 
-/** The alert's device or server is muted now (or the whole workspace is). */
+/** The alert's device, server or endpoint check is muted now (or the whole workspace is). */
 fun alertMuted(item: AlertItem, settings: AlertSettings?, nowMs: Long): Boolean {
     if (settings == null) return false
     if ((settings.workspaceMutedUntil ?: 0L) > nowMs) return true
@@ -407,7 +413,8 @@ fun alertMuted(item: AlertItem, settings: AlertSettings?, nowMs: Long): Boolean 
     if ((target?.mutedUntil ?: 0L) > nowMs) return true
     return settings.mutes.any {
         it.until > nowMs && ((item.deviceId != null && it.deviceId.equals(item.deviceId, ignoreCase = true)) ||
-            (item.sshTargetId != null && it.sshTargetId == item.sshTargetId))
+            (item.sshTargetId != null && it.sshTargetId == item.sshTargetId) ||
+            (item.endpointCheckId != null && it.endpointCheckId.equals(item.endpointCheckId, ignoreCase = true)))
     }
 }
 
@@ -453,6 +460,13 @@ fun alertRuleResetBody(ref: PermissionRef?, rule: String): JSONObject =
 /** POST /api/alert-settings/mutes: a device or server ([ref]) or the whole workspace (null). */
 fun alertMuteBody(ref: PermissionRef?, minutes: Int): JSONObject =
     JSONObject().scope(ref).put("minutes", minutes.coerceIn(1, ALERT_MUTE_MAX_MINUTES))
+
+/**
+ * POST /api/alert-settings/mutes for one endpoint check: it keeps running and its alerts still open;
+ * only push and e-mail stay quiet until then.
+ */
+fun endpointMuteBody(checkId: String, minutes: Int): JSONObject =
+    JSONObject().put("endpointCheckId", checkId.lowercase()).put("minutes", minutes.coerceIn(1, ALERT_MUTE_MAX_MINUTES))
 
 /** PUT /api/alert-settings/preferences: only the fields given. */
 fun alertPreferencesBody(push: Boolean? = null, email: Boolean? = null, minSeverity: String? = null): JSONObject {

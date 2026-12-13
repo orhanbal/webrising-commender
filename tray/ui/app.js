@@ -3944,6 +3944,7 @@ function epRow(r) {
       el("span", { class: "dot " + r.tone, title: r.stateText }),
       el("strong", { class: "grow ellipsis", title: r.name }, r.name),
       el("span", { class: "badge" }, r.kindText),
+      r.mutedText ? toneBadge("warn", "Sessizde", r.mutedText) : null,
       toneBadge(r.tone === "on" ? "good" : r.tone === "bad" ? "bad" : r.tone === "warn" ? "warn" : "none", r.stateText)),
     el("div", { class: "small mono ellipsis", title: r.target }, r.target),
     el("div", { class: "small muted" }, r.summary),
@@ -3994,6 +3995,43 @@ async function runEndpointNow(pane) {
   loadEndpoints();
 }
 
+// "Sessize al" / "Sessizliği kaldır" from the details: the list is read again and the pane follows it.
+async function endpointMuteAction(pane, command, args) {
+  await epAction(command, args);
+  const fresh = eps.view && eps.view.items.find((x) => x.id === pane.row.id);
+  if (fresh && eps.pane === pane) {
+    pane.row = fresh;
+    renderEndpoints();
+  }
+}
+
+const EP_MUTE_CHOICES = [[60, "1 saat"], [480, "8 saat"], [1440, "24 saat"]];
+
+function endpointMuteCard(d) {
+  const r = d.row;
+  const canEdit = epCanEdit();
+  if (r.mutedText) {
+    return el("div", { class: "card" },
+      el("div", { class: "row" },
+        el("span", { class: "small warntext grow" }, "Sessizde: " + r.mutedText + ". Telefon bildirimi ve e-posta gitmez."),
+        canEdit && r.muteId ? el("button", { class: "mini", disabled: eps.busy,
+          onclick: () => endpointMuteAction(d, "endpoint_unmute", { muteId: r.muteId, name: r.name }) }, "Sessizliği kaldır") : null));
+  }
+  if (!canEdit) return null;
+  const hours = el("input", { type: "number", min: "1", max: "720", value: "2", "aria-label": "Saat (en çok 720)", style: "width: 64px" });
+  const mute = (minutes) => endpointMuteAction(d, "endpoint_mute", { id: r.id, name: r.name, minutes });
+  return el("div", { class: "card" },
+    el("strong", {}, "Sessize al"),
+    el("p", { class: "small muted" }, "Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez."),
+    el("div", { class: "row" },
+      ...EP_MUTE_CHOICES.map(([minutes, text]) => el("button", { class: "mini", disabled: eps.busy, onclick: () => mute(minutes) }, text)),
+      hours,
+      el("button", { class: "mini", disabled: eps.busy, onclick: () => {
+        const h = Number(hours.value);
+        if (h > 0 && h <= 720) mute(Math.round(h * 60));
+      } }, "saat sessize al")));
+}
+
 function closeEndpointPane() {
   eps.pane = null;
   renderEndpoints();
@@ -4019,6 +4057,8 @@ function renderEndpointDetail(box) {
     el("div", { class: "small muted" }, r.summary),
     el("div", { class: "small muted" }, r.schedule),
     r.alertText ? el("div", { class: "small " + (r.alertCritical ? "dangertext" : "warntext") }, r.alertText) : null));
+  const muteCard = endpointMuteCard(d);
+  if (muteCard) parts.push(muteCard);
   if (d.ran) parts.push(el("p", { class: "small " + (d.ran.ok ? "oktext" : "warntext"), role: "status" }, "Şimdi denendi: " + d.ran.text));
   if (d.error) parts.push(el("p", { class: "small warntext", role: "alert" }, d.error));
   if (d.loading && !v) parts.push(el("p", { class: "small muted" }, "Okunuyor…"));

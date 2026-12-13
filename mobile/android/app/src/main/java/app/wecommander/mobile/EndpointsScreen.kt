@@ -204,6 +204,10 @@ private fun EndpointCard(check: EndpointCheck, now: Long, onOpen: () -> Unit) {
                     check.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                if (check.isMuted(now)) {
+                    Tag(stringResource(R.string.endpoints_muted_badge), warn = true)
+                    Spacer(Modifier.width(6.dp))
+                }
                 Tag(kindText(check.kind))
             }
             Text(
@@ -254,6 +258,8 @@ private fun EndpointDetails(ui: UiState, state: EndpointsState, modifier: Modifi
     val now = System.currentTimeMillis()
     val busy = check.id in state.busy
     var confirmDelete by remember { mutableStateOf(false) }
+    var askMute by remember { mutableStateOf(false) }
+    val muted = check.isMuted(now)
     val deviceName = check.viaDeviceId?.let { id -> ui.devices.firstOrNull { it.id.equals(id, ignoreCase = true) }?.name ?: stringResource(R.string.unknown_device) }
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(EndpointGap),
@@ -282,6 +288,9 @@ private fun EndpointDetails(ui: UiState, state: EndpointsState, modifier: Modifi
                 color = if (alert.severity == "critical") Brand.Danger else Brand.Warning,
             )
         }
+        if (muted) {
+            Text(stringResource(R.string.endpoints_muted_until, endpointTime(check.mutedUntil)), color = Brand.Warning, style = MaterialTheme.typography.bodySmall)
+        }
         state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
         if (canEdit) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -290,6 +299,11 @@ private fun EndpointDetails(ui: UiState, state: EndpointsState, modifier: Modifi
                 }
                 OutlinedButton(onClick = { model.setEnabled(check, !check.enabled) }, enabled = !busy) {
                     Text(stringResource(if (check.enabled) R.string.endpoints_pause else R.string.endpoints_resume))
+                }
+                if (muted && check.muteId != null) {
+                    OutlinedButton(onClick = { model.unmute(check) }, enabled = !busy) { Text(stringResource(R.string.endpoints_unmute)) }
+                } else {
+                    OutlinedButton(onClick = { askMute = true }, enabled = !busy) { Text(stringResource(R.string.endpoints_mute)) }
                 }
                 OutlinedButton(onClick = { model.startEdit(check) }, enabled = !busy) { Text(stringResource(R.string.endpoints_edit)) }
                 TextButton(onClick = { confirmDelete = true }, enabled = !busy) {
@@ -348,6 +362,12 @@ private fun EndpointDetails(ui: UiState, state: EndpointsState, modifier: Modifi
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+    if (askMute) {
+        MuteDialog(check.name, onDismiss = { askMute = false }, help = stringResource(R.string.endpoints_mute_help)) { minutes ->
+            askMute = false
+            model.mute(check, minutes)
+        }
     }
 }
 
