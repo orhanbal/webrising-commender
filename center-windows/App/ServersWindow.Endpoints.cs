@@ -293,7 +293,7 @@ public sealed partial class ServersWindow
             TextWrapping = TextWrapping.Wrap,
         });
         var choices = new RadioButtons();
-        foreach (var minutes in Alerts.MuteChoices) choices.Items.Add(Alerts.MuteChoiceText(minutes));
+        foreach (var choice in Alerts.MuteChoices) choices.Items.Add(Alerts.MuteChoiceText(choice));
         choices.Items.Add(L.T("Özel"));
         choices.SelectedIndex = 0;
         var custom = new NumberBox
