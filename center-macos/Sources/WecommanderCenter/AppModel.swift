@@ -21,6 +21,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var pending: [ApprovalRequest] = []
     @Published private(set) var devices: [Device] = []
     @Published private(set) var autonomy: [AutonomyItem] = []
+    /// İşlemler (OperationsWindow.swift): UNKNOWN / INTERRUPTED operations of the last 24 hours,
+    /// the count on Onaylar; read every 30 seconds while signed in.
+    @Published private(set) var operationAttention = 0
+    private var lastOperations = Date.distantPast
+    private var operationsFetching = false
     @Published var error: String?
     @Published private(set) var lastSync: Date?
     @Published private(set) var link: (id: String, secret: String, url: String, deadline: Date)?
@@ -148,6 +153,10 @@ final class AppModel: ObservableObject {
         fleet.tick(settings: settings, token: token, notifier: notifier)
         alerts.tick(settings: settings, token: token, notifier: notifier)
         live.tick(visible: fleet.windowVisible(), server: settings.server, token: token)
+        if token != nil, !operationsFetching, Date().timeIntervalSince(lastOperations) >= ApprovedOperations.badgeEvery {
+            lastOperations = Date()
+            Task { await refreshOperationAttention() }
+        }
         guard !syncing else { return }
         syncing = true
         defer { syncing = false }
@@ -157,6 +166,24 @@ final class AppModel: ObservableObject {
     }
 
     func requestSync() { lastSync = nil }
+
+    /// The count on Onaylar. A failed read keeps the last count (the list window shows the error).
+    func refreshOperationAttention() async {
+        guard let token, !operationsFetching else { return }
+        operationsFetching = true
+        defer { operationsFetching = false }
+        lastOperations = Date()
+        guard let items = try? await gateway.approvedOperations(token: token) else { return }
+        guard self.token != nil else { return }
+        operationAttention = ApprovedOperations.attentionCount(items, now: Date())
+        publish()
+    }
+
+    /// The İşlemler window just read the whole list: the badge follows it.
+    func noteOperations(_ items: [ApprovedOperation]) {
+        operationAttention = ApprovedOperations.attentionCount(items, now: Date())
+        publish()
+    }
 
     /// Every 3 seconds while a device updates (its progress bar moves), otherwise every 4.
     private var syncInterval: TimeInterval {
@@ -325,6 +352,8 @@ final class AppModel: ObservableObject {
         pending = []
         devices = []
         autonomy = []
+        operationAttention = 0
+        lastOperations = .distantPast
         seen.removeAll()
         decidedHere.removeAll()
         updateConfirm = nil

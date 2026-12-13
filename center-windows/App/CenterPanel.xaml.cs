@@ -22,6 +22,8 @@ public sealed partial class CenterPanel : UserControl
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly List<(TextBlock Text, DateTimeOffset ExpiresAt)> _countdowns = [];
     private bool _rendering, _dialogOpen;
+    /// <summary>İşlemler (V2 B03): above the pending approvals, with the count of operations that may have run.</summary>
+    private readonly Button _operations = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
 
     /// <summary>The close button or Esc: the tray window hides itself.</summary>
     public event Action? CloseRequested;
@@ -52,6 +54,13 @@ public sealed partial class CenterPanel : UserControl
         var alarms = new Button { Content = L.T("Alarmları aç") };
         alarms.Click += (_, _) => { Center.ShowServers(); Center.OpenAlertsPage(); };
         AlarmBar.ActionButton = alarms;
+        ToolTipService.SetToolTip(_operations, Operations.ButtonTip);
+        _operations.Click += (_, _) =>
+        {
+            try { OperationsWindow.OpenFor(); }
+            catch (Exception e) { App.LogCrash(e); }
+        };
+        ApprovalsPanel.Children.Insert(0, _operations);
         Center.Changed += Render;
         Unloaded += (_, _) => Center.Changed -= Render;
         Loaded += (_, _) => { Center.Changed -= Render; Center.Changed += Render; };
@@ -136,11 +145,23 @@ public sealed partial class CenterPanel : UserControl
                 AutostartSwitch.IsOn = LocalStore.AutostartEnabled;
                 AboutText.Text = L.F("Sürüm {0}", AppVersion.Of(Center.AppBuild) ?? typeof(App).Assembly.GetName().Version?.ToString(3)) +
                                  (Center.Me is { } m ? L.F(" · bu merkez: {0}", m.Name) : "") + $" · {Center.Settings.Server}";
-                ApprovalsTab.Text = Center.Pending.Count > 0 ? L.F("Onaylar ({0})", Center.Pending.Count) : L.T("Onaylar");
+                ApprovalsTab.Text = Center.Pending.Count > 0 ? L.F("Onaylar ({0})", Center.Pending.Count)
+                    : Center.OperationsAttention > 0 ? L.F("Onaylar (!{0})", Center.OperationsAttention) : L.T("Onaylar");
+                RenderOperationsEntry();
             }
             UpdateStatus();
         }
         finally { _rendering = false; }
+    }
+
+    private void RenderOperationsEntry()
+    {
+        var attention = Center.OperationsAttention;
+        _operations.Content = Operations.EntryText(attention);
+        _operations.BorderBrush = attention > 0
+            ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0xFB, 0x92, 0x3C))
+            : ThemeBrush("CardStrokeColorDefaultBrush");
+        _operations.BorderThickness = new Thickness(attention > 0 ? 2 : 1);
     }
 
     private void RenderAgent()

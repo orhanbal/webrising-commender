@@ -566,6 +566,15 @@ public sealed partial class ServersWindow
                 catch (Exception e) { App.LogCrash(e); }
             };
             menu.Items.Add(history);
+            // İşlemler (V2 B03): this machine's approved operations and their delivery state.
+            var operations = new MenuFlyoutItem { Text = Operations.MenuText };
+            ToolTipService.SetToolTip(operations, Operations.ButtonTip);
+            operations.Click += (_, _) =>
+            {
+                try { if (_id.Length > 0) OperationsWindow.OpenFor(Subject); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            menu.Items.Add(operations);
             menu.Items.Add(_powerSeparator);
             _restart.Text = MachinePower.MenuText(PowerAction.Restart);
             _restart.Click += (_, _) =>

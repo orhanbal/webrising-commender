@@ -390,6 +390,7 @@ struct FleetCardView: View {
                 Button(L.t("Ağ ve güvenlik…")) { openNetwork() }
             }
             Button(L.t("Geçmiş…")) { openHistory() }
+            Button(L.t("İşlemler…")) { openOperations() }
             // SSH servers open their target's permissions: the İzleme id is the target_id.
             Button(L.t("Yapay zekâ yetkileri…")) {
                 AiPermissionsWindows.show(app: app, kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name)
@@ -421,10 +422,14 @@ struct FleetCardView: View {
     /// devices); an online shared SSH server has "Konteynerler", "Servisler", "Ağ ve güvenlik", "Dosyalar" and, for
     /// admins and owners when it is not shared read-only, "Terminal".
     /// "Geçmiş": the server's metric history (any state; read-only).
+    @ViewBuilder
     private var historyButton: some View {
         Button(L.t("Geçmiş")) { openHistory() }
             .controlSize(.small)
             .help(L.t("Sunucunun kaydettiği işlemci, bellek, disk ve sıcaklık geçmişi: 1 saatten 1 yıla."))
+        Button(L.t("İşlemler")) { openOperations() }
+            .controlSize(.small)
+            .help(L.t("Bu cihazda onayla çalışan yüksek riskli işlemler ve cihaza ulaşıp ulaşmadıkları."))
     }
 
     @ViewBuilder
@@ -468,6 +473,11 @@ struct FleetCardView: View {
                 .controlSize(.small)
                 .help(L.t("Bu cihazın izin verilen klasörlerindeki dosyaları gör ve düzenle."))
         }
+    }
+
+    /// İşlemler of this device or SSH server only (an SSH item's id is its target_id, "ssh-…").
+    private func openOperations() {
+        OperationsWindows.show(app: app, deviceId: item.id, deviceName: item.name)
     }
 
     /// An SSH item's id is its target_id.

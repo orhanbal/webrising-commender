@@ -36,7 +36,9 @@ struct QuickTiles: View {
 
     private var tiles: [QuickTile] {
         let pending = app.pending.count
-        let waiting: String = pending == 0 ? L.t("Bekleyen onay yok") : L.f("{0} onay bekliyor", pending)
+        let attention = app.operationAttention
+        let waiting: String = pending > 0 ? L.f("{0} onay bekliyor", pending)
+            : attention > 0 ? L.f("{0} işlem dikkat gerektiriyor", attention) : L.t("Bekleyen onay yok")
         return [
             QuickTile(id: "servers", icon: .server, title: L.t("Sunucularım"), action: actions.servers),
             QuickTile(id: "terminals", icon: .terminal, title: L.t("Terminaller"), action: actions.terminals),
@@ -45,7 +47,7 @@ struct QuickTiles: View {
             QuickTile(id: "scheduled", icon: .calendar, title: L.t("Zamanlanmış görevler"), action: actions.scheduled),
             QuickTile(id: "timers", icon: .timer, title: L.t("Sunucu zamanlayıcıları"), action: actions.timers),
             QuickTile(id: "disk", icon: .disk, title: L.t("Disk ve temizlik"), action: actions.disk),
-            QuickTile(id: "approvals", icon: .approvals, title: L.t("Onaylar"), detail: waiting, alert: pending > 0, action: actions.approvals),
+            QuickTile(id: "approvals", icon: .approvals, title: L.t("Onaylar"), detail: waiting, alert: pending + attention > 0, action: actions.approvals),
             QuickTile(id: "settings", icon: .settings, title: L.t("Ayarlar"), action: actions.settings),
         ]
     }

@@ -37,7 +37,7 @@
 
 <section id="signedIn" hidden>
   <nav class="tabs" role="tablist">
-    <button data-tab="approvals" class="active" role="tab">Onaylar <span id="pendingCount" class="count" hidden></span></button>
+    <button data-tab="approvals" class="active" role="tab">Onaylar <span id="pendingCount" class="count" hidden></span><span id="opsCount" class="count warncount" title="Dikkat gerektiren işlemler" hidden></span></button>
     <button data-tab="autonomy" role="tab">Otonom mod</button>
     <button data-tab="devices" role="tab">Cihazlar</button>
     <button data-tab="monitor" role="tab">İzleme</button>
@@ -49,6 +49,15 @@
   </nav>
 
   <div id="tab-approvals" class="tab">
+    <!-- İşlemler: approved operations and their delivery; orange with a count when one needs attention. -->
+    <div id="opsEntry" class="card opsentry">
+      <div class="meta">
+        <strong>İşlemler</strong>
+        <span id="opsAttention" class="pill warn" hidden></span>
+        <button id="opsOpen" class="mini opsopen">Aç</button>
+      </div>
+      <div id="opsEntryText" class="small muted">Onaylanan işlemler ve cihaza ulaşıp ulaşmadıkları.</div>
+    </div>
     <ul id="pendingList" class="list"></ul>
     <p id="pendingEmpty" class="empty" hidden>Bekleyen onay yok. Yapay zekâ yüksek riskli bir işlem istediğinde burada ve bildirimde görünür.</p>
   </div>
@@ -382,6 +391,26 @@
     <p id="histStatus" class="small muted"></p>
     <p id="histError" class="error" role="alert" hidden></p>
     <div id="histCharts"></div>
+  </div>
+
+  <!-- İşlemler: approved operations and their delivery (operations.rs). Read-only: nothing here runs an operation again. -->
+  <div id="opsScreen" hidden>
+    <div class="screenhead">
+      <button id="opsBack" class="icon" title="Geri (Esc)" aria-label="Geri">←</button>
+      <h2 id="opsTitle" class="screen-title ellipsis">İşlemler</h2>
+      <button id="opsRefresh" class="push">Yenile</button>
+    </div>
+    <p class="small muted">Onayla çalışan yüksek riskli işlemler ve cihaza ulaşıp ulaşmadıkları. Hiçbir işlem buradan yeniden çalıştırılmaz.</p>
+    <div id="opsChips" class="chips" role="radiogroup" aria-label="Göster">
+      <button class="chip" data-filter="all" role="radio">Tümü</button>
+      <button class="chip" data-filter="attention" role="radio">Dikkat gerektiren</button>
+      <button class="chip" data-filter="running" role="radio">Süren</button>
+      <button class="chip" data-filter="finished" role="radio">Biten</button>
+    </div>
+    <p id="opsStatus" class="small muted"></p>
+    <p id="opsError" class="error" role="alert" hidden></p>
+    <ul id="opsList" class="list"></ul>
+    <div id="opsDetail" hidden></div>
   </div>
 
   <!-- Terminal: a shell on one online device (workspace.rs turns its output into plain text). -->

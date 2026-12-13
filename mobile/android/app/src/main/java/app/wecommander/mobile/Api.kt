@@ -245,6 +245,14 @@ class Api(base: String, private val token: String? = null) {
     fun metricHistory(ref: PermissionRef, range: String): MetricHistory =
         parseMetricHistory(request("GET", metricHistoryPath(ref, range) ?: throw Error.Http(400, "invalid_request"), readTimeoutMs = 45_000))
 
+    /** İşlemler (V2 B03): the newest approved operations, of one device or SSH server when [deviceId] is given (viewer and up). */
+    fun operations(deviceId: String? = null): OperationPage = parseOperationPage(request("GET", operationsPath(deviceId)))
+
+    /** One operation with the server's explanation and (operator and up) its result. 404 operation_not_found. */
+    fun operation(id: String): Operation =
+        parseOperationDetail(request("GET", operationPath(id) ?: throw Error.Http(400, "invalid_request")))
+            ?: throw Error.Http(404, "operation_not_found")
+
     fun security(ref: PermissionRef): SecuritySummary =
         parseSecurity(request("GET", host(ref, "/security"), readTimeoutMs = 60_000)) ?: throw Error.Http(502, "bad_response")
 

@@ -298,3 +298,15 @@ div.logtext .warn { color: var(--warn); }
 .hxaxis span { position: absolute; top: 0; white-space: nowrap; }
 .hlegend { display: flex; align-items: center; gap: 6px; }
 .hlegend i { display: inline-block; width: 14px; height: 10px; background: var(--muted); opacity: .3; border-radius: 2px; }
+/* İşlemler: the entry on Onaylar, the state badges and the detail. */
+.count.warncount { background: #9d5d00; }
+.opsentry .opsopen { margin-left: auto; }
+.opsentry.warn { background: var(--warn-bg); }
+.pill.progress { color: var(--accent); }
+.opsrow { cursor: default; }
+.opsrow:hover { background: var(--card-hover); }
+.opsfields { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0; font-size: 13px; }
+.opsfields dt { color: var(--muted); }
+.opsfields dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.opsfields dd.mono { font: 12px/18px "Cascadia Mono", Consolas, ui-monospace, monospace; }
+.opsresult { max-height: 320px; overflow: auto; }

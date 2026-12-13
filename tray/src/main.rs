@@ -20,6 +20,7 @@ mod hybrid;
 mod hybrid;
 mod live;
 mod netsec;
+mod operations;
 mod oplog;
 mod perms;
 mod power;
@@ -2539,6 +2540,8 @@ fn main() {
             power::machine_power,
             netsec::netsec_load,
             history::metric_history,
+            operations::operations_list,
+            operations::operation_detail,
             services::service_logs,
             perms::permissions_open,
             perms::permissions_check,

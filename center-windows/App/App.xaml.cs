@@ -521,6 +521,8 @@ public partial class App : Application
             try { PollMonitorHistory(); } catch (Exception e) { LogCrash(e); }
             // Alarmlar (App.Alerts.cs): every 30 s while signed in, in the background.
             try { PollAlerts(); } catch (Exception e) { LogCrash(e); }
+            // İşlemler (App.Operations.cs): the count on the approvals entry, every 30 s, in the background.
+            try { PollOperations(); } catch (Exception e) { LogCrash(e); }
             // How this copy was installed, for "Güncelleme var" on its own device (App.StoreUpdate.cs).
             try { ReportAppInfoIfDue(); } catch (Exception e) { LogCrash(e); }
             if (_link is not null) await PollLinkAsync();
@@ -915,6 +917,7 @@ public partial class App : Application
         _shown.Clear();
         _decidedHere.Clear();
         ResetAlerts();
+        ResetOperations();
         Error = message;
         LocalStore.DeleteToken();
         try

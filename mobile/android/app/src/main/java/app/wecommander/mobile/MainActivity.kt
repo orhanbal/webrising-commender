@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.fragment.app.FragmentActivity
@@ -104,6 +105,7 @@ fun Root(model: AppModel, activity: MainActivity) {
     val endpoints by model.endpoints.state.collectAsStateWithLifecycle()
     val network by model.network.state.collectAsStateWithLifecycle()
     val history by model.history.state.collectAsStateWithLifecycle()
+    val operations by model.operations.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runWhileOpen() }
@@ -111,6 +113,10 @@ fun Root(model: AppModel, activity: MainActivity) {
     // Alarmlar: every 30 s while the app is in front (the badge), at once after a push.
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.alerts.runWhileOpen() }
+    }
+    // İşlemler: the count on Onaylar every 30 s while the app is in front, the open list every 10 s.
+    LaunchedEffect(lifecycle, state.phase) {
+        if (state.phase == Phase.SignedIn) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.operations.runWhileOpen() }
     }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.error, state.message) {
@@ -161,6 +167,7 @@ fun Root(model: AppModel, activity: MainActivity) {
         model.closeServiceLogs()
         networkFor = null
         historyFor = null
+        model.operations.close()
         terminalFor = null
         filesFor = null
         permissionsFor = null
@@ -186,13 +193,16 @@ fun Root(model: AppModel, activity: MainActivity) {
     val alertDetails = alerts.detailsFor?.takeIf { tab == Tab.Alerts }
     // Uç noktalar (a segment of Alarmlar): one check's details or the editor open over it.
     val endpointOverlay = tab == Tab.Alerts && alertDetails == null && endpoints.subScreen
+    // İşlemler opens over Onaylar (or, from a device card, over İzleme); its details open over the list.
+    val operationsOpen = signedIn && operations.open
     val subScreen = signedIn &&
-        (processesDevice != null || containersRef != null || servicesRef != null || networkRef != null || historyRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen ||
+        (operationsOpen || processesDevice != null || containersRef != null || servicesRef != null || networkRef != null || historyRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen ||
             alertDetails != null || endpointOverlay)
     // Back inside Dosyalar first closes the editor and goes up a folder.
     val back: () -> Unit = {
         when {
             historyRef != null -> historyFor = null
+            operationsOpen -> if (operations.detailsId != null) model.operations.closeDetails() else model.operations.close()
             permissionsRef != null -> permissionsFor = null
             filesRef != null -> if (!model.workspace.filesBack()) filesFor = null
             terminalRef != null -> terminalFor = null
@@ -220,6 +230,11 @@ fun Root(model: AppModel, activity: MainActivity) {
     val onServices: (PermissionRef) -> Unit = { closeSubScreens(); servicesFor = it.encode() }
     val onNetwork: (PermissionRef) -> Unit = { closeSubScreens(); networkFor = it.encode() }
     val onHistory: (PermissionRef) -> Unit = { closeSubScreens(); historyFor = it.encode() }
+    val onOperations: (PermissionRef?) -> Unit = { ref -> closeSubScreens(); model.operations.open(ref?.id) }
+    val operationsDeviceName = operations.deviceId?.let { id ->
+        monitor.items.firstOrNull { it.id == id }?.name ?: state.devices.firstOrNull { it.id == id }?.name
+            ?: operations.items.firstOrNull { it.deviceId == id }?.deviceName ?: stringResource(R.string.unknown_device)
+    }
     val logsService = serviceLogs.unit?.takeIf { servicesRef != null && serviceLogs.ref == servicesRef }
     // The device's platform (an SSH server is Linux): Servisler words start types and rights the Windows way
     // on Windows, and a service's logs are the Event Log on Windows and the unified log on a Mac.
@@ -252,6 +267,11 @@ fun Root(model: AppModel, activity: MainActivity) {
                     when {
                         !signedIn -> {}
                         historyRef != null -> IconButton(onClick = { model.history.refresh() }, enabled = !history.loading) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                        }
+                        operationsOpen -> IconButton(
+                            onClick = { if (operations.detailsId != null) model.operations.loadDetails() else model.operations.refresh() },
+                        ) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
                         permissionsRef != null -> IconButton(onClick = { model.permissions.reload() }) {
@@ -309,6 +329,9 @@ fun Root(model: AppModel, activity: MainActivity) {
                             R.string.history_title,
                             deviceName ?: alerts.detailsFor?.targetName?.ifEmpty { null } ?: stringResource(R.string.unknown_device),
                         )
+                        operationsOpen && operations.detailsId != null -> stringResource(R.string.operations_details_title)
+                        operationsOpen && operationsDeviceName != null -> stringResource(R.string.operations_title_device, operationsDeviceName)
+                        operationsOpen -> stringResource(R.string.operations_title)
                         permissionsName != null -> stringResource(R.string.permissions_title, permissionsName)
                         deviceName != null && filesRef != null -> stringResource(R.string.files_title, deviceName)
                         deviceName != null && terminalRef != null -> stringResource(R.string.terminal_title, deviceName)
@@ -347,7 +370,17 @@ fun Root(model: AppModel, activity: MainActivity) {
                     NavigationBarItem(
                         selected = tab == Tab.Approvals, onClick = { tab = Tab.Approvals; closeSubScreens() },
                         icon = {
-                            BadgedBox(badge = { if (state.pending.isNotEmpty()) Badge { Text(state.pending.size.toString()) } }) {
+                            BadgedBox(
+                                badge = {
+                                    when {
+                                        state.pending.isNotEmpty() -> Badge { Text(state.pending.size.toString()) }
+                                        // Operations that may have run (UNKNOWN / INTERRUPTED): orange.
+                                        operations.attention > 0 -> Badge(containerColor = OperationOrange, contentColor = Color.Black) {
+                                            Text(operations.attention.toString())
+                                        }
+                                    }
+                                },
+                            ) {
                                 Icon(Icons.Outlined.VerifiedUser, null)
                             }
                         },
@@ -398,6 +431,8 @@ fun Root(model: AppModel, activity: MainActivity) {
             )
             Phase.SignedIn -> if (historyRef != null) {
                 HistoryScreen(historyRef, history, modifier, model.history)
+            } else if (operationsOpen) {
+                OperationsScreen(operations, modifier, model.operations)
             } else if (permissionsRef != null) {
                 AiPermissionsScreen(permissionsRef, permissions, modifier, model.permissions)
             } else if (filesRef != null) {
@@ -423,7 +458,11 @@ fun Root(model: AppModel, activity: MainActivity) {
             } else if (tasksOpen) {
                 ScheduledTasksScreen(state, scheduled, modifier, model)
             } else when (tab) {
-                Tab.Approvals -> ApprovalsScreen(state, modifier) { approval, approve ->
+                Tab.Approvals -> ApprovalsScreen(
+                    state, modifier,
+                    operationsAttention = operations.attention,
+                    onOperations = { onOperations(null) },
+                ) { approval, approve ->
                     if (!approve) {
                         model.decide(approval, false)
                     } else {
@@ -443,6 +482,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                     },
                     onTerminal = onTerminal, onFiles = onFiles, onPermissions = onPermissions,
                     onContainers = onContainers, onServices = onServices, onNetwork = onNetwork, onHistory = onHistory,
+                    onOperations = { onOperations(it) },
                 )
                 Tab.Alerts -> AlertsScreen(
                     alerts, modifier, model.alerts, state, endpoints, model.endpoints,

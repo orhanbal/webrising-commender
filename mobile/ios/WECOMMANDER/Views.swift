@@ -76,7 +76,8 @@ struct MainTabs: View {
         TabView(selection: $model.tab) {
             ApprovalsView()
                 .tabItem { Label(L.t("Onaylar"), systemImage: "checkmark.shield") }
-                .badge(model.pending.count)
+                // Pending requests and operations that need attention (İşlemler).
+                .badge(model.pending.count + model.operationAttention)
                 .tag(MainTab.approvals)
             PhoneAlertsView()
                 .tabItem { Label(L.t("Alarmlar"), systemImage: "bell.badge") }
@@ -123,6 +124,12 @@ struct ApprovalsView: View {
                     Label(L.f("{0} cihazda onay istenmiyor.", model.autonomy.count), systemImage: "bolt.fill")
                         .foregroundStyle(Brand.warning)
                 }
+                NavigationLink {
+                    PhoneOperationsView(target: OperationsTarget(deviceId: nil, name: nil))
+                } label: {
+                    OperationsEntryLabel(attention: model.operationAttention)
+                }
+                .brandRow()
                 if model.pending.isEmpty {
                     Text(L.t("Bekleyen onay yok. Yapay zekâ yüksek riskli bir işlem istediğinde bildirim gelir; oradan ya da buradan onaylarsın."))
                         .foregroundStyle(.secondary)
@@ -141,6 +148,30 @@ struct ApprovalsView: View {
             .navigationTitle(L.t("Onaylar"))
             .brandScreen()
             .refreshable { await model.refresh() }
+        }
+    }
+}
+
+/// Onaylar → İşlemler: orange with a count when an operation of the last 24 hours ended UNKNOWN or INTERRUPTED.
+struct OperationsEntryLabel: View {
+    let attention: Int
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: attention > 0 ? "exclamationmark.triangle.fill" : "list.bullet.rectangle")
+                .foregroundStyle(attention > 0 ? Brand.warning : Brand.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L.t("İşlemler"))
+                Text(attention > 0 ? L.f("{0} işlem dikkat gerektiriyor: çalışmış olabilir.", attention)
+                                   : L.t("Onaylanan işlemler ve cihaza ulaşıp ulaşmadıkları."))
+                    .font(.caption).foregroundStyle(attention > 0 ? Brand.warning : Color.secondary)
+            }
+            Spacer(minLength: 0)
+            if attention > 0 {
+                Text("\(attention)").font(.caption.weight(.bold)).foregroundStyle(Color.black)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Brand.warning, in: Capsule())
+            }
         }
     }
 }
@@ -263,6 +294,7 @@ struct DevicesView: View {
     @State private var containers: ContainersTarget?
     @State private var services: ServicesTarget?
     @State private var workspace: WorkspaceTarget?
+    @State private var operations: OperationsTarget?
 
     var body: some View {
         NavigationStack {
@@ -280,6 +312,8 @@ struct DevicesView: View {
                         .onTapGesture { permissions = AiPermissionsTarget(kind: .device, id: d.id, name: d.name) }
                         .accessibilityAddTraits(.isButton)
                         .swipeActions(edge: .trailing) {
+                            Button(L.t("İşlemler")) { operations = OperationsTarget(deviceId: d.id, name: d.name) }
+                                .tint(Brand.warning.opacity(0.7))
                             if FleetUpdate.action(d, progress: d.update) == .update && model.canUpdateDevices {
                                 Button(L.t("Güncelle")) { model.askUpdate(d) }
                                     .tint(Brand.accent)
@@ -307,6 +341,7 @@ struct DevicesView: View {
             .navigationDestination(item: $containers) { target in DeviceContainersView(target: target) }
             .navigationDestination(item: $services) { target in DeviceServicesView(target: target) }
             .navigationDestination(item: $workspace) { target in WorkspaceDestination(target: target) }
+            .navigationDestination(item: $operations) { target in PhoneOperationsView(target: target) }
         }
     }
 }

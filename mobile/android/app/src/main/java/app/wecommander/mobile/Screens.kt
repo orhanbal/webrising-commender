@@ -140,28 +140,37 @@ fun remaining(expiresAt: Long, now: Long): String {
 }
 
 @Composable
-fun ApprovalsScreen(state: UiState, modifier: Modifier, onDecide: (Approval, Boolean) -> Unit) {
+fun ApprovalsScreen(
+    state: UiState,
+    modifier: Modifier,
+    /** UNKNOWN + recent INTERRUPTED operations: the count on the İşlemler entry. */
+    operationsAttention: Int = 0,
+    onOperations: () -> Unit = {},
+    onDecide: (Approval, Boolean) -> Unit,
+) {
     val now = rememberNow()
     if (!state.loaded) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         return
     }
-    if (state.autonomy.isNotEmpty() && state.pending.isEmpty()) {
-        Column(modifier.padding(Gap)) { AutonomyBanner(state) }
-    }
     if (state.pending.isEmpty()) {
-        Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Text(
-                stringResource(R.string.approvals_empty),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyLarge,
-            )
+        Column(modifier.fillMaxSize().padding(Gap), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (state.autonomy.isNotEmpty()) AutonomyBanner(state)
+            OperationsEntry(operationsAttention, onOperations)
+            Box(Modifier.fillMaxWidth().weight(1f).padding(16.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    stringResource(R.string.approvals_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
         }
         return
     }
     val names = state.devices.associate { it.id to it.name }
     LazyColumn(modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(Gap), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state.autonomy.isNotEmpty()) item { AutonomyBanner(state) }
+        item(key = "operations") { OperationsEntry(operationsAttention, onOperations) }
         items(state.pending, key = { it.id }) { approval ->
             ApprovalCard(approval, names[approval.deviceId], now, approval.id in state.deciding, onDecide)
         }

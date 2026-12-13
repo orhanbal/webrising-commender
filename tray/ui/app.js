@@ -427,6 +427,7 @@ function monitorCard(c) {
       ...(stateName === "online" ? sshButtons({ id: c.id, name: c.name }) : []),
       ...sshWorkspaceButtons({ id: c.id, name: c.name }, canUpdate() && c.sshTerminal === true),
       historyButton({ kind: "ssh", id: c.id, name: c.name }),
+      opsButton({ kind: "ssh", id: c.id, name: c.name }),
       permsButton({ kind: "ssh", id: c.id, name: c.name }),
       ...powerButtons(c, "ssh")]);
     if (actions) body.push(actions);
@@ -435,6 +436,7 @@ function monitorCard(c) {
   const actions = actionRow([
     ...(stateName === "online" ? deviceButtons({ id: c.id, name: c.name, canEndProcesses: c.canEndProcesses === true }) : []),
     historyButton({ kind: "device", id: c.id, name: c.name }),
+    opsButton({ kind: "device", id: c.id, name: c.name }),
     permsButton({ kind: "device", id: c.id, name: c.name }),
     ...powerButtons(c, "device")]);
   if (actions) body.push(actions);
@@ -951,7 +953,7 @@ function closeProcs() {
 
 // A device screen (Süreçler, Konteynerler, Servisler, Ağ ve güvenlik, Geçmiş, Terminal, Dosyalar, Yapay zekâ yetkileri) takes the whole panel; only
 // one is open at a time.
-const SCREENS = ["procScreen", "ctrScreen", "svcScreen", "netScreen", "histScreen", "termScreen", "fileScreen", "permScreen"];
+const SCREENS = ["procScreen", "ctrScreen", "svcScreen", "netScreen", "histScreen", "termScreen", "fileScreen", "permScreen", "opsScreen"];
 
 function enterScreen(id) {
   if (id !== "procScreen") closeProcs();
@@ -962,6 +964,7 @@ function enterScreen(id) {
   if (id !== "termScreen") closeTerm();
   if (id !== "fileScreen") closeFiles();
   if (id !== "permScreen") closePerms();
+  if (id !== "opsScreen") closeOps();
   document.querySelector(".tabs").hidden = true;
   for (const panel of document.querySelectorAll(".tab")) panel.hidden = true;
   for (const screen of SCREENS) $(screen).hidden = screen !== id;
@@ -1719,6 +1722,184 @@ document.querySelectorAll("#histRanges .chip").forEach((b) => b.addEventListener
   hist.view = null;
   loadHistory();
 }));
+
+// ---- İşlemler (operations.rs): approved operations and their delivery ----
+// Opened from Onaylar (every device) or from a device / SSH server's card (that one only, as
+// { kind, id, name }). Read on open, on a chip, on "Yenile" and every 10 s while on screen.
+// UNKNOWN / INTERRUPTED carry a warning; nothing here runs an operation again.
+const ops = { device: null, filter: "all", view: null, error: null, loading: false, gen: 0, timer: null,
+  detailId: null, detail: null, detailError: null, badge: 0 };
+const OPS_TONES = { success: "ok", failure: "danger", warning: "warn", neutral: "muted", progress: "progress" };
+
+function opsOpen() { return !$("opsScreen").hidden; }
+
+function openOps(device) {
+  ops.device = device && device.id ? { kind: device.kind === "ssh" ? "ssh" : "device", id: device.id, name: device.name || "" } : null;
+  ops.view = null; ops.error = null; ops.filter = "all"; ops.detailId = null; ops.detail = null; ops.detailError = null;
+  enterScreen("opsScreen");
+  renderOps();
+  loadOps();
+  clearInterval(ops.timer);
+  ops.timer = setInterval(() => {
+    if (!opsOpen() || document.hidden) return;
+    if (ops.detailId) loadOpDetail(); else loadOps();
+  }, 10000);
+}
+
+function closeOps() {
+  clearInterval(ops.timer);
+  ops.timer = null;
+  if (!opsOpen()) return;
+  ops.device = null; ops.view = null; ops.error = null; ops.loading = false; ops.gen += 1;
+  ops.detailId = null; ops.detail = null; ops.detailError = null;
+  leaveScreen("opsScreen");
+}
+
+// Esc and ← leave the detail first, then the screen.
+function opsBack() {
+  if (ops.detailId) { ops.detailId = null; ops.detail = null; ops.detailError = null; renderOps(); loadOps(); return; }
+  closeOps();
+}
+
+async function loadOps() {
+  if (!opsOpen()) return;
+  ops.gen += 1;
+  const gen = ops.gen;
+  ops.loading = true;
+  renderOps();
+  try {
+    const view = await invoke("operations_list", { deviceId: ops.device ? ops.device.id : null, filter: ops.filter });
+    if (ops.gen === gen) {
+      ops.view = view; ops.error = null;
+      if (!ops.device) setOpsBadge(view.attentionBadge);
+    }
+  } catch (error) {
+    if (ops.gen === gen) ops.error = errorText(error);
+  }
+  if (ops.gen !== gen) return;
+  ops.loading = false;
+  renderOps();
+}
+
+async function loadOpDetail() {
+  const id = ops.detailId;
+  if (!id) return;
+  ops.loading = true;
+  renderOps();
+  try {
+    const detail = await invoke("operation_detail", { id });
+    if (ops.detailId === id) { ops.detail = detail; ops.detailError = null; }
+  } catch (error) {
+    if (ops.detailId === id) ops.detailError = errorText(error);
+  }
+  ops.loading = false;
+  renderOps();
+}
+
+function showOpDetail(id) {
+  ops.detailId = id; ops.detail = null; ops.detailError = null;
+  renderOps();
+  loadOpDetail();
+}
+
+function opsStatePill(r) {
+  return el("span", { class: "pill " + (OPS_TONES[r.tone] || "muted") }, r.stateText);
+}
+
+function renderOps() {
+  if (!opsOpen()) return;
+  const v = ops.view;
+  $("opsTitle").textContent = ops.device ? "İşlemler — " + ops.device.name : "İşlemler";
+  $("opsRefresh").disabled = ops.loading;
+  const counts = (v && v.counts) || {};
+  for (const b of document.querySelectorAll("#opsChips .chip")) {
+    const on = b.dataset.filter === ops.filter;
+    const n = counts[b.dataset.filter];
+    b.textContent = b.dataset.label + (b.dataset.filter !== "all" && n ? ` (${n})` : "");
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  }
+  const detail = !!ops.detailId;
+  $("opsChips").hidden = detail;
+  $("opsList").hidden = detail;
+  $("opsDetail").hidden = !detail;
+  const error = detail ? ops.detailError : ops.error;
+  $("opsError").hidden = !error;
+  $("opsError").textContent = error || "";
+  if (detail) {
+    $("opsStatus").textContent = ops.loading && !ops.detail ? "Okunuyor…" : "";
+    renderOpDetail();
+    return;
+  }
+  $("opsStatus").textContent = ops.loading && !v ? "Okunuyor…"
+    : v && !v.rows.length ? (counts.all ? "Bu filtrede işlem yok." : "Henüz onaylı işlem yok.") : "";
+  $("opsList").replaceChildren(...(v ? v.rows : []).map((r) => el("li", {
+    class: "item opsrow", tabindex: "0", role: "button", title: "Ayrıntılar",
+    onclick: () => showOpDetail(r.id),
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showOpDetail(r.id); } },
+  },
+    el("div", { class: "meta" }, opsStatePill(r), el("strong", {}, r.action), el("span", { class: "time" }, r.time)),
+    r.summary ? el("code", {}, r.summary) : null,
+    el("div", { class: "small muted ellipsis" }, r.target + (r.requestedBy ? " · " + r.requestedBy : "")),
+    r.warning ? el("div", { class: "small warntext" }, "⚠ " + r.warning) : null)));
+}
+
+function renderOpDetail() {
+  const d = ops.detail;
+  if (!d) { $("opsDetail").replaceChildren(); return; }
+  const nodes = [
+    el("div", { class: "meta" }, opsStatePill(d), el("strong", {}, d.action)),
+  ];
+  if (d.warning) nodes.push(el("div", { class: d.attention ? "banner" : "small muted" }, (d.attention ? "⚠ " : "") + d.warning));
+  const fields = el("dl", { class: "opsfields" });
+  for (const f of d.fields) fields.append(el("dt", {}, f.label), el("dd", { class: f.mono ? "mono" : "" }, f.value));
+  nodes.push(fields);
+  if (d.message) nodes.push(el("p", { class: "small muted" }, d.message));
+  if (d.result) {
+    const copy = el("button", { class: "mini" }, "Kopyala");
+    copy.addEventListener("click", () => copyText(d.result, copy));
+    nodes.push(el("div", { class: "meta" }, el("strong", { class: "small" }, "Sonuç"), copy),
+      el("code", { class: "opsresult" }, d.result));
+  }
+  $("opsDetail").replaceChildren(...nodes);
+}
+
+// The count on Onaylar: UNKNOWN / INTERRUPTED operations of the last 24 hours.
+function setOpsBadge(n) {
+  ops.badge = n || 0;
+  $("opsCount").hidden = !ops.badge;
+  $("opsCount").textContent = String(ops.badge);
+  $("opsAttention").hidden = !ops.badge;
+  $("opsAttention").textContent = String(ops.badge);
+  $("opsEntry").classList.toggle("warn", ops.badge > 0);
+  $("opsEntryText").textContent = ops.badge
+    ? `${ops.badge} işlem dikkat gerektiriyor: çalışmış olabilir.`
+    : "Onaylanan işlemler ve cihaza ulaşıp ulaşmadıkları.";
+}
+
+async function refreshOpsBadge() {
+  if (!state || state.phase !== "signedIn" || ops.device === null && opsOpen()) return;
+  try {
+    const view = await invoke("operations_list", { deviceId: null, filter: "all" });
+    setOpsBadge(view.attentionBadge);
+  } catch (_) { /* the screen shows errors; the badge keeps its count */ }
+}
+
+for (const b of document.querySelectorAll("#opsChips .chip")) b.dataset.label = b.textContent;
+$("opsBack").addEventListener("click", opsBack);
+$("opsRefresh").addEventListener("click", () => (ops.detailId ? loadOpDetail() : loadOps()));
+$("opsOpen").addEventListener("click", () => openOps(null));
+document.querySelectorAll("#opsChips .chip").forEach((b) => b.addEventListener("click", () => {
+  if (!opsOpen() || ops.filter === b.dataset.filter) return;
+  ops.filter = b.dataset.filter;
+  loadOps();
+}));
+setInterval(() => { if (!document.hidden) refreshOpsBadge(); }, 30000);
+
+function opsButton(subject) {
+  return el("button", { class: "mini", title: "Bu cihazda onayla çalışan yüksek riskli işlemler ve cihaza ulaşıp ulaşmadıkları.",
+    onclick: () => openOps(subject) }, "İşlemler");
+}
 
 function historyButton(subject) {
   return el("button", { class: "mini", title: "Sunucunun kaydettiği işlemci, bellek, disk ve sıcaklık geçmişi: 1 saatten 1 yıla.",
@@ -2872,6 +3053,8 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
+    if (state.phase !== "signedIn") { closeOps(); setOpsBadge(0); }
+    if (state.phase === "signedIn") refreshOpsBadge();
     if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeSvcs(); closeHistory(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; alerts.view = null; alerts.settings = null; alerts.notice = null; alerts.detail = null; eps.view = null; eps.pane = null; eps.notice = null; eps.deleting = null; eps.focus = null; }
     if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
     if (state.phase === "signedIn" && tab === "tasks") loadTasks();
@@ -3609,6 +3792,7 @@ document.addEventListener("keydown", (event) => {
   if (svcsOpen()) { svcsBack(); return; }
   if (netOpen()) { closeNet(); return; }
   if (histOpen()) { closeHistory(); return; }
+  if (opsOpen()) { opsBack(); return; }
   if (termOpen()) { closeTerm(); return; }
   if (filesOpen()) { filesBack(); return; }
   if (permsOpen()) { closePerms(); return; }

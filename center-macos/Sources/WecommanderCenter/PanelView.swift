@@ -176,7 +176,9 @@ private struct SignedInView: View {
         VStack(alignment: .leading, spacing: 10) {
             Picker("", selection: $tab) {
                 ForEach(Tab.allCases) { t in
-                    Text(t == .approvals && !model.pending.isEmpty ? L.f("Onaylar ({0})", model.pending.count) : L.t(t.rawValue)).tag(t)
+                    // Onaylar counts the pending requests and the operations that need attention (İşlemler).
+                    let count = model.pending.count + model.operationAttention
+                    Text(t == .approvals && count > 0 ? L.f("Onaylar ({0})", count) : L.t(t.rawValue)).tag(t)
                 }
             }
             .pickerStyle(.segmented)
@@ -198,6 +200,7 @@ private struct ApprovalsView: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            OperationsEntry(model: model)
             if model.pending.isEmpty {
                 VStack(spacing: 8) {
                     WCIcon(.check, size: 32).foregroundStyle(.secondary)
@@ -210,6 +213,30 @@ private struct ApprovalsView: View {
                 ApprovalCard(model: model, item: item)
             }
         }
+    }
+}
+
+/// İşlemler: the approved operations and their delivery (OperationsWindow.swift). Orange with a
+/// count when an operation of the last 24 hours ended UNKNOWN or INTERRUPTED.
+private struct OperationsEntry: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let attention = model.operationAttention
+        HStack(spacing: 8) {
+            WCIcon(attention > 0 ? .warning : .history, size: 15).foregroundStyle(attention > 0 ? Color.orange : Color.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L.t("İşlemler")).font(.callout.weight(.semibold))
+                Text(attention > 0 ? L.f("{0} işlem dikkat gerektiriyor: çalışmış olabilir.", attention)
+                                   : L.t("Onaylanan işlemler ve cihaza ulaşıp ulaşmadıkları."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Button(L.t("Aç")) { OperationsWindows.show(app: model) }.controlSize(.small)
+        }
+        .padding(10)
+        .background((attention > 0 ? Color.orange : Color.primary).opacity(attention > 0 ? 0.10 : 0.04),
+                    in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
