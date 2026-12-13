@@ -325,7 +325,13 @@ private fun AlertSettingsPane(state: AlertsState, model: AlertsModel) {
         mutes.forEach { mute ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (mute.isWorkspace) stringResource(R.string.alerts_whole_workspace) else mute.targetName.ifEmpty { stringResource(R.string.unknown_device) })
+                    Text(
+                        when {
+                            mute.isWorkspace -> stringResource(R.string.alerts_whole_workspace)
+                            mute.isEndpoint -> stringResource(R.string.alerts_mute_endpoint, mute.targetName.ifEmpty { stringResource(R.string.endpoints_gone) })
+                            else -> mute.targetName.ifEmpty { stringResource(R.string.unknown_device) }
+                        },
+                    )
                     Text(
                         stringResource(R.string.alerts_muted_until, untilText(mute.until)),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -509,8 +515,9 @@ private fun RuleEditor(rule: AlertRuleView, ref: PermissionRef?, canEdit: Boolea
     }
 }
 
+/** Sessize al: 1 h / 8 h / 24 h or "Özel" (hours). Also used for one endpoint check ([help] says what a mute does there). */
 @Composable
-private fun MuteDialog(name: String?, onDismiss: () -> Unit, onMute: (Int) -> Unit) {
+internal fun MuteDialog(name: String?, onDismiss: () -> Unit, help: String? = null, onMute: (Int) -> Unit) {
     var choice by remember { mutableIntStateOf(ALERT_MUTE_CHOICES.first()) }
     var custom by remember { mutableStateOf("") }
     val customMinutes = customMuteMinutes(custom)
@@ -524,7 +531,7 @@ private fun MuteDialog(name: String?, onDismiss: () -> Unit, onMute: (Int) -> Un
         title = { Text(name?.let { stringResource(R.string.alerts_mute_title_target, it) } ?: stringResource(R.string.alerts_mute_title_workspace)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.alerts_mute_help), style = MaterialTheme.typography.bodySmall)
+                Text(help ?: stringResource(R.string.alerts_mute_help), style = MaterialTheme.typography.bodySmall)
                 ALERT_MUTE_CHOICES.forEach { minutes ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { choice = minutes }) {
                         RadioButton(selected = choice == minutes, onClick = { choice = minutes })

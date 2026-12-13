@@ -317,7 +317,7 @@ struct AlertsPage: View {
             }
             ForEach(s.mutes) { mute in
                 HStack {
-                    Text((mute.isWorkspace ? L.t("Tüm çalışma alanı") : mute.targetName) + " · "
+                    Text(ServerAlerts.muteName(mute) + " · "
                          + (mute.until.map { ServerAlerts.mutedUntilText($0, now: app.now) } ?? ""))
                     Spacer()
                     if s.canEdit {

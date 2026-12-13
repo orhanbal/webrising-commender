@@ -159,6 +159,16 @@ struct PhoneEndpointKindBadge: View {
     }
 }
 
+/// "Sessizde": the check's alerts open but send no push or e-mail until the mute ends.
+struct PhoneEndpointMutedBadge: View {
+    var body: some View {
+        Label(L.t("Sessizde"), systemImage: "bell.slash")
+            .labelStyle(.titleAndIcon)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(Brand.warning)
+    }
+}
+
 struct PhoneEndpointRow: View {
     @EnvironmentObject var model: AppModel
     let check: EndpointCheck
@@ -169,6 +179,7 @@ struct PhoneEndpointRow: View {
                 Circle().fill(PhoneEndpointColors.state(check.state)).frame(width: 10, height: 10)
                 Text(check.shownName).font(.headline).lineLimit(1)
                 PhoneEndpointKindBadge(kind: check.kind)
+                if check.isMuted(now: model.now) { PhoneEndpointMutedBadge() }
                 Spacer()
                 Text(EndpointChecks.stateText(check.state)).font(.caption)
                     .foregroundStyle(PhoneEndpointColors.state(check.state))
@@ -203,6 +214,8 @@ struct PhoneEndpointDetailView: View {
     @State private var running = false
     @State private var ran: EndpointResult?
     @State private var notice: String?
+    @State private var customMute = false
+    @State private var customHours = ""
 
     private var check: EndpointCheck? { model.endpointChecks.first { $0.id == checkId } }
 
@@ -224,6 +237,7 @@ struct PhoneEndpointDetailView: View {
                         } label: {
                             Label(check.enabled ? L.t("Duraklat") : L.t("Sürdür"), systemImage: check.enabled ? "pause.circle" : "play.circle")
                         }
+                        muteControl(check)
                         Button(role: .destructive) { delete(check) } label: { Label(L.t("Sil"), systemImage: "trash") }
                     }
                 }
@@ -276,6 +290,53 @@ struct PhoneEndpointDetailView: View {
         }
         .refreshable { await load() }
         .task { await load() }
+        .alert(L.t("Sessize al"), isPresented: $customMute) {
+            TextField(L.t("Saat (en çok 720)"), text: $customHours).keyboardType(.decimalPad)
+            Button(L.t("Tamam")) {
+                if let check, let minutes = PhoneAlerts.customMinutes(customHours) {
+                    Task { await mute(check, minutes: minutes) }
+                }
+            }
+            Button(L.t("Vazgeç"), role: .cancel) {}
+        } message: {
+            Text(L.t("Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez."))
+        }
+    }
+
+    /// "Sessize al" (1 / 8 / 24 saat, Özel) or "Sessizliği kaldır".
+    @ViewBuilder
+    private func muteControl(_ check: EndpointCheck) -> some View {
+        if check.isMuted(now: model.now), let muteId = check.muteId {
+            Button {
+                Task { await unmute(check, muteId: muteId) }
+            } label: {
+                Label(L.t("Sessizliği kaldır"), systemImage: "bell")
+            }
+        } else {
+            Menu {
+                ForEach(ServerAlerts.muteChoices, id: \.self) { minutes in
+                    Button(ServerAlerts.muteChoiceText(minutes)) { Task { await mute(check, minutes: minutes) } }
+                }
+                Button(L.t("Özel")) {
+                    customHours = ""
+                    customMute = true
+                }
+            } label: {
+                Label(L.t("Sessize al"), systemImage: "bell.slash")
+            }
+        }
+    }
+
+    private func mute(_ check: EndpointCheck, minutes: Int) async {
+        let failure = await model.changeEndpoint {
+            _ = try await $0.muteEndpointCheck(token: $1, id: check.id, minutes: minutes)
+        }
+        notice = failure ?? L.f("{0} sessize alındı.", check.shownName)
+    }
+
+    private func unmute(_ check: EndpointCheck, muteId: String) async {
+        let failure = await model.changeEndpoint { try await $0.removeServerAlertMute(token: $1, id: muteId) }
+        notice = failure ?? L.f("{0} için sessizlik kaldırıldı.", check.shownName)
     }
 
     private func header(_ check: EndpointCheck) -> some View {
@@ -295,6 +356,10 @@ struct PhoneEndpointDetailView: View {
                 Text(PhoneAlerts.severityText(alert.severity) + " · " + PhoneAlerts.ruleName(alert.rule))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(alert.severity == "critical" ? Brand.danger : Brand.warning)
+            }
+            if let until = check.mutedUntil, until > model.now {
+                Text(L.f("{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.", ServerAlertContexts.timeText(until, now: model.now)))
+                    .font(.caption).foregroundStyle(Brand.warning)
             }
         }
     }

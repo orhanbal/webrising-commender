@@ -195,6 +195,33 @@ final class ServerAlertsTests: XCTestCase {
         XCTAssertEqual(ServerAlerts.filter([critical, warning, other], settings: settings, now: now), [])
     }
 
+    func testEndpointCheckMutes() throws {
+        let now = base
+        let checkId = "9999aaaa-0000-4000-8000-000000000001"
+        let settingsJSON = """
+        {"rules":[],"targets":[],"workspaceMutedUntil":null,"canEdit":true,
+         "mutes":[{"id":"m-1","deviceId":null,"sshTargetId":null,"endpointCheckId":"\(checkId)","targetName":"API sağlık",
+                   "until":"2027-01-15T09:00:00.000Z","createdBy":"admin@example.test"},
+                  {"id":"m-2","deviceId":null,"sshTargetId":null,"endpointCheckId":"9999aaaa-0000-4000-8000-000000000002","targetName":""}]}
+        """
+        let settings = try GatewayDates.decoder().decode(ServerAlertSettings.self, from: Data(settingsJSON.utf8))
+        let mute = try XCTUnwrap(settings.mutes.first)
+        XCTAssertTrue(mute.isEndpoint)
+        XCTAssertFalse(mute.isWorkspace)
+        XCTAssertEqual(ServerAlerts.muteName(mute), "Uç nokta: API sağlık")
+        XCTAssertEqual(ServerAlerts.muteName(settings.mutes[1]), "Uç nokta: Bu uç nokta artık yok.")
+        var endpoint = alert("e", rule: "endpoint_down")
+        endpoint.deviceId = nil
+        endpoint.endpointCheckId = checkId.uppercased()
+        XCTAssertTrue(ServerAlerts.isMuted(endpoint, settings: settings, now: now))
+        var other = endpoint
+        other.endpointCheckId = "9999aaaa-0000-4000-8000-000000000003"
+        XCTAssertFalse(ServerAlerts.isMuted(other, settings: settings, now: now))
+        XCTAssertFalse(ServerAlerts.isMuted(alert("d"), settings: settings, now: now), "a check's mute does not quiet a device")
+        XCTAssertEqual(ServerAlerts.endpointMuteBody(checkId: checkId.uppercased(), minutes: 999_999) as NSDictionary,
+                       ["endpointCheckId": checkId, "minutes": 43_200] as NSDictionary)
+    }
+
     // MARK: requests
 
     func testRequestBodies() {

@@ -731,6 +731,14 @@
     <string name="endpoints_deleted">%1$s silindi.</string>
     <string name="endpoints_paused_done">%1$s duraklatıldı; kontrol edilmeyecek.</string>
     <string name="endpoints_resumed">%1$s sürdürüldü.</string>
+    <string name="endpoints_mute">Sessize al</string>
+    <string name="endpoints_unmute">Sessizliği kaldır</string>
+    <string name="endpoints_muted_badge">Sessizde</string>
+    <string name="endpoints_muted_until">%1$s tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.</string>
+    <string name="endpoints_mute_help">Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez.</string>
+    <string name="endpoints_muted_done">%1$s sessize alındı.</string>
+    <string name="endpoints_unmuted_done">%1$s için sessizlik kaldırıldı.</string>
+    <string name="alerts_mute_endpoint">Uç nokta: %1$s</string>
     <string name="endpoints_empty">Henüz uç nokta yok. Bir web sitesi, API ya da port ekle; düzenli kontrol edilir ve sorun olunca alarm açılır.</string>
     <string name="endpoints_gone">Bu uç nokta artık yok.</string>
     <string name="endpoints_details">Ayrıntılar</string>

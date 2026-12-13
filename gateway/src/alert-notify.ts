@@ -4,7 +4,9 @@
 // see the target are told, by their own preferences (alert_preferences: phone
 // push on, e-mail off and every severity by default): every member for an
 // agent device, only its owner for an SSH server shared through their own
-// computer. Muted targets (alert_mutes: a maintenance window) are skipped.
+// computer. Muted targets (alert_mutes: a maintenance window for a device, an
+// SSH server, one endpoint check or the whole workspace) are skipped: the
+// event still opens and resolves, only its push and e-mail stay quiet.
 //
 // - At most one notification per event per state change (alert_events
 //   .notified_state is claimed in the database first).
@@ -63,9 +65,10 @@ async function muted(change: AlertChange, deps: NotifyDeps) {
   const result = await deps.query(
     `select 1 from alert_mutes
       where organization_id=$1 and until>now()
-        and ((device_id is null and ssh_target_id is null) or device_id=$2::uuid or ssh_target_id=$3::text)
+        and ((device_id is null and ssh_target_id is null and endpoint_check_id is null)
+             or device_id=$2::uuid or ssh_target_id=$3::text or endpoint_check_id=$4::uuid)
       limit 1`,
-    [change.organizationId, change.deviceId, change.sshTargetId],
+    [change.organizationId, change.deviceId, change.sshTargetId, change.endpointCheckId ?? null],
   );
   return Boolean(result.rowCount);
 }

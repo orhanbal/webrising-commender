@@ -394,6 +394,14 @@ only whether `contains` matched (at most 1 MiB read), the status, latency and
 the TLS leaf certificate's expiry, issuer and subject. Their alerts
 (`endpoint_down`, `endpoint_slow`, `tls_expiry`) trigger nothing.
 
+Admins and owners can mute one check from the apps (`POST
+/api/alert-settings/mutes` with `endpointCheckId`, 1 minute to 30 days;
+removed with `DELETE /api/alert-settings/mutes/:id`; audited as
+`alerts.mute` / `alerts.unmute` with the check's id). A muted check keeps
+running and its alerts still open and resolve; only the push and e-mail
+are skipped. The list shows `mutedUntil` and `muteId`; AI clients see
+`mutedUntil` through `endpoint_checks_list` and cannot mute or unmute.
+
 ## Network and security (P5c, INF-17 and INF-20)
 
 `listening_ports`, `firewall_status` and `security_summary` are read-only

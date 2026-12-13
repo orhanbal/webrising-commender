@@ -83,8 +83,14 @@ public sealed class EndpointCheck
     [JsonPropertyName("state")] public string State { get; set; } = Endpoints.Unknown;
     [JsonPropertyName("uptime24h")] public double? Uptime24h { get; set; }
     [JsonPropertyName("openAlert")] public EndpointOpenAlert? OpenAlert { get; set; }
+    /// <summary>Muted until: the check runs and its alerts open, but no push or e-mail goes out.</summary>
+    [JsonPropertyName("mutedUntil")] public DateTimeOffset? MutedUntil { get; set; }
+    /// <summary>That mute's id ("Sessizliği kaldır": DELETE /api/alert-settings/mutes/:id).</summary>
+    [JsonPropertyName("muteId")] public string? MuteId { get; set; }
 
     [JsonIgnore] public bool IsDown => State == Endpoints.Down;
+
+    public bool IsMuted(DateTimeOffset now) => MutedUntil is { } u && u > now;
 }
 
 public sealed class EndpointCheckList

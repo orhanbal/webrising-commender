@@ -237,7 +237,9 @@ struct PhoneAlertSettingsView: View {
             ForEach(mutes) { mute in
                 HStack {
                     VStack(alignment: .leading) {
-                        Text(mute.isWorkspace ? L.t("Tüm çalışma alanı") : (mute.targetName.isEmpty ? L.t("Cihaz") : mute.targetName))
+                        Text(mute.isWorkspace ? L.t("Tüm çalışma alanı")
+                             : mute.isEndpoint ? L.f("Uç nokta: {0}", mute.targetName.isEmpty ? L.t("Bu uç nokta artık yok.") : mute.targetName)
+                             : (mute.targetName.isEmpty ? L.t("Cihaz") : mute.targetName))
                         Text(L.f("sessiz · bitiş: {0}", untilText(mute.until))).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()

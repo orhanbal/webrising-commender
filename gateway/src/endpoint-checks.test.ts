@@ -305,6 +305,7 @@ function fakeApi(count = 0) {
         l_tls_expires_at: null, l_tls_issuer: null, l_tls_subject: null, day_total: 4, day_good: 3 }], rowCount: 1 };
     }
     if (/from alert_events/.test(text)) return { rows: [{ id: "e1", rule: "endpoint_down", severity: "critical", endpoint_check_id: CHECK }], rowCount: 1 };
+    if (/from alert_mutes/.test(text)) return { rows: [{ id: "66666666-6666-4666-8666-666666666666", endpoint_check_id: CHECK, until: "2026-12-12T20:00:00Z" }], rowCount: 1 };
     if (/from endpoint_checks c where c\.id=\$1/.test(text)) return values[0] === CHECK ? { rows: [stored], rowCount: 1 } : { rows: [], rowCount: 0 };
     if (/update endpoint_checks set/.test(text)) return { rows: [{ ...stored, enabled: values[8] }], rowCount: 1 };
     if (/from endpoint_results/.test(text)) return { rows: [{ check_id: CHECK, at: "2026-12-12T11:59:00Z", ok: true, latency_ms: 50, status: 200, error: null, tls_expires_at: null, tls_issuer: null, tls_subject: null }], rowCount: 1 };
@@ -331,13 +332,15 @@ test("REST: members read the list with last result, state, uptime and open alert
   const list = await call("GET", "/api/endpoint-checks", principal("viewer"));
   assert.equal(list.status, 200);
   const [item] = (list.body as any).checks;
-  assert.deepEqual(Object.keys(item).sort(), ["createdAt", "enabled", "http", "id", "intervalSeconds", "kind", "last", "name", "openAlert",
+  assert.deepEqual(Object.keys(item).sort(), ["createdAt", "enabled", "http", "id", "intervalSeconds", "kind", "last", "muteId", "mutedUntil", "name", "openAlert",
     "state", "target", "timeoutMs", "tlsWarnDays", "updatedAt", "uptime24h", "via"]);
   assert.deepEqual(item.via, { kind: "gateway" });
   assert.deepEqual(item.last, { checkId: CHECK, at: "2026-12-12T11:59:00.000Z", ok: false, latencyMs: null, error: "timeout" });
   assert.equal(item.state, "down");
   assert.equal(item.uptime24h, 0.75);
   assert.deepEqual(item.openAlert, { id: "e1", rule: "endpoint_down", severity: "critical" });
+  assert.equal(item.mutedUntil, "2026-12-12T20:00:00.000Z", "a muted check says until when");
+  assert.equal(item.muteId, "66666666-6666-4666-8666-666666666666", "and which mute to remove");
   for (const [method, path] of [["POST", "/api/endpoint-checks"], ["PATCH", `/api/endpoint-checks/${CHECK}`], ["DELETE", `/api/endpoint-checks/${CHECK}`],
     ["POST", `/api/endpoint-checks/${CHECK}/run`], ["POST", "/api/endpoint-checks/test"]] as const) {
     const r = await call(method, path, principal("viewer"), { name: "x", kind: "tcp", target: "a.example:22" });

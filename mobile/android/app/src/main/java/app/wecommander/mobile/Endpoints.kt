@@ -81,8 +81,15 @@ data class EndpointCheck(
     val state: String = "unknown",
     val uptime24h: Double? = null,
     val openAlert: EndpointOpenAlert? = null,
+    /** Muted until (ms): the check runs and its alerts open, but no push or e-mail goes out. */
+    val mutedUntil: Long? = null,
+    /** That mute's id ("Sessizliği kaldır"). */
+    val muteId: String? = null,
 ) {
     val isDown: Boolean get() = state == "down"
+
+    /** Muted now. */
+    fun isMuted(nowMs: Long): Boolean = (mutedUntil ?: 0L) > nowMs
 
     companion object {
         fun from(json: JSONObject): EndpointCheck? {
@@ -114,6 +121,8 @@ data class EndpointCheck(
                 openAlert = alert?.optNullable("id")?.let { alertId ->
                     EndpointOpenAlert(alertId, alert.optString("rule"), if (alert.optString("severity") == "critical") "critical" else "warning")
                 },
+                mutedUntil = json.optNullable("mutedUntil")?.let(::parseTime)?.takeIf { it > 0 },
+                muteId = json.optNullable("muteId"),
             )
         }
     }

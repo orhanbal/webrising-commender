@@ -10,8 +10,10 @@
 //   endpoint_down  critical after N (default 2) failures in a row, resolves on the first success
 //   endpoint_slow  warning after N (default 3) successes slower than the threshold (3000 ms), resolves at or below it
 //   tls_expiry     warning within the check's tlsWarnDays, critical within 3 days or expired, resolves when renewed
-// Workspace rule settings (PUT /api/alert-settings/rules without a device)
-// and pausing a check are the knobs. Alerts are alert_events with
+// Workspace rule settings (PUT /api/alert-settings/rules without a device),
+// muting one check (POST /api/alert-settings/mutes with endpointCheckId: it
+// keeps running and its alerts still open, only push and e-mail stay quiet)
+// and pausing a check (its alerts resolve) are the knobs. Alerts are alert_events with
 // endpoint_check_id and subject = the check id; push and e-mail go through
 // alert-notify.ts like every other alert (content-free push).
 //
@@ -480,7 +482,8 @@ export function pgEndpointStore(query: Query): EndpointStore {
       return new Map(rows.filter((r) => isEndpointRule(r.rule)).map((r) => [r.rule as EndpointRule, r.severity as AlertSeverity]));
     },
     async apply(check, t) {
-      const base = { organizationId: check.organization_id, deviceId: null, sshTargetId: null, name: check.name, rule: t.rule, subject: check.id };
+      const base = { organizationId: check.organization_id, deviceId: null, sshTargetId: null, endpointCheckId: check.id,
+        name: check.name, rule: t.rule, subject: check.id };
       if (t.kind === "open") {
         const row = (await query(
           `insert into alert_events(organization_id,endpoint_check_id,rule,subject,severity,value,message)
@@ -673,13 +676,17 @@ export type CheckListItem = EndpointCheck & {
   state: CheckState;
   uptime24h: number | null;
   openAlert: { id: string; rule: string; severity: string } | null;
+  /** Muted until (alert_mutes with this check): no push or e-mail for its alerts until then. */
+  mutedUntil: string | null;
+  /** That mute (DELETE /api/alert-settings/mutes/:id: "Sessizliği kaldır"). */
+  muteId: string | null;
 };
 
 const SEVERITY_RANK: Record<string, number> = { critical: 2, warning: 1 };
 const RULE_RANK: Record<string, number> = { endpoint_down: 3, tls_expiry: 2, endpoint_slow: 1 };
 
 export async function listChecks(query: Query, organizationId: string, checkId?: string): Promise<CheckListItem[]> {
-  const [checks, alerts] = await Promise.all([
+  const [checks, alerts, mutes] = await Promise.all([
     query(
       `select ${CHECK_COLUMNS},
               l.at as l_at,l.ok as l_ok,l.latency_ms as l_latency_ms,l.status as l_status,l.error as l_error,
@@ -697,7 +704,13 @@ export async function listChecks(query: Query, organizationId: string, checkId?:
       `select id,rule,severity,endpoint_check_id from alert_events
         where organization_id=$1 and endpoint_check_id is not null and state<>'resolved' and ($2::uuid is null or endpoint_check_id=$2::uuid)`,
       [organizationId, checkId ?? null]),
+    query(
+      `select id,endpoint_check_id,until from alert_mutes
+        where organization_id=$1 and endpoint_check_id is not null and until>now() and ($2::uuid is null or endpoint_check_id=$2::uuid)`,
+      [organizationId, checkId ?? null]),
   ]);
+  const muteOf = new Map<string, { id: string; until: string }>(
+    mutes.rows.map((m: any): [string, { id: string; until: string }] => [m.endpoint_check_id, { id: m.id, until: new Date(m.until).toISOString() }]));
   const best = new Map<string, { id: string; rule: string; severity: string }>();
   for (const a of alerts.rows) {
     const cur = best.get(a.endpoint_check_id);
@@ -717,6 +730,8 @@ export async function listChecks(query: Query, organizationId: string, checkId?:
       state: !check.enabled ? "paused" : !last ? "unknown" : last.ok ? "up" : "down",
       uptime24h: total > 0 ? Math.round((Number(row.day_good ?? 0) / total) * 10_000) / 10_000 : null,
       openAlert: best.get(check.id) ?? null,
+      mutedUntil: muteOf.get(check.id)?.until ?? null,
+      muteId: muteOf.get(check.id)?.id ?? null,
     } satisfies CheckListItem;
   });
 }

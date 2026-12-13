@@ -20,7 +20,9 @@ function change(n: number, over: Partial<AlertChange> = {}): AlertChange {
 
 type Member = { user_id: string; email: string; verified: boolean; push: boolean; email_on: boolean; min_severity: string };
 
-function deps(options: { members?: Member[]; muted?: boolean; claimed?: Set<string>; mail?: boolean; max?: number } = {}) {
+type MuteRow = { device_id: string | null; ssh_target_id: string | null; endpoint_check_id: string | null };
+
+function deps(options: { members?: Member[]; muted?: boolean; mutes?: MuteRow[]; claimed?: Set<string>; mail?: boolean; max?: number } = {}) {
   const pushes: Array<{ targets: PushTarget[]; message: PushMessage }> = [];
   const mails: Array<{ to: string; subject: string; text: string }> = [];
   const queries: Array<{ text: string; values: unknown[] }> = [];
@@ -36,6 +38,13 @@ function deps(options: { members?: Member[]; muted?: boolean; claimed?: Set<stri
           if (claimed.has(key)) return { rows: [], rowCount: 0 };
           claimed.add(key);
           return { rows: [{ id: values[0] }], rowCount: 1 };
+        }
+        if (/from alert_mutes/.test(text) && options.mutes) {
+          // The notifier's mute condition: the workspace (no target), or this device, server or check.
+          const hit = options.mutes.some((m) => (!m.device_id && !m.ssh_target_id && !m.endpoint_check_id) ||
+            (m.device_id !== null && m.device_id === values[1]) || (m.ssh_target_id !== null && m.ssh_target_id === values[2]) ||
+            (m.endpoint_check_id !== null && m.endpoint_check_id === values[3]));
+          return { rows: hit ? [{}] : [], rowCount: hit ? 1 : 0 };
         }
         if (/from alert_mutes/.test(text)) return { rows: options.muted ? [{}] : [], rowCount: options.muted ? 1 : 0 };
         if (/from organization_members m\s+join users u/.test(text)) return { rows: members, rowCount: members.length };
@@ -127,4 +136,21 @@ test("mails are Turkish then English and never link to the website", () => {
   assert.ok(!/https?:\/\//.test(open.text));
   const resolved = alertMail(change(1, { state: "resolved" }));
   assert.match(resolved.subject, /düzeldi/);
+});
+
+test("a muted endpoint check sends no push or e-mail; other checks, devices and the workspace query are unaffected", async () => {
+  const CHECK = "88888888-8888-4888-8888-888888888888";
+  const OTHER = "99999999-9999-4999-8999-999999999999";
+  const endpoint = (n: number, check: string) => change(n, { deviceId: null, endpointCheckId: check, rule: "endpoint_down", subject: check,
+    name: "API", message: "erişilemiyor" });
+  const members: Member[] = [{ user_id: "u1", email: "a@example.test", verified: true, push: true, email_on: true, min_severity: "warning" }];
+  const d = deps({ members, mutes: [{ device_id: null, ssh_target_id: null, endpoint_check_id: CHECK }] });
+  await notifyAlertChanges([endpoint(1, CHECK), endpoint(2, OTHER), change(3)], d.deps);
+  assert.deepEqual(d.pushes.map((p) => (p.message as { id: string }).id), [endpoint(2, OTHER).id, change(3).id]);
+  assert.equal(d.mails.length, 2);
+  assert.ok(d.queries.some((q) => /update alert_events set notified_state/.test(q.text) && q.values[0] === endpoint(1, CHECK).id),
+    "the muted check's alert is still claimed: it opened, only its notification stays quiet");
+  const mq = d.queries.find((q) => /from alert_mutes/.test(q.text))!;
+  assert.match(mq.text, /device_id is null and ssh_target_id is null and endpoint_check_id is null/, "a check's mute is not a workspace mute");
+  assert.deepEqual(mq.values, [ORG, null, null, CHECK]);
 });

@@ -125,6 +125,31 @@ pub struct Mute {
     pub target_name: String,
     pub until: Option<String>,
     pub created_by: Option<String>,
+    /// One endpoint check (Uç noktalar): `target_name` is the check's name.
+    pub endpoint_check_id: Option<String>,
+}
+
+impl Mute {
+    /// The whole workspace (no device, SSH server or endpoint check).
+    pub fn is_workspace(&self) -> bool {
+        self.device_id.is_none() && self.ssh_target_id.is_none() && self.endpoint_check_id.is_none()
+    }
+
+    /// The Alarm settings mute list's name.
+    pub fn name(&self) -> String {
+        if self.is_workspace() {
+            "Tüm çalışma alanı".into()
+        } else if self.endpoint_check_id.is_some() {
+            let name = if self.target_name.is_empty() {
+                "Bu uç nokta artık yok."
+            } else {
+                self.target_name.as_str()
+            };
+            format!("Uç nokta: {name}")
+        } else {
+            self.target_name.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -440,10 +465,20 @@ pub fn is_muted(item: &AlertItem, settings: Option<&AlertSettings>, now: f64) ->
     let Some(settings) = settings else {
         return false;
     };
-    ahead(settings.workspace_muted_until.as_deref(), now)
-        || settings
-            .target_of(item)
-            .is_some_and(|t| ahead(t.muted_until.as_deref(), now))
+    if ahead(settings.workspace_muted_until.as_deref(), now) {
+        return true;
+    }
+    if let Some(check) = item.endpoint_check_id.as_deref() {
+        return settings.mutes.iter().any(|m| {
+            m.endpoint_check_id
+                .as_deref()
+                .is_some_and(|c| c.eq_ignore_ascii_case(check))
+                && ahead(m.until.as_deref(), now)
+        });
+    }
+    settings
+        .target_of(item)
+        .is_some_and(|t| ahead(t.muted_until.as_deref(), now))
 }
 
 /// Shown when the severity reaches the person's minimum and nothing mutes it.
@@ -789,15 +824,7 @@ pub fn settings_view(settings: &AlertSettings) -> SettingsView {
             .iter()
             .map(|m| MuteRow {
                 id: m.id.clone(),
-                text: format!(
-                    "{} · {}",
-                    if m.device_id.is_none() && m.ssh_target_id.is_none() {
-                        "Tüm çalışma alanı"
-                    } else {
-                        m.target_name.as_str()
-                    },
-                    muted_until_text(m.until.as_deref())
-                ),
+                text: format!("{} · {}", m.name(), muted_until_text(m.until.as_deref())),
             })
             .collect(),
         mute_choices: MUTE_CHOICES
@@ -1906,6 +1933,50 @@ mod tests {
         assert!(!should_notify(&ssh, Some(&settings), now));
         settings.workspace_muted_until = Some(at(-480));
         assert!(!should_notify(&warning, Some(&settings), now));
+    }
+
+    #[test]
+    fn an_endpoint_checks_mute_quiets_only_that_check() {
+        let check = "9999aaaa-0000-4000-8000-000000000001";
+        let mut endpoint = item("e", "endpoint_down", "open", "critical", 1, 1);
+        endpoint.device_id = None;
+        endpoint.endpoint_check_id = Some(check.to_ascii_uppercase());
+        let mut other = endpoint.clone();
+        other.endpoint_check_id = Some("9999aaaa-0000-4000-8000-000000000002".into());
+        let settings = AlertSettings {
+            mutes: vec![Mute {
+                id: "m1".into(),
+                endpoint_check_id: Some(check.into()),
+                target_name: "API sağlık".into(),
+                until: Some(at(-60)),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let now = now_s();
+        assert!(!should_notify(&endpoint, Some(&settings), now));
+        assert!(should_notify(&other, Some(&settings), now));
+        assert!(
+            should_notify(&open("d"), Some(&settings), now),
+            "a check's mute does not quiet a device"
+        );
+        let mut expired = settings.clone();
+        expired.mutes[0].until = Some(at(1));
+        assert!(should_notify(&endpoint, Some(&expired), now));
+
+        let mute = &settings.mutes[0];
+        assert!(!mute.is_workspace());
+        assert_eq!(mute.name(), "Uç nokta: API sağlık");
+        let view = settings_view(&settings);
+        assert!(view.mutes[0]
+            .text
+            .starts_with("Uç nokta: API sağlık · sessiz · bitiş: "));
+        let gone = Mute {
+            endpoint_check_id: Some(check.into()),
+            ..Default::default()
+        };
+        assert_eq!(gone.name(), "Uç nokta: Bu uç nokta artık yok.");
+        assert!(Mute::default().is_workspace());
     }
 
     #[test]

@@ -59,6 +59,13 @@ public struct EndpointResult: Equatable, Identifiable, Sendable {
     }
 }
 
+/// One check's mute as POST /api/alert-settings/mutes answers it.
+public struct EndpointMute: Equatable, Sendable {
+    public var id: String?
+    public var until: Date?
+    public init(id: String? = nil, until: Date? = nil) { self.id = id; self.until = until }
+}
+
 /// A check with what the list shows beside it.
 public struct EndpointCheck: Equatable, Identifiable, Sendable {
     public struct OpenAlert: Equatable, Sendable {
@@ -88,15 +95,21 @@ public struct EndpointCheck: Equatable, Identifiable, Sendable {
     /// 0…1; nil while there is no result in the last day.
     public var uptime24h: Double?
     public var openAlert: OpenAlert?
+    /// Muted until: the check runs and its alerts open, but no push or e-mail goes out.
+    public var mutedUntil: Date?
+    /// That mute's id ("Sessizliği kaldır": DELETE /api/alert-settings/mutes/:id).
+    public var muteId: String?
 
     public init(id: String, name: String, kind: String = "http", target: String = "", viaDeviceId: String? = nil,
                 intervalSeconds: Int = 300, timeoutMs: Int = 10_000, enabled: Bool = true, http: EndpointHTTPOptions? = nil,
                 tlsWarnDays: Int = 14, createdAt: Date? = nil, updatedAt: Date? = nil, last: EndpointResult? = nil,
-                state: String = "unknown", uptime24h: Double? = nil, openAlert: OpenAlert? = nil) {
+                state: String = "unknown", uptime24h: Double? = nil, openAlert: OpenAlert? = nil,
+                mutedUntil: Date? = nil, muteId: String? = nil) {
         self.id = id; self.name = name; self.kind = kind; self.target = target; self.viaDeviceId = viaDeviceId
         self.intervalSeconds = intervalSeconds; self.timeoutMs = timeoutMs; self.enabled = enabled; self.http = http
         self.tlsWarnDays = tlsWarnDays; self.createdAt = createdAt; self.updatedAt = updatedAt; self.last = last
         self.state = state; self.uptime24h = uptime24h; self.openAlert = openAlert
+        self.mutedUntil = mutedUntil; self.muteId = muteId
     }
 
     public init?(json value: Any?) {
@@ -130,10 +143,13 @@ public struct EndpointCheck: Equatable, Identifiable, Sendable {
                   timeoutMs: c.int(o["timeoutMs"]) ?? 10_000, enabled: enabled, http: http,
                   tlsWarnDays: c.int(o["tlsWarnDays"]) ?? 14, createdAt: c.date(o["createdAt"]),
                   updatedAt: c.date(o["updatedAt"]), last: EndpointResult(json: o["last"]), state: state,
-                  uptime24h: c.number(o["uptime24h"]).map { min(max($0, 0), 1) }, openAlert: alert)
+                  uptime24h: c.number(o["uptime24h"]).map { min(max($0, 0), 1) }, openAlert: alert,
+                  mutedUntil: c.date(o["mutedUntil"]), muteId: c.string(o["muteId"]))
     }
 
     public var isDown: Bool { state == "down" }
+    /// Muted now ("Sessizde").
+    public func isMuted(now: Date) -> Bool { (mutedUntil ?? .distantPast) > now }
     /// The TLS certificate's expiry the last result reported (kind tls and https URLs).
     public var tlsExpiresAt: Date? { last?.tlsExpiresAt }
     public var shownName: String { name.isEmpty ? target : name }
@@ -424,6 +440,12 @@ public enum EndpointChecks {
             }
     }
 
+    /// The answer of a mute: {id, endpointCheckId, until}.
+    public static func parseMute(_ value: Any?) -> EndpointMute {
+        guard let o = value as? [String: Any] else { return EndpointMute() }
+        return EndpointMute(id: string(o["id"]), until: date(o["until"]))
+    }
+
     /// POST / PATCH → {check}.
     public static func parseCheck(_ value: Any?) -> EndpointCheck? {
         EndpointCheck(json: (value as? [String: Any])?["check"])
@@ -549,6 +571,15 @@ extension GatewayClient {
     public func updateEndpointCheck(token: String, id: String, body: [String: Any]) async throws -> EndpointCheck? {
         guard let path = EndpointChecks.checkPath(id) else { throw Self.badId() }
         return EndpointChecks.parseCheck(try await sendJSON("PATCH", path, token: token, body: body))
+    }
+
+    /// Admin: "Sessize al" for one check (POST /api/alert-settings/mutes with endpointCheckId).
+    /// The check keeps running and its alerts open; no push or e-mail until the mute ends.
+    public func muteEndpointCheck(token: String, id: String, minutes: Int) async throws -> EndpointMute {
+        guard EndpointChecks.checkPath(id) != nil else { throw Self.badId() }
+        let json = try await sendJSON("POST", "/api/alert-settings/mutes", token: token,
+                                      body: ServerAlerts.endpointMuteBody(checkId: id, minutes: minutes))
+        return EndpointChecks.parseMute(json)
     }
 
     public func deleteEndpointCheck(token: String, id: String) async throws {

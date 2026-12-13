@@ -60,7 +60,11 @@ export type SampleRow = {
   cpuTemp: number | null;
 };
 
-export type AlertTarget = { organizationId: string; deviceId: string | null; sshTargetId: string | null; name: string };
+export type AlertTarget = {
+  organizationId: string; deviceId: string | null; sshTargetId: string | null; name: string;
+  /** Endpoint check alerts only (endpoint-checks.ts): the check, for its mute. */
+  endpointCheckId?: string | null;
+};
 
 /** An event that opened or resolved in this round (what the notifier sends). */
 export type AlertChange = AlertTarget & {
