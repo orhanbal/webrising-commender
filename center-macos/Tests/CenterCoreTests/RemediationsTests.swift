@@ -11,7 +11,7 @@ final class RemediationsTests: XCTestCase {
 
     private let deviceId = "6f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
     private let pendingId = "0193b0a0-0000-7000-8000-0000000000a1"
-    private let hash = String(repeating: "ab", count: 32)
+    private let sampleHash = String(repeating: "ab", count: 32)
     /// Before every expiry in the fixtures.
     private let now = GatewayDates.parse("2026-12-13T10:00:00Z")!
 
@@ -56,7 +56,7 @@ final class RemediationsTests: XCTestCase {
             {"kind":"service_active","args":{"unit":"nginx"},"expect":"active"},
             {"kind":"metric_below","args":{"metric":"cpu","value":90,"samples":3},"expect":"below"}
           ],
-          "waitSeconds":30,"stepsHash":"\(hash)","decidedAt":null,"decisionReason":null,"startedAt":null,
+          "waitSeconds":30,"stepsHash":"\(sampleHash)","decidedAt":null,"decisionReason":null,"startedAt":null,
           "updatedAt":"2026-12-13T09:00:00.000Z","error":null,
           "message":"Waiting for the person to approve in the WECOMMANDER app. Nothing has run."}}
         """
@@ -75,7 +75,7 @@ final class RemediationsTests: XCTestCase {
              "result":{"state":"SKIPPED","operationId":null,"error":null}}
           ],
           "verify":[{"kind":"alert_resolved","args":{"alert_id":"x"},"expect":"resolved","result":{"ok":false,"observed":"open"}}],
-          "waitSeconds":0,"stepsHash":"\(hash)","error":"step 2 ended UNKNOWN"}}
+          "waitSeconds":0,"stepsHash":"\(sampleHash)","error":"step 2 ended UNKNOWN"}}
         """
     }
 
@@ -106,7 +106,7 @@ final class RemediationsTests: XCTestCase {
         let p = try XCTUnwrap(Remediations.parseDetail(try json(detail)))
         XCTAssertTrue(p.isDetail)
         XCTAssertEqual(p.diagnosis, "nginx is down since 08:55.")
-        XCTAssertEqual(p.stepsHash, hash)
+        XCTAssertEqual(p.stepsHash, sampleHash)
         XCTAssertEqual(p.waitSeconds, 30)
         // The step without a tool is left out; arguments are sorted key: value lines.
         XCTAssertEqual(p.steps.map(\.tool), ["service_action", "fs_delete"])
@@ -305,7 +305,7 @@ final class RemediationsTests: XCTestCase {
         _ = try await client.approveRemediation(token: "t", id: shown.id, stepsHash: try XCTUnwrap(shown.stepsHash))
         XCTAssertEqual(fake.calls.last?.method, "POST")
         XCTAssertEqual(fake.calls.last?.path, "/api/remediations/\(pendingId)/approve")
-        XCTAssertEqual(fake.calls.last?.body?["stepsHash"] as? String, hash)
+        XCTAssertEqual(fake.calls.last?.body?["stepsHash"] as? String, sampleHash)
         XCTAssertEqual(fake.calls.last?.body?.count, 1)
         // A malformed hash is never sent.
         let before = fake.calls.count
