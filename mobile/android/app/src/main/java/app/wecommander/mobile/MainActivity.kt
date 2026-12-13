@@ -106,6 +106,7 @@ fun Root(model: AppModel, activity: MainActivity) {
     val network by model.network.state.collectAsStateWithLifecycle()
     val history by model.history.state.collectAsStateWithLifecycle()
     val operations by model.operations.state.collectAsStateWithLifecycle()
+    val remediations by model.remediations.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.runWhileOpen() }
@@ -117,6 +118,10 @@ fun Root(model: AppModel, activity: MainActivity) {
     // İşlemler: the count on Onaylar every 30 s while the app is in front, the open list every 10 s.
     LaunchedEffect(lifecycle, state.phase) {
         if (state.phase == Phase.SignedIn) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.operations.runWhileOpen() }
+    }
+    // Öneriler: the count on Onaylar every 30 s while the app is in front (at once after a push), the open list every 5 s.
+    LaunchedEffect(lifecycle, state.phase) {
+        if (state.phase == Phase.SignedIn) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.remediations.runWhileOpen() }
     }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.error, state.message) {
@@ -168,6 +173,7 @@ fun Root(model: AppModel, activity: MainActivity) {
         networkFor = null
         historyFor = null
         model.operations.close()
+        model.remediations.close()
         terminalFor = null
         filesFor = null
         permissionsFor = null
@@ -187,6 +193,13 @@ fun Root(model: AppModel, activity: MainActivity) {
             tab = Tab.Alerts
             model.alerts.refresh()
         }
+        // A tapped proposal notification opens its details in Öneriler (over Onaylar).
+        val remediationId = openRequest?.takeIf { it.startsWith(Notifications.OPEN_REMEDIATION) }?.removePrefix(Notifications.OPEN_REMEDIATION)
+        if (remediationId != null && signedIn) {
+            closeSubScreens()
+            tab = Tab.Approvals
+            model.remediations.open(remediationId)
+        }
         if (openRequest != null && signedIn) activity.openRequest.value = null
     }
     // Alarm "Ayrıntılar" opens over the Alarmlar list.
@@ -195,13 +208,16 @@ fun Root(model: AppModel, activity: MainActivity) {
     val endpointOverlay = tab == Tab.Alerts && alertDetails == null && endpoints.subScreen
     // İşlemler opens over Onaylar (or, from a device card, over İzleme); its details open over the list.
     val operationsOpen = signedIn && operations.open
+    // Öneriler opens over Onaylar; a proposal's details open over the list.
+    val remediationsOpen = signedIn && remediations.open
     val subScreen = signedIn &&
-        (operationsOpen || processesDevice != null || containersRef != null || servicesRef != null || networkRef != null || historyRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen ||
+        (remediationsOpen || operationsOpen || processesDevice != null || containersRef != null || servicesRef != null || networkRef != null || historyRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen ||
             alertDetails != null || endpointOverlay)
     // Back inside Dosyalar first closes the editor and goes up a folder.
     val back: () -> Unit = {
         when {
             historyRef != null -> historyFor = null
+            remediationsOpen -> if (remediations.detailsId != null) model.remediations.closeDetails() else model.remediations.close()
             operationsOpen -> if (operations.detailsId != null) model.operations.closeDetails() else model.operations.close()
             permissionsRef != null -> permissionsFor = null
             filesRef != null -> if (!model.workspace.filesBack()) filesFor = null
@@ -269,6 +285,11 @@ fun Root(model: AppModel, activity: MainActivity) {
                         historyRef != null -> IconButton(onClick = { model.history.refresh() }, enabled = !history.loading) {
                             Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
                         }
+                        remediationsOpen -> IconButton(
+                            onClick = { if (remediations.detailsId != null) model.remediations.loadDetails() else model.remediations.refresh() },
+                        ) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.refresh))
+                        }
                         operationsOpen -> IconButton(
                             onClick = { if (operations.detailsId != null) model.operations.loadDetails() else model.operations.refresh() },
                         ) {
@@ -329,6 +350,8 @@ fun Root(model: AppModel, activity: MainActivity) {
                             R.string.history_title,
                             deviceName ?: alerts.detailsFor?.targetName?.ifEmpty { null } ?: stringResource(R.string.unknown_device),
                         )
+                        remediationsOpen && remediations.detailsId != null -> stringResource(R.string.remediations_details_title)
+                        remediationsOpen -> stringResource(R.string.remediations_title)
                         operationsOpen && operations.detailsId != null -> stringResource(R.string.operations_details_title)
                         operationsOpen && operationsDeviceName != null -> stringResource(R.string.operations_title_device, operationsDeviceName)
                         operationsOpen -> stringResource(R.string.operations_title)
@@ -373,7 +396,9 @@ fun Root(model: AppModel, activity: MainActivity) {
                             BadgedBox(
                                 badge = {
                                     when {
-                                        state.pending.isNotEmpty() -> Badge { Text(state.pending.size.toString()) }
+                                        // Requests and AI proposals that wait for the person.
+                                        state.pending.isNotEmpty() || remediations.pending > 0 ->
+                                            Badge { Text((state.pending.size + remediations.pending).toString()) }
                                         // Operations that may have run (UNKNOWN / INTERRUPTED): orange.
                                         operations.attention > 0 -> Badge(containerColor = OperationOrange, contentColor = Color.Black) {
                                             Text(operations.attention.toString())
@@ -431,6 +456,21 @@ fun Root(model: AppModel, activity: MainActivity) {
             )
             Phase.SignedIn -> if (historyRef != null) {
                 HistoryScreen(historyRef, history, modifier, model.history)
+            } else if (remediationsOpen) {
+                RemediationsScreen(
+                    remediations, modifier, model.remediations,
+                    // After the dialog that listed the steps: the fingerprint check, then exactly those steps.
+                    onApprove = { seen ->
+                        Biometric.confirm(activity, activity.getString(R.string.remediations_confirm_approve_title), seen.title) { ok ->
+                            if (ok) model.remediations.approve(seen)
+                        }
+                    },
+                    onAlert = { alertId ->
+                        closeSubScreens()
+                        tab = Tab.Alerts
+                        model.alerts.openDetailsById(alertId) { model.showError(it) }
+                    },
+                )
             } else if (operationsOpen) {
                 OperationsScreen(operations, modifier, model.operations)
             } else if (permissionsRef != null) {
@@ -462,6 +502,8 @@ fun Root(model: AppModel, activity: MainActivity) {
                     state, modifier,
                     operationsAttention = operations.attention,
                     onOperations = { onOperations(null) },
+                    remediationsPending = remediations.pending,
+                    onRemediations = { closeSubScreens(); model.remediations.open() },
                 ) { approval, approve ->
                     if (!approve) {
                         model.decide(approval, false)

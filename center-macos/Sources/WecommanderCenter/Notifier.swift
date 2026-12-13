@@ -19,6 +19,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var onOpen: (() -> Void)?
     /// A server alert's notification was clicked: Alarmlar opens.
     var onOpenAlerts: (() -> Void)?
+    /// A remediation proposal's notification was clicked: Öneriler opens on it.
+    var onOpenRemediation: ((String) -> Void)?
     var onStateChange: (() -> Void)?
 
     private var center: UNUserNotificationCenter { .current() }
@@ -96,6 +98,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.add(UNNotificationRequest(identifier: "alert-" + id + "-" + UUID().uuidString, content: content, trigger: nil))
     }
 
+    /// A new remediation proposal waiting for a decision, or the end of one; a click opens it in Öneriler.
+    /// Only the id and the title: the steps are read and approved in the window.
+    func showRemediation(_ notice: RemediationNotice) {
+        let content = UNMutableNotificationContent()
+        content.title = notice.title
+        content.body = notice.body
+        content.threadIdentifier = "remediations"
+        content.sound = .default
+        content.interruptionLevel = .active
+        content.userInfo = ["remediation": notice.id]
+        center.add(UNNotificationRequest(identifier: "remediation-" + notice.id + "-" + notice.state, content: content, trigger: nil))
+    }
+
     func remove(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         center.removeDeliveredNotifications(withIdentifiers: ids)
@@ -133,8 +148,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         let id = info["id"] as? String ?? ""
         let device = info["device"] as? String ?? ""
+        // A remediation notice of this app ({remediation: id}) or a push of the gateway ({type: "remediation", id, state}).
+        let remediation = info["remediation"] as? String ?? (info["type"] as? String == "remediation" ? id : nil)
         DispatchQueue.main.async { [weak self] in
             switch response.actionIdentifier {
+            case UNNotificationDefaultActionIdentifier where remediation != nil: self?.onOpenRemediation?(remediation ?? "")
             case Self.approveAction where !id.isEmpty: self?.onDecision?(id, device, true)
             case Self.denyAction where !id.isEmpty: self?.onDecision?(id, device, false)
             case UNNotificationDefaultActionIdentifier where info["alert"] != nil: self?.onOpenAlerts?()

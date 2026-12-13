@@ -70,7 +70,7 @@ impl Operation {
     }
 }
 
-fn ms(text: &str) -> Option<i64> {
+pub(crate) fn ms(text: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(text)
         .ok()
         .map(|t| t.timestamp_millis())
@@ -225,7 +225,7 @@ pub fn target_text(op: &Operation) -> String {
 }
 
 /// A time in the list: "14:05" today, "12.12 14:05" otherwise.
-fn time_text<Tz: chrono::TimeZone>(value: Option<&str>, zone: &Tz, now_ms: i64) -> String
+pub(crate) fn time_text<Tz: chrono::TimeZone>(value: Option<&str>, zone: &Tz, now_ms: i64) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
@@ -244,7 +244,7 @@ where
 }
 
 /// A time in the detail: "12.12.2026 14:05:09".
-fn full_time<Tz: chrono::TimeZone>(value: Option<&str>, zone: &Tz) -> String
+pub(crate) fn full_time<Tz: chrono::TimeZone>(value: Option<&str>, zone: &Tz) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
@@ -294,7 +294,7 @@ pub fn valid_device_id(id: &str) -> bool {
                 .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)))
 }
 
-fn valid_uuid(id: &str) -> bool {
+pub(crate) fn valid_uuid(id: &str) -> bool {
     id.len() == 36
         && id.char_indices().all(|(i, c)| {
             if matches!(i, 8 | 13 | 18 | 23) {

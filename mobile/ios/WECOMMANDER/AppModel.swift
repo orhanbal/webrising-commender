@@ -85,6 +85,17 @@ final class AppModel: ObservableObject {
     private var lastOperations = Date.distantPast
     private var operationsFetching = false
 
+    // Öneriler (PhoneRemediationsView.swift): AI remediation proposals waiting for a decision, counted on
+    // Onaylar; read every 30 seconds while the app is open. A new pending proposal and the end of one this
+    // app saw running are notified here (no Apple push yet; the server pushes the same events to Android).
+    @Published private(set) var remediationPending = 0
+    /// A proposal to open on Onaylar (a tapped notification).
+    @Published var remediationOpen: RemediationTarget?
+    private var lastRemediations = Date.distantPast
+    private var remediationsFetching = false
+    /// The states of the last read; nil before the first one after sign-in.
+    private var remediationStates: [String: String]?
+
     // Uç noktalar (PhoneEndpointsView.swift): read when the tab opens and every 30 seconds while it is on screen.
     @Published private(set) var endpointChecks: [EndpointCheck] = []
     @Published private(set) var endpointsLoaded = false
@@ -115,6 +126,9 @@ final class AppModel: ObservableObject {
         }
         notifier.onOpenAlerts = { [weak self] in
             await self?.openAlerts()
+        }
+        notifier.onOpenRemediation = { [weak self] id in
+            await self?.openRemediation(id)
         }
     }
 
@@ -155,6 +169,10 @@ final class AppModel: ObservableObject {
             lastOperations = Date()
             Task { await refreshOperationAttention() }
         }
+        if token != nil, !remediationsFetching, Date().timeIntervalSince(lastRemediations) >= Remediations.badgeEvery {
+            lastRemediations = Date()
+            Task { await refreshRemediations() }
+        }
         if link != nil {
             if Date().timeIntervalSince(lastSync ?? .distantPast) >= 2 { lastSync = Date(); await pollLink() }
         } else if token != nil, Date().timeIntervalSince(lastSync ?? .distantPast) >= syncInterval {
@@ -190,6 +208,43 @@ final class AppModel: ObservableObject {
     /// The İşlemler screen just read the whole list (every device): the count follows it.
     func noteOperations(_ items: [ApprovedOperation]) {
         operationAttention = ApprovedOperations.attentionCount(items, now: Date())
+    }
+
+    /// The count on Onaylar and the notifications of Öneriler. A failed read (also an older server) keeps the count.
+    func refreshRemediations() async {
+        guard let token, !remediationsFetching else { return }
+        remediationsFetching = true
+        defer { remediationsFetching = false }
+        lastRemediations = Date()
+        guard let list = try? await gateway.remediations(token: token) else { return }
+        guard self.token != nil else { return }
+        noteRemediations(list)
+    }
+
+    /// A read of the whole list (here or on the Öneriler screen): the count follows it and what is new is notified.
+    func noteRemediations(_ list: RemediationList) {
+        let now = Date()
+        remediationPending = list.pendingCount
+        let notices = Remediations.notices(known: remediationStates ?? [:], items: list.items, now: now)
+        remediationStates = Remediations.states(list.items, now: now)
+        if notifications {
+            for notice in notices.prefix(5) { notifier.showRemediation(notice) }
+        }
+    }
+
+    /// A tapped proposal notification: Onaylar opens on that proposal.
+    func openRemediation(_ id: String) {
+        guard token != nil, !id.isEmpty else { return }
+        tab = .approvals
+        remediationOpen = RemediationTarget(id: id)
+    }
+
+    /// "Günlüğü sıfırla" on a device card; İzleme and Cihazlar read again afterwards.
+    func resetOperationJournal(deviceId: String) async throws {
+        guard let token else { throw GatewayError(.unauthorized, 401, "", L.t("Önce oturum aç.")) }
+        try await gateway.resetOperationJournal(token: token, deviceId: deviceId)
+        lastFleet = .distantPast
+        lastSync = nil
     }
 
     func sync() async {
@@ -304,6 +359,10 @@ final class AppModel: ObservableObject {
         autonomy = []
         operationAttention = 0
         lastOperations = .distantPast
+        remediationPending = 0
+        remediationOpen = nil
+        lastRemediations = .distantPast
+        remediationStates = nil
         seen.removeAll()
         decidedHere.removeAll()
         fleet = []

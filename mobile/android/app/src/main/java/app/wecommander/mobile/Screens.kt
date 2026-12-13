@@ -146,6 +146,9 @@ fun ApprovalsScreen(
     /** UNKNOWN + recent INTERRUPTED operations: the count on the İşlemler entry. */
     operationsAttention: Int = 0,
     onOperations: () -> Unit = {},
+    /** AI remediation proposals that wait for a decision: the count on the Öneriler entry. */
+    remediationsPending: Int = 0,
+    onRemediations: () -> Unit = {},
     onDecide: (Approval, Boolean) -> Unit,
 ) {
     val now = rememberNow()
@@ -156,6 +159,7 @@ fun ApprovalsScreen(
     if (state.pending.isEmpty()) {
         Column(modifier.fillMaxSize().padding(Gap), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state.autonomy.isNotEmpty()) AutonomyBanner(state)
+            RemediationsEntry(remediationsPending, onRemediations)
             OperationsEntry(operationsAttention, onOperations)
             Box(Modifier.fillMaxWidth().weight(1f).padding(16.dp), contentAlignment = Alignment.Center) {
                 Text(
@@ -170,6 +174,7 @@ fun ApprovalsScreen(
     val names = state.devices.associate { it.id to it.name }
     LazyColumn(modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(Gap), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state.autonomy.isNotEmpty()) item { AutonomyBanner(state) }
+        item(key = "remediations") { RemediationsEntry(remediationsPending, onRemediations) }
         item(key = "operations") { OperationsEntry(operationsAttention, onOperations) }
         items(state.pending, key = { it.id }) { approval ->
             ApprovalCard(approval, names[approval.deviceId], now, approval.id in state.deciding, onDecide)
@@ -375,6 +380,8 @@ fun DevicesScreen(
     var refreshing by remember { mutableStateOf(false) }
     val editPermissions: (Device) -> Unit = { onPermissions(PermissionRef(PermissionKind.Device, it.id)) }
     var confirmUpdate by remember { mutableStateOf<Device?>(null) }
+    // "Günlüğü sıfırla" (P6b): asked first, then sent.
+    var confirmJournal by remember { mutableStateOf<Device?>(null) }
     val canUpdate = canUpdateRole(state.me?.role)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -390,6 +397,9 @@ fun DevicesScreen(
             },
             dismissButton = { TextButton(onClick = { confirmUpdate = null }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+    confirmJournal?.let { device ->
+        JournalResetDialog(device.name, onDismiss = { confirmJournal = null }) { model.resetOperationJournal(device.id, device.name) }
     }
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = { refreshing = true; onRefresh() }, modifier = modifier.fillMaxSize()) {
         LaunchedEffect(state.devices) { refreshing = false }
@@ -445,6 +455,10 @@ fun DevicesScreen(
                                 progress = device.update,
                                 onUpdate = { confirmUpdate = it },
                             )
+                            // P6b: a corrupt operation journal blocks new high-risk actions until a person resets it.
+                            if (OperationJournal.isCorrupt(device.operationJournal)) {
+                                JournalWarning(onReset = { confirmJournal = device })
+                            }
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             TextButton(onClick = { editPermissions(device) }) { Text(stringResource(R.string.permissions)) }

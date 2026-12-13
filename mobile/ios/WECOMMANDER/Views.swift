@@ -76,8 +76,8 @@ struct MainTabs: View {
         TabView(selection: $model.tab) {
             ApprovalsView()
                 .tabItem { Label(L.t("Onaylar"), systemImage: "checkmark.shield") }
-                // Pending requests and operations that need attention (İşlemler).
-                .badge(model.pending.count + model.operationAttention)
+                // Pending requests, proposals waiting for a decision (Öneriler) and operations that need attention (İşlemler).
+                .badge(model.pending.count + model.remediationPending + model.operationAttention)
                 .tag(MainTab.approvals)
             PhoneAlertsView()
                 .tabItem { Label(L.t("Alarmlar"), systemImage: "bell.badge") }
@@ -125,6 +125,12 @@ struct ApprovalsView: View {
                         .foregroundStyle(Brand.warning)
                 }
                 NavigationLink {
+                    PhoneRemediationsView()
+                } label: {
+                    RemediationsEntryLabel(pending: model.remediationPending)
+                }
+                .brandRow()
+                NavigationLink {
                     PhoneOperationsView(target: OperationsTarget(deviceId: nil, name: nil))
                 } label: {
                     OperationsEntryLabel(attention: model.operationAttention)
@@ -148,6 +154,10 @@ struct ApprovalsView: View {
             .navigationTitle(L.t("Onaylar"))
             .brandScreen()
             .refreshable { await model.refresh() }
+            // A tapped proposal notification.
+            .navigationDestination(item: $model.remediationOpen) { target in
+                PhoneRemediationDetailView(id: target.id, initial: nil)
+            }
         }
     }
 }
@@ -331,6 +341,11 @@ struct DevicesView: View {
                                     .tint(Brand.stroke)
                             }
                         }
+                    // P6b: the agent refuses new high-risk operations until a person resets its journal.
+                    if Remediations.journalCorrupt(d.operationJournal) {
+                        PhoneJournalWarning(deviceId: d.id, deviceName: d.name)
+                            .listRowBackground(Color.clear)
+                    }
                 }
             }
             .navigationTitle(L.t("Cihazlar"))

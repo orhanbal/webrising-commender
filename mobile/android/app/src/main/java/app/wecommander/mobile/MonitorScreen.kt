@@ -188,6 +188,8 @@ private fun MonitorDevices(
     val updatable = updatableDevices(state.devices)
     var confirm by remember { mutableStateOf<Device?>(null) }
     var powerAsk by remember { mutableStateOf<Pair<FleetItem, PowerAction>?>(null) }
+    // "Günlüğü sıfırla" (P6b): the card whose corrupt journal the person wants to reset, until confirmed.
+    var journalAsk by remember { mutableStateOf<FleetItem?>(null) }
     var confirmAll by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf(model.fleetFilter) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -252,10 +254,15 @@ private fun MonitorDevices(
                         onHistory = { onHistory(HostSubject.of(item).ref) },
                         onOperations = { onOperations(PermissionRef.of(item)) },
                         onPower = if (showsPower(item, state.me?.role)) { action -> powerAsk = item to action } else null,
+                        onResetJournal = { journalAsk = item },
                     )
                 }
             }
         }
+    }
+
+    journalAsk?.let { item ->
+        JournalResetDialog(item.name, onDismiss = { journalAsk = null }) { model.resetOperationJournal(item.id, item.name) }
     }
 
     powerAsk?.let { (item, action) ->
@@ -357,6 +364,8 @@ fun MonitorCard(
     onOperations: (() -> Unit)? = null,
     /** Yeniden başlat / Kapat (in the card's menu): admins only, never for an SSH server shared read-only. */
     onPower: ((PowerAction) -> Unit)? = null,
+    /** "Günlüğü sıfırla" under the red "İşlem günlüğü bozuk" line (P6b); null: the line without the button. */
+    onResetJournal: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Card(
@@ -455,6 +464,10 @@ fun MonitorCard(
             } else {
                 // No agent on an SSH server: no version, no update.
                 UpdateControls(device, device?.agentVersion ?: item.agentVersion, canUpdate, updating, progress, onUpdate)
+            }
+            // P6b: a corrupt operation journal blocks new high-risk actions until a person resets it.
+            if (!item.isSsh && OperationJournal.isCorrupt(item.operationJournal ?: device?.operationJournal)) {
+                JournalWarning(onResetJournal)
             }
             // "Yeniden başlatılıyor…", "Geri geldi (açılış 12:03)", "15 dk içinde dönmedi" (red), "Kapatıldı".
             powerLine(item.powerOperation)?.let { line ->

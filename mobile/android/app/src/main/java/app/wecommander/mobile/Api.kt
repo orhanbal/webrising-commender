@@ -248,6 +248,42 @@ class Api(base: String, private val token: String? = null) {
     /** İşlemler (V2 B03): the newest approved operations, of one device or SSH server when [deviceId] is given (viewer and up). */
     fun operations(deviceId: String? = null): OperationPage = parseOperationPage(request("GET", operationsPath(deviceId)))
 
+    /** Öneriler (P6b): the newest AI remediation proposals and how many wait for a decision (viewer and up). */
+    fun remediations(): RemediationPage = parseRemediationPage(request("GET", remediationsPath()))
+
+    /** One proposal with its steps, checks, results and stepsHash. 404 remediation_not_found. */
+    fun remediation(id: String): Remediation =
+        parseRemediationDetail(request("GET", remediationPath(id) ?: throw Error.Http(400, "invalid_request")))
+            ?: throw Error.Http(404, "remediation_not_found")
+
+    /**
+     * Onayla: sends back the stepsHash of [seen], the detail the person looked at (admin, a person
+     * only). 409 steps_hash_mismatch when the steps changed, remediation_expired, remediation_not_pending.
+     */
+    fun approveRemediation(seen: Remediation): Remediation = remediationCall(
+        remediationActionPath(seen.id, "approve"),
+        remediationApproveBody(seen) ?: throw Error.Http(400, "invalid_request"),
+    )
+
+    /** Reddet, with an optional reason (operator, a person only). */
+    fun rejectRemediation(id: String, reason: String?): Remediation =
+        remediationCall(remediationActionPath(id, "reject"), remediationRejectBody(reason))
+
+    /** İptal: no further step starts (operator). 409 remediation_not_cancellable. */
+    fun cancelRemediation(id: String): Remediation = remediationCall(remediationActionPath(id, "cancel"), JSONObject())
+
+    private fun remediationCall(path: String?, body: JSONObject): Remediation =
+        parseRemediationDetail(request("POST", path ?: throw Error.Http(400, "invalid_request"), body))
+            ?: throw Error.Http(502, "bad_response")
+
+    /**
+     * "Günlüğü sıfırla" (P6b): moves the corrupt operation journal aside and starts a fresh one
+     * (operator, a person only). 409 agent_update_required / device_offline / journal_not_corrupt;
+     * 422 with the agent's error. Returns where the old file went.
+     */
+    fun resetOperationJournal(deviceId: String): String? =
+        request("POST", journalResetPath(deviceId) ?: throw Error.Http(400, "invalid_request"), JSONObject()).optNullable("movedTo")
+
     /** One operation with the server's explanation and (operator and up) its result. 404 operation_not_found. */
     fun operation(id: String): Operation =
         parseOperationDetail(request("GET", operationPath(id) ?: throw Error.Http(400, "invalid_request")))
@@ -515,6 +551,8 @@ data class Device(
     val updateRequestedAt: String? = null,
     /** The progress of the last remote update (null: none). */
     val update: UpdateProgress? = null,
+    /** P6b: "ok" or "corrupt"; null: an older agent or not known. */
+    val operationJournal: String? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = Device(
@@ -535,6 +573,7 @@ data class Device(
             updateVia = json.optNullable("update_via") ?: json.optNullable("updateVia"),
             updateRequestedAt = json.optNullable("update_requested_at") ?: json.optNullable("updateRequestedAt"),
             update = json.optJSONObject("update")?.let(UpdateProgress::from),
+            operationJournal = json.optNullable("operationJournal"),
         )
     }
 }

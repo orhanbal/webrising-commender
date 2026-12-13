@@ -37,7 +37,7 @@
 
 <section id="signedIn" hidden>
   <nav class="tabs" role="tablist">
-    <button data-tab="approvals" class="active" role="tab">Onaylar <span id="pendingCount" class="count" hidden></span><span id="opsCount" class="count warncount" title="Dikkat gerektiren işlemler" hidden></span></button>
+    <button data-tab="approvals" class="active" role="tab">Onaylar <span id="pendingCount" class="count" hidden></span><span id="remCount" class="count" title="Onay bekleyen düzeltme önerileri" hidden></span><span id="opsCount" class="count warncount" title="Dikkat gerektiren işlemler" hidden></span></button>
     <button data-tab="autonomy" role="tab">Otonom mod</button>
     <button data-tab="devices" role="tab">Cihazlar</button>
     <button data-tab="monitor" role="tab">İzleme</button>
@@ -49,6 +49,15 @@
   </nav>
 
   <div id="tab-approvals" class="tab">
+    <!-- Öneriler: the AI's remediation proposals (remediations.rs); nothing in one runs until it is approved there. -->
+    <div id="remEntry" class="card opsentry">
+      <div class="meta">
+        <strong>Öneriler</strong>
+        <span id="remPending" class="pill" hidden></span>
+        <button id="remOpen" class="mini opsopen">Aç</button>
+      </div>
+      <div id="remEntryText" class="small muted">Yapay zekânın önerdiği düzeltmeler; sen onaylamadan çalışmaz.</div>
+    </div>
     <!-- İşlemler: approved operations and their delivery; orange with a count when one needs attention. -->
     <div id="opsEntry" class="card opsentry">
       <div class="meta">
@@ -411,6 +420,27 @@
     <p id="opsError" class="error" role="alert" hidden></p>
     <ul id="opsList" class="list"></ul>
     <div id="opsDetail" hidden></div>
+  </div>
+
+  <!-- Öneriler: the AI's remediation proposals (remediations.rs). Onayla lists every step first and sends
+       back the stepsHash of the proposal shown; Reddet takes an optional reason; İptal stops before the next step. -->
+  <div id="remScreen" hidden>
+    <div class="screenhead">
+      <button id="remBack" class="icon" title="Geri (Esc)" aria-label="Geri">←</button>
+      <h2 id="remTitle" class="screen-title ellipsis">Öneriler</h2>
+      <button id="remRefresh" class="push">Yenile</button>
+    </div>
+    <p class="small muted">Yapay zekânın önerdiği düzeltmeler. Sen adımları görüp onaylamadan hiçbiri çalışmaz; cihaz tam yetkide olsa bile.</p>
+    <div id="remChips" class="chips" role="radiogroup" aria-label="Göster">
+      <button class="chip" data-filter="pending" role="radio">Onay bekleyen</button>
+      <button class="chip" data-filter="running" role="radio">Süren</button>
+      <button class="chip" data-filter="finished" role="radio">Biten</button>
+      <button class="chip" data-filter="all" role="radio">Tümü</button>
+    </div>
+    <p id="remStatus" class="small muted"></p>
+    <p id="remError" class="error" role="alert" hidden></p>
+    <ul id="remList" class="list"></ul>
+    <div id="remDetail" hidden></div>
   </div>
 
   <!-- Terminal: a shell on one online device (workspace.rs turns its output into plain text). -->

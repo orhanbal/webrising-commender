@@ -212,6 +212,10 @@ struct FleetCardRow: View {
                     .foregroundStyle(MachinePower.isCritical(item.powerOperation) ? Brand.danger
                         : item.powerOperation?.state == "back" ? Brand.success : Brand.warning)
             }
+            // P6b: the agent refuses new high-risk operations until a person resets its journal.
+            if !item.isSSH, Remediations.journalCorrupt(item.operationJournal ?? device?.operationJournal) {
+                PhoneJournalWarning(deviceId: item.id, deviceName: item.name)
+            }
             // SSH servers have no agent: no update button or progress.
             if !item.isSSH {
                 if let device {

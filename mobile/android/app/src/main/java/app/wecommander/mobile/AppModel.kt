@@ -192,6 +192,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** İşlemler (V2 B03): approved operations and their delivery state; the count on Onaylar. */
     val operations = OperationsModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
 
+    /** Öneriler (P6b): AI remediation proposals; approve / reject / cancel; the count on Onaylar. */
+    val remediations = RemediationsModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
+
     /** A long poll cannot be interrupted; a reply that arrives after the loop restarted is dropped. */
     @Volatile
     private var liveGeneration = 0
@@ -333,6 +336,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         network.reset()
         history.reset()
         operations.reset()
+        remediations.reset()
         liveGeneration++
         synchronized(liveCursor) { liveCursor.reset() }
         _live.value = LiveState()
@@ -569,6 +573,29 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     // ---- remote agent update ----
 
     /** One device (after the person confirmed). */
+    /**
+     * "Günlüğü sıfırla" (P6b), after the person confirmed it: moves the device's corrupt operation
+     * journal aside and starts a fresh one; then reads the devices again.
+     */
+    fun resetOperationJournal(deviceId: String, deviceName: String) {
+        val api = store.api() ?: return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { api.resetOperationJournal(deviceId) }
+                _state.update { it.copy(message = app.getString(R.string.journal_reset_done, deviceName)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is Api.Error.Unauthorized) fail(e)
+                else _state.update { it.copy(error = journalResetErrorText(app, e)) }
+            }
+            sync(full = true)
+        }
+    }
+
+    /** A message from a screen (shown as a snackbar). */
+    fun showError(text: String) = _state.update { it.copy(error = text) }
+
     fun updateDevice(device: Device) {
         val api = store.api()
         if (api == null) {

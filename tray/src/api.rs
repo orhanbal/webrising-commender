@@ -48,6 +48,10 @@ pub struct Device {
     /// half hour); None when there is nothing to show.
     #[serde(default)]
     pub update: Option<UpdateProgress>,
+    /// The agent's operation journal (P6b): "ok" or "corrupt"; None for an
+    /// older agent. "corrupt" shows "İşlem günlüğü bozuk" with "Günlüğü sıfırla".
+    #[serde(default, alias = "operationJournal")]
+    pub operation_journal: Option<String>,
 }
 
 /// How a remote agent update is going, as the gateway reports it under each

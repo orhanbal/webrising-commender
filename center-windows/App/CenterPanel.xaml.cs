@@ -24,6 +24,8 @@ public sealed partial class CenterPanel : UserControl
     private bool _rendering, _dialogOpen;
     /// <summary>İşlemler (V2 B03): above the pending approvals, with the count of operations that may have run.</summary>
     private readonly Button _operations = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+    /// <summary>Öneriler (P6b): AI remediation proposals, with the count of those that wait for a decision.</summary>
+    private readonly Button _remediations = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
 
     /// <summary>The close button or Esc: the tray window hides itself.</summary>
     public event Action? CloseRequested;
@@ -60,7 +62,14 @@ public sealed partial class CenterPanel : UserControl
             try { OperationsWindow.OpenFor(); }
             catch (Exception e) { App.LogCrash(e); }
         };
+        ToolTipService.SetToolTip(_remediations, Remediations.ButtonTip);
+        _remediations.Click += (_, _) =>
+        {
+            try { RemediationsWindow.OpenFor(); }
+            catch (Exception e) { App.LogCrash(e); }
+        };
         ApprovalsPanel.Children.Insert(0, _operations);
+        ApprovalsPanel.Children.Insert(0, _remediations);
         Center.Changed += Render;
         Unloaded += (_, _) => Center.Changed -= Render;
         Loaded += (_, _) => { Center.Changed -= Render; Center.Changed += Render; };
@@ -145,9 +154,11 @@ public sealed partial class CenterPanel : UserControl
                 AutostartSwitch.IsOn = LocalStore.AutostartEnabled;
                 AboutText.Text = L.F("Sürüm {0}", AppVersion.Of(Center.AppBuild) ?? typeof(App).Assembly.GetName().Version?.ToString(3)) +
                                  (Center.Me is { } m ? L.F(" · bu merkez: {0}", m.Name) : "") + $" · {Center.Settings.Server}";
-                ApprovalsTab.Text = Center.Pending.Count > 0 ? L.F("Onaylar ({0})", Center.Pending.Count)
+                var waiting = Center.Pending.Count + Center.RemediationsPending;
+                ApprovalsTab.Text = waiting > 0 ? L.F("Onaylar ({0})", waiting)
                     : Center.OperationsAttention > 0 ? L.F("Onaylar (!{0})", Center.OperationsAttention) : L.T("Onaylar");
                 RenderOperationsEntry();
+                RenderRemediationsEntry();
             }
             UpdateStatus();
         }
@@ -162,6 +173,16 @@ public sealed partial class CenterPanel : UserControl
             ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0xFB, 0x92, 0x3C))
             : ThemeBrush("CardStrokeColorDefaultBrush");
         _operations.BorderThickness = new Thickness(attention > 0 ? 2 : 1);
+    }
+
+    private void RenderRemediationsEntry()
+    {
+        var pending = Center.RemediationsPending;
+        _remediations.Content = Remediations.EntryText(pending);
+        _remediations.BorderBrush = pending > 0
+            ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0xFB, 0x92, 0x3C))
+            : ThemeBrush("CardStrokeColorDefaultBrush");
+        _remediations.BorderThickness = new Thickness(pending > 0 ? 2 : 1);
     }
 
     private void RenderAgent()
@@ -439,6 +460,12 @@ public sealed partial class CenterPanel : UserControl
                 progress.Root.Margin = new Thickness(0, 4, 0, 0);
                 text.Children.Add(progress.Root);
             }
+            // P6b: a corrupt operation journal blocks new high-risk actions until a person resets it.
+            if (OperationJournal.IsCorrupt(d.OperationJournal))
+            {
+                var corrupt = d;
+                text.Children.Add(JournalResetUi.Warning(() => ResetJournalAsync(corrupt)));
+            }
             row.Children.Add(text);
             // AI permissions (trust, run as root, safety net, allowed commands) in the app's own window; widening asks for the password.
             var device = d;
@@ -480,6 +507,32 @@ public sealed partial class CenterPanel : UserControl
                 Child = row,
             });
         }
+    }
+
+    /// <summary>"Günlüğü sıfırla": confirm, reset, and say what happened (success as a notification, an error in a dialog).</summary>
+    private async Task ResetJournalAsync(Device device)
+    {
+        if (_dialogOpen) return;
+        async Task<ContentDialogResult> Show(ContentDialog dialog)
+        {
+            _dialogOpen = true;
+            try { return await dialog.ShowAsync(); }
+            finally { _dialogOpen = false; }
+        }
+        try
+        {
+            if (await JournalResetUi.ConfirmAndResetAsync(Root.XamlRoot, Show, device.Id, device.Name) is not { } r) return;
+            if (r.Ok) Center.Toast(r.Text);
+            else
+                await Show(new ContentDialog
+                {
+                    XamlRoot = Root.XamlRoot,
+                    Title = OperationJournal.ButtonText,
+                    Content = new TextBlock { Text = r.Text, TextWrapping = TextWrapping.Wrap },
+                    CloseButtonText = L.T("Kapat"),
+                });
+        }
+        catch (Exception e) { App.LogCrash(e); }
     }
 
     /// <summary>"Güncelleme var" on a device: confirm, request, and say what happened (success as a notification, an error in a dialog).</summary>
