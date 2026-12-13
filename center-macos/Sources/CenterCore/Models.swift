@@ -94,9 +94,12 @@ public struct Device: Decodable, Identifiable, Equatable {
     public let supersededBy: String?
     /// An update request waits for this device, offline for more than 10 minutes.
     public let updateOffline: Bool
+    /// The app came from a store (App Store / Microsoft Store): the store updates it ("Store'da güncel").
+    public let appStore: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, name, platform, online, hostname, operationJournal, supersededBy, updateOffline
+        case appStore = "app_store"
         case lastSeenAt = "last_seen_at"
         case agentVersion = "agent_version"
         case updateAvailable = "update_available"
@@ -137,6 +140,7 @@ public struct Device: Decodable, Identifiable, Equatable {
         lastSeenAt = (try? c.decodeIfPresent(String.self, forKey: .lastSeenAt)).flatMap { $0.isEmpty ? nil : $0 }
         supersededBy = (try? c.decodeIfPresent(String.self, forKey: .supersededBy)).flatMap { $0.isEmpty ? nil : $0 }
         updateOffline = (try? c.decodeIfPresent(Bool.self, forKey: .updateOffline)) ?? false
+        appStore = (try? c.decodeIfPresent(Bool.self, forKey: .appStore)) ?? false
     }
 }
 

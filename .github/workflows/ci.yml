@@ -415,6 +415,8 @@ jobs:
         run: node gateway/test/operations-e2e.mjs
       - name: P6b remediation proposals and operation journal reset with a real Agent (human-only approval, stepsHash, FAILED/PARTIAL/VERIFY_FAILED, no retry)
         run: node gateway/test/remediation-e2e.mjs
+      - name: AI device-removal proposals (online refused, human admin approval only, re-check offline, revoke)
+        run: node gateway/test/device-removal-e2e.mjs
       - name: Restart gateway with MCP OAuth enabled
         working-directory: gateway
         env:

@@ -64,6 +64,10 @@ pub struct Device {
     /// minutes ("Çevrimdışı — güncelleme bağlanınca yapılacak").
     #[serde(default, alias = "updateOffline")]
     pub update_offline: bool,
+    /// The WECOMMANDER app on that computer came from the Microsoft Store:
+    /// `update_available` follows the Store, so "Güncel" reads "Store'da güncel".
+    #[serde(default, alias = "appStore")]
+    pub app_store: bool,
 }
 
 /// How a remote agent update is going, as the gateway reports it under each
@@ -783,6 +787,13 @@ mod tests {
         assert_eq!(shown["agentVersion"], "1.0.2146");
         assert_eq!(shown["updateRequestedAt"], "2026-12-10T10:00:00.000Z");
         assert!(shown["update"].is_null());
+        assert_eq!(shown["appStore"], false);
+        let store: Device = serde_json::from_value(json!({
+            "id":"w","name":"ORHAN-PC","app_store":true,"update_available":false
+        }))
+        .unwrap();
+        assert!(store.app_store);
+        assert_eq!(serde_json::to_value(&store).unwrap()["appStore"], true);
         let device: Device = serde_json::from_value(json!({
             "id":"d","name":"venture","update":{"stage":"downloading","percent":35,"message":null,
               "startedAt":"2026-12-10T10:00:00.000Z","updatedAt":"2026-12-10T10:00:20.000Z",

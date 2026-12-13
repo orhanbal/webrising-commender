@@ -638,7 +638,7 @@ struct UpdateActionButton: View {
                 .tint(Brand.warning)
                 .disabled(!model.canUpdateDevices || busy)
         case .upToDate:
-            Button(L.t("Güncel")) {}
+            Button(FleetUpdate.upToDateText(device)) {}
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(true)

@@ -30,10 +30,12 @@ public enum UpdateTone { Running, Done, Failed }
 /// <see cref="Update"/> "Güncelleme var" (clickable), <see cref="Retry"/>
 /// "Tekrar dene" after a failure whose availability is unknown,
 /// <see cref="AvailableLocked"/> "Güncelleme var" but disabled (the role may
-/// not update), <see cref="UpToDate"/> a muted, disabled "Güncel", and
-/// <see cref="Hidden"/> nothing (unknown, or an update is running: its bar shows).
+/// not update), <see cref="UpToDate"/> a muted, disabled "Güncel",
+/// <see cref="StoreUpToDate"/> the same for a Microsoft Store copy ("Store'da
+/// güncel": the Store reports no update), and <see cref="Hidden"/> nothing
+/// (unknown, or an update is running: its bar shows).
 /// </summary>
-public enum UpdateButton { Hidden, Update, Retry, UpToDate, AvailableLocked }
+public enum UpdateButton { Hidden, Update, Retry, UpToDate, AvailableLocked, StoreUpToDate }
 
 /// <summary>The progress bar and status line under each machine (İzleme cards and device lists).</summary>
 public static class UpdateProgress
@@ -152,7 +154,7 @@ public static class UpdateProgress
         return device.UpdateAvailable switch
         {
             true => canUpdate ? UpdateButton.Update : UpdateButton.AvailableLocked,
-            false => UpdateButton.UpToDate,
+            false => device.AppStore ? UpdateButton.StoreUpToDate : UpdateButton.UpToDate,
             null when canUpdate && update?.Stage == Failed => UpdateButton.Retry,
             null => UpdateButton.Hidden,
         };
@@ -161,12 +163,13 @@ public static class UpdateProgress
     /// <summary>The button can be pressed (the other states are shown disabled or not at all).</summary>
     public static bool Clickable(UpdateButton button) => button is UpdateButton.Update or UpdateButton.Retry;
 
-    /// <summary>"Güncelleme var", "Tekrar dene", "Güncel"; empty when hidden.</summary>
+    /// <summary>"Güncelleme var", "Tekrar dene", "Güncel", "Store'da güncel"; empty when hidden.</summary>
     public static string ButtonText(UpdateButton button) => button switch
     {
         UpdateButton.Update or UpdateButton.AvailableLocked => L.T("Güncelleme var"),
         UpdateButton.Retry => L.T("Tekrar dene"),
         UpdateButton.UpToDate => L.T("Güncel"),
+        UpdateButton.StoreUpToDate => L.T("Store'da güncel"),
         _ => "",
     };
 }

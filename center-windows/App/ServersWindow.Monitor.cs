@@ -412,6 +412,20 @@ public sealed partial class ServersWindow
         await MonitorRefresh(_monitorVisit);
     }
 
+    /// <summary>"Eski kaydı kaldır" on a card: confirm, revoke the old record, and say what happened in the page's message bar.</summary>
+    private async Task RemoveOldRecord(string deviceId, string deviceName)
+    {
+        if (_powerDialogOpen || Content?.XamlRoot is null || deviceId.Length == 0) return;
+        _powerDialogOpen = true;
+        try
+        {
+            if (await DeviceIdentityUi.ConfirmAndRemoveAsync(Content.XamlRoot, d => ShowDialog(d), deviceId, deviceName) is not { } r) return;
+            Show(r.Text, r.Ok ? InfoBarSeverity.Success : InfoBarSeverity.Error);
+        }
+        finally { _powerDialogOpen = false; }
+        await MonitorRefresh(_monitorVisit);
+    }
+
     private sealed class MonitorCard
     {
         private readonly ServersWindow _owner;
@@ -474,6 +488,10 @@ public sealed partial class ServersWindow
         private readonly TextBlock _power = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         // P6b: "İşlem günlüğü bozuk" with "Günlüğü sıfırla" (agent devices whose journal is corrupt).
         private readonly StackPanel _journal = new() { Visibility = Visibility.Collapsed };
+        // An old record of a re-enrolled machine (orange) or an update that waits for a long-offline device (muted):
+        // one line instead of the update row (docs/DEVICE_IDENTITY.md), and "Eski kaydı kaldır" for admins.
+        private readonly TextBlock _identity = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        private readonly Button _removeOld = new() { Padding = new Thickness(10, 3, 10, 4), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         // "…": the card's menu (Yapay zekâ yetkileri, for devices and SSH servers alike); also on right click.
         private readonly Button _more = new() { Padding = new Thickness(6, 2, 6, 3), VerticalAlignment = VerticalAlignment.Center };
         private string _id = "", _deviceName = "";
@@ -637,10 +655,19 @@ public sealed partial class ServersWindow
                 try { await _owner.UpdateOneDevice(_id, _deviceName); }
                 finally { _update.IsEnabled = _clickable; }
             };
+            _removeOld.Content = DeviceIdentity.RemoveButton;
+            _removeOld.Click += async (_, _) =>
+            {
+                _removeOld.IsEnabled = false;
+                try { await _owner.RemoveOldRecord(_id, _deviceName); }
+                catch (Exception e) { App.LogCrash(e); }
+                finally { _removeOld.IsEnabled = true; }
+            };
             var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             foot.Children.Add(_version);
             foot.Children.Add(_update);
             foot.Children.Add(_waiting);
+            foot.Children.Add(_removeOld);
             var content = new StackPanel { Spacing = 6 };
             content.Children.Add(head);
             content.Children.Add(_info);
@@ -653,6 +680,7 @@ public sealed partial class ServersWindow
             foreach (var line in _gpuLines) _gpus.Children.Add(line);
             content.Children.Add(_gpus);
             content.Children.Add(_detailsRow);
+            content.Children.Add(_identity);
             content.Children.Add(foot);
             content.Children.Add(_progress.Root);
             Root = new Border
@@ -810,11 +838,28 @@ public sealed partial class ServersWindow
                 _update.Visibility = Visibility.Collapsed;
                 _clickable = false;
                 _waiting.Visibility = Visibility.Collapsed;
+                _identity.Visibility = _removeOld.Visibility = Visibility.Collapsed;
                 _progress.Show(null);
                 return;
             }
             var version = item.AgentVersion ?? device?.AgentVersion;
             _version.Text = string.IsNullOrEmpty(version) ? "" : L.F("Ajan {0}", version);
+            var shown = DeviceIdentity.Show(item, device, update, now);
+            if (shown.Kind != DeviceIdentity.Kind.Normal)
+            {
+                // Old record: orange line, no version button or bar; admins may remove it. Long offline: one muted line.
+                var superseded = shown.Kind == DeviceIdentity.Kind.Superseded;
+                _identity.Text = superseded ? DeviceIdentity.SupersededText : DeviceIdentity.OfflineUpdateText;
+                _identity.Foreground = superseded ? new SolidColorBrush(DeviceIdentityUi.Orange) : Secondary;
+                _identity.Visibility = Visibility.Visible;
+                _removeOld.Visibility = superseded && canUpdate ? Visibility.Visible : Visibility.Collapsed;
+                _update.Visibility = Visibility.Collapsed;
+                _clickable = false;
+                _waiting.Visibility = Visibility.Collapsed;
+                _progress.Show(null);
+                return;
+            }
+            _identity.Visibility = _removeOld.Visibility = Visibility.Collapsed;
             // "Güncelleme bekleniyor…" only from a server without progress; otherwise the bar says it.
             var pending = device is { UpdateRequestedAt.Length: > 0 } && update is null;
             // The server's update_available decides (never a local build comparison: Macs have their own series).

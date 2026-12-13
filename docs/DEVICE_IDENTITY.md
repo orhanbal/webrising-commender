@@ -14,7 +14,7 @@ On `POST /api/agent/enroll` and in its WebSocket `hello`, the agent sends
 `machineKey`: the SHA-256 (hex) of the OS machine id salted with the fixed
 string `wecommander-machine-key-v1:` (`crates/agent/src/machine_key.rs`), so the
 raw id never leaves the machine. The OS account the agent runs as (uid on
-Linux and macOS, `DOMAIN\\user` on Windows) is hashed in with it, so two
+Linux and macOS, `DOMAIN\user` on Windows) is hashed in with it, so two
 accounts on one computer, each with its own agent, stay two devices.
 
 | OS | Source |
@@ -70,3 +70,26 @@ update request from the last 24 hours waits for it, the listings set
 yapılacak". When the device connects again, its `hello` restarts the wait for
 the app on that computer, so the request is picked up. The apps also hide a
 running stage themselves on such a device, for older gateways.
+
+## AI device-removal proposals
+
+An AI client can find stale records with `devices_list` (`last_seen_at`,
+`supersededBy`, `updateOffline`) and propose removing one with
+`device_remove_propose {deviceId, reason}`. Only a non-revoked device of the
+caller's account that is not connected and has been offline for more than 10
+minutes (or has `supersededBy`) can be proposed; a connected device is refused
+with `device_online`. The proposal (table `device_removal_proposals`, states
+`PROPOSED → REMOVED | REJECTED | EXPIRED`, one open proposal per device,
+expires after 7 days) is audited (`device_remove_propose`) and pushed to the
+admins' phones as `{type: "device_removal", id, state}`.
+
+The apps list them under Öneriler next to the remediation proposals
+(`GET /api/device-removals`: open and recent ones, `pendingCount`, and
+`canApprove` for the person asking) with the device's name, when it was last
+seen and the AI's reason. "Onayla ve kaldır" (after a confirmation; shown only
+to admins and owners) calls `POST /api/device-removals/:id/approve`: only a
+person (browser session or signed-in app), never an MCP client or API token.
+The gateway checks again that the device is offline (`409 device_online`
+otherwise; the proposal keeps waiting) and then revokes it with the normal
+revoke path. "Reddet" calls `POST /api/device-removals/:id/reject {reason?}`
+(operator). `device_remove_status {proposalId}` lets the AI follow it.

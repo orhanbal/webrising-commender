@@ -36,6 +36,9 @@ const KINDS: Record<string, [Kind, string]> = {
   // P6b: a proposal waits for the person's approval in the app; nothing runs.
   remediation_propose: ["write", "Propose a fix for approval"],
   remediation_status: ["read", "Remediation proposal state"],
+  // A device removal waits for an admin's approval in the app; nothing is removed.
+  device_remove_propose: ["write", "Propose removing a device"],
+  device_remove_status: ["read", "Device removal proposal state"],
   system_info: ["read", "System information"],
   health_snapshot: ["read", "Health snapshot"],
   server_overview: ["read", "Server overview"],

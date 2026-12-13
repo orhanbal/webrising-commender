@@ -36,7 +36,10 @@ import { metricHistoryFor } from "./metric-history.js";
 import { listChecks } from "./endpoint-checks.js";
 import { NETWORK_SECURITY_CAPABILITY, NETWORK_SECURITY_KINDS } from "./network-security.js";
 import { detailView, getProposal, proposeRemediation } from "./remediation.js";
-import { notifyRemediation, remediationQuery } from "./remediation-runtime.js";
+import { notifyRemediation, pushDeviceRemoval, remediationQuery } from "./remediation-runtime.js";
+import { getRemoval, proposeRemoval, removalView } from "./device-removal.js";
+import { supersededBy } from "./device-identity.js";
+import { offlineTooLong, updateWaitsForDevice } from "./device-update.js";
 
 const SSH_CAPABLE = new Set<string>(SSH_TARGET_TOOLS);
 const TARGET_HELP = "Where to run: a target_id from targets_list, either an agent device (same as device_id) or a saved SSH server shared through the person's own computer (runs over SSH/SFTP from there; commands and file changes need the person's approval unless that server's trust is full or the command is on its allowlist; targets_list shows its trust, run_as and safety_net).";
@@ -144,6 +147,26 @@ export const tools = [
     name: "remediation_status",
     description: "Read-only: one remediation proposal (from remediation_propose) as the person sees it: state (PROPOSED, APPROVED, REJECTED, EXPIRED, RUNNING, VERIFYING, SUCCEEDED, FAILED, PARTIAL, VERIFY_FAILED, CANCELLED), the steps with each step's result (state, operationId, error), the checks with their results (ok, observed), who decided and when, and message (what the state means). PROPOSED waits for the person's approval in the app; nothing is ever retried automatically. Use operation_status with a step's operationId for its details.",
     inputSchema: { type: "object", properties: { proposal_id: { type: "string" } }, required: ["proposal_id"], additionalProperties: false },
+    ...(process.env.MCP_OAUTH_ENABLED === "true" ? { securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }] } : {}),
+  },
+  {
+    name: "device_remove_propose",
+    description: "Proposes removing (revoking) a device record, for an admin to approve in the WECOMMANDER app. It NEVER removes anything itself: it stores a proposal (state PROPOSED, expires after 7 days) and returns proposal_id; an admin sees the device's name, when it was last seen and your reason and approves or rejects it in the app, and you cannot approve it. Only a device of this workspace that is not removed and NOT connected may be proposed: offline for more than 10 minutes, or an old record of a re-enrolled machine (devices_list shows supersededBy). A connected device is refused (device_online), also on approval. Use it for stale records (supersededBy, or a machine that is gone), never to cut off a working machine. One open proposal per device: proposing again returns the open one. Give deviceId (from devices_list) and reason (plain text, at most 1000 characters: why this record should go). Follow it with device_remove_status.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        deviceId: { type: "string", description: "The device's id from devices_list." },
+        reason: { type: "string", maxLength: 1000, description: "Why this device record should be removed, shown to the admin." },
+      },
+      required: ["deviceId", "reason"],
+      additionalProperties: false,
+    },
+    ...(process.env.MCP_OAUTH_ENABLED === "true" ? { securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }] } : {}),
+  },
+  {
+    name: "device_remove_status",
+    description: "Read-only: one device-removal proposal (from device_remove_propose) as the admin sees it: state (PROPOSED, REMOVED, REJECTED, EXPIRED), the device, when it was last seen, the reason, who decided and when, and message (what the state means). PROPOSED waits for an admin's approval in the app.",
+    inputSchema: { type: "object", properties: { proposalId: { type: "string" } }, required: ["proposalId"], additionalProperties: false },
     ...(process.env.MCP_OAUTH_ENABLED === "true" ? { securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }] } : {}),
   },
   {
@@ -408,7 +431,8 @@ export const tools = [
 ].map((entry) => {
   if (entry.name === "devices_list" || entry.name === "app_errors" || entry.name === "targets_list" || entry.name === "alerts_list" ||
       entry.name === "incident_context" || entry.name === "metric_history" || entry.name === "endpoint_checks_list" ||
-      entry.name === "operation_status" || SCHEDULED_TASK_TOOL_NAMES.has(entry.name)) return entry;
+      entry.name === "operation_status" || entry.name === "device_remove_propose" || entry.name === "device_remove_status" ||
+      SCHEDULED_TASK_TOOL_NAMES.has(entry.name)) return entry;
   if (SSH_CAPABLE.has(entry.name)) {
     // Agent devices and SSH targets: device_id or target (one of them).
     return {
@@ -867,6 +891,26 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
     if (!row) return ok(request.id, toolResult({ error: "remediation_not_found" }, true));
     return ok(request.id, toolResult(detailView(row)));
   }
+  // AI device-removal proposals (device-removal.ts): proposing never removes
+  // anything; only an admin person approves, in an app (never over MCP).
+  if (name === "device_remove_propose") {
+    const reply = await proposeRemoval(principal, args, {
+      query: remediationQuery,
+      isOnline: (id) => router.isOnline(id),
+      onlineStatuses: (ids) => router.onlineStatuses(ids),
+      audit: (deviceId, outcome, detail) => audit(orgIdEarly, principal.actor, deviceId, name, "low", outcome, JSON.stringify(detail)),
+      notify: (row) => pushDeviceRemoval(row),
+    });
+    return ok(request.id, toolResult(reply.body, reply.status !== 200));
+  }
+  if (name === "device_remove_status") {
+    if (!roleAtLeast(principal, "viewer")) return ok(request.id, toolResult({ error: "forbidden" }, true));
+    const row = await getRemoval(remediationQuery, orgIdEarly, String(args.proposalId ?? args.proposal_id ?? ""));
+    await audit(orgIdEarly, principal.actor, row?.device_id ?? null, name, "low", row ? "success" : "error",
+      JSON.stringify(row ? { proposalId: row.id, state: row.state } : { error: "removal_not_found" }));
+    if (!row) return ok(request.id, toolResult({ error: "removal_not_found" }, true));
+    return ok(request.id, toolResult(removalView(row, await router.isOnline(row.device_id))));
+  }
   if (DC_ALIAS_NAMES.has(name) && !args.device_id) {
     const devices = await db.query("select id from devices where organization_id=$1 and revoked_at is null", [orgIdEarly]);
     const online = await router.onlineStatuses(devices.rows.map((row) => row.id));
@@ -933,19 +977,29 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
 
   if (name === "devices_list") {
     const result = await db.query(
-      `select id,name,hostname,platform,agent_version,last_seen_at,revoked_at,
+      `select id,name,hostname,platform,agent_version,last_seen_at,revoked_at,created_at,machine_key,
               case when trust_level='full' and trust_full_until is not null and trust_full_until<=now()
                    then 'standard' else trust_level end as trust,
               case when capabilities ? 'agent-root' then 'root' else run_as end as run_as,
-              root_capable,safety_net
+              root_capable,safety_net,update_stage,update_started_at
          from devices where organization_id=$1 order by created_at desc`,
       [orgId],
     );
     const online = await router.onlineStatuses(result.rows.map((row) => row.id));
+    const now = Date.now();
+    // Stale records for the AI (docs/DEVICE_IDENTITY.md): an old record of a
+    // re-enrolled machine, and an update that waits for an offline device.
+    const superseded = supersededBy(result.rows, online, now);
     await audit(orgId, principal.actor, null, name, "low", "success", JSON.stringify({ devices: result.rowCount }));
     return ok(
       request.id,
-      toolResult(result.rows.map((row) => ({ ...row, online: online.has(row.id) }))),
+      toolResult(result.rows.map(({ created_at: _c, machine_key: _k, update_stage, update_started_at, ...row }) => ({
+        ...row,
+        online: online.has(row.id),
+        supersededBy: superseded.get(row.id) ?? null,
+        updateOffline: updateWaitsForDevice({ update_stage, update_started_at, update_percent: null, update_message: null,
+          update_progress_at: null, update_from_version: null }, offlineTooLong(online.has(row.id), row.last_seen_at, now), now),
+      }))),
     );
   }
 

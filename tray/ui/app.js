@@ -252,7 +252,8 @@ function updateControls(d, view) {
       action = el("button", { disabled: true, title: "Güncellemek için yönetici veya sahip rolü gerekir." }, "Güncelleme var");
     }
   } else if (d.updateAvailable === false) {
-    action = el("button", { class: "ghost current", disabled: true }, "Güncel");
+    // A Microsoft Store copy: the Store reports no update.
+    action = el("button", { class: "ghost current", disabled: true }, d.appStore ? "Store'da güncel" : "Güncel");
   }
   if (!progress && !action && !result) return null;
   return el("div", { class: "update" },
@@ -1952,20 +1953,25 @@ function opsButton(subject) {
 // approved or running proposal before its next step. Read every 5 s while on screen (not while a
 // confirmation is open). Nothing runs without Onayla, also on a device with full trust.
 const rem = { filter: "all", view: null, error: null, loading: false, gen: 0, timer: null,
-  detailId: null, detail: null, detailError: null, confirm: null, reason: "", working: false, notice: null, badge: 0 };
+  detailId: null, detail: null, detailError: null, confirm: null, reason: "", working: false, notice: null, badge: 0, fixes: 0 };
 const REM_FINAL = new Set(["REJECTED", "EXPIRED", "CANCELLED", "SUCCEEDED", "FAILED", "PARTIAL", "VERIFY_FAILED"]);
+// The AI's proposals to remove a device record (removals.rs): shown above the list, read with it.
+// "Onayla ve kaldır" only for admins and owners (canApprove), after a confirmation; the server
+// checks again that the device is offline. "Reddet" takes an optional reason.
+const rmv = { view: null, error: null, confirm: null, reason: "", working: false, notice: null, badge: 0 };
 
 function remOpen() { return !$("remScreen").hidden; }
 
 function openRem(id) {
   rem.view = null; rem.error = null; rem.filter = "all"; rem.working = false;
   rem.detailId = id || null; rem.detail = null; rem.detailError = null; rem.confirm = null; rem.notice = null;
+  rmv.error = null; rmv.confirm = null; rmv.notice = null; rmv.working = false;
   enterScreen("remScreen");
   renderRem();
   if (rem.detailId) loadRemDetail(); else loadRem();
   clearInterval(rem.timer);
   rem.timer = setInterval(() => {
-    if (!remOpen() || document.hidden || rem.working || rem.confirm) return;
+    if (!remOpen() || document.hidden || rem.working || rem.confirm || rmv.working || rmv.confirm) return;
     if (!rem.detailId) loadRem();
     else if (!rem.detail || !REM_FINAL.has(rem.detail.state)) loadRemDetail();
   }, 5000);
@@ -1983,6 +1989,7 @@ function closeRem() {
 // Esc and ← close a confirmation first, then the detail, then the screen.
 function remBack() {
   if (rem.confirm) { rem.confirm = null; renderRem(); return; }
+  if (rmv.confirm) { rmv.confirm = null; renderRem(); return; }
   if (rem.detailId) {
     rem.detailId = null; rem.detail = null; rem.detailError = null; rem.notice = null;
     renderRem(); loadRem(); return;
@@ -1996,6 +2003,12 @@ async function loadRem() {
   const gen = rem.gen;
   rem.loading = true;
   renderRem();
+  try {
+    const view = await invoke("device_removals_list", {});
+    if (rem.gen === gen) { rmv.view = view; rmv.error = null; setRmvBadge(view.pending); }
+  } catch (error) {
+    if (rem.gen === gen) rmv.error = errorText(error);
+  }
   try {
     const view = await invoke("remediations_list", { filter: rem.filter });
     if (rem.gen === gen) { rem.view = view; rem.error = null; setRemBadge(view.pendingBadge); }
@@ -2048,6 +2061,7 @@ function renderRem() {
   $("remTitle").textContent = detail ? "Öneri" : "Öneriler";
   $("remChips").hidden = detail;
   $("remList").hidden = detail;
+  renderRmv(detail);
   $("remDetail").hidden = !detail;
   const error = detail ? rem.detailError : rem.error;
   $("remError").hidden = !error;
@@ -2069,6 +2083,72 @@ function renderRem() {
       r.createdBy ? " · " + r.createdBy : ""),
     r.expiry ? el("div", { class: "small", style: "color: var(--accent)" }, r.expiry) : null,
     r.warning ? el("div", { class: "small warntext" }, "⚠ " + r.warning) : null)));
+}
+
+function renderRmv(detail) {
+  const box = $("remRemovals");
+  const rows = (rmv.view && rmv.view.rows) || [];
+  box.hidden = detail || (!rows.length && !rmv.error && !rmv.notice);
+  if (box.hidden) { box.replaceChildren(); return; }
+  const nodes = [el("div", { class: "remsection" }, "Cihaz kaldırma önerileri")];
+  if (rmv.error) nodes.push(el("p", { class: "error" }, rmv.error));
+  if (rmv.notice) nodes.push(noticeNode(rmv.notice));
+  for (const r of rows) {
+    const confirm = rmv.confirm && rmv.confirm.id === r.id ? rmv.confirm : null;
+    let actions;
+    if (confirm && confirm.kind === "approve") {
+      actions = el("div", { class: "card warn remconfirm" },
+        el("strong", {}, `${r.name} kaldırılsın mı?`),
+        el("p", { class: "small muted" }, "Bu cihaz kaydı kaldırılır: erişimi iptal edilir, geçmişi denetim kaydında kalır. Cihaz bu arada yeniden bağlandıysa kaldırılmaz."),
+        el("div", { class: "row" },
+          el("button", { class: "danger", disabled: rmv.working,
+            onclick: () => rmvDecide("device_removal_approve", { id: r.id }) }, "Onayla ve kaldır"),
+          el("button", { onclick: () => { rmv.confirm = null; renderRem(); } }, "Vazgeç")));
+    } else if (confirm && confirm.kind === "reject") {
+      const input = el("input", { type: "text", maxlength: "500", placeholder: "Gerekçe (isteğe bağlı)", "aria-label": "Gerekçe (isteğe bağlı)" });
+      input.value = rmv.reason;
+      input.addEventListener("input", () => { rmv.reason = input.value; });
+      actions = el("div", { class: "card warn remconfirm" },
+        el("strong", {}, "Öneri reddedilsin mi?"),
+        input,
+        el("div", { class: "row" },
+          el("button", { class: "danger", disabled: rmv.working,
+            onclick: () => rmvDecide("device_removal_reject", { id: r.id, reason: rmv.reason.trim() || null }) }, "Evet, reddet"),
+          el("button", { onclick: () => { rmv.confirm = null; renderRem(); } }, "Vazgeç")));
+    } else {
+      const buttons = [];
+      // Only admins see Onayla (never a button that ends in a 403).
+      if (rmv.view.canApprove) {
+        buttons.push(el("button", { class: "primary", disabled: rmv.working,
+          onclick: () => { rmv.confirm = { kind: "approve", id: r.id }; renderRem(); } }, "Onayla ve kaldır"));
+      }
+      buttons.push(el("button", { disabled: rmv.working,
+        onclick: () => { rmv.confirm = { kind: "reject", id: r.id }; rmv.reason = ""; renderRem(); } }, "Reddet"));
+      actions = el("div", { class: "row" }, ...buttons);
+    }
+    nodes.push(el("div", { class: "card remremoval" },
+      el("div", { class: "meta" }, remPill("Onay bekliyor", "warn"), el("strong", { class: "ellipsis" }, r.name)),
+      el("div", { class: "small muted" }, r.lastSeen),
+      el("p", { class: "remtext" }, r.reason),
+      el("div", { class: "small muted" }, [r.createdBy, r.expiry].filter(Boolean).join(" · ")),
+      actions,
+      rmv.view.adminNote ? el("div", { class: "small muted" }, rmv.view.adminNote) : null));
+  }
+  box.replaceChildren(...nodes);
+}
+
+async function rmvDecide(command, args) {
+  if (rmv.working) return;
+  rmv.working = true; rmv.notice = null; rmv.confirm = null; rmv.reason = "";
+  renderRem();
+  try {
+    rmv.notice = { ok: true, text: await invoke(command, args) };
+  } catch (error) {
+    rmv.notice = { ok: false, text: errorText(error) };
+  }
+  rmv.working = false;
+  await loadRem();
+  refreshRemBadge();
 }
 
 function renderRemDetail() {
@@ -2196,24 +2276,35 @@ async function remDecide(command, args, done) {
 
 // The count on Onaylar: proposals waiting for a decision. The 30-second read also notifies a new
 // pending proposal and the end of one seen running (remediations.rs, when notifications are on).
+function setRmvBadge(n) {
+  rmv.badge = n || 0;
+  setRemBadge(rem.fixes);
+}
+
 function setRemBadge(n) {
-  rem.badge = n || 0;
+  rem.fixes = n || 0;
+  rem.badge = rem.fixes + rmv.badge;
   $("remCount").hidden = !rem.badge;
   $("remCount").textContent = String(rem.badge);
   $("remPending").hidden = !rem.badge;
   $("remPending").textContent = String(rem.badge);
   $("remEntry").classList.toggle("accent", rem.badge > 0);
   $("remEntryText").textContent = rem.badge
-    ? `${rem.badge} düzeltme önerisi onayını bekliyor.`
+    ? `${rem.badge} öneri onayını bekliyor.`
     : "Yapay zekânın önerdiği düzeltmeler; sen onaylamadan çalışmaz.";
 }
 
 async function refreshRemBadge() {
   if (!state || state.phase !== "signedIn") return;
   try {
+    const view = await invoke("device_removals_list", { notify: true });
+    rmv.badge = view.pending || 0;
+    if (remOpen() && !rmv.working && !rmv.confirm) { rmv.view = view; renderRem(); }
+  } catch (_) { /* a network error: the badge keeps its count */ }
+  try {
     const view = await invoke("remediations_list", { filter: "all", notify: true });
     setRemBadge(view.pendingBadge);
-  } catch (_) { /* an older server or a network error: the badge keeps its count */ }
+  } catch (_) { setRemBadge(rem.fixes); /* an older server or a network error: the badge keeps its count */ }
 }
 
 for (const b of document.querySelectorAll("#remChips .chip")) b.dataset.label = b.textContent;

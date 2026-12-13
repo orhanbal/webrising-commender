@@ -807,5 +807,7 @@
  "Bilgisayar yeni kaydıyla bağlı; bu eski kayıt bir günden uzun süredir çevrimdışı. Kaldırınca eski kaydın erişimi iptal edilir (geçmişi denetim kaydında kalır). Bilgisayarın kendisi etkilenmez.": "El equipo está conectado con su registro más reciente; este registro antiguo lleva más de un día sin conexión. Al quitarlo se revoca el registro antiguo (su historial queda en el registro de auditoría). El equipo en sí no se ve afectado.",
  "Eski kayıt kaldırıldı.": "Se quitó el registro antiguo.",
  "Çevrimdışı — güncelleme bağlanınca yapılacak": "Sin conexión — la actualización se hará al conectarse",
- "Bu cihaz yeniden bağlandı; kaldırılmadı.": "Este dispositivo se volvió a conectar; no se quitó."
+ "Bu cihaz yeniden bağlandı; kaldırılmadı.": "Este dispositivo se volvió a conectar; no se quitó.",
+ "{0} için kaldırma önerisi reddedilsin mi?": "¿Rechazar la propuesta de quitar {0}?",
+ "Öneri reddedilir; cihaz kaldırılmaz.": "La propuesta se rechaza; el dispositivo no se quita."
 }

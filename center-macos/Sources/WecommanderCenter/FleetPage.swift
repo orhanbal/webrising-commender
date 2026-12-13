@@ -605,7 +605,7 @@ struct FleetUpdateRow: View {
                 .tint(.orange)
                 .disabled(!app.canUpdateDevices || busy)
         case .upToDate:
-            Button(L.t("Güncel")) {}
+            Button(FleetUpdate.upToDateText(device)) {}
                 .controlSize(.small)
                 .disabled(true)
         case .waiting:

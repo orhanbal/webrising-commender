@@ -807,5 +807,7 @@
  "Bilgisayar yeni kaydıyla bağlı; bu eski kayıt bir günden uzun süredir çevrimdışı. Kaldırınca eski kaydın erişimi iptal edilir (geçmişi denetim kaydında kalır). Bilgisayarın kendisi etkilenmez.": "O computador está conectado pelo registro mais novo; este registro antigo está offline há mais de um dia. Removê-lo revoga o registro antigo (o histórico fica no log de auditoria). O computador em si não é afetado.",
  "Eski kayıt kaldırıldı.": "O registro antigo foi removido.",
  "Çevrimdışı — güncelleme bağlanınca yapılacak": "Offline — a atualização será feita quando ele se conectar",
- "Bu cihaz yeniden bağlandı; kaldırılmadı.": "Este dispositivo se conectou de novo; não foi removido."
+ "Bu cihaz yeniden bağlandı; kaldırılmadı.": "Este dispositivo se conectou de novo; não foi removido.",
+ "{0} için kaldırma önerisi reddedilsin mi?": "Rejeitar a proposta de remover {0}?",
+ "Öneri reddedilir; cihaz kaldırılmaz.": "A proposta é rejeitada; o dispositivo não é removido."
 }

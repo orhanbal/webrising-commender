@@ -780,7 +780,7 @@ fun UpdateControls(
                     }
                 }
                 button == UpdateButton.UpToDate -> Text(
-                    stringResource(R.string.update_up_to_date), style = MaterialTheme.typography.labelMedium,
+                    stringResource(if (device?.appStore == true) R.string.update_up_to_date_store else R.string.update_up_to_date), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

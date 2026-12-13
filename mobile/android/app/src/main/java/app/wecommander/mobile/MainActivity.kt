@@ -402,8 +402,8 @@ fun Root(model: AppModel, activity: MainActivity) {
                                 badge = {
                                     when {
                                         // Requests and AI proposals that wait for the person.
-                                        state.pending.isNotEmpty() || remediations.pending > 0 ->
-                                            Badge { Text((state.pending.size + remediations.pending).toString()) }
+                                        state.pending.isNotEmpty() || remediations.totalPending > 0 ->
+                                            Badge { Text((state.pending.size + remediations.totalPending).toString()) }
                                         // Operations that may have run (UNKNOWN / INTERRUPTED): orange.
                                         operations.attention > 0 -> Badge(containerColor = OperationOrange, contentColor = Color.Black) {
                                             Text(operations.attention.toString())
@@ -470,6 +470,12 @@ fun Root(model: AppModel, activity: MainActivity) {
                             if (ok) model.remediations.approve(seen)
                         }
                     },
+                    // "Onayla ve kaldır" after its dialog: the fingerprint check, then the removal.
+                    onApproveRemoval = { removal ->
+                        Biometric.confirm(activity, activity.getString(R.string.removals_approve), removal.title ?: "") { ok ->
+                            if (ok) model.remediations.approveRemoval(removal.id)
+                        }
+                    },
                     onAlert = { alertId ->
                         closeSubScreens()
                         tab = Tab.Alerts
@@ -509,7 +515,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                     state, modifier,
                     operationsAttention = operations.attention,
                     onOperations = { onOperations(null) },
-                    remediationsPending = remediations.pending,
+                    remediationsPending = remediations.totalPending,
                     onRemediations = { closeSubScreens(); model.remediations.open() },
                 ) { approval, approve ->
                     if (!approve) {

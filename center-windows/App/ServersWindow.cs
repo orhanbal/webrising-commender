@@ -868,7 +868,11 @@ public sealed partial class ServersWindow : Window
         // The agent's version (and "Güncelleme bekleniyor…"); the one button "Güncelleme var" / "Güncel" below it, as on İzleme.
         var version = FleetUpdateUi.VersionLine(device.AgentVersion, device);
         if (version.Length > 0) text.Children.Add(new TextBlock { Text = version, Foreground = Secondary, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
-        if (FleetUpdateUi.Button(device) is var updateState && updateState != UpdateButton.Hidden)
+        // An old record of a re-enrolled machine or a long-offline device: one line instead of the update row (docs/DEVICE_IDENTITY.md).
+        var shown = DeviceIdentity.Show(device, DateTimeOffset.UtcNow);
+        if (shown.Kind == DeviceIdentity.Kind.Superseded) text.Children.Add(DeviceIdentityUi.Superseded(null));
+        else if (shown.Kind == DeviceIdentity.Kind.OfflineWaiting) text.Children.Add(DeviceIdentityUi.OfflineWaiting());
+        else if (FleetUpdateUi.Button(device) is var updateState && updateState != UpdateButton.Hidden)
         {
             var updateButton = FleetUpdateUi.MakeButton(updateState, () => UpdateOneDevice(device.Id, device.Name));
             updateButton.HorizontalAlignment = HorizontalAlignment.Left;
@@ -876,7 +880,7 @@ public sealed partial class ServersWindow : Window
             text.Children.Add(updateButton);
         }
         // A running or just finished update: its bar and status line (redrawn when the progress changes).
-        if (device.Update is not null) text.Children.Add(UpdateProgressView.For(device.Update, fontSize: 11).Root);
+        if (shown.Kind == DeviceIdentity.Kind.Normal && shown.Progress is not null) text.Children.Add(UpdateProgressView.For(shown.Progress, fontSize: 11).Root);
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
         var card = new Button

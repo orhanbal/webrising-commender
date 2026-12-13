@@ -18,6 +18,9 @@ namespace Wecommander.Center;
 /// Reddet takes an optional reason; İptal stops a run before its next step.
 /// Nothing is ever approved without the person (docs/REMEDIATION.md). Reads
 /// every 5 s while open, and on Yenile. Reading and texts: Core/Remediations.cs.
+/// Above the list: the AI's pending proposals to remove a device record
+/// (device name, last seen, the AI's reason, "Onayla ve kaldır" for admins
+/// after a confirmation, "Reddet"; Core/DeviceRemovals.cs).
 /// </summary>
 public sealed class RemediationsWindow : Window
 {
@@ -45,6 +48,9 @@ public sealed class RemediationsWindow : Window
     private readonly Button _refresh = new();
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly StackPanel _list = new() { Spacing = 8 };
+    private readonly StackPanel _removals = new() { Spacing = 8 };
+    private DeviceRemovalPage _removalPage = DeviceRemovalPage.Empty;
+    private string? _removalError;
     private readonly StackPanel _details = new() { Spacing = 8 };
     private readonly DispatcherTimer _timer = new() { Interval = Remediations.OpenEvery };
     private List<RemediationItem> _items = [];
@@ -99,7 +105,10 @@ public sealed class RemediationsWindow : Window
         var columns = new Grid { ColumnSpacing = 16 };
         columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
         columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
-        columns.Children.Add(new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 12, 0) });
+        var left = new StackPanel { Spacing = 12 };
+        left.Children.Add(_removals);
+        left.Children.Add(_list);
+        columns.Children.Add(new ScrollViewer { Content = left, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 12, 0) });
         var detailScroll = new ScrollViewer { Content = _details, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 12, 0) };
         Grid.SetColumn(detailScroll, 1);
         columns.Children.Add(detailScroll);
@@ -170,6 +179,7 @@ public sealed class RemediationsWindow : Window
         _refresh.IsEnabled = false;
         try
         {
+            await LoadRemovals(c.Gateway, c.Token, seq);
             var page = await c.Gateway.RemediationsAsync(c.Token);
             if (_closed || seq != _seq) return;
             _items = page.Items;
@@ -190,6 +200,143 @@ public sealed class RemediationsWindow : Window
         {
             if (!_closed && seq == _seq) _refresh.IsEnabled = true;
         }
+    }
+
+    /// <summary>The AI's device-removal proposals (an older server: none). Errors stay inside their section.</summary>
+    private async Task LoadRemovals(GatewayClient gateway, string token, int seq)
+    {
+        try
+        {
+            var page = await gateway.DeviceRemovalsAsync(token);
+            if (_closed || seq != _seq) return;
+            _removalPage = page;
+            _removalError = null;
+            App.Current.SetDeviceRemovalsPending(page.PendingCount);
+        }
+        catch (Exception e)
+        {
+            if (e is not GatewayException) App.LogCrash(e);
+            if (_closed || seq != _seq) return;
+            _removalError = DeviceRemovals.ErrorText(e);
+        }
+        if (!_busy && !_dialogOpen) Guard(RenderRemovals);
+    }
+
+    private void RenderRemovals()
+    {
+        _removals.Children.Clear();
+        var now = DateTimeOffset.UtcNow;
+        var pending = DeviceRemovals.Pending(_removalPage.Items, now);
+        if (pending.Count == 0 && _removalError is null) return;
+        _removals.Children.Add(new TextBlock { Text = DeviceRemovals.SectionTitle, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"] });
+        if (_removalError is { } error) _removals.Children.Add(Callout(error, Danger));
+        foreach (var item in pending)
+        {
+            var card = new StackPanel { Spacing = 4 };
+            var head = new Grid { ColumnSpacing = 8 };
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.Children.Add(new TextBlock { Text = DeviceRemovals.Name(item), FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            var badge = Pill(Remediations.StateText(Remediations.Proposed), Orange);
+            Grid.SetColumn(badge, 1);
+            head.Children.Add(badge);
+            card.Children.Add(head);
+            card.Children.Add(Muted(string.Join(" · ", new[]
+            {
+                AgentDevices.PlatformName(item.Platform), DeviceRemovals.LastSeenText(item, now),
+            }.Where(t => t.Length > 0))));
+            card.Children.Add(new TextBlock { Text = item.Reason, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+            var meta = new List<string>();
+            if (item.CreatedBy.Length > 0) meta.Add(Remediations.ProposedByText(item.CreatedBy));
+            meta.Add(Remediations.ExpiresText(item.ExpiresAt, now));
+            card.Children.Add(new TextBlock { Text = string.Join(" · ", meta), Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0) };
+            // Only admins see Onayla (never a button that ends in a 403).
+            if (_removalPage.CanApprove)
+            {
+                var approve = new Button { Content = DeviceRemovals.ApproveButton, Style = (Style)Application.Current.Resources["AccentButtonStyle"], IsEnabled = !_busy };
+                approve.Click += (_, _) => _ = ApproveRemoval(item);
+                actions.Children.Add(approve);
+            }
+            var reject = new Button { Content = L.T("Reddet"), IsEnabled = !_busy };
+            reject.Click += (_, _) => _ = RejectRemoval(item);
+            actions.Children.Add(reject);
+            card.Children.Add(actions);
+            if (!_removalPage.CanApprove) card.Children.Add(Muted(DeviceRemovals.AdminOnlyText));
+            _removals.Children.Add(new Border
+            {
+                Child = card,
+                BorderBrush = new SolidColorBrush(Orange),
+                BorderThickness = new Thickness(2),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(14, 10, 14, 12),
+            });
+        }
+    }
+
+    /// <summary>"Onayla ve kaldır": asks first; the server checks again that the device is offline.</summary>
+    private async Task ApproveRemoval(DeviceRemovalItem item)
+    {
+        if (_busy || _dialogOpen || Content?.XamlRoot is null) return;
+        var answer = await ShowDialog(new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = DeviceRemovals.ConfirmTitle(item),
+            Content = new TextBlock { Text = DeviceRemovals.ConfirmText, TextWrapping = TextWrapping.Wrap, MaxWidth = 520 },
+            PrimaryButtonText = DeviceRemovals.ApproveButton,
+            CloseButtonText = L.T("Vazgeç"),
+            DefaultButton = ContentDialogButton.Close,
+        });
+        if (answer != ContentDialogResult.Primary) return;
+        await DecideRemoval((g, t) => g.ApproveDeviceRemovalAsync(t, item.Id), DeviceRemovals.RemovedText);
+        App.Current.RequestSync();
+    }
+
+    private async Task RejectRemoval(DeviceRemovalItem item)
+    {
+        if (_busy || _dialogOpen || Content?.XamlRoot is null) return;
+        var reason = new TextBox { Header = L.T("Gerekçe (isteğe bağlı)"), MaxLength = Remediations.ReasonMax, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinWidth = 420, MinHeight = 80 };
+        var answer = await ShowDialog(new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = L.F("“{0}” reddedilsin mi?", DeviceRemovals.Name(item)),
+            Content = reason,
+            PrimaryButtonText = L.T("Reddet"),
+            CloseButtonText = L.T("Vazgeç"),
+            DefaultButton = ContentDialogButton.Close,
+        });
+        if (answer != ContentDialogResult.Primary) return;
+        var text = reason.Text;
+        await DecideRemoval((g, t) => g.RejectDeviceRemovalAsync(t, item.Id, text), DeviceRemovals.RejectedText);
+    }
+
+    private async Task DecideRemoval(Func<GatewayClient, string, Task> call, string done)
+    {
+        if (App.Current.Credentials() is not { } c)
+        {
+            ShowError(L.T("Önce oturum aç."));
+            return;
+        }
+        _busy = true;
+        Guard(RenderRemovals);
+        try
+        {
+            await call(c.Gateway, c.Token);
+            if (_closed) return;
+            _removalError = null;
+            _status.Foreground = Secondary;
+            _status.Text = done;
+        }
+        catch (Exception e)
+        {
+            if (e is not GatewayException) App.LogCrash(e);
+            if (_closed) return;
+            _removalError = DeviceRemovals.ErrorText(e);
+        }
+        finally { _busy = false; }
+        Guard(RenderRemovals);
+        App.Current.RequestRemediations();
+        _ = Load();
     }
 
     private async Task LoadDetail()

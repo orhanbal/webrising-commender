@@ -263,6 +263,52 @@ object Notifications {
         NotificationManagerCompat.from(context).cancel(remediationTag(id), notificationId(id))
     }
 
+    private fun removalTag(id: String) = "device_removal:$id"
+
+    /**
+     * An AI proposal to remove an old, offline device record: a tap opens Öneriler, where the
+     * device, its last connection and the AI's reason are shown before "Onayla ve kaldır".
+     */
+    fun showDeviceRemoval(context: Context, item: DeviceRemoval) {
+        if (!allowed(context) || !item.pending) return
+        val place = item.title ?: context.getString(R.string.unknown_device)
+        val open = PendingIntent.getActivity(
+            context, notificationId(item.id) + 6,
+            Intent(context, MainActivity::class.java)
+                // "remediation:" with no id: Öneriler's list, where the removal proposals are on top.
+                .putExtra(EXTRA_OPEN, OPEN_REMEDIATION)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_APPROVALS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.removals_notification_proposed, place))
+            .setContentText(item.reason)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(item.reason))
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL_APPROVALS)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(context.getString(R.string.removals_notification_public))
+                    .build(),
+            )
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .apply { item.expiresAt?.let { setTimeoutAfter((it - System.currentTimeMillis()).coerceAtLeast(1_000)) } }
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(removalTag(item.id), notificationId(item.id), notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancelDeviceRemoval(context: Context, id: String) {
+        NotificationManagerCompat.from(context).cancel(removalTag(id), notificationId(id))
+    }
+
     fun cancelAlert(context: Context, id: String) {
         NotificationManagerCompat.from(context).cancel(alertTag(id), notificationId(id))
     }

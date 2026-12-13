@@ -451,10 +451,21 @@ public sealed partial class CenterPanel : UserControl
                     Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                     Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
                 });
-            // A running or just finished update: its bar and status line (refreshed with each sync, every 3 s while it runs).
-            if (d.Update is not null)
+            // An old record of a re-enrolled machine, or an update that waits for a long-offline device
+            // (docs/DEVICE_IDENTITY.md): one line, no bar and no update button.
+            var shown = DeviceIdentity.Show(d, DateTimeOffset.UtcNow);
+            if (shown.Kind == DeviceIdentity.Kind.Superseded)
             {
-                var progress = UpdateProgressView.For(d.Update);
+                var old = d;
+                text.Children.Add(DeviceIdentityUi.Superseded(
+                    FleetMonitor.CanUpdate(Center.Me?.Role) ? () => RemoveOldRecordAsync(old) : null));
+            }
+            else if (shown.Kind == DeviceIdentity.Kind.OfflineWaiting)
+                text.Children.Add(DeviceIdentityUi.OfflineWaiting());
+            // A running or just finished update: its bar and status line (refreshed with each sync, every 3 s while it runs).
+            else if (shown.Progress is not null)
+            {
+                var progress = UpdateProgressView.For(shown.Progress);
                 progress.Root.MinWidth = 200;
                 progress.Root.MaxWidth = 240;
                 progress.Root.Margin = new Thickness(0, 4, 0, 0);
@@ -469,7 +480,7 @@ public sealed partial class CenterPanel : UserControl
             row.Children.Add(text);
             // AI permissions (trust, run as root, safety net, allowed commands) in the app's own window; widening asks for the password.
             var device = d;
-            if (FleetUpdateUi.Button(device) is var button && button != UpdateButton.Hidden)
+            if (shown.Kind == DeviceIdentity.Kind.Normal && FleetUpdateUi.Button(device) is var button && button != UpdateButton.Hidden)
                 row.Children.Add(FleetUpdateUi.MakeButton(button, () => UpdateDeviceAsync(device)));
             var permissions = new HyperlinkButton { Content = L.T("Yapay zekâ yetkileri"), VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 2, 6, 2) };
             permissions.Click += (_, _) =>
@@ -507,6 +518,32 @@ public sealed partial class CenterPanel : UserControl
                 Child = row,
             });
         }
+    }
+
+    /// <summary>"Eski kaydı kaldır": confirm, revoke the old record, and say what happened (success as a notification, an error in a dialog).</summary>
+    private async Task RemoveOldRecordAsync(Device device)
+    {
+        if (_dialogOpen) return;
+        async Task<ContentDialogResult> Show(ContentDialog dialog)
+        {
+            _dialogOpen = true;
+            try { return await dialog.ShowAsync(); }
+            finally { _dialogOpen = false; }
+        }
+        try
+        {
+            if (await DeviceIdentityUi.ConfirmAndRemoveAsync(Root.XamlRoot, Show, device.Id, device.Name) is not { } r) return;
+            if (r.Ok) Center.Toast(r.Text);
+            else
+                await Show(new ContentDialog
+                {
+                    XamlRoot = Root.XamlRoot,
+                    Title = DeviceIdentity.RemoveButton,
+                    Content = new TextBlock { Text = r.Text, TextWrapping = TextWrapping.Wrap },
+                    CloseButtonText = L.T("Kapat"),
+                });
+        }
+        catch (Exception e) { App.LogCrash(e); }
     }
 
     /// <summary>"Günlüğü sıfırla": confirm, reset, and say what happened (success as a notification, an error in a dialog).</summary>

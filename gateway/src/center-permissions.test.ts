@@ -47,3 +47,11 @@ test("the apps may revoke a device (\"Eski kaydı kaldır\"), not delete one", (
   assert.equal(centerMayAccess("POST", `/api/devices/${DEVICE}/revoke`), true);
   assert.equal(centerMayAccess("DELETE", `/api/devices/${DEVICE}`), false);
 });
+
+test("the apps read and decide AI device-removal proposals", () => {
+  assert.equal(centerMayAccess("GET", "/api/device-removals"), true);
+  assert.equal(centerMayAccess("GET", `/api/device-removals/${DEVICE}`), true);
+  assert.equal(centerMayAccess("POST", `/api/device-removals/${DEVICE}/approve`), true);
+  assert.equal(centerMayAccess("POST", `/api/device-removals/${DEVICE}/reject`), true);
+  assert.equal(centerMayAccess("DELETE", `/api/device-removals/${DEVICE}`), false);
+});
