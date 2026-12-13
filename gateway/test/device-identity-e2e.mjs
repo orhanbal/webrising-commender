@@ -8,6 +8,7 @@
 //  - an old offline record with a newer twin is listed with supersededBy and
 //    no "waiting for the app" progress, and an app may revoke it but not a
 //    connected device.
+//  - a record whose agent is connected is never taken over (a second install).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -66,8 +67,16 @@ try {
   const first = await enroll(orgA, { machineKey: key });
   await db.query("update devices set name='Orhan masaüstü', trust_level='strict', safety_net_allow_power=true where id=$1", [first.deviceId]);
   const firstSocket = await connect(first.deviceId, first.deviceToken);
-  let firstClosed = false; firstSocket.on("close", () => { firstClosed = true; });
   await sleep(300);
+
+  // 1b. While that agent is connected, the same key is a second live agent
+  // (another install on the same machine): it gets its own record.
+  const twin = await enroll(orgA, { machineKey: key });
+  assert.notEqual(twin.deviceId, first.deviceId, "a connected record is never taken over");
+  assert.notEqual(twin.replaced, true);
+  await db.query("update devices set revoked_at=now() where id=$1", [twin.deviceId]);
+  firstSocket.close();
+  await sleep(500);
 
   // 2. The same machine enrolls again (agent.json lost): same record, new token.
   const second = await enroll(orgA, { machineKey: key.toUpperCase(), name: "ignored" });
@@ -77,8 +86,6 @@ try {
   const row = (await db.query("select name,trust_level,safety_net_allow_power,machine_key,revoked_at from devices where id=$1", [first.deviceId])).rows[0];
   assert.deepEqual([row.name, row.trust_level, row.safety_net_allow_power, row.machine_key, row.revoked_at],
     ["Orhan masaüstü", "strict", true, key, null], "settings are kept");
-  for (let i = 0; i < 20 && !firstClosed; i++) await sleep(100);
-  assert.equal(firstClosed, true, "the agent with the replaced token is dropped");
   await assert.rejects(connect(first.deviceId, first.deviceToken), "the old token no longer connects");
   const audit = await db.query("select detail from audit_logs where organization_id=$1 and device_id=$2 and tool='device.re_enroll'", [orgA, first.deviceId]);
   assert.equal(audit.rowCount, 1);

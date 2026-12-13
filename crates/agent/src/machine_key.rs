@@ -9,6 +9,9 @@
 //! - Linux: `/etc/machine-id`, else `/var/lib/dbus/machine-id`
 //! - macOS: `IOPlatformUUID` from `ioreg -rd1 -c IOPlatformExpertDevice`
 //!
+//! The OS account is hashed in too: two accounts on one machine are two
+//! devices.
+//!
 //! When the id cannot be read nothing is sent and everything works as before.
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
@@ -20,8 +23,42 @@ const SALT: &str = "wecommander-machine-key-v1:";
 /// The machine key, read once per process; None when the id is unreadable.
 pub fn get() -> Option<String> {
     static KEY: OnceLock<Option<String>> = OnceLock::new();
-    KEY.get_or_init(|| read_machine_id().as_deref().and_then(key_from_id))
-        .clone()
+    KEY.get_or_init(|| {
+        let id = read_machine_id()?;
+        key_from_id(&format!("{id}{}", user_suffix(&os_user())))
+    })
+    .clone()
+}
+
+/// The OS account the agent runs as. Two accounts on one machine each run
+/// their own agent (per-user on Windows and macOS), so they are two devices;
+/// only the same account enrolling again reuses its record.
+fn os_user() -> String {
+    #[cfg(unix)]
+    {
+        // SAFETY: getuid has no preconditions and cannot fail.
+        format!("uid:{}", unsafe { libc::getuid() })
+    }
+    #[cfg(windows)]
+    {
+        let domain = std::env::var("USERDOMAIN").unwrap_or_default();
+        let user = std::env::var("USERNAME").unwrap_or_default();
+        format!("user:{domain}\\{user}")
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        String::new()
+    }
+}
+
+/// Appended to the machine id before hashing; empty when the account is unknown.
+pub fn user_suffix(user: &str) -> String {
+    let user = user.trim().to_lowercase();
+    if user.is_empty() || user == "user:\\" {
+        String::new()
+    } else {
+        format!("|{user}")
+    }
 }
 
 /// The salted hash of a raw machine id; None for an empty or placeholder id.
@@ -118,6 +155,18 @@ fn read_machine_id() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_changes_the_key_but_an_unknown_account_does_not() {
+        assert_eq!(user_suffix(""), "");
+        assert_eq!(user_suffix("user:\\"), "");
+        assert_eq!(user_suffix("UID:1000"), "|uid:1000");
+        let id = "0123456789abcdef0123456789abcdef";
+        let a = key_from_id(&format!("{id}{}", user_suffix("uid:1000")));
+        let b = key_from_id(&format!("{id}{}", user_suffix("uid:1001")));
+        assert_ne!(a, b);
+        assert_eq!(a, key_from_id(&format!("{id}{}", user_suffix("uid:1000"))));
+    }
 
     #[test]
     fn key_is_a_salted_lowercase_sha256_and_never_the_raw_id() {

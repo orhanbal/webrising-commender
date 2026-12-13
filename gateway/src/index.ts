@@ -2259,7 +2259,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             [code.organization_id, machineKey, body.platform],
           )
           : null;
-        const previous = existing?.rows[0];
+        // A record whose agent is connected right now is another live agent
+        // (a second install on the same machine), never one to take over.
+        const candidate = existing?.rows[0];
+        const previous = candidate && !(await deviceRouter.isOnline(candidate.id).catch(() => true))
+          ? candidate : undefined;
         const deviceId = previous?.id ?? crypto.randomUUID();
         const token = randomToken(32);
         if (previous) {

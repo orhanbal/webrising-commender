@@ -13,7 +13,9 @@ finish.
 On `POST /api/agent/enroll` and in its WebSocket `hello`, the agent sends
 `machineKey`: the SHA-256 (hex) of the OS machine id salted with the fixed
 string `wecommander-machine-key-v1:` (`crates/agent/src/machine_key.rs`), so the
-raw id never leaves the machine.
+raw id never leaves the machine. The OS account the agent runs as (uid on
+Linux and macOS, `DOMAIN\\user` on Windows) is hashed in with it, so two
+accounts on one computer, each with its own agent, stay two devices.
 
 | OS | Source |
 | --- | --- |
@@ -29,9 +31,11 @@ for records enrolled before agents sent it.
 
 When an enrollment completes (a valid pairing code: the same human approval as
 always) and the code's organization already has a non-revoked device with the
-same `machineKey` and platform, the gateway does not add a device. It gives
-that record new credentials instead: a new device token (the old one stops
-working at once, and an agent still connected with it is dropped), the new host
+same `machineKey` and platform whose agent is not connected right now, the
+gateway does not add a device. (A record whose agent is connected is a second
+live install on the same machine and gets its own record.) It gives that
+record new credentials instead: a new device token (the old one stops working
+at once), the new host
 name and the key. The id stays, so trust level, run-as, safety net,
 allowlists, alerts, monitors and history are kept, and the name chosen in the
 apps is not overwritten. The audit log gets `device.re_enroll`
