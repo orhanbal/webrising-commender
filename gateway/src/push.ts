@@ -17,7 +17,10 @@ export type PushMessage =
   // Server-side alerts (alert-notify.ts): only the event id and its new state;
   // the phone reads /api/alerts/:id. A digest says only how many are new.
   | { type: "alert"; id: string; state: "open" | "resolved" }
-  | { type: "alert_digest"; id: string; count: number };
+  | { type: "alert_digest"; id: string; count: number }
+  // P6b remediation proposals: only the proposal id and its state; the
+  // phone reads /api/remediations/:id (PROPOSED: waits for a decision).
+  | { type: "remediation"; id: string; state: string };
 
 type Query = <T = Record<string, unknown>>(text: string, values?: unknown[]) => Promise<{ rows: T[]; rowCount: number | null }>;
 
@@ -124,6 +127,8 @@ export function fcmBody(token: string, message: PushMessage, now: number) {
   } else if (message.type === "approval_decided") {
     data.status = message.status;
   } else if (message.type === "alert") {
+    data.state = message.state;
+  } else if (message.type === "remediation") {
     data.state = message.state;
   } else if (message.type === "alert_digest") {
     data.count = String(message.count);

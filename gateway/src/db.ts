@@ -1204,6 +1204,54 @@ export async function migrate() {
     create index if not exists operations_open_idx
       on operations(device_id,state) where state in ('APPROVED','DISPATCHED','ACCEPTED','RUNNING','UNKNOWN');
 
+    -- P6b: the agent's operation journal health from its hello ('ok' or
+    -- 'corrupt'; null for older agents). A corrupt journal refuses every
+    -- high-risk action until a person resets it from an app.
+    alter table devices add column if not exists operation_journal text;
+    do $$ begin
+      if not exists (select 1 from pg_constraint where conname='devices_operation_journal_check') then
+        alter table devices add constraint devices_operation_journal_check
+          check (operation_journal is null or operation_journal in ('ok','corrupt'));
+      end if;
+    end $$;
+
+    -- P6b (INF-23, docs/REMEDIATION.md): an AI's remediation proposal. Steps are
+    -- typed, allowlisted tool calls; nothing runs until a person approves the
+    -- exact steps (stepsHash) in an app, whatever the device's trust.
+    create table if not exists remediation_proposals (
+      id uuid primary key,
+      organization_id uuid not null references organizations(id) on delete cascade,
+      device_id uuid references devices(id) on delete cascade,
+      ssh_target_id text,
+      alert_id uuid,
+      created_by text not null,
+      title text not null check (char_length(title) between 1 and 200),
+      diagnosis text not null check (char_length(diagnosis) <= 4000),
+      risk text not null check (risk in ('low','medium','high')),
+      steps jsonb not null,
+      verify jsonb not null default '[]'::jsonb,
+      wait_seconds integer not null default 30 check (wait_seconds between 0 and 600),
+      steps_hash text not null,
+      state text not null check (state in ('PROPOSED','APPROVED','REJECTED','EXPIRED','RUNNING','VERIFYING',
+        'SUCCEEDED','FAILED','PARTIAL','VERIFY_FAILED','CANCELLED')),
+      decided_by text,
+      decided_at timestamptz,
+      decision_reason text,
+      expires_at timestamptz not null default now() + interval '24 hours',
+      started_at timestamptz,
+      finished_at timestamptz,
+      step_results jsonb not null default '[]'::jsonb,
+      verify_results jsonb not null default '[]'::jsonb,
+      error text,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now(),
+      check (num_nonnulls(device_id, ssh_target_id) = 1)
+    );
+    create index if not exists remediation_proposals_org_created_idx
+      on remediation_proposals(organization_id,created_at desc);
+    create index if not exists remediation_proposals_open_idx
+      on remediation_proposals(state,updated_at) where state in ('PROPOSED','APPROVED','RUNNING','VERIFYING');
+
     insert into organizations(name)
       select 'Self Hosted'
       where not exists(select 1 from organizations);
@@ -1338,6 +1386,8 @@ export async function housekeeping() {
   await db.query("delete from power_operations where requested_at < now() - interval '90 days'");
   // B03 operations: finished ones 90 days; an approved action is not kept past its approval's life.
   await db.query("delete from operations where finished_at < now() - interval '90 days'");
+  // P6b remediation proposals: 180 days (open ones are expired or settled long before).
+  await db.query("delete from remediation_proposals where created_at < now() - interval '180 days'");
   await db.query("update operations set refund_action=null where refund_action is not null and created_at < now() - interval '15 minutes'");
   // Endpoint checks (P5b): results 7 days.
   await db.query("delete from endpoint_results where at < now() - interval '7 days'");

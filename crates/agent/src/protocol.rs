@@ -162,6 +162,11 @@ pub enum AgentAction {
         limit: Option<usize>,
     },
     PolicyInfo,
+    /// P6b: moves a corrupt operation journal aside (`<name>.corrupt-<unix>`,
+    /// the newest three kept) and starts a fresh one; refused while the
+    /// journal is intact. High risk: a gateway-signed approval of a person's
+    /// click in an app, never journaled itself (the journal is what is broken).
+    OperationJournalReset,
     FsList {
         path: String,
     },
@@ -369,6 +374,8 @@ pub enum AgentMessage {
         root_capable: bool,
         /// The agent process itself runs as root.
         agent_root: bool,
+        /// B03/P6b: "ok" or "corrupt" (high-risk actions refused until reset).
+        operation_journal: String,
     },
     Heartbeat {
         timestamp: String,
@@ -455,6 +462,7 @@ impl AgentAction {
             Self::EndpointCheck { .. } => "endpoint_check",
             Self::LogQuery { .. } => "log_query",
             Self::PolicyInfo => "policy_info",
+            Self::OperationJournalReset => "operation_journal_reset",
             Self::FsList { .. } => "fs_list",
             Self::FsStat { .. } => "fs_stat",
             Self::FsRead { .. } => "fs_read",
@@ -581,6 +589,7 @@ impl AgentAction {
             | Self::DockerContainerAction { .. }
             | Self::ServiceAction { .. }
             | Self::MachinePower { .. }
+            | Self::OperationJournalReset
             | Self::FsDelete { .. }
             | Self::ProcessExec { .. }
             | Self::ProcessKill { .. }
@@ -617,5 +626,15 @@ mod tests {
         // Round trip: what the approval token carries compares equal.
         let back: AgentAction = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
         assert_eq!(back, a);
+    }
+
+    #[test]
+    fn operation_journal_reset_is_high_risk() {
+        let a: AgentAction =
+            serde_json::from_value(serde_json::json!({ "kind": "operation_journal_reset" }))
+                .unwrap();
+        assert_eq!(a, AgentAction::OperationJournalReset);
+        assert_eq!(a.kind_name(), "operation_journal_reset");
+        assert_eq!(a.risk(), Risk::High);
     }
 }

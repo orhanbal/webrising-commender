@@ -56,7 +56,11 @@ export class DeviceRouter {
     // B03: an approved high-risk action becomes an operation (operations.ts),
     // wherever it comes from (app routes, scheduled tasks, direct API). The
     // MCP path calls requestOperation itself (idempotency, approval refund).
-    if (typeof approvalToken === "string" && approvalToken && actionRisk(action.kind) === "high") {
+    // The operation journal reset (P6b) is the one high-risk action that is
+    // not journaled: the journal is what it repairs (still a signed, one-use
+    // approval of a person's click; the agent ignores an operation id for it).
+    if (typeof approvalToken === "string" && approvalToken && actionRisk(action.kind) === "high" &&
+        action.kind !== "operation_journal_reset") {
       const key = takeRestIdempotencyKey();
       const { data } = await this.requestOperation(deviceId, action, approvalToken, {
         organizationId: undoScope?.organizationId ?? null,
@@ -112,6 +116,10 @@ export class DeviceRouter {
       data = await this.dispatch(deviceId, action, approvalToken, undefined, undefined, undefined, undefined,
         options.undoScope, operation.id);
     } catch (error) {
+      // P6b: the agent refused because its journal is corrupt; the apps show it.
+      if (error instanceof Error && /operation journal is corrupt/i.test(error.message)) {
+        await dbQuery("update devices set operation_journal='corrupt' where id=$1", [deviceId]).catch(() => undefined);
+      }
       const settled = await settleFailure(dbQuery, operation.id, error).catch(() => null);
       throw new OperationFailed(settled ?? operation, error);
     }

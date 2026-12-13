@@ -557,6 +557,96 @@ pub fn status(device_id: &str, op: &str) -> Result<Status> {
     with_journal(device_id, |journal| journal.status(op, now_ms()))
 }
 
+/// Corrupt journals kept beside the fresh one after a reset.
+pub const KEPT_CORRUPT_COPIES: usize = 3;
+
+/// P6b: a person's approved reset of a corrupt journal. The corrupt file is
+/// moved aside as `<name>.corrupt-<unix seconds>` (the newest
+/// [`KEPT_CORRUPT_COPIES`] are kept as evidence) and a fresh journal starts
+/// whose horizon is now: every operation id from before the reset answers
+/// `expired` (nothing can be proven about it, so it is never reported as
+/// "never ran" and never runs). The approval nonce journal is not touched.
+/// Refused while the journal is intact.
+pub fn reset(device_id: &str) -> Result<Value> {
+    let path = path_for(device_id)?;
+    let journals = JOURNALS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut journals = journals
+        .lock()
+        .map_err(|_| anyhow!("operation journal lock poisoned"))?;
+    let now = now_ms();
+    let reason = match journals.get(&path) {
+        Some(journal) => journal.corrupt.clone(),
+        None => match Journal::open(&path, now) {
+            Ok(journal) => {
+                let reason = journal.corrupt.clone();
+                journals.insert(path.clone(), journal);
+                reason
+            }
+            Err(error) => Some(error.to_string()),
+        },
+    };
+    let Some(reason) = reason else {
+        return Err(anyhow!(
+            "operation journal is not corrupt; there is nothing to reset"
+        ));
+    };
+    // Close it before moving the file.
+    journals.remove(&path);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| anyhow!("invalid operation journal path"))?;
+    let mut moved_to: Option<String> = None;
+    if path.exists() {
+        let secs = now / 1000;
+        let mut aside = path.with_file_name(format!("{name}.corrupt-{secs}"));
+        let mut n = 1;
+        while aside.exists() {
+            aside = path.with_file_name(format!("{name}.corrupt-{secs}-{n}"));
+            n += 1;
+        }
+        fs::rename(&path, &aside).context("cannot move the corrupt operation journal aside")?;
+        moved_to = aside.file_name().map(|n| n.to_string_lossy().into_owned());
+    }
+    prune_corrupt_copies(&path, &name);
+    let mut fresh = Journal::open(&path, now)?;
+    fresh.horizon = now;
+    fresh.compact(now)?;
+    journals.insert(path, fresh);
+    Ok(serde_json::json!({
+        "ok": true,
+        "operationJournal": "ok",
+        "movedTo": moved_to,
+        "previousError": reason.chars().take(300).collect::<String>(),
+        "horizon": now,
+    }))
+}
+
+/// Keeps the newest [`KEPT_CORRUPT_COPIES`] `<name>.corrupt-*` files.
+fn prune_corrupt_copies(path: &Path, name: &str) {
+    let Some(dir) = path.parent() else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!("{name}.corrupt-");
+    let mut copies: Vec<(u64, u64, PathBuf)> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            let rest = file.strip_prefix(&prefix)?.to_owned();
+            let mut parts = rest.splitn(2, '-');
+            let secs = parts.next()?.parse::<u64>().ok()?;
+            let n = parts.next().map_or(Some(0), |v| v.parse::<u64>().ok())?;
+            Some((secs, n, entry.path()))
+        })
+        .collect();
+    copies.sort();
+    let extra = copies.len().saturating_sub(KEPT_CORRUPT_COPIES);
+    for (_, _, old) in copies.into_iter().take(extra) {
+        let _ = fs::remove_file(old);
+    }
+}
+
 /// Tests: drop one device's open journal, as an agent restart would.
 #[cfg(test)]
 pub fn forget_open_journal(device_id: &str) {
@@ -699,6 +789,71 @@ mod tests {
         assert!(status(&device, &op()).is_err());
         // The evidence stays as it was.
         assert!(fs::read_to_string(&path).unwrap().contains("process_exeX"));
+    }
+
+    fn corrupt(device: &str) {
+        forget_open_journal(device);
+        let path = path_for_test(device);
+        let mut text = fs::read_to_string(&path).unwrap();
+        text = text.replacen("process_exec", "process_exeX", 1);
+        fs::write(&path, text).unwrap();
+    }
+
+    #[test]
+    fn a_reset_moves_the_corrupt_journal_aside_and_starts_fresh() {
+        let device = device();
+        // An intact journal is never reset.
+        let before = op();
+        begin(&device, &before, None, "process_exec").unwrap();
+        assert!(reset(&device)
+            .unwrap_err()
+            .to_string()
+            .contains("not corrupt"));
+        corrupt(&device);
+        assert_eq!(health(&device), "corrupt");
+        let out = reset(&device).unwrap();
+        assert_eq!(out["operationJournal"], "ok");
+        let moved = out["movedTo"].as_str().unwrap().to_owned();
+        let path = path_for_test(&device);
+        let aside = path.with_file_name(&moved);
+        assert!(fs::read_to_string(&aside).unwrap().contains("process_exeX"));
+        assert_eq!(health(&device), "ok");
+        // What happened before the reset can no longer be proven: expired,
+        // never "never_seen", and it never runs.
+        assert_eq!(status(&device, &before).unwrap().state, "expired");
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let after = op();
+        assert_eq!(
+            begin(&device, &after, None, "process_exec").unwrap(),
+            Begin::Started
+        );
+        // The fresh journal survives a restart.
+        forget_open_journal(&device);
+        assert_eq!(health(&device), "ok");
+        assert_eq!(status(&device, &after).unwrap().state, "interrupted");
+    }
+
+    #[test]
+    fn a_reset_keeps_at_most_three_corrupt_copies() {
+        let device = device();
+        let path = path_for_test(&device);
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        for _ in 0..5 {
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            begin(&device, &op(), None, "process_exec").unwrap();
+            corrupt(&device);
+            reset(&device).unwrap();
+        }
+        let copies = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(&format!("{name}.corrupt-"))
+            })
+            .count();
+        assert_eq!(copies, KEPT_CORRUPT_COPIES);
     }
 
     #[test]

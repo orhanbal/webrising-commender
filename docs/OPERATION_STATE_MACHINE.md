@@ -62,8 +62,25 @@ a header records the compaction horizon.
 - Compaction keeps 7 days (UUIDv7 time), at most 20 000 entries.
 - A damaged journal (bad checksum or JSON in a complete line) refuses every
   high-risk action and `policy_info` reports `operationJournal: "corrupt"`.
-  An incomplete last line (crash mid-write) is dropped. Recovery today: stop
-  the agent and move the file aside.
+  An incomplete last line (crash mid-write) is dropped.
+- The agent reports the journal's health in hello (`operationJournal: "ok" |
+  "corrupt"`, capability `operation-journal-reset`); the gateway stores it and
+  shows it as `operationJournal` on `/api/devices` and `/api/fleet/health`
+  items (absent for older agents and SSH servers). A refusal for a corrupt
+  journal also marks the device corrupt.
+- Recovery (P6b): a person in an app calls
+  `POST /api/devices/:id/operation-journal/reset` (operator or higher, a
+  signed-in session or Center token; never an AI client, API token or the
+  control key). The gateway sends the high-risk action
+  `operation_journal_reset` with its own one-use approval; it is never
+  allowlisted, never automatic under full trust and not itself journaled. The
+  agent refuses it when the journal is intact (`409 journal_not_corrupt`),
+  otherwise moves the file to `<name>.corrupt-<unix seconds>` (the newest 3
+  copies are kept), starts a fresh journal whose horizon is the reset time
+  (older operation ids answer `expired`, never `never_seen`) and leaves the
+  nonce journal untouched. Answer: `{ok: true, operationJournal: "ok",
+  movedTo}`. Other answers: `403 human_approval_required`, `404
+  device_not_found`, `409 device_offline | agent_update_required`.
 
 Agents without the `operations` hello capability ignore `operationId`; their
 operations end `UNKNOWN` on timeout and are not reconciled.

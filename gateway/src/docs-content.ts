@@ -1376,6 +1376,8 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
     ["alerts_list", "The workspace's server-side alerts (disk, CPU, memory, offline, failed services, stopped containers, zombies, GPU and CPU temperature, restarts that did not come back, endpoint checks down or slow, certificates expiring) with target, rule, severity, state and times. Information only: an alert never runs anything.", READ, "Workspace", "state (open|all), since, limit (1\u2013500)"],
     ["endpoint_checks_list", "The workspace's endpoint checks (HTTP, TCP, TLS) with target, schedule, the last result (latency, status, error, certificate expiry), state, 24-hour uptime and open alert. Checks are managed in the apps only.", READ, "Workspace", "none"],
     ["operation_status", "The delivery state of one approved operation (operation_id from a tool result or error): APPROVED, DISPATCHED, ACCEPTED, RUNNING, SUCCEEDED, FAILED, INTERRUPTED, UNKNOWN, NOT_EXECUTED_PROVEN or DENIED, with what the state means and, for operators, the stored result. Nothing runs or is retried.", READ, "Workspace", "operation_id"],
+    ["remediation_propose", "Proposes a multi-step fix (P6b): a diagnosis, 1-10 steps from a fixed list of remediation tools (service, container and owner restarts, signals, cleanup, ending a process, deleting one path, running a scheduled task, a restart of the machine as the last step) with their exact arguments, and up to 5 read-only checks. Nothing runs: the person approves or rejects the exact steps in the app, always, whatever the device's trust. Commands, terminals and file writes cannot be proposed.", "Proposal only: never runs anything; the person approves in the app", "Agent devices", "device_id or target, alert_id, title, diagnosis, steps [{tool, args, why}], verify [{kind, args, expect}], wait_seconds, expires_minutes"],
+    ["remediation_status", "One remediation proposal as the person sees it: its state (PROPOSED to SUCCEEDED, FAILED, PARTIAL or VERIFY_FAILED), each step's result with its operation id, and each check's result. Nothing is retried.", READ, "Workspace", "proposal_id"],
     ["get_recent_tool_calls", "Paginated, sanitised history of your own recent tool calls on the selected device.", READ, ANY, "device_id, limit, offset"],
     ["get_usage_stats", "Your tool calls by name over the past 30 days on the selected device.", READ, ANY, "device_id"],
     ["policy_info", "The agent-enforced allowed folders, limits and switches (commands, file writes, output redaction, system logs).", READ, ANY, "device_id"],
@@ -1639,6 +1641,13 @@ const approvals = doc({
       ],
     } },
     { p: "A repeated call with the same idempotency key (MCP: _meta.idempotencyKey, or the same JSON-RPC id and parameters within 10 minutes on one connection; REST: the Idempotency-Key header) returns that operation instead of running it again. If the device's journal is damaged, the agent refuses new high-risk actions until it is repaired, and policy_info shows operationJournal: corrupt." },
+    { h2: "AI remediation proposals" },
+    { p: "For a fix in several steps an AI calls remediation_propose instead of asking step by step. The proposal holds its diagnosis, every step (a restart, a signal, a cleanup, ending a process, deleting one path, running a scheduled task, at most one machine restart as the last step: never a command, terminal or file write) and the read-only checks that show it worked. It appears under Proposals next to Approvals in every app, and nothing runs until a person with the admin role or higher (as for every approval) approves exactly those steps there. This approval is needed on every proposal, also on a device with full trust or in autonomous mode, and an AI client or API token can never give it." },
+    { ul: [
+      "After the approval WECOMMANDER runs the steps in order, each as one approved operation (see above), and stops at the first step that fails or whose outcome is unknown. Nothing is retried by itself.",
+      "Then it waits (0-600 s, default 30) and runs the checks: SUCCEEDED when all pass, VERIFY_FAILED when one does not; FAILED or PARTIAL when the steps stopped.",
+      "A proposal nobody approves expires after 24 hours (or the time the AI chose). You can reject it with a reason, or cancel it before its next step starts.",
+    ] },
     { h2: "Where requests arrive" },
     { table: {
       head: ["Place", "How"],
