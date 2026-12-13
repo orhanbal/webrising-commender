@@ -142,6 +142,8 @@ fun Root(model: AppModel, activity: MainActivity) {
     // Opened from an İzleme card whose agent cannot end a process safely: Sonlandır is disabled.
     var processesKillBlocked by rememberSaveable { mutableStateOf(false) }
     var tasksOpen by rememberSaveable { mutableStateOf(false) }
+    // "Uygulamaları indir", opened from Ayarlar.
+    var downloadsOpen by rememberSaveable { mutableStateOf(false) }
     // Konteynerler of one agent device or shared SSH server (PermissionRef.encode(); its Loglar open over it from the model).
     var containersFor by rememberSaveable { mutableStateOf<String?>(null) }
     val containersRef = PermissionRef.decode(containersFor)
@@ -178,6 +180,7 @@ fun Root(model: AppModel, activity: MainActivity) {
         filesFor = null
         permissionsFor = null
         tasksOpen = false
+        downloadsOpen = false
         model.alerts.closeDetails()
         model.endpoints.cancelEdit()
         model.endpoints.closeDetails()
@@ -211,7 +214,7 @@ fun Root(model: AppModel, activity: MainActivity) {
     // Öneriler opens over Onaylar; a proposal's details open over the list.
     val remediationsOpen = signedIn && remediations.open
     val subScreen = signedIn &&
-        (remediationsOpen || operationsOpen || processesDevice != null || containersRef != null || servicesRef != null || networkRef != null || historyRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen ||
+        (remediationsOpen || operationsOpen || processesDevice != null || containersRef != null || servicesRef != null || networkRef != null || historyRef != null || terminalRef != null || filesRef != null || permissionsRef != null || tasksOpen || downloadsOpen ||
             alertDetails != null || endpointOverlay)
     // Back inside Dosyalar first closes the editor and goes up a folder.
     val back: () -> Unit = {
@@ -227,6 +230,7 @@ fun Root(model: AppModel, activity: MainActivity) {
             servicesRef != null -> if (serviceLogs.unit != null) model.closeServiceLogs() else servicesFor = null
             networkRef != null -> networkFor = null
             tasksOpen -> tasksOpen = false
+            downloadsOpen -> downloadsOpen = false
             endpointOverlay -> model.endpoints.back()
             else -> model.alerts.closeDetails()
         }
@@ -365,6 +369,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                         deviceName != null && networkRef != null -> stringResource(R.string.network_title, deviceName)
                         deviceName != null -> stringResource(R.string.processes_title, deviceName)
                         tasksOpen -> stringResource(R.string.tasks_title)
+                        downloadsOpen -> stringResource(R.string.downloads_title)
                         alertDetails != null -> stringResource(
                             R.string.alert_details_title,
                             alertDetails.targetName.ifEmpty { stringResource(R.string.unknown_device) },
@@ -497,6 +502,8 @@ fun Root(model: AppModel, activity: MainActivity) {
                 NetworkScreen(networkRef, network, modifier, model.network)
             } else if (tasksOpen) {
                 ScheduledTasksScreen(state, scheduled, modifier, model)
+            } else if (downloadsOpen) {
+                AppDownloadsScreen(state.server, modifier)
             } else when (tab) {
                 Tab.Approvals -> ApprovalsScreen(
                     state, modifier,
@@ -555,6 +562,7 @@ fun Root(model: AppModel, activity: MainActivity) {
                     state, modifier, model,
                     biometricsAvailable = Biometric.available(activity),
                     onOpenDashboard = { activity.openInBrowser(state.server) },
+                    onDownloads = { closeSubScreens(); downloadsOpen = true },
                 )
             }
         }

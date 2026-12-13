@@ -179,13 +179,14 @@ public static class AiPermissions
 
     // ---- the command allowlist ----
 
-    /// <summary>"Ekle" works with a command and the password (adding widens).</summary>
-    public static bool CanAdd(string? pattern, string? password) =>
-        !string.IsNullOrWhiteSpace(pattern) && pattern.Trim().Length <= MaxPattern && !string.IsNullOrEmpty(password);
+    /// <summary>"Ekle" works with a command alone: adding needs no password
+    /// (owner decision, 13 Dec 2026); raising trust still does.</summary>
+    public static bool CanAdd(string? pattern) =>
+        !string.IsNullOrWhiteSpace(pattern) && pattern.Trim().Length <= MaxPattern;
 
-    public static AiPermissionRequest AddRequest(AiPermissionSubject s, string pattern, string password) =>
+    public static AiPermissionRequest AddRequest(AiPermissionSubject s, string pattern) =>
         new("POST", (BasePath(s) ?? throw new ArgumentException("invalid id", nameof(s))) + "/command-allowlist",
-            new JsonObject { ["pattern"] = pattern.Trim(), ["currentPassword"] = password });
+            new JsonObject { ["pattern"] = pattern.Trim() });
 
     /// <summary>Null for an entry id the route would never take.</summary>
     public static string? RemovePath(AiPermissionSubject s, string entryId) =>

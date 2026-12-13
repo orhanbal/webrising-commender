@@ -8,8 +8,9 @@ the web panel under **Devices > AI permissions** (browser session). AI clients
 The desktop app signs in with its own center token. With it an admin may
 narrow any setting freely; every widening (a higher trust level, `full`, root,
 safety net off) needs the account password, even strict → standard, which in
-a browser session needs none. The command allowlist of SSH servers stays in
-the web panel.
+a browser session needs none. Adding or removing a command on a command
+allowlist (devices and SSH servers) needs no password, in the web panel or the
+signed-in apps; it is audited like every other change.
 
 | Setting | Values | Default | Widening needs |
 |---|---|---|---|
@@ -226,7 +227,8 @@ user / root, safety net and shutdown/reboot allowance, plus an allowlist of
 routine commands per server.
 
 - **Same rules:** browser session or the desktop app (an AI client or API
-  token gets `browser_session_required`; the allowlist is browser only), admin role, current password to widen, audited
+  token gets `browser_session_required`), admin role, current password to widen
+  (not for the allowlist: adding or removing a command needs none), audited
   (`ssh_target.trust_level`, `ssh_target.run_as`, `ssh_target.safety_net`,
   `ssh_command_allowlist.add|remove`), widening e-mailed to admins and owners;
   an expired full trust returns to standard (audited, actor `system`).

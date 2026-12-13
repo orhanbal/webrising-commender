@@ -11,8 +11,9 @@
 //!
 //! The app signs in as a Center, so every widening asks for the current
 //! password: any trust raise (re-choosing a full duration included), run as
-//! root, the safety net off, shutdown/reboot allowed, and adding an allowed
-//! command. Narrowing needs none. The rules, the requests and the error texts
+//! root, the safety net off, shutdown/reboot allowed. Narrowing needs none,
+//! and neither does adding or removing an allowed command (owner decision,
+//! 13 Dec 2026). The rules, the requests and the error texts
 //! are here (tested); the window only shows the result.
 use crate::api::{Api, ApiError};
 use chrono::{DateTime, Local, Utc};
@@ -364,16 +365,12 @@ pub fn requests(subject: &Subject, form: &Form, password: &str) -> Vec<(String, 
 }
 
 /// POST {base}/command-allowlist's body; None when the pattern is empty or too long.
-pub fn allow_body(pattern: &str, password: &str) -> Option<Value> {
+pub fn allow_body(pattern: &str) -> Option<Value> {
     let pattern = pattern.trim();
     if pattern.is_empty() || pattern.chars().count() > PATTERN_MAX {
         return None;
     }
-    let mut body = json!({ "pattern": pattern });
-    if !password.is_empty() {
-        body["currentPassword"] = Value::from(password);
-    }
-    Some(body)
+    Some(json!({ "pattern": pattern }))
 }
 
 // ---- errors in words ----
@@ -773,18 +770,14 @@ pub async fn permissions_save(
     .await)
 }
 
-/// "Ekle": adds one allowed command at once (always needs the password).
+/// "Ekle": adds one allowed command at once (no password needed).
 #[tauri::command]
 pub async fn permissions_allow_add(
     app: tauri::AppHandle,
     pattern: String,
-    password: String,
 ) -> Result<PermView, String> {
     let subject = current()?.subject;
-    if password.is_empty() {
-        return Err("Mevcut şifreni yaz.".into());
-    }
-    let body = allow_body(&pattern, &password).ok_or("Bu komut eklenemez.")?;
+    let body = allow_body(&pattern).ok_or("Bu komut eklenemez.")?;
     let (api, token) = crate::session(&app)?;
     let path = format!("{}/command-allowlist", base_path(subject.kind, &subject.id));
     let notice = match api
@@ -807,7 +800,7 @@ pub async fn permissions_allow_add(
     )
     .await;
     if failed {
-        // The window keeps the pattern and the password for another try.
+        // The window keeps the pattern for another try.
         return Err(view
             .notice
             .map(|n| n.text)
@@ -1002,12 +995,9 @@ mod tests {
         let reqs = requests(&ssh, &form("standard", None, "user", true, true), "pw");
         assert_eq!(reqs[0].0, format!("/api/ssh-targets/{SSH}/safety-net"));
         assert!(requests(&s, &Form::of(&s), "pw").is_empty());
-        assert_eq!(
-            allow_body("  df -h ", "pw"),
-            Some(json!({"pattern": "df -h", "currentPassword": "pw"}))
-        );
-        assert_eq!(allow_body(" ", "pw"), None);
-        assert_eq!(allow_body(&"x".repeat(513), "pw"), None);
+        assert_eq!(allow_body("  df -h "), Some(json!({"pattern": "df -h"})));
+        assert_eq!(allow_body(" "), None);
+        assert_eq!(allow_body(&"x".repeat(513)), None);
         assert_eq!(
             parse_allowlist(
                 &json!({"items": [{"id": "a", "pattern": "df -h", "created_at": "x"}, {"x": 1}]})

@@ -110,7 +110,7 @@ fun AiPermissionsScreen(ref: PermissionRef, permissions: PermissionsState, modif
     val draft = PermissionDraft(trust, duration.takeIf { it >= 0 }, root, safety, power)
     val plan = permissionPlan(subject, draft, now)
     val busy = permissions.busy
-    val passwordShown = plan.needsPassword || pattern.isNotBlank()
+    val passwordShown = plan.needsPassword
     val context = LocalContext.current
     val warn = Brand.Warning
 
@@ -268,18 +268,10 @@ fun AiPermissionsScreen(ref: PermissionRef, permissions: PermissionsState, modif
                 )
                 OutlinedButton(
                     onClick = {
-                        holder.addPattern(pattern, password) { ok ->
-                            if (ok) {
-                                pattern = ""
-                                password = ""
-                            }
-                        }
+                        holder.addPattern(pattern) { ok -> if (ok) pattern = "" }
                     },
-                    enabled = canAddAllowlist(pattern, password, busy),
+                    enabled = canAddAllowlist(pattern, busy),
                 ) { Text(stringResource(R.string.aip_add)) }
-            }
-            if (pattern.isNotBlank() && password.isEmpty()) {
-                Text(stringResource(R.string.aip_add_needs_password), style = MaterialTheme.typography.bodySmall, color = warn)
             }
         }
 

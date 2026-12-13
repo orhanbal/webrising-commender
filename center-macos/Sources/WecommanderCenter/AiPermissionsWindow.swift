@@ -92,10 +92,10 @@ final class AiPermissionsModel: ObservableObject {
         self.name = name
     }
 
-    /// The password field shows for a widening change and while a command is being added.
+    /// The password field shows for a widening change (adding a command needs none).
     var needsPassword: Bool {
         guard let subject, let draft else { return false }
-        return draft.needsPassword(subject) || AiPermissions.cleanPattern(pattern) != nil
+        return draft.needsPassword(subject)
     }
 
     var canSave: Bool {
@@ -103,7 +103,7 @@ final class AiPermissionsModel: ObservableObject {
         return draft.canSave(subject, password: password, busy: busy)
     }
 
-    var canAdd: Bool { AiPermissions.canAdd(pattern: pattern, password: password, busy: busy) }
+    var canAdd: Bool { AiPermissions.canAdd(pattern: pattern, busy: busy) }
 
     /// Reads the subject again; `keepDraft` keeps what the person chose (after a failed save).
     func load(keepDraft: Bool = false) async {
@@ -153,12 +153,10 @@ final class AiPermissionsModel: ObservableObject {
         error = nil
         saved = nil
         let p = pattern
-        let pw = password
         Task {
             do {
-                try await app.gateway.addAllowedCommand(token: token, subject: subject, pattern: p, password: pw)
+                try await app.gateway.addAllowedCommand(token: token, subject: subject, pattern: p)
                 pattern = ""
-                if !(draft?.needsPassword(subject) ?? false) { password = "" }
             } catch {
                 self.error = AiPermissions.errorText(error)
             }

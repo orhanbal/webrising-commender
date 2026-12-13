@@ -1049,6 +1049,7 @@ public partial class App : Application
         menu.Items.Add(classicMode);
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(new MenuFlyoutItem { Text = L.T("Yenilikler"), Command = new RelayCommand(ShowWhatsNew) });
+        menu.Items.Add(new MenuFlyoutItem { Text = L.T("Uygulamaları indir"), Command = new RelayCommand(() => AppDownloadsWindow.Show(Settings.Server)) });
         menu.Items.Add(new MenuFlyoutItem { Text = L.T("Paneli tarayıcıda aç"), Command = new RelayCommand(OpenDashboard) });
         menu.Items.Add(_notifyItem);
         menu.Items.Add(_allowNotifyItem);

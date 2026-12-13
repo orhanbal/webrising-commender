@@ -2443,11 +2443,9 @@ function renderPerms() {
   $("permAllowEmpty").textContent = v.allowEmptyText;
   const pattern = $("permPattern").value.trim();
   const password = $("permPassword").value;
-  // Adding a command always needs the password; so does a widening change.
-  const showPassword = !!p.needsPassword || pattern.length > 0;
-  $("permPasswordBox").hidden = !showPassword;
-  $("permAdd").disabled = perms.busy || !pattern || !password;
-  $("permAddHint").hidden = !pattern || !!password;
+  // A widening change needs the password; adding a command does not.
+  $("permPasswordBox").hidden = !p.needsPassword;
+  $("permAdd").disabled = perms.busy || !pattern;
   $("permSave").disabled = perms.busy || !p.changed || (p.needsPassword && !password);
   $("permSave").textContent = perms.busy ? "Kaydediliyor…" : "Kaydet";
   const notice = noticeNode(v.notice);
@@ -2491,12 +2489,10 @@ async function savePerms() {
 
 async function addPattern() {
   const pattern = $("permPattern").value.trim();
-  const password = $("permPassword").value;
-  if (!pattern || !password) return;
-  const view = await permCall("permissions_allow_add", { pattern, password });
+  if (!pattern) return;
+  const view = await permCall("permissions_allow_add", { pattern });
   if (!view) return;
   $("permPattern").value = "";
-  $("permPassword").value = "";
   showPermResult(view, true);
 }
 
@@ -4113,6 +4109,7 @@ $("agentOffYes").addEventListener("click", async () => { $("agentConfirm").hidde
 $("closePanel").addEventListener("click", () => invoke("hide_panel"));
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  if (!$("downloadsCard").hidden) { $("downloadsCard").hidden = true; return; }
   // Esc leaves Süreçler, Konteynerler and Servisler (the logs first), Ağ ve güvenlik, Terminal, Dosyalar (the editor first), Yapay zekâ
   // yetkileri, a task form or an alert's Ayrıntılar
   // first, then hides the panel.
@@ -4133,6 +4130,97 @@ document.addEventListener("keydown", (event) => {
   invoke("hide_panel");
 });
 
+// ---- Uygulamaları indir (downloads.rs): the other WECOMMANDER apps, from inside this one ----
+const dl = { view: null, loading: false, qr: null, progress: {}, saved: {}, errors: {} };
+
+function openDownloads() {
+  $("downloadsCard").hidden = false;
+  $("downloadsCard").scrollIntoView({ block: "start" });
+  loadDownloads();
+}
+
+async function loadDownloads() {
+  dl.loading = true;
+  renderDownloads();
+  try { dl.view = await invoke("downloads_list"); } catch (_) { dl.view = { state: "failed", rows: [] }; }
+  dl.loading = false;
+  renderDownloads();
+  if (dl.view.state === "ready" && !dl.qr) {
+    // No QR code: the short link stays as text.
+    try { dl.qr = await invoke("downloads_qr"); renderDownloads(); } catch (_) { /* text only */ }
+  }
+}
+
+async function startDownload(platform) {
+  dl.progress[platform] = null;
+  delete dl.errors[platform];
+  delete dl.saved[platform];
+  renderDownloads();
+  try { dl.saved[platform] = await invoke("downloads_fetch", { platform }); }
+  catch (e) { dl.errors[platform] = String(e || "İndirilemedi."); }
+  delete dl.progress[platform];
+  renderDownloads();
+}
+
+function dlBar(fraction) {
+  const bar = el("div", { class: "ubar" + (fraction == null ? " indeterminate" : "") }, el("span"));
+  if (fraction != null) bar.firstChild.style.width = Math.round(fraction * 100) + "%";
+  return el("div", { class: "uprog" }, bar,
+    el("div", { class: "utext small muted" }, "İndiriliyor… %" + Math.floor((fraction || 0) * 100)));
+}
+
+function renderDownloads() {
+  const body = $("downloadsBody");
+  body.replaceChildren();
+  if (dl.loading || !dl.view) {
+    body.append(el("p", { class: "small muted" }, "İndirme bilgisi alınıyor…"));
+    return;
+  }
+  if (dl.view.state === "failed") {
+    body.append(el("p", { class: "small" }, "İndirme bilgisi alınamadı"),
+      el("button", { class: "mini", onclick: loadDownloads }, "Yeniden dene"));
+    return;
+  }
+  if (dl.view.state === "unavailable") {
+    body.append(el("p", { class: "small" }, "Şu an indirilebilecek yayımlanmış bir paket yok."));
+    return;
+  }
+  for (const row of dl.view.rows) {
+    const card = el("div", { class: "card" });
+    const head = el("div", { class: "meta" }, el("strong", {}, row.title));
+    if (row.thisDevice) head.append(el("span", { class: "pill ok" }, "Bu cihaz"));
+    card.append(head);
+    if (row.name) card.append(el("div", { class: "small muted" }, [row.name, row.size, row.releaseTag].filter(Boolean).join(" · ")));
+    if (row.versionLine) card.append(el("div", { class: "small muted" }, row.versionLine));
+    if (row.note) card.append(el("div", { class: "small muted" }, row.note));
+    const p = row.platform;
+    if (row.downloadable) {
+      if (p in dl.progress) {
+        card.append(dlBar(dl.progress[p]));
+      } else if (dl.saved[p]) {
+        const path = dl.saved[p];
+        card.append(el("div", { class: "small oktext" }, "İndirildi: " + path),
+          el("div", { class: "row" },
+            el("button", { class: "mini", onclick: () => invoke("downloads_reveal", { path }).catch((e) => showError(String(e))) }, "Klasörde göster"),
+            el("button", { class: "mini", onclick: () => startDownload(p) }, "Yeniden indir")));
+      } else {
+        card.append(el("div", { class: "row" }, el("button", { class: "mini", onclick: () => startDownload(p) }, "İndir")));
+      }
+      if (dl.errors[p]) card.append(el("div", { class: "small utext danger" }, dl.errors[p]));
+    }
+    if (p === "android" && row.shortLink) {
+      card.append(el("div", { class: "small muted" }, "Telefonun kamerasıyla tara:"));
+      if (dl.qr) card.append(el("img", { class: "qr", src: dl.qr, alt: "QR: " + row.shortLink, width: "140", height: "140" }));
+      card.append(el("code", {}, row.shortLink));
+    }
+    body.append(card);
+  }
+}
+
+$("downloadsClose").addEventListener("click", () => { $("downloadsCard").hidden = true; });
+$("openDownloads").addEventListener("click", openDownloads);
+$("openDownloadsOut").addEventListener("click", openDownloads);
+
 // Countdown text updates without a round trip.
 setInterval(() => {
   for (const node of document.querySelectorAll("[data-expires]")) node.textContent = remaining(node.dataset.expires);
@@ -4144,6 +4232,12 @@ setInterval(() => {
   await listen("state", (event) => render(event.payload));
   await listen("fleet", (event) => { fleet = event.payload; renderMonitor(); });
   await listen("live", (event) => onLive(event.payload));
+  // "Uygulamaları indir" in the tray menu, and the progress of a download.
+  await listen("open-downloads", () => openDownloads());
+  await listen("download-progress", (event) => {
+    const { platform, fraction } = event.payload || {};
+    if (platform in dl.progress) { dl.progress[platform] = fraction; renderDownloads(); }
+  });
   // The background poll found something new: the list on screen follows.
   await listen("alerts", () => {
     if (tab === "alerts" && alerts.sub === "list" && !alerts.busy) loadAlerts();

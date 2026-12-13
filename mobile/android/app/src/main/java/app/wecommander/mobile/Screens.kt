@@ -489,7 +489,10 @@ fun platformName(platform: String?): String? = when (platform) {
 // ---- settings ----
 
 @Composable
-fun SettingsScreen(state: UiState, modifier: Modifier, model: AppModel, biometricsAvailable: Boolean, onOpenDashboard: () -> Unit) {
+fun SettingsScreen(
+    state: UiState, modifier: Modifier, model: AppModel, biometricsAvailable: Boolean, onOpenDashboard: () -> Unit,
+    onDownloads: () -> Unit = {},
+) {
     val context = LocalContext.current
     var biometrics by remember { mutableStateOf(model.confirmWithBiometrics) }
     var confirmSignOut by remember { mutableStateOf(false) }
@@ -537,6 +540,7 @@ fun SettingsScreen(state: UiState, modifier: Modifier, model: AppModel, biometri
             }
         }
         HorizontalDivider()
+        OutlinedButton(onClick = onDownloads, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.downloads_title)) }
         OutlinedButton(onClick = onOpenDashboard, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.open_dashboard)) }
         Button(
             onClick = { confirmSignOut = true }, modifier = Modifier.fillMaxWidth(),

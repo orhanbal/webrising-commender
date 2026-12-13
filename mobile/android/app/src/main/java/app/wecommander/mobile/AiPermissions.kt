@@ -244,12 +244,12 @@ fun permissionRequests(subject: PermissionSubject, draft: PermissionDraft, passw
 /** The trimmed pattern when it can be sent (not blank, at most 512 characters); else null. */
 fun allowlistPattern(text: String): String? = text.trim().takeIf { it.isNotEmpty() && it.length <= ALLOWLIST_PATTERN_MAX }
 
-/** Ekle: a pattern and the password (adding widens what runs without approval). */
-fun canAddAllowlist(pattern: String, password: String, busy: Boolean): Boolean =
-    !busy && allowlistPattern(pattern) != null && password.isNotEmpty()
+/** Ekle: a pattern alone; adding needs no password (owner decision, 13 Dec 2026). */
+fun canAddAllowlist(pattern: String, busy: Boolean): Boolean =
+    !busy && allowlistPattern(pattern) != null
 
-fun allowlistAddBody(pattern: String, password: String): JSONObject =
-    JSONObject().put("pattern", pattern.trim()).put("currentPassword", password)
+fun allowlistAddBody(pattern: String): JSONObject =
+    JSONObject().put("pattern", pattern.trim())
 
 /** How a failed permissions call is shown. */
 enum class PermissionError {

@@ -220,20 +220,22 @@ try {
   assert.equal((await http({ Cookie: ownerSession.Cookie }, "PUT", route(web, "trust"), { level: "full", currentPassword: password })).status, 403, "CSRF");
   assert.equal((await http(otherSession, "PUT", route(web, "trust"), { level: "full", currentPassword: password })).status, 404, "not their computer");
   // The signed-in desktop app may change trust too, but every raise needs the
-  // password there (its stored token alone must never widen AI's room) —
-  // adding an allowed command included; removing one only narrows.
+  // password there (its stored token alone must never widen AI's trust).
+  // Adding or removing an allowed command needs no password (owner decision,
+  // 13 Dec 2026); a password sent by an older app is ignored.
   assert.equal((await http(pc.token, "PUT", route(web, "trust"), { level: "strict" })).status, 200, "app: narrowing needs no password");
   assert.equal((await http(pc.token, "PUT", route(web, "trust"), { level: "standard" })).body.error, "reauthentication_failed",
     "app: strict → standard needs the password");
   assert.equal((await http(pc.token, "PUT", route(web, "trust"), { level: "standard", currentPassword: password })).status, 200);
   assert.equal((await http(pc.token, "PUT", route(web, "run-as"), { runAs: "user" })).status, 200, "app: back to user needs no password");
-  assert.equal((await http(pc.token, "POST", route(web, "command-allowlist"), { pattern: "df -h" })).body.error, "reauthentication_failed",
-    "app: adding an allowed command needs the password");
-  const appAdded = await http(pc.token, "POST", route(web, "command-allowlist"), { pattern: "df -h", currentPassword: password });
-  assert.equal(appAdded.status, 201, JSON.stringify(appAdded.body));
-  assert.equal((await http(pc.token, "GET", route(web, "command-allowlist"))).body.items.length, 1);
+  const appAdded = await http(pc.token, "POST", route(web, "command-allowlist"), { pattern: "df -h" });
+  assert.equal(appAdded.status, 201, "app: adding an allowed command needs no password " + JSON.stringify(appAdded.body));
+  const oldApp = await http(pc.token, "POST", route(web, "command-allowlist"), { pattern: "uptime", currentPassword: "ignored-by-gateway" });
+  assert.equal(oldApp.status, 201, "app: a password from an older app is ignored " + JSON.stringify(oldApp.body));
+  assert.equal((await http(pc.token, "GET", route(web, "command-allowlist"))).body.items.length, 2);
   assert.equal((await http(pc.token, "DELETE", route(web, "command-allowlist") + "/" + appAdded.body.item.id)).status, 200,
     "app: removing needs no password");
+  assert.equal((await http(pc.token, "DELETE", route(web, "command-allowlist") + "/" + oldApp.body.item.id)).status, 200);
   // Re-authentication to widen.
   assert.equal((await http(ownerSession, "PUT", route(web, "trust"), { level: "full" })).body.error, "reauthentication_failed");
   assert.equal((await http(ownerSession, "PUT", route(web, "trust"), { level: "full", currentPassword: "wrong-password-123" })).body.error, "reauthentication_failed");

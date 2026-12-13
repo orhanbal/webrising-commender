@@ -18,7 +18,7 @@ test("the desktop app may change trust, run as and the safety net", () => {
   assert.equal(centerMayAccess("GET", "/api/ssh-targets"), true);
 });
 
-test("the app may edit command allowlists (adding needs the password in the handler)", () => {
+test("the app may edit command allowlists (adding and removing need no password)", () => {
   assert.equal(centerMayAccess("GET", `/api/devices/${DEVICE}/command-allowlist`), true);
   assert.equal(centerMayAccess("POST", `/api/devices/${DEVICE}/command-allowlist`), true);
   assert.equal(centerMayAccess("POST", `/api/ssh-targets/${TARGET}/command-allowlist`), true);

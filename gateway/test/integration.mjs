@@ -103,6 +103,18 @@ assert.equal(Array.isArray(publishedAgents.assets),true);
 assert.ok(publishedAgents.assets.every(asset=>
   asset.url.startsWith("https://github.com/orhanbal/webrising-commender/releases/download/")
 ),"Download links must always point to verified project release assets");
+// In-app downloads: a QR code of each short download address, and the short addresses themselves.
+const qrResponse=await fetch(base+"/api/public/download-qr/android.svg");
+assert.equal(qrResponse.status,200,"The Android download QR code must be public");
+assert.match(qrResponse.headers.get("content-type")||"",/^image\/svg\+xml/);
+assert.match(qrResponse.headers.get("cache-control")||"",/public, max-age=3600/);
+assert.match(await qrResponse.text(),/<svg xmlns="http:\/\/www.w3.org\/2000\/svg"/);
+assert.equal((await fetch(base+"/api/public/download-qr/ios.svg")).status,404);
+for(const platform of ["windows","macos","linux","android"]){
+  const short=await fetch(base+"/download/"+platform,{redirect:"manual"});
+  assert.equal(short.status,302,`/download/${platform} must redirect`);
+  assert.match(short.headers.get("location")||"",/^https:\/\/github\.com\/orhanbal\/webrising-commender\/releases/);
+}
 const publicPlans=await jsonFetch("/api/public/plans");
 assert.equal(publicPlans.mode,"saas");
 assert.equal(typeof publicPlans.paddle.checkoutEnabled,"boolean");

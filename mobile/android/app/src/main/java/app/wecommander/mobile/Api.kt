@@ -170,9 +170,9 @@ class Api(base: String, private val token: String? = null) {
     fun commandAllowlist(ref: PermissionRef): List<AllowEntry> =
         parseAllowlist(request("GET", "${permissionBase(ref)}/command-allowlist"))
 
-    /** 400 pattern_not_allowed, 409 pattern_exists / allowlist_full, 403 reauthentication_failed. */
-    fun addCommandAllowlist(ref: PermissionRef, pattern: String, password: String) {
-        request("POST", "${permissionBase(ref)}/command-allowlist", allowlistAddBody(pattern, password))
+    /** 400 pattern_not_allowed, 409 pattern_exists / allowlist_full. No password needed. */
+    fun addCommandAllowlist(ref: PermissionRef, pattern: String) {
+        request("POST", "${permissionBase(ref)}/command-allowlist", allowlistAddBody(pattern))
     }
 
     fun removeCommandAllowlist(ref: PermissionRef, entryId: String) {

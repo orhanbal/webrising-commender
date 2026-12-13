@@ -428,10 +428,9 @@ public sealed class AiPermissionsWindow : Window
         if (_power is not null) _power.Visibility = d.SafetyNet ? Visibility.Visible : Visibility.Collapsed;
         if (_safetyWarning is not null) _safetyWarning.Visibility = !d.SafetyNet && s.SafetyNet ? Visibility.Visible : Visibility.Collapsed;
         var needs = AiPermissions.NeedsPassword(s, d);
-        // Adding a command widens too: the field shows while one is typed.
-        _password.Visibility = needs || _pattern.Text.Trim().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _add.IsEnabled = !_busy && AiPermissions.CanAdd(_pattern.Text, _password.Password);
-        ToolTipService.SetToolTip(_add, _pattern.Text.Trim().Length > 0 && _password.Password.Length == 0 ? L.T("Komut eklemek için mevcut şifreni yaz.") : null);
+        // Adding a command needs no password; only widening the settings does.
+        _password.Visibility = needs ? Visibility.Visible : Visibility.Collapsed;
+        _add.IsEnabled = !_busy && AiPermissions.CanAdd(_pattern.Text);
         _save.IsEnabled = AiPermissions.CanSave(s, d, _password.Password, _busy);
         _save.Content = _busy ? L.T("Kaydediliyor…") : L.T("Kaydet");
     }
@@ -481,16 +480,15 @@ public sealed class AiPermissionsWindow : Window
 
     private async Task AddPattern()
     {
-        if (_busy || _subject is not { } s || !AiPermissions.CanAdd(_pattern.Text, _password.Password)) return;
+        if (_busy || _subject is not { } s || !AiPermissions.CanAdd(_pattern.Text)) return;
         if (App.Current.Credentials() is not { } c) { ShowError(L.T("Önce oturum aç.")); return; }
         _busy = true;
         ShowError(null);
         Refresh();
         try
         {
-            await c.Gateway.SendPermissionAsync(c.Token, AiPermissions.AddRequest(s, _pattern.Text, _password.Password));
+            await c.Gateway.SendPermissionAsync(c.Token, AiPermissions.AddRequest(s, _pattern.Text));
             _pattern.Text = "";
-            if (_draft is { } d && !AiPermissions.NeedsPassword(s, d)) _password.Password = "";
             await ReloadAllowlist(c);
         }
         catch (Exception e)

@@ -1050,6 +1050,13 @@ struct SettingsPage: View {
                 Section(L.t("Yenilikler")) {
                     Button(L.t("Yenilikler: bu sürümde neler değişti")) { WhatsNew.showAll(model: app) }
                 }
+                Section(L.t("Uygulamaları indir")) {
+                    Button(L.t("Uygulamaları indir")) {
+                        AppDownloadsWindow.show(server: app.settings.server, installedVersion: app.appBuild.map(AppVersion.of))
+                    }
+                    Text(L.t("Windows, Linux ajanı ve Android uygulaması burada; web sitesine gitmen gerekmez."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section(L.t("Kayıtlar")) {
                     AiLogSection(app: app, recorder: app.aiLog)
                     MonitorHistorySection(app: app, fleet: app.fleet)

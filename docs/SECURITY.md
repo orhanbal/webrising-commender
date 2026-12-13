@@ -425,7 +425,8 @@ What it guarantees:
   folder, timeout; a write by path, size and SHA-256 of the content), 5
   minutes, single use; a changed byte or another client needs a new one —
   unless the computer's owner gave that target full trust, or standard trust
-  with the command on its allowlist, in the web panel (password, audited,
+  with the command on its allowlist, in the web panel or the signed-in app
+  (full trust needs the password, an allowlist entry does not; audited,
   mailed; docs/AI_PERMISSIONS.md). The safety net applies to SSH commands;
   run as root needs the computer's own sudo setting for the host as well.
   The computer's timed (autonomous) period never applies remotely. `readonly` targets
