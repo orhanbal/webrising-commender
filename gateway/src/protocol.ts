@@ -428,6 +428,8 @@ export type AgentMessage =
       agentRoot?: boolean;
       /** B03/P6b: the operation journal's health (absent on older agents). */
       operationJournal?: string;
+      /** Salted SHA-256 of the OS machine id (device-identity.ts); absent on older agents or when unreadable. */
+      machineKey?: string;
     }
   | { type: "heartbeat"; timestamp: string }
   | { type: "search_control_ack"; requestId: string; paused: boolean }

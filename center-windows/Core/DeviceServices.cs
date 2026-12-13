@@ -133,6 +133,8 @@ public static class DeviceServices
             if (entry is JsonObject o && ParseService(o) is { } parsed) list.Add(parsed);
         var privilege = (Text(root["privilege"]) ?? "").Trim().ToLowerInvariant();
         if (privilege is not ("root" or "sudo" or "admin")) privilege = "";
+        // A Windows agent that is not elevated but has the admin helper (WECOMMANDER-Helper) changes services through it.
+        if (privilege.Length == 0 && Bool(root["windowsHelper"]) == true) privilege = "admin";
         var summary = root["summary"] is JsonObject s
             ? new ServiceSummary(Int(s["total"]), Int(s["running"]), Int(s["failed"]))
             : Summarize(list);
@@ -462,7 +464,9 @@ public static class DeviceServices
         ssh ? L.T("Değişiklik için SSH kullanıcısının root ya da şifresiz sudo yetkisi olmalı.")
         : windows ? WindowsNoPrivilegeNote
         : NoPrivilegeNote;
-    public static string WindowsNoPrivilegeNote => L.T("Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.");
+    public static string WindowsNoPrivilegeNote => L.T("Değişiklik için yönetici yetkisi gerekiyor: o bilgisayardaki WECOMMANDER'da Ayarlar → Yönetici yardımcısı'nı kur.");
+    /// <summary>The same note when the device is this computer (a "Kur" button goes with it).</summary>
+    public static string ThisPcNoPrivilegeNote => L.T("Değişiklik için yönetici yetkisi gerekiyor. Yönetici yardımcısını kurarsan servisler her seferinde onay istemeden değişir.");
     public static string NoMatches => L.T("Bu süzgece uyan servis yok.");
     public static string LogsTruncatedNote => L.T("Daha eski kayıtlar gösterilmiyor.");
     public static string NoLogLines => L.T("Bu aralıkta kayıt yok.");

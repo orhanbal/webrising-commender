@@ -88,9 +88,16 @@ public struct Device: Decodable, Identifiable, Equatable {
     public let update: DeviceUpdateProgress?
     /// The agent's operation journal (P6b): "ok" or "corrupt"; nil for an older agent (Remediations.swift).
     public let operationJournal: String?
+    /// When it was last connected (ISO 8601, as the server sent it); nil: never.
+    public let lastSeenAt: String?
+    /// An old record of a machine that enrolled again: the newer record's id (DeviceIdentity.swift).
+    public let supersededBy: String?
+    /// An update request waits for this device, offline for more than 10 minutes.
+    public let updateOffline: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id, name, platform, online, hostname, operationJournal
+        case id, name, platform, online, hostname, operationJournal, supersededBy, updateOffline
+        case lastSeenAt = "last_seen_at"
         case agentVersion = "agent_version"
         case updateAvailable = "update_available"
         case updateVia = "update_via"
@@ -127,6 +134,9 @@ public struct Device: Decodable, Identifiable, Equatable {
         updateRequestedAt = try? c.decodeIfPresent(String.self, forKey: .updateRequestedAt)
         update = try? c.decodeIfPresent(DeviceUpdateProgress.self, forKey: .update)
         operationJournal = try? c.decodeIfPresent(String.self, forKey: .operationJournal)
+        lastSeenAt = (try? c.decodeIfPresent(String.self, forKey: .lastSeenAt)).flatMap { $0.isEmpty ? nil : $0 }
+        supersededBy = (try? c.decodeIfPresent(String.self, forKey: .supersededBy)).flatMap { $0.isEmpty ? nil : $0 }
+        updateOffline = (try? c.decodeIfPresent(Bool.self, forKey: .updateOffline)) ?? false
     }
 }
 

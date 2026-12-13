@@ -1729,6 +1729,20 @@ async fn device_update(app: AppHandle, id: String) -> Result<fleet::UpdateOutcom
     Ok(outcome)
 }
 
+/// "Eski kaydı kaldır" (after the confirmation in the window): revokes an old
+/// record of a machine that enrolled again (docs/DEVICE_IDENTITY.md).
+#[tauri::command]
+async fn device_revoke(app: AppHandle, id: String, name: String) -> Result<String, String> {
+    let (api, token) = session(&app)?;
+    let result = api.revoke_device(&token, &id).await;
+    let text = fleet::revoke_text(&name, &result);
+    if !matches!(result, Err(ApiError::Unauthorized)) {
+        sync(&app).await;
+        app.state::<AppState>().monitor_wake.notify_one();
+    }
+    text
+}
+
 /// "Alarm bildirimleri" (server alerts, alerts.rs) and "İzleme geçmişini kaydet" (into the log folder).
 #[tauri::command]
 fn set_monitor(
@@ -2530,6 +2544,7 @@ fn main() {
             set_monitor_open,
             set_live_open,
             device_update,
+            device_revoke,
             set_monitor,
             set_monitor_filter,
             procs::processes_load,

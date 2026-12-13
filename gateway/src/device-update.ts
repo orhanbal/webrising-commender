@@ -14,6 +14,13 @@
 // ("app_not_responding": the app on that computer is too old or closed), and
 // any update still running after 15 min ("timeout"). A finished update shows
 // for 2 min (the apps show it as a short note, no bar); a failed one for 30 min.
+//
+// A device offline for more than 10 minutes never shows a running stage (no
+// "waiting for the app" bar that can never move): `update` is null and the
+// listings set `updateOffline` while a request made in the last day waits
+// for the device ("Çevrimdışı — güncelleme bağlanınca yapılacak"). When the
+// device connects again, its hello restarts the wait (relay.ts), so the app
+// on that computer picks the request up.
 
 import { publishLive } from "./live-activity.js";
 
@@ -48,6 +55,10 @@ const APP_WAIT_MS = 3 * 60_000;
 const RUN_LIMIT_MS = 15 * 60_000;
 const SHOW_DONE_MS = 2 * 60_000;
 const SHOW_FAILED_MS = 30 * 60_000;
+/** Offline longer than this: no running stage is shown (see `offlineTooLong`). */
+export const OFFLINE_UPDATE_MS = 10 * 60_000;
+/** A request older than this is not carried over to the device's next connection. */
+export const OFFLINE_REQUEST_KEEP_MS = 24 * 60 * 60_000;
 
 function ms(value: Date | string | null | undefined) {
   if (!value) return null;
@@ -55,11 +66,33 @@ function ms(value: Date | string | null | undefined) {
   return Number.isFinite(t) ? t : null;
 }
 
-/** What the apps show for this device's update, or null when there is nothing to show. */
-export function updateProgress(row: UpdateRow, now = Date.now()): UpdateProgress | null {
+/** Not connected, and last seen (or never seen) more than `OFFLINE_UPDATE_MS` ago. */
+export function offlineTooLong(online: boolean, lastSeenAt: Date | string | null | undefined, now = Date.now()) {
+  if (online) return false;
+  const seen = ms(lastSeenAt);
+  return seen === null || now - seen > OFFLINE_UPDATE_MS;
+}
+
+/**
+ * True when the apps should say "Çevrimdışı — güncelleme bağlanınca yapılacak":
+ * the device has been offline too long and an update request from an app
+ * (waiting_app) made in the last day waits for it.
+ */
+export function updateWaitsForDevice(row: UpdateRow, offlineLong: boolean, now = Date.now()) {
+  if (!offlineLong || row.update_stage !== "waiting_app") return false;
+  const started = ms(row.update_started_at);
+  return started !== null && now - started <= OFFLINE_REQUEST_KEEP_MS;
+}
+
+/**
+ * What the apps show for this device's update, or null when there is nothing to show.
+ * `offlineLong` (see offlineTooLong): a running stage is not shown at all.
+ */
+export function updateProgress(row: UpdateRow, now = Date.now(), offlineLong = false): UpdateProgress | null {
   const stage = row.update_stage;
   const started = ms(row.update_started_at);
   if (!stage || !STAGES.has(stage) || started === null) return null;
+  if (offlineLong && ACTIVE.has(stage)) return null;
   const updated = ms(row.update_progress_at) ?? started;
   const base = {
     startedAt: new Date(started).toISOString(),

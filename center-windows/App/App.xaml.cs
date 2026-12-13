@@ -312,6 +312,7 @@ public partial class App : Application
         else if (Token is null) _window.ShowPanel();
         else if (!hidden) ShowServers();
         if (!hidden) MaybeShowWhatsNew(); // once after an update (App.WhatsNew.cs)
+        if (!hidden) MaybeOfferAdminHelper(); // once: the Yönetici yardımcısı (App.AdminHelper.cs)
 
         _timer = _ui.CreateTimer();
         _timer.Interval = TimeSpan.FromSeconds(2);
@@ -1146,6 +1147,7 @@ public partial class App : Application
         _servers ??= new ServersWindow(Servers);
         _servers.ShowWindow();
         MaybeShowWhatsNew();
+        MaybeOfferAdminHelper();
     }
 
     /// <summary>"Yapay zekâya root izni ver" on a saved host, from the AI permissions window: the Servers window runs it.</summary>

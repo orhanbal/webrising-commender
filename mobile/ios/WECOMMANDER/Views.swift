@@ -381,15 +381,29 @@ struct DeviceListRow: View {
                 VStack(alignment: .trailing) {
                     Text(device.online ? L.t("çevrimiçi") : L.t("çevrimdışı")).font(.caption).foregroundStyle(.secondary)
                     Text(trustLabel(device)).font(.caption).foregroundStyle(device.trustLevel == "full" ? Brand.warning : Color.secondary)
-                    updateState
+                    if shown != .superseded { updateState }
                 }
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
             }
-            if let progress = device.update {
-                UpdateProgressBar(progress: progress, now: model.now)
+            // An old record or a device offline for more than 10 minutes: no "waiting" bar
+            // ("Eski kaydı kaldır" is on its İzleme card).
+            switch shown {
+            case .superseded:
+                Text(DeviceIdentity.supersededText).font(.caption).foregroundStyle(Brand.warning)
+            case .offlineWaiting:
+                Text(DeviceIdentity.offlineUpdateText).font(.caption).foregroundStyle(.secondary)
+            case .normal(let progress):
+                if let progress {
+                    UpdateProgressBar(progress: progress, now: model.now)
+                }
             }
         }
         .contentShape(Rectangle())
+    }
+
+    private var shown: DeviceIdentity.Shown {
+        DeviceIdentity.shown(supersededBy: device.supersededBy, updateOffline: device.updateOffline, progress: device.update,
+                             online: device.online, lastSeenAt: device.lastSeenAt, now: model.now)
     }
 
     /// The version and the one update button ("Güncelleme var", "Güncel" or nothing).

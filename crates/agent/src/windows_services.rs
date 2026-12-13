@@ -237,6 +237,9 @@ pub fn action_command(name: &str, action: &str) -> Result<String, String> {
         "restart" => format!("Restart-Service -Name {name}"),
         "enable" => format!("Set-Service -Name {name} -StartupType Automatic"),
         "disable" => format!("Set-Service -Name {name} -StartupType Disabled"),
+        // Only the admin helper's `service_start_mode` asks for this one
+        // (SERVICE_ACTIONS has no "manual", so check_action_request refuses it).
+        "manual" => format!("Set-Service -Name {name} -StartupType Manual"),
         _ => {
             return Err(format!(
                 "Geçersiz işlem: {} (start, stop, restart, enable ya da disable).",
@@ -254,7 +257,10 @@ fn protected_message(name: &str) -> String {
 /// protected list.
 pub fn check_action_request(name: &str, action: &str) -> Result<(), String> {
     if !SERVICE_ACTIONS.contains(&action) {
-        return Err(action_command(name, action).unwrap_err());
+        return Err(format!(
+            "Geçersiz işlem: {} (start, stop, restart, enable ya da disable).",
+            action.chars().take(40).collect::<String>()
+        ));
     }
     if !is_valid_windows_service_name(name) {
         return Err(format!(
@@ -464,6 +470,7 @@ try {
     'restart' { Restart-Service -Name $n -ErrorAction Stop }
     'enable' { Set-Service -Name $n -StartupType Automatic -ErrorAction Stop }
     'disable' { Set-Service -Name $n -StartupType Disabled -ErrorAction Stop }
+    'manual' { Set-Service -Name $n -StartupType Manual -ErrorAction Stop }
     default { throw 'unknown action' }
   }
   $out = ($r | Out-String)
@@ -605,6 +612,36 @@ pub async fn service_list() -> Result<ServiceList, String> {
 pub async fn service_action(unit: &str, action: &str) -> Result<ServiceActionResult, String> {
     let unit = unit.trim();
     check_action_request(unit, action)?;
+    run_checked_action(unit, action).await
+}
+
+/// The start mode for the admin helper (windows_helper.rs): `auto`,
+/// `manual` or `disabled`, with the same name and protected-list checks as
+/// [`service_action`].
+#[cfg(windows)]
+pub async fn service_start_mode(unit: &str, mode: &str) -> Result<ServiceActionResult, String> {
+    let unit = unit.trim();
+    let action = start_mode_action(mode)?;
+    check_action_request(unit, "enable")?;
+    run_checked_action(unit, action).await
+}
+
+/// `auto` → `enable`, `disabled` → `disable`, `manual` → `manual`.
+pub fn start_mode_action(mode: &str) -> Result<&'static str, String> {
+    match mode {
+        "auto" => Ok("enable"),
+        "disabled" => Ok("disable"),
+        "manual" => Ok("manual"),
+        _ => Err(format!(
+            "Geçersiz açılış ayarı: {} (auto, manual ya da disabled).",
+            mode.chars().take(40).collect::<String>()
+        )),
+    }
+}
+
+/// Runs an action whose request [`check_action_request`] already accepted.
+#[cfg(windows)]
+async fn run_checked_action(unit: &str, action: &str) -> Result<ServiceActionResult, String> {
     let list = service_list().await?;
     let name = find_listed(&list, unit)?;
     if list.privilege.is_empty() {
@@ -884,6 +921,16 @@ mod tests {
             action_command("Spooler", "stop").unwrap(),
             "Stop-Service -Name Spooler"
         );
+        // "manual" is the helper's start mode only, never a service_action.
+        assert!(check_action_request("Spooler", "manual").is_err());
+        assert_eq!(
+            action_command("Spooler", "manual").unwrap(),
+            "Set-Service -Name Spooler -StartupType Manual"
+        );
+        assert_eq!(start_mode_action("auto"), Ok("enable"));
+        assert_eq!(start_mode_action("manual"), Ok("manual"));
+        assert_eq!(start_mode_action("disabled"), Ok("disable"));
+        assert!(start_mode_action("boot").is_err());
     }
 
     #[test]

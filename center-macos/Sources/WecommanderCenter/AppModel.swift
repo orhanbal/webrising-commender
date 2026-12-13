@@ -232,6 +232,13 @@ final class AppModel: ObservableObject {
         requestSync()
     }
 
+    /// "Eski kaydı kaldır" on an old record of a re-enrolled machine; İzleme and Cihazlar read again afterwards.
+    func removeOldRecord(deviceId: String) async throws {
+        guard let token else { throw GatewayError(.unauthorized, 401, "", L.t("Önce oturum aç.")) }
+        try await gateway.revokeDevice(token: token, deviceId: deviceId)
+        requestSync()
+    }
+
     /// Every 3 seconds while a device updates (its progress bar moves), otherwise every 4.
     private var syncInterval: TimeInterval {
         UpdateProgressText.runningCount(devices) > 0 ? UpdateProgressText.refreshEvery : Self.syncEvery

@@ -467,7 +467,8 @@ struct HostsPage: View {
                                         }
                                     }
                                     Button(L.t("Yapay zekâ yetkileri…")) { app.openDevicePermissions(device) }
-                                    if FleetUpdate.action(device, progress: device.update) == .update && app.canUpdateDevices {
+                                    if device.supersededBy == nil && FleetUpdate.action(device, progress: device.update) == .update
+                                        && app.canUpdateDevices {
                                         Button(L.t("Güncelle")) { app.askUpdate(device) }
                                     }
                                     if !saved {

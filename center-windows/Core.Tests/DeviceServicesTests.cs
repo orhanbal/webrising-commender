@@ -64,6 +64,19 @@ public class DeviceServicesTests
     }
 
     [Fact]
+    public void AWindowsAgentWithTheAdminHelperCanChangeServices()
+    {
+        var helper = DeviceServices.Parse(JsonNode.Parse("""{"privilege":"","windowsHelper":true,"items":[{"unit":"Spooler","activeState":"active","subState":"running"}]}"""))!;
+        Assert.Equal("admin", helper.Privilege);
+        Assert.True(helper.CanChange);
+        Assert.True(helper.IsWindows);
+        var without = DeviceServices.Parse(JsonNode.Parse("""{"privilege":"","windowsHelper":false,"items":[{"unit":"Spooler","activeState":"active","subState":"running"}]}"""))!;
+        Assert.False(without.CanChange);
+        // An elevated agent keeps what it said.
+        Assert.Equal("sudo", DeviceServices.Parse(JsonNode.Parse("""{"privilege":"sudo","windowsHelper":true,"items":[]}"""))!.Privilege);
+    }
+
+    [Fact]
     public void FiltersSortsAndHidesNotFoundUnits()
     {
         var list = DeviceServices.Parse(JsonNode.Parse(ListJson))!;
@@ -370,7 +383,8 @@ public class DeviceServicesTests
         Assert.Equal("wuauserv: Otomatik başlar", DeviceServices.Done(new ServiceActionResult("wuauserv", ServiceAction.Enable, "inactive", "stopped", "enabled", ""), windows: true));
         Assert.Equal("Spooler: Durmuş", DeviceServices.Done(new ServiceActionResult("Spooler", ServiceAction.Stop, "inactive", "stopped", "enabled", ""), windows: true));
 
-        Assert.Equal("Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.", DeviceServices.NoPrivilegeNoteFor(false, windows: true));
+        Assert.Equal(DeviceServices.WindowsNoPrivilegeNote, DeviceServices.NoPrivilegeNoteFor(false, windows: true));
+        Assert.DoesNotContain("yönetici olarak", DeviceServices.WindowsNoPrivilegeNote);
         Assert.Equal("Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.", DeviceServices.NoPrivilegeNoteFor(false));
 
         // Logs come from the Event Log.

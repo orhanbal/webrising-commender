@@ -101,3 +101,22 @@ test("Microsoft Store copies: the Store's answer, while fresh", () => {
   assert.equal(centerMayAccess("POST", "/api/devices/0f0e0d0c-0b0a-0908-0706-050403020100/app-info"), true);
   assert.equal(centerMayAccess("GET", "/api/devices/0f0e0d0c-0b0a-0908-0706-050403020100/app-info"), false);
 });
+
+test("update progress: a device offline for more than 10 minutes shows no running stage", () => {
+  const seen = (agoMs: number) => new Date(now - agoMs);
+  assert.equal(u.offlineTooLong(true, null, now), false);
+  assert.equal(u.offlineTooLong(false, seen(5 * 60_000), now), false);
+  assert.equal(u.offlineTooLong(false, seen(11 * 60_000), now), true);
+  assert.equal(u.offlineTooLong(false, null, now), true);
+  // The old record that showed "waiting for the app" forever.
+  assert.equal(u.updateProgress(row("waiting_app", 60_000), now, true), null);
+  assert.equal(u.updateProgress(row("downloading", 60_000), now, true), null);
+  assert.equal(u.updateProgress(row("waiting_app", 60_000), now, false)!.stage, "waiting_app");
+  // A finished or failed update is still reported.
+  assert.equal(u.updateProgress(row("done", 30_000, { update_progress_at: new Date(now - 30_000) }), now, true)!.stage, "done");
+  // "Çevrimdışı — güncelleme bağlanınca yapılacak": a request from the last day waits for the device.
+  assert.equal(u.updateWaitsForDevice(row("waiting_app", 60 * 60_000), true, now), true);
+  assert.equal(u.updateWaitsForDevice(row("waiting_app", 60 * 60_000), false, now), false);
+  assert.equal(u.updateWaitsForDevice(row("waiting_app", 2 * 24 * 60 * 60_000), true, now), false);
+  assert.equal(u.updateWaitsForDevice(row("installing", 60_000), true, now), false);
+});

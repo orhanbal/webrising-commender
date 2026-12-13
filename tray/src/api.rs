@@ -52,6 +52,18 @@ pub struct Device {
     /// older agent. "corrupt" shows "İşlem günlüğü bozuk" with "Günlüğü sıfırla".
     #[serde(default, alias = "operationJournal")]
     pub operation_journal: Option<String>,
+    /// When the device was last connected (RFC 3339); None when never.
+    #[serde(default, alias = "lastSeenAt")]
+    pub last_seen_at: Option<String>,
+    /// An old record of a machine that enrolled again: the newer record's
+    /// id (docs/DEVICE_IDENTITY.md). The window shows "Bu cihaz yeniden
+    /// kaydedilmiş — eski kayıt" with "Eski kaydı kaldır" instead of updates.
+    #[serde(default, alias = "supersededBy")]
+    pub superseded_by: Option<String>,
+    /// An update request waits for this device, offline for more than 10
+    /// minutes ("Çevrimdışı — güncelleme bağlanınca yapılacak").
+    #[serde(default, alias = "updateOffline")]
+    pub update_offline: bool,
 }
 
 /// How a remote agent update is going, as the gateway reports it under each
@@ -365,6 +377,21 @@ impl Api {
             .and_then(Value::as_str)
             .unwrap_or("requested")
             .to_owned())
+    }
+
+    /// "Eski kaydı kaldır": revokes an old record of a re-enrolled machine
+    /// (the gateway's normal revoke; admins). An app may only revoke a
+    /// device that is not connected (409 `device_online`).
+    pub async fn revoke_device(&self, token: &str, id: &str) -> Result<(), ApiError> {
+        if !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') || id.len() != 36 {
+            return Err(ApiError::Http {
+                status: 404,
+                code: "device_not_found".into(),
+            });
+        }
+        self.send(self.post(Some(token), &format!("/api/devices/{id}/revoke"), json!({})))
+            .await?;
+        Ok(())
     }
 
     /// The desktop app reports its own update (downloading, installing,

@@ -547,7 +547,7 @@
     <string name="service_logs_level_warning">Warning and above</string>
     <string name="service_logs_repeated">Repeated: %1$d× %2$s</string>
     <string name="service_logs_truncated">Older entries are not shown.</string>
-    <string name="services_no_privilege_windows">Changes need the agent to run as a Windows administrator.</string>
+    <string name="services_no_privilege_windows">Changes need administrator rights: install Settings → Admin helper in WECOMMANDER on that computer.</string>
     <string name="service_status_paused">Paused</string>
     <string name="service_boot_automatic">Starts automatically</string>
     <string name="service_boot_manual">Started manually</string>
@@ -1061,4 +1061,12 @@
     <string name="downloads_share">Share link</string>
     <string name="downloads_share_help">Send the link to that computer; it always leads to the newest package.</string>
     <string name="downloads_share_subject">WECOMMANDER — %1$s</string>
+    <!-- docs/DEVICE_IDENTITY.md: an old record of a machine that enrolled again. -->
+    <string name="superseded_notice">This device was enrolled again — old record</string>
+    <string name="superseded_remove">Remove old record</string>
+    <string name="superseded_remove_title">Remove the old record of %1$s?</string>
+    <string name="superseded_remove_body">The computer is connected under its newer record; this old record has been offline for more than a day. Removing it revokes the old record (its history stays in the audit log). The computer itself is not affected.</string>
+    <string name="superseded_removed">The old record of %1$s was removed.</string>
+    <string name="superseded_remove_online">This device is connected again; it was not removed.</string>
+    <string name="update_offline_waiting">Offline — the update will run when it connects</string>
 </resources>

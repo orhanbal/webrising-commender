@@ -233,18 +233,31 @@ pub async fn execute(action: AgentAction) -> Result<Value> {
             return json(crate::windows_security::security_summary().await)
         }
         AgentAction::ServiceList => {
-            return json(
-                crate::windows_services::service_list()
-                    .await
-                    .map_err(|e| anyhow!(e))?,
-            )
+            let list = crate::windows_services::service_list()
+                .await
+                .map_err(|e| anyhow!(e))?;
+            let mut value = serde_json::to_value(list)?;
+            // The apps enable the service buttons on `privilege` or on this:
+            // service_action goes through the admin helper then.
+            let helper = crate::windows_helper::available().await;
+            value["windowsHelper"] = serde_json::Value::Bool(helper);
+            // Apps that only know `privilege` (macOS, iOS, Android, tray)
+            // enable the buttons too.
+            if helper && value["privilege"].as_str().unwrap_or("").is_empty() {
+                value["privilege"] = serde_json::Value::String("admin".into());
+            }
+            return Ok(value);
         }
         AgentAction::ServiceAction { unit, action } => {
-            return json(
-                crate::windows_services::service_action(unit, action)
-                    .await
-                    .map_err(|e| anyhow!(e))?,
-            )
+            return match crate::windows_services::service_action(unit, action).await {
+                Ok(result) => json(result),
+                // Not elevated: the admin helper does it when installed
+                // (the gateway's approval and policy checks already ran).
+                Err(error) if crate::windows_helper::is_needs_admin(&error) => {
+                    crate::windows_helper::service_action_via_helper(unit, action, error).await
+                }
+                Err(error) => Err(anyhow!(error)),
+            };
         }
         AgentAction::MachinePower {
             action,

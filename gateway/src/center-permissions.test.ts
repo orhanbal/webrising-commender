@@ -42,3 +42,8 @@ test("the app reaches the Terminal and Files of shared SSH servers (P1f)", () =>
   assert.equal(centerMayAccess("GET", `/api/ssh-targets/${TARGET}/terminal`), false);
   assert.equal(centerMayAccess("DELETE", `/api/ssh-targets/${TARGET}/files`), false);
 });
+
+test("the apps may revoke a device (\"Eski kaydı kaldır\"), not delete one", () => {
+  assert.equal(centerMayAccess("POST", `/api/devices/${DEVICE}/revoke`), true);
+  assert.equal(centerMayAccess("DELETE", `/api/devices/${DEVICE}`), false);
+});

@@ -1252,6 +1252,15 @@ export async function migrate() {
     create index if not exists remediation_proposals_open_idx
       on remediation_proposals(state,updated_at) where state in ('PROPOSED','APPROVED','RUNNING','VERIFYING');
 
+    -- One machine, one record (docs/DEVICE_IDENTITY.md): the salted SHA-256 of
+    -- the OS machine id the agent sends on enroll and in its hello (null for
+    -- older agents or when unreadable). A re-enrollment of the same machine
+    -- into the same organization reuses the record instead of adding one.
+    alter table devices add column if not exists machine_key text;
+    create index if not exists devices_org_machine_key_idx
+      on devices(organization_id,machine_key)
+      where machine_key is not null and revoked_at is null;
+
     insert into organizations(name)
       select 'Self Hosted'
       where not exists(select 1 from organizations);

@@ -441,6 +441,10 @@ private struct DevicesView: View {
                     if Remediations.journalCorrupt(d.operationJournal) {
                         OperationJournalWarning(app: model, deviceId: d.id, deviceName: d.name)
                     }
+                    // An old record of a re-enrolled machine (DeviceIdentity.swift).
+                    if d.supersededBy != nil {
+                        SupersededRecordRow(app: model, deviceId: d.id, deviceName: d.name)
+                    }
                 }
                 .padding(8)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))

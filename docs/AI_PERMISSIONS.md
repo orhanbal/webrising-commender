@@ -153,12 +153,89 @@ As root:
 - Server tools (cleanup, process signal, restart, Docker) already escalate
   with `sudo -n` when it works; nothing changed there.
 - Scheduled task runs keep running as the service user.
-- Windows: not supported (refused).
+- Windows: not supported (refused); see *Windows admin helper* below for
+  the narrow Windows counterpart.
 
 `targets_list` and `devices_list` show `trust`, `run_as`, `root_capable` and
 `safety_net` per device, and the descriptions of the command tools say so, so
 the AI knows whether it is root. Audit rows of AI calls and approval e-mails
 record `runAs`.
+
+## Windows admin helper ("Yönetici yardımcısı")
+
+The Windows counterpart of Linux `--allow-root`, but much narrower. On
+Windows WECOMMANDER and its agent keep running as the signed-in user, not
+elevated. Instead of "restart WECOMMANDER as administrator", an action that
+needs an administrator either asks for UAC consent for that one command
+("Yönetici onayıyla yap", `runas`) or goes through the optional admin helper.
+
+**What it is.** A small Windows service, `WECOMMANDER-Helper` ("WECOMMANDER
+Yönetici Yardımcısı"), running as LocalSystem with automatic start. It is the
+agent exe in `helper-service` mode. The machine owner installs it once from the
+app (one UAC prompt; the app offers it on first run):
+
+```
+webrising-commender.exe helper install --owner-sid <the owner's user SID>   # elevated
+webrising-commender.exe helper uninstall                                    # elevated
+webrising-commender.exe helper status    # {"installed","running","version","owners"}, no admin
+webrising-commender.exe helper update    # elevated; the installer runs it on upgrade
+```
+
+`install` copies the exe to `%ProgramFiles%\WECOMMANDER Helper\wecommander-agent.exe`
+and registers only that path. The folder is admin-only, and the service refuses
+to start from anywhere else, so a user-writable path such as `%LOCALAPPDATA%` is
+never run as LocalSystem. It writes `%ProgramData%\WECOMMANDER\helper.json`
+(`{"owners":[SIDs]}`; only user-account SIDs, `S-1-5-21-…` or `S-1-12-1-…`).
+That folder is taken over by Administrators and locked to SYSTEM and
+Administrators (full control) and Users (read). On a first install anything
+already in it is removed, so a file planted there earlier cannot add an owner.
+Installing with another SID adds that owner. `update` keeps the owners and
+replaces the copied exe after stopping the service. Uninstalling WECOMMANDER
+runs `helper uninstall`.
+
+**The allowlist (exact).** One JSON request per connection on
+`\\.\pipe\WECOMMANDER-Helper` (`{"v":1,"op":…}`, at most 16 KiB):
+
+| op | arguments | runs |
+| --- | --- | --- |
+| `ping` | none | answers the version |
+| `service_action` | `name`, `action`: start, stop or restart | the same checks as the agent's `service_action`: valid name and never a protected service (RPC, WMI, Event Log, RDP, WinRM, SSH, firewall, Defender, …), WECOMMANDER's own, or the helper's own |
+| `service_start_mode` | `name`, `mode`: auto, manual or disabled | `Set-Service -StartupType`, with the same checks |
+| `scheduled_task` | `path` (starts with `\`, ≤ 260 characters, no quotes or control characters), `action`: enable, disable, run, end or delete | `schtasks.exe` from System32 with an argument vector; `delete` only under `\WECOMMANDER\` |
+| `power` | `action`: restart or shutdown, `delaySeconds` 0-600 | `shutdown.exe /r\|/s /t N` from System32 (`WECOMMANDER_POWER_DRY_RUN=1` in the helper's environment only pretends) |
+
+Anything else is refused with `unknown_op`, and so is an unknown field.
+**AI commands are never elevated.** `process_exec`, `task_start`, terminals and
+the file tools never reach the helper, and no op takes a command line, a
+program or a file path.
+
+**Who may connect.** The pipe has a protected DACL: SYSTEM and Administrators
+full control, and each owner SID read/write. It is created with
+`FILE_FLAG_FIRST_PIPE_INSTANCE`, so another process cannot squat the name, and
+with `PIPE_REJECT_REMOTE_CLIENTS`. On each connection the helper reads the
+client's token. Its user SID must be one of the owners, or Administrators must
+be enabled in it (an elevated administrator); otherwise the answer is
+`{"ok":false,"error":"not_owner"}`. The agent connects at identification level
+only, so the server can never act as the agent's user. It also refuses a pipe
+that is not owned by SYSTEM or Administrators.
+
+**How the agent uses it.** The gateway's approval and policy checks run first,
+unchanged. On Windows, when `service_action` finds that the agent is not
+elevated (`needs_admin`), or when `machine_power` finds the same, and the
+helper answers `ping`, the agent sends the same action through the helper and
+returns the same result shape. The agent reports the helper as the hello
+capability `windows-helper` and as `windowsHelper: true|false` in
+`system_info` and in the Windows `service_list` result. The agent has no
+Windows scheduled-task tools; the apps call `scheduled_task` themselves.
+
+**Audit.** The helper appends one JSON line per request to
+`%ProgramData%\WECOMMANDER\helper.log`: time, client SID, op, target, and ok
+or the error (refusals too). At 1 MB the log moves to `helper.log.1`, which
+keeps one old file.
+
+Code: `crates/agent/src/windows_helper.rs` (the contract, tested on every OS),
+`crates/agent/src/windows_helper_host.rs` (service, pipe, install),
+`center-windows/Core/AdminHelper.cs` (the app's client).
 
 ## Safety net
 

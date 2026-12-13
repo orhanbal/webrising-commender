@@ -216,12 +216,25 @@ struct FleetCardRow: View {
             if !item.isSSH, Remediations.journalCorrupt(item.operationJournal ?? device?.operationJournal) {
                 PhoneJournalWarning(deviceId: item.id, deviceName: item.name)
             }
-            // SSH servers have no agent: no update button or progress.
+            // SSH servers have no agent: no update button or progress. An old record of a
+            // re-enrolled machine, or a device offline for more than 10 minutes, never shows a
+            // "waiting for the update" bar (CenterCore DeviceIdentity).
             if !item.isSSH {
-                if let device {
-                    FleetUpdateLine(device: device, progress: item.update)
-                } else if let progress = item.update {
-                    UpdateProgressBar(progress: progress, now: model.now)
+                switch DeviceIdentity.shown(
+                    supersededBy: item.supersededBy ?? device?.supersededBy,
+                    updateOffline: item.updateOffline || device?.updateOffline == true,
+                    progress: UpdateProgressText.newest(item.update, device?.update),
+                    online: item.online, lastSeenAt: item.lastSeenAt ?? device?.lastSeenAt, now: model.now) {
+                case .superseded:
+                    PhoneSupersededRecord(deviceId: item.id, deviceName: item.name)
+                case .offlineWaiting:
+                    Text(DeviceIdentity.offlineUpdateText).font(.caption).foregroundStyle(.secondary)
+                case .normal:
+                    if let device {
+                        FleetUpdateLine(device: device, progress: item.update)
+                    } else if let progress = item.update {
+                        UpdateProgressBar(progress: progress, now: model.now)
+                    }
                 }
             }
             if item.status == .online, let health = item.health {
@@ -529,6 +542,56 @@ struct FleetAddressButton: View {
         .buttonStyle(.borderless)
         .tint(Brand.accent)
         .accessibilityHint(L.t("IP adresini kopyala"))
+    }
+}
+
+/// An old record of a machine that enrolled again (CenterCore DeviceIdentity): the note and,
+/// for admins and owners, "Eski kaydı kaldır" after a confirmation (the server's normal revoke).
+struct PhoneSupersededRecord: View {
+    @EnvironmentObject var model: AppModel
+    let deviceId: String
+    let deviceName: String
+    @State private var asking = false
+    @State private var working = false
+    @State private var failure: String?
+    @State private var done = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(done ? DeviceIdentity.removedText : DeviceIdentity.supersededText)
+                .font(.caption.weight(.semibold)).foregroundStyle(done ? Brand.success : Brand.warning)
+            if let failure {
+                Text(failure).font(.caption).foregroundStyle(Brand.danger)
+            }
+            if !done && model.canUpdateDevices {
+                HStack(spacing: 8) {
+                    Button(DeviceIdentity.removeButton, role: .destructive) { asking = true }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(working)
+                    if working { ProgressView() }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .alert(DeviceIdentity.removeTitle(deviceName), isPresented: $asking) {
+            Button(DeviceIdentity.removeButton, role: .destructive) { Task { await remove() } }
+            Button(L.t("Vazgeç"), role: .cancel) {}
+        } message: {
+            Text(DeviceIdentity.removeText)
+        }
+    }
+
+    private func remove() async {
+        working = true
+        failure = nil
+        defer { working = false }
+        do {
+            try await model.removeOldRecord(deviceId: deviceId)
+            done = true
+        } catch {
+            failure = DeviceIdentity.removeErrorText(error)
+        }
     }
 }
 

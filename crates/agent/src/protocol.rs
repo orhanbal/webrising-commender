@@ -376,6 +376,9 @@ pub enum AgentMessage {
         agent_root: bool,
         /// B03/P6b: "ok" or "corrupt" (high-risk actions refused until reset).
         operation_journal: String,
+        /// Salted SHA-256 of the OS machine id (machine_key.rs); absent when unreadable.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine_key: Option<String>,
     },
     Heartbeat {
         timestamp: String,

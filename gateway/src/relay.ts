@@ -3,6 +3,7 @@ import type WebSocket from "ws";
 import { isNativeContentCheckpoint, isNativeFilenameCheckpoint } from "./search-checkpoint.js";
 import { db } from "./db.js";
 import { publishUpdateLine } from "./device-update.js";
+import { parseMachineKey } from "./device-identity.js";
 import type { AgentAction, AgentMessage, GatewayMessage, SearchProgress, UndoScope } from "./protocol.js";
 import { transition, type AgentOperationStatus } from "./operations.js";
 
@@ -250,6 +251,9 @@ export class AgentHub {
       // B03/P6b: the agent's operation journal health (null: an older agent).
       const operationJournal = message.operationJournal === "ok" || message.operationJournal === "corrupt"
         ? message.operationJournal : null;
+      // Backfills the machine key of records enrolled before agents sent it
+      // (docs/DEVICE_IDENTITY.md); an absent or invalid key keeps the stored one.
+      const machineKey = parseMachineKey(message.machineKey);
       const updated = await db.query<{
         organization_id: string; previous_run_as: string; name: string | null;
         previous_stage: string | null; update_stage: string | null; update_from_version: string | null;
@@ -274,6 +278,15 @@ export class AgentHub {
                 update_progress_at=case
                   when update_stage in ('waiting_app','starting','downloading','installing','restarting') then now()
                   else update_progress_at end,
+                -- An app's update request that waited for this device while it was
+                -- offline (device-update.ts updateWaitsForDevice): the wait for the
+                -- app on that computer starts again now that it is connected.
+                update_started_at=case
+                  when update_stage='waiting_app' and agent_version is not distinct from $4
+                       and (last_seen_at is null or last_seen_at < now() - interval '10 minutes')
+                       and update_started_at > now() - interval '24 hours' then now()
+                  else update_started_at end,
+                machine_key=coalesce($8, machine_key),
                 -- A Store copy came back with a new version: its Store update is installed.
                 store_update_available=case when app_store and agent_version is distinct from $4
                   then false else store_update_available end,
@@ -284,7 +297,7 @@ export class AgentHub {
                 operation_journal=$7,
                 last_seen_at=now()${this.relayNodeId ? `,
                 relay_last_seen_at=now(),
-                connected_relay_id=$8` : ""}
+                connected_relay_id=$9` : ""}
           where id=$1
           returning organization_id, (select run_as from previous) as previous_run_as, name,
                     (select update_stage from previous) as previous_stage, update_stage, update_from_version`,
@@ -296,6 +309,7 @@ export class AgentHub {
           JSON.stringify(message.capabilities),
           rootCapable,
           operationJournal,
+          machineKey,
           ...(this.relayNodeId ? [this.relayNodeId] : []),
         ],
       );

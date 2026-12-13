@@ -135,6 +135,10 @@ data class FleetItem(
     val powerOperation: PowerOperation? = null,
     /** P6b: "ok" or "corrupt" (a corrupt journal blocks new high-risk actions); null: an older agent or an SSH server. */
     val operationJournal: String? = null,
+    /** An old record of a machine that enrolled again: the newer record's id (docs/DEVICE_IDENTITY.md). */
+    val supersededBy: String? = null,
+    /** An update request waits for this device, offline for more than 10 minutes. */
+    val updateOffline: Boolean = false,
 ) {
     val isSsh: Boolean get() = kind == FleetKind.Ssh
 
@@ -160,6 +164,8 @@ data class FleetItem(
                 canPower = json.optBooleanOrNull("canPower") ?: false,
                 powerOperation = json.optJSONObject("powerOperation")?.let { runCatching { PowerOperation.from(it) }.getOrNull() },
                 operationJournal = json.optNullable("operationJournal"),
+                supersededBy = json.optNullable("supersededBy"),
+                updateOffline = json.optBooleanOrNull("updateOffline") ?: false,
             )
         }
     }
@@ -512,6 +518,47 @@ fun latestProgress(a: UpdateProgress?, b: UpdateProgress?): UpdateProgress? {
     val ta = a.updatedAt?.let(::parseTime) ?: 0L
     val tb = b.updatedAt?.let(::parseTime) ?: 0L
     return if (tb > ta) b else a
+}
+
+// ---- long offline and old records (docs/DEVICE_IDENTITY.md) ----
+
+/** No update progress is shown for a device offline longer than this. */
+const val OFFLINE_UPDATE_MS = 10 * 60_000L
+
+/** Not connected, and last seen (or never seen) more than [OFFLINE_UPDATE_MS] ago. */
+fun offlineTooLong(online: Boolean, lastSeenAt: String?, nowMs: Long): Boolean {
+    if (online) return false
+    val seen = lastSeenAt?.let(::parseTime)?.takeIf { it > 0 } ?: return true
+    return nowMs - seen > OFFLINE_UPDATE_MS
+}
+
+/** What a card says about its update. */
+sealed interface CardUpdate {
+    /** The usual version row and progress (the progress may be null). */
+    data class Normal(val progress: UpdateProgress?) : CardUpdate
+    /** "Çevrimdışı — güncelleme bağlanınca yapılacak", without a bar or a button. */
+    data object OfflineWaiting : CardUpdate
+    /** An old record: only "Bu cihaz yeniden kaydedilmiş — eski kayıt" and "Eski kaydı kaldır". */
+    data object Superseded : CardUpdate
+}
+
+/**
+ * Never a "waiting for the update" bar for an old record or a device offline for more than
+ * 10 minutes (older gateways still send one): the gateway's updateOffline, or a running
+ * stage on such a device, says it will happen when it connects.
+ */
+fun cardUpdate(
+    supersededBy: String?,
+    updateOffline: Boolean,
+    progress: UpdateProgress?,
+    online: Boolean,
+    lastSeenAt: String?,
+    nowMs: Long,
+): CardUpdate {
+    if (!supersededBy.isNullOrBlank()) return CardUpdate.Superseded
+    val longOffline = offlineTooLong(online, lastSeenAt, nowMs)
+    if (updateOffline || (longOffline && progress?.running == true)) return CardUpdate.OfflineWaiting
+    return CardUpdate.Normal(progress)
 }
 
 /** How many devices are updating right now (for the İzleme header). */

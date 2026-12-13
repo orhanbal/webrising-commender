@@ -269,16 +269,17 @@ public sealed class TaskSchedulerView : UserControl
         if (admin)
             _details.Children.Add(new TextBlock
             {
-                Text = "🔒 " + L.T("Bu görev başka bir hesapla ya da en yüksek yetkiyle çalışıyor: çalıştırmak ve değiştirmek için yönetici izni gerekiyor."),
+                Text = "🔒 " + L.T("Bu görev başka bir hesapla ya da en yüksek yetkiyle çalışıyor: çalıştırmak ve değiştirmek yönetici onayı ister (Yönetici yardımcısı kuruluysa onay sorulmaz)."),
                 TextWrapping = TextWrapping.Wrap,
             });
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
-        var run = new Button { Content = L.T("Şimdi çalıştır"), IsEnabled = t.Enabled && !admin };
+        // A task that needs admin rights is still offered: the helper or one UAC prompt does it.
+        var run = new Button { Content = L.T("Şimdi çalıştır"), IsEnabled = t.Enabled };
         run.Click += async (_, _) => await Act(t, L.T("Görev şimdi çalıştırılsın mı?"), L.F("{0} hemen bir kez çalışır.", t.Name), L.T("Çalıştır"),
             LocalTasks.Run(t.Path), L.F("{0} çalıştırıldı.", t.Name));
         buttons.Children.Add(run);
-        var toggle = new Button { Content = t.Enabled ? L.T("Devre dışı bırak") : L.T("Etkinleştir"), IsEnabled = !admin };
+        var toggle = new Button { Content = t.Enabled ? L.T("Devre dışı bırak") : L.T("Etkinleştir") };
         toggle.Click += async (_, _) => await Act(t,
             t.Enabled ? L.T("Görev devre dışı bırakılsın mı?") : L.T("Görev etkinleştirilsin mi?"),
             t.Enabled ? L.F("{0} zamanı gelince çalışmaz; yeniden etkinleştirene kadar bekler.", t.Name) : L.F("{0} zamanlamasına göre yeniden çalışır.", t.Name),
@@ -328,10 +329,38 @@ public sealed class TaskSchedulerView : UserControl
     private async Task Act(LocalTask t, string title, string text, string confirm, IReadOnlyList<string> args, string done)
     {
         if (!await Confirm(title, text, confirm, args)) return;
-        var error = await Task.Run(() => LocalTaskReader.Do(args));
-        if (error is null) Show(done, InfoBarSeverity.Success);
-        else Show(error, InfoBarSeverity.Error);
-        if (error is null && args.Count > 0 && args[0] == "/delete" && _selected == t.Path) _selected = null;
+        AdminActionResult result;
+        var helper = App.Current.AdminHelperClient; // read on the UI thread
+        try { result = await Task.Run(() => LocalTaskReader.DoAsync(args, helper)); }
+        catch (Exception e) { result = new AdminActionResult(AdminActionOutcome.Failed, e.Message); }
+        await Finish(t, args, done, result);
+    }
+
+    /// <summary>Shows how a change ended; refused for want of rights: "Yönetici onayıyla yap" runs the same command with a UAC prompt.</summary>
+    private async Task Finish(LocalTask t, IReadOnlyList<string> args, string done, AdminActionResult result)
+    {
+        switch (result.Outcome)
+        {
+            case AdminActionOutcome.Done:
+                Show(done, InfoBarSeverity.Success);
+                if (args.Count > 0 && args[0] == "/delete" && _selected == t.Path) _selected = null;
+                break;
+            case AdminActionOutcome.NeedsApproval:
+                var approve = new Button { Content = AdminHelper.ApproveAndRun };
+                approve.Click += async (_, _) =>
+                {
+                    approve.IsEnabled = false;
+                    var elevated = await LocalTaskReader.DoElevatedAsync(args);
+                    // Read again: the list shows whether it took effect.
+                    await Finish(t, args, done, elevated.Outcome == AdminActionOutcome.NeedsApproval
+                        ? new AdminActionResult(AdminActionOutcome.Failed, elevated.Message) : elevated);
+                };
+                Show(result.Message ?? AdminHelper.NeedsApproval, InfoBarSeverity.Warning, approve);
+                break;
+            default:
+                Show(result.Message ?? "", InfoBarSeverity.Error);
+                break;
+        }
         await Refresh();
     }
 
@@ -438,8 +467,9 @@ public sealed class TaskSchedulerView : UserControl
         await Refresh();
     }
 
-    private void Show(string text, InfoBarSeverity severity)
+    private void Show(string text, InfoBarSeverity severity, Microsoft.UI.Xaml.Controls.Primitives.ButtonBase? action = null)
     {
+        _info.ActionButton = action;
         _info.Message = text;
         _info.Severity = severity;
         _info.IsOpen = true;

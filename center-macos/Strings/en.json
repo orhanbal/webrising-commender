@@ -800,5 +800,12 @@
  "İndiriliyor… %{0}": "Downloading… {0}%",
  "İndirildi: {0}": "Downloaded: {0}",
  "İndirilemedi: {0}": "Download failed: {0}",
- "Telefonun kamerasıyla tara; Android uygulaması iner.": "Scan with your phone's camera to download the Android app."
+ "Telefonun kamerasıyla tara; Android uygulaması iner.": "Scan with your phone's camera to download the Android app.",
+ "Bu cihaz yeniden kaydedilmiş — eski kayıt": "This device was enrolled again — old record",
+ "Eski kaydı kaldır": "Remove old record",
+ "{0} eski kaydı kaldırılsın mı?": "Remove the old record of {0}?",
+ "Bilgisayar yeni kaydıyla bağlı; bu eski kayıt bir günden uzun süredir çevrimdışı. Kaldırınca eski kaydın erişimi iptal edilir (geçmişi denetim kaydında kalır). Bilgisayarın kendisi etkilenmez.": "The computer is connected under its newer record; this old record has been offline for more than a day. Removing it revokes the old record (its history stays in the audit log). The computer itself is not affected.",
+ "Eski kayıt kaldırıldı.": "The old record was removed.",
+ "Çevrimdışı — güncelleme bağlanınca yapılacak": "Offline — the update will run when it connects",
+ "Bu cihaz yeniden bağlandı; kaldırılmadı.": "This device is connected again; it was not removed."
 }

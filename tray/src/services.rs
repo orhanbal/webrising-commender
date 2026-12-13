@@ -469,7 +469,7 @@ pub fn summary_texts(s: &Summary) -> (String, Option<String>) {
 
 pub const NO_PRIVILEGE: &str = "Değişiklik için ajanın root ya da şifresiz sudo yetkisi olmalı.";
 pub const NO_PRIVILEGE_WINDOWS: &str =
-    "Değişiklik için ajanın Windows'ta yönetici olarak çalışması gerekir.";
+    "Değişiklik için yönetici yetkisi gerekiyor: o bilgisayardaki WECOMMANDER'da Ayarlar → Yönetici yardımcısı'nı kur.";
 pub const EVENTLOG_SOURCE: &str = "Windows Olay Günlüğü (Sistem ve Uygulama) kayıtları.";
 pub const UNIFIEDLOG_SOURCE: &str = "macOS birleşik günlük kayıtları.";
 pub const NO_PRIVILEGE_SSH: &str =

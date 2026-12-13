@@ -241,6 +241,38 @@ public sealed class DeviceServicesWindow : Window
 
     // ---- reading ----
 
+    private string? _thisDeviceId;
+    private bool _installingHelper;
+
+    /// <summary>The device is this Windows computer (its agent's pairing names it).</summary>
+    private bool IsThisPc => IsWindows && !_subject.IsSsh
+        && string.Equals(_thisDeviceId ??= App.Current.ThisDeviceId ?? "", _subject.Id, StringComparison.OrdinalIgnoreCase);
+
+    private Button InstallHelperButton()
+    {
+        var button = new Button { Content = AdminHelper.OfferAccept, IsEnabled = !_installingHelper, Margin = new Thickness(0, 4, 0, 0) };
+        button.Click += async (_, _) =>
+        {
+            if (_installingHelper) return;
+            _installingHelper = true;
+            button.IsEnabled = false;
+            try
+            {
+                if (await App.Current.SetAdminHelperInstalledAsync(true) is { } why) Show(why, InfoBarSeverity.Error);
+                else
+                {
+                    App.Current.Settings.AdminHelperOfferAnswered = true;
+                    App.Current.SaveSettings();
+                }
+            }
+            catch (Exception e) { App.LogCrash(e); Show(e.Message, InfoBarSeverity.Error); }
+            finally { _installingHelper = false; }
+            _shownKey = "";
+            await Refresh();
+        };
+        return button;
+    }
+
     private async Task Refresh()
     {
         if (_reading || _closed) return;
@@ -305,7 +337,16 @@ public sealed class DeviceServicesWindow : Window
 
         _notes.Children.Clear();
         if (list.Truncated) _notes.Children.Add(Note(DeviceServices.TruncatedNote, Warning));
-        if (!list.CanChange && !_subject.ReadOnly) _notes.Children.Add(Note(DeviceServices.NoPrivilegeNoteFor(_subject.IsSsh, IsWindows), Warning));
+        if (!list.CanChange && !_subject.ReadOnly)
+        {
+            // This computer: the Yönetici yardımcısı can be installed from here (one UAC prompt).
+            if (IsThisPc)
+            {
+                _notes.Children.Add(Note(DeviceServices.ThisPcNoPrivilegeNote, Warning));
+                _notes.Children.Add(InstallHelperButton());
+            }
+            else _notes.Children.Add(Note(DeviceServices.NoPrivilegeNoteFor(_subject.IsSsh, IsWindows), Warning));
+        }
 
         var query = _search.Text ?? "";
         var items = DeviceServices.Visible(list.Items, _filter, query);

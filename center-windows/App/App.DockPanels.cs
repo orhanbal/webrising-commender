@@ -269,6 +269,7 @@ public partial class App
         var downloads = new HyperlinkButton { Content = L.T("Uygulamaları indir") };
         downloads.Click += (_, _) => { CloseDockPanels(); AppDownloadsWindow.Show(Settings.Server); };
         body.Children.Add(downloads);
+        body.Children.Add(AdminHelperSettings.Build());
         return new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 }
