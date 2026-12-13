@@ -33,7 +33,11 @@ function fakeDb(row: Perms) {
 }
 function fakeRouter() {
   const sent: Array<{ action: any; token: string | null | undefined }> = [];
-  return { sent, router: { request: async (_d: string, action: unknown, token?: string | null) => { sent.push({ action, token }); return { ok: true }; } } as any };
+  const request = async (_d: string, action: unknown, token?: string | null) => { sent.push({ action, token }); return { ok: true }; };
+  // B03: approved operations go through requestOperation (operations.ts).
+  const requestOperation = async (d: string, action: unknown, token: string) =>
+    ({ operation: { id: "op-1", state: "SUCCEEDED" }, data: await request(d, action, token), replayed: false });
+  return { sent, router: { request, requestOperation } as any };
 }
 const principal = { organizationId: "org-1", actor: "user:1", role: "owner", global: false, authKind: "token" } as any;
 const call = (name: string, args: Record<string, unknown>) =>

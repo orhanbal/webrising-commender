@@ -1778,7 +1778,9 @@ for (const advertised of advertisedTools) {
   } else if (workspaceTools.includes(advertised.name)) {
     assert.ok(!required.includes("device_id"), advertised.name);
   } else if (advertised.name !== "devices_list" && advertised.name !== "app_errors" && advertised.name !== "targets_list" &&
-      advertised.name !== "alerts_list" && advertised.name !== "endpoint_checks_list") {
+      advertised.name !== "alerts_list" && advertised.name !== "endpoint_checks_list" &&
+      // B03: an operation id names its device already.
+      advertised.name !== "operation_status") {
     assert.ok(required.includes("device_id"), `Device routing not required: ${advertised.name}`);
     assert.equal(schema.properties.device_id.type, "string", advertised.name);
   }

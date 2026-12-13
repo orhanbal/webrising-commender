@@ -122,6 +122,8 @@ export function centerMayAccess(method: string, pathname: string) {
   if (method === "GET" && (pathname === "/api/center/me" || pathname === "/api/devices" ||
       pathname === "/api/approval-requests" || pathname === "/api/trust/autonomy")) return true;
   if (method === "GET" && /^\/api\/approval-requests\/[0-9a-f-]{36}$/i.test(pathname)) return true;
+  // B03: approved operations and their delivery state (the apps' İşlemler list).
+  if (method === "GET" && (pathname === "/api/operations" || /^\/api\/operations\/[0-9a-f-]{36}$/i.test(pathname))) return true;
   if (method === "POST" && (pathname === "/api/trust/autonomy" || pathname === "/api/center/disconnect")) return true;
   // Mobile: the phone registers (PUT) or forgets (DELETE) its push token.
   if ((method === "PUT" || method === "DELETE") && pathname === "/api/center/push") return true;

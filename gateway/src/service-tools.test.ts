@@ -93,7 +93,11 @@ function fakeDb(trust: "strict" | "standard" | "full", platform?: string) {
 
 function fakeRouter(answer: unknown) {
   const sent: unknown[] = [];
-  return { sent, router: { request: async (_device: string, action: unknown) => { sent.push(action); return answer; } } as any };
+  const request = async (_device: string, action: unknown) => { sent.push(action); return answer; };
+  // B03: approved operations go through requestOperation (operations.ts).
+  const requestOperation = async (d: string, action: unknown) =>
+    ({ operation: { id: "op-1", state: "SUCCEEDED" }, data: await request(d, action), replayed: false });
+  return { sent, router: { request, requestOperation } as any };
 }
 
 const principal = { organizationId: "org-1", actor: "user:1", role: "owner", global: false, authKind: "token" } as any;

@@ -1375,6 +1375,7 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
     ["app_errors", "Recent errors reported by the WECOMMANDER apps of this workspace, newest first, with platform, build, message and stack; user folder names removed.", READ, "Workspace", "limit (1\u2013100)"],
     ["alerts_list", "The workspace's server-side alerts (disk, CPU, memory, offline, failed services, stopped containers, zombies, GPU and CPU temperature, restarts that did not come back, endpoint checks down or slow, certificates expiring) with target, rule, severity, state and times. Information only: an alert never runs anything.", READ, "Workspace", "state (open|all), since, limit (1\u2013500)"],
     ["endpoint_checks_list", "The workspace's endpoint checks (HTTP, TCP, TLS) with target, schedule, the last result (latency, status, error, certificate expiry), state, 24-hour uptime and open alert. Checks are managed in the apps only.", READ, "Workspace", "none"],
+    ["operation_status", "The delivery state of one approved operation (operation_id from a tool result or error): APPROVED, DISPATCHED, ACCEPTED, RUNNING, SUCCEEDED, FAILED, INTERRUPTED, UNKNOWN, NOT_EXECUTED_PROVEN or DENIED, with what the state means and, for operators, the stored result. Nothing runs or is retried.", READ, "Workspace", "operation_id"],
     ["get_recent_tool_calls", "Paginated, sanitised history of your own recent tool calls on the selected device.", READ, ANY, "device_id, limit, offset"],
     ["get_usage_stats", "Your tool calls by name over the past 30 days on the selected device.", READ, ANY, "device_id"],
     ["policy_info", "The agent-enforced allowed folders, limits and switches (commands, file writes, output redaction, system logs).", READ, ANY, "device_id"],
@@ -1622,9 +1623,22 @@ const approvals = doc({
     { ul: [
       "Exactly the action shown, on that device, once. Changing one byte of the command, path, PID or terminal input needs a new approval, and a replay is refused.",
       "Requests for agent devices expire after 10 minutes; requests for SSH servers after 5 minutes.",
-      "If the device did not receive an approved action (it went offline), the approval is kept for the identical retry.",
+      "If it is proven that the device never received an approved action (it was offline, or the device confirmed it never saw it), the approval is kept for the identical retry. Nothing is retried by itself.",
       "Only admins and owners can approve, and only from a browser session or a connected Management Center. Requests for an SSH server shared through someone's computer are decided only by that person.",
     ] },
+    { h2: "What happened to an approved operation" },
+    { p: "Every approved operation gets an operation id and a state you can see in the apps (Approvals → Operations), through GET /api/operations and with the operation_status tool. The agent writes the operation to a journal on its own disk before it runs it, so after a lost connection, a gateway restart or an agent restart WECOMMANDER asks the device what really happened instead of guessing." },
+    { table: {
+      head: ["State", "Meaning"],
+      rows: [
+        ["DISPATCHED, ACCEPTED, RUNNING", "Sent; the device journaled it; it is running. The result is fetched from the device's journal if the answer was lost."],
+        ["SUCCEEDED, FAILED", "Finished on the device, with its result or error."],
+        ["UNKNOWN", "No answer and the device could not be asked yet: the operation may have run. Check the device. A retry needs a new approval."],
+        ["INTERRUPTED", "The agent restarted while the operation ran: it may have partly run. A retry needs a new approval."],
+        ["NOT_EXECUTED_PROVEN", "Proven not to have run: it never left the gateway, or the device confirmed it never saw it and now refuses a late copy. Only here is the approval given back; the AI or you still have to call again."],
+      ],
+    } },
+    { p: "A repeated call with the same idempotency key (MCP: _meta.idempotencyKey, or the same JSON-RPC id and parameters within 10 minutes on one connection; REST: the Idempotency-Key header) returns that operation instead of running it again. If the device's journal is damaged, the agent refuses new high-risk actions until it is repaired, and policy_info shows operationJournal: corrupt." },
     { h2: "Where requests arrive" },
     { table: {
       head: ["Place", "How"],

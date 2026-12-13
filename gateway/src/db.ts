@@ -1172,6 +1172,38 @@ export async function migrate() {
     create index if not exists alert_events_endpoint_idx
       on alert_events(endpoint_check_id) where endpoint_check_id is not null;
 
+    -- B03 (docs/OPERATION_STATE_MACHINE.md): every approval-gated high-risk
+    -- operation and its delivery state (operations.ts). The id is a UUIDv7 made
+    -- by the gateway; the agent journals it before running. action_summary is
+    -- masked (no command bodies); refund_action holds the approved action only
+    -- until the operation is final (NOT_EXECUTED_PROVEN gives the approval back).
+    create table if not exists operations (
+      id uuid primary key,
+      organization_id uuid not null references organizations(id) on delete cascade,
+      device_id uuid references devices(id) on delete cascade,
+      ssh_target_id text,
+      approval_request_id uuid,
+      approval_nonce text,
+      action_kind text not null,
+      action_summary text not null default '',
+      idempotency_key text,
+      request_hash text,
+      state text not null check (state in ('APPROVED','DISPATCHED','ACCEPTED','RUNNING','SUCCEEDED','FAILED',
+        'INTERRUPTED','UNKNOWN','NOT_EXECUTED_PROVEN','DENIED')),
+      result jsonb check (result is null or octet_length(result::text) <= 70000),
+      error text,
+      refund_action jsonb,
+      requested_by text not null,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now(),
+      finished_at timestamptz
+    );
+    create unique index if not exists operations_idempotency_idx
+      on operations(organization_id,idempotency_key) where idempotency_key is not null;
+    create index if not exists operations_org_created_idx on operations(organization_id,created_at desc);
+    create index if not exists operations_open_idx
+      on operations(device_id,state) where state in ('APPROVED','DISPATCHED','ACCEPTED','RUNNING','UNKNOWN');
+
     insert into organizations(name)
       select 'Self Hosted'
       where not exists(select 1 from organizations);
@@ -1304,6 +1336,9 @@ export async function housekeeping() {
   await db.query("delete from alert_events where state='resolved' and resolved_at < now() - interval '90 days'");
   await db.query("delete from alert_mutes where until < now() - interval '1 day'");
   await db.query("delete from power_operations where requested_at < now() - interval '90 days'");
+  // B03 operations: finished ones 90 days; an approved action is not kept past its approval's life.
+  await db.query("delete from operations where finished_at < now() - interval '90 days'");
+  await db.query("update operations set refund_action=null where refund_action is not null and created_at < now() - interval '15 minutes'");
   // Endpoint checks (P5b): results 7 days.
   await db.query("delete from endpoint_results where at < now() - interval '7 days'");
   // Events of a revoked device or an SSH server no longer shared cannot clear by themselves.

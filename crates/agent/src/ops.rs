@@ -26,6 +26,9 @@ pub struct ExecutionContext<'a> {
     pub paused: Arc<AtomicBool>,
     pub search_progress: Option<mpsc::Sender<Value>>,
     pub capabilities: DeviceCapabilities,
+    /// B03: `authorize` already ran for this action (the operation journal
+    /// path verifies the approval before journaling); do not verify again.
+    pub pre_authorized: bool,
 }
 
 /// Device-local capability check. Runs before approval verification so a
@@ -96,6 +99,33 @@ fn output_is_redacted(action: &AgentAction) -> bool {
     )
 }
 
+/// Everything that must hold before an action runs: device-local
+/// capabilities, the root ceiling, and for a high-risk or root action an
+/// intact operation journal (B03, fail closed) and a gateway-signed approval
+/// of exactly this action, whose nonce is returned (recorded as used).
+pub fn authorize(
+    capabilities: DeviceCapabilities,
+    approval_token: Option<&str>,
+    approval_key: &str,
+    device_id: &str,
+    action: &AgentAction,
+) -> Result<Option<String>> {
+    enforce_capabilities(capabilities, action)?;
+    // Run as root: the machine owner's ceiling first (privilege.rs), then a
+    // gateway-signed approval of this exact root action, whatever its risk.
+    let as_root = action.runs_as_root();
+    if as_root {
+        crate::privilege::ensure_root_allowed(capabilities)?;
+    }
+    if action.risk() == Risk::High || as_root {
+        crate::operation_journal::ensure_healthy(device_id)?;
+        let token = approval_token
+            .ok_or_else(|| anyhow!("approval token required for high-risk action"))?;
+        return approval::verify(token, approval_key, device_id, action).map(Some);
+    }
+    Ok(None)
+}
+
 pub async fn execute(context: ExecutionContext<'_>, action: AgentAction) -> Result<Value> {
     let redact = context.capabilities.redact_output && output_is_redacted(&action);
     let mut value = execute_unredacted(context, action).await?;
@@ -123,18 +153,16 @@ async fn execute_unredacted(context: ExecutionContext<'_>, action: AgentAction) 
         paused,
         search_progress,
         capabilities,
+        pre_authorized,
     } = context;
-    enforce_capabilities(capabilities, &action)?;
-    // Run as root: the machine owner's ceiling first (privilege.rs), then a
-    // gateway-signed approval of this exact root action, whatever its risk.
-    let as_root = action.runs_as_root();
-    if as_root {
-        crate::privilege::ensure_root_allowed(capabilities)?;
-    }
-    if action.risk() == Risk::High || as_root {
-        let token = approval_token
-            .ok_or_else(|| anyhow!("approval token required for high-risk action"))?;
-        approval::verify(token, approval_key, device_id, &action)?;
+    if !pre_authorized {
+        authorize(
+            capabilities,
+            approval_token,
+            approval_key,
+            device_id,
+            &action,
+        )?;
     }
 
     // Only the authenticated Gateway sets this scope, never tool arguments.
@@ -202,6 +230,8 @@ async fn execute_unredacted(context: ExecutionContext<'_>, action: AgentAction) 
             http,
         } => crate::endpoint_ops::execute(&check_kind, &target, timeout_ms, http.as_ref()).await,
         AgentAction::PolicyInfo => Ok(serde_json::json!({
+            // B03: "corrupt" means high-risk actions are refused (fail closed).
+            "operationJournal": crate::operation_journal::health(device_id),
             "allowedRoots": policy.roots().iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
             "agentMode": if !capabilities.commands && !capabilities.file_writes { "read_only" } else { "restricted" },
             "commandExecution": if capabilities.commands { "enabled" } else { "disabled" },
@@ -820,6 +850,7 @@ mod terminal_input_approval_tests {
                     paused: Arc::new(AtomicBool::new(false)),
                     search_progress: None,
                     capabilities: DeviceCapabilities::default(),
+                    pre_authorized: false,
                 },
                 input("aWQK"),
             )
@@ -879,6 +910,7 @@ mod run_as_root_tests {
                 paused: Arc::new(AtomicBool::new(false)),
                 search_progress: None,
                 capabilities,
+                pre_authorized: false,
             },
             action,
         )

@@ -394,7 +394,11 @@ export function parseAgentAction(value: unknown): AgentAction {
 export type UndoScope = { organizationId: string; actor: string };
 
 export type GatewayMessage =
-  | { type: "request"; requestId: string; action: AgentAction; approvalToken?: string | null; startPaused?: boolean; undoScope?: UndoScope }
+  | { type: "request"; requestId: string; action: AgentAction; approvalToken?: string | null; startPaused?: boolean; undoScope?: UndoScope;
+      /** B03: the approved operation's id (UUIDv7); agents with the `operations` capability journal it first. */
+      operationId?: string }
+  /** B03: what the agent's operation journal knows (a never seen one is tombstoned). */
+  | { type: "operation_status"; requestId: string; operationId: string }
   | { type: "cancel"; requestId: string }
   | { type: "search_control"; requestId: string; paused: boolean }
   | { type: "ping"; timestamp: string };
@@ -423,6 +427,10 @@ export type AgentMessage =
   | { type: "heartbeat"; timestamp: string }
   | { type: "search_control_ack"; requestId: string; paused: boolean }
   | { type: "search_progress"; requestId: string; items: unknown[]; scannedEntries: number; scannedBytes: number; checkpoint?: unknown }
+  /** B03: the operation is in the agent's journal and about to run / has started. */
+  | { type: "operation_accepted"; requestId: string; operationId: string }
+  | { type: "operation_running"; requestId: string; operationId: string }
+  | { type: "operation_status"; requestId: string; operationId: string; state: string; result?: unknown; error?: string }
   | { type: "result"; requestId: string; ok: true; data: unknown }
   | { type: "result"; requestId: string; ok: false; error: { code: string; message: string } };
 

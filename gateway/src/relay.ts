@@ -4,6 +4,19 @@ import { isNativeContentCheckpoint, isNativeFilenameCheckpoint } from "./search-
 import { db } from "./db.js";
 import { publishUpdateLine } from "./device-update.js";
 import type { AgentAction, AgentMessage, GatewayMessage, SearchProgress, UndoScope } from "./protocol.js";
+import { transition, type AgentOperationStatus } from "./operations.js";
+
+const dbQuery = (text: string, values?: unknown[]) => db.query(text, values as unknown[]);
+
+/** An error raised before anything was sent to the agent (B03: proven not sent). */
+function notSent(message: string) {
+  return Object.assign(new Error(message), { phase: "not_sent" as const });
+}
+
+const OPERATION_STATUS_TIMEOUT_MS = 10_000;
+
+const dropOperationResults = () =>
+  process.env.NODE_ENV !== "production" && process.env.WECOMMANDER_TEST_FAULTS === "drop_operation_results";
 
 // Agent liveness (ms). Overridable for tests; the stale window must exceed the
 // agent's 20 s heartbeat interval.
@@ -24,6 +37,16 @@ type Pending = {
   isSearch: boolean;
   searchSessionId?: string | undefined;
   control?: { paused: boolean; resolve: (ok: boolean) => void; timer: NodeJS.Timeout } | undefined;
+  /** B03: the approved operation this request carries. */
+  operationId?: string | undefined;
+};
+
+type StatusPending = {
+  deviceId: string;
+  operationId: string;
+  resolve: (value: AgentOperationStatus) => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
 };
 
 export class AgentHub {
@@ -32,9 +55,43 @@ export class AgentHub {
   private rtts = new Map<string, number>();
   private ready = new Set<string>();
   private pending = new Map<string, Pending>();
-  private timeoutMs = Math.max(1_000, Number(process.env.AGENT_REQUEST_TIMEOUT_MS || 30_000));
+  private statusPending = new Map<string, StatusPending>();
+  readonly timeoutMs = Math.max(1_000, Number(process.env.AGENT_REQUEST_TIMEOUT_MS || 30_000));
+  /** Called when a device said hello (B03: reconcile its operations). */
+  onReady: ((deviceId: string) => void) | null = null;
 
   constructor(private readonly relayNodeId: string | null = null) {}
+
+  /** B03: operations this node is waiting for an answer to. */
+  inflightOperationIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const pending of this.pending.values()) if (pending.operationId) ids.add(pending.operationId);
+    return ids;
+  }
+
+  /** B03: asks the agent's operation journal about one operation. */
+  operationStatus(deviceId: string, operationId: string): Promise<AgentOperationStatus> {
+    const socket = this.sockets.get(deviceId);
+    if (!this.ready.has(deviceId) || !socket || socket.readyState !== 1) {
+      return Promise.reject(notSent("device-offline"));
+    }
+    if (this.statusPending.size >= MAX_PENDING_TOTAL) return Promise.reject(notSent("gateway-overloaded"));
+    const requestId = crypto.randomUUID();
+    return new Promise<AgentOperationStatus>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.statusPending.delete(requestId);
+        reject(new Error("operation-status-timeout"));
+      }, OPERATION_STATUS_TIMEOUT_MS);
+      this.statusPending.set(requestId, { deviceId, operationId, resolve, reject, timer });
+      const message: GatewayMessage = { type: "operation_status", requestId, operationId };
+      socket.send(JSON.stringify(message), (error) => {
+        if (!error) return;
+        clearTimeout(timer);
+        this.statusPending.delete(requestId);
+        reject(error);
+      });
+    });
+  }
 
   /** The last measured ping round trip of a device connected here, or null. */
   rttMs(deviceId: string): number | null {
@@ -60,6 +117,12 @@ export class AgentHub {
       }
       pending.reject(new Error(reason));
       this.pending.delete(id);
+    }
+    for (const [id, pending] of this.statusPending) {
+      if (pending.deviceId !== deviceId) continue;
+      clearTimeout(pending.timer);
+      pending.reject(new Error(reason));
+      this.statusPending.delete(id);
     }
   }
 
@@ -245,7 +308,39 @@ export class AgentHub {
       }
       if (this.sockets.get(deviceId) === socket && socket.readyState === 1) {
         this.ready.add(deviceId);
+        try { this.onReady?.(deviceId); } catch { /* reconciliation never breaks a connection */ }
       }
+      return;
+    }
+
+    // B03: the agent journaled the operation (accepted) or started it (running).
+    // Recorded by operation id for this device only, from any earlier state
+    // the state machine allows (a late message never moves it backwards).
+    if (message.type === "operation_accepted" || message.type === "operation_running") {
+      if (typeof message.operationId !== "string" || !/^[0-9a-f-]{36}$/i.test(message.operationId)) return;
+      await transition(dbQuery, message.operationId,
+        message.type === "operation_accepted" ? "ACCEPTED" : "RUNNING",
+        message.type === "operation_accepted"
+          ? { deviceId, from: ["DISPATCHED", "UNKNOWN"] }
+          : { deviceId, from: ["DISPATCHED", "UNKNOWN", "ACCEPTED"] });
+      return;
+    }
+
+    if (message.type === "operation_status") {
+      const pending = this.statusPending.get(message.requestId);
+      if (!pending || pending.deviceId !== deviceId || pending.operationId !== message.operationId) return;
+      clearTimeout(pending.timer);
+      this.statusPending.delete(message.requestId);
+      const states = ["never_seen", "accepted", "running", "succeeded", "failed", "interrupted", "expired", "error"];
+      if (typeof message.state !== "string" || !states.includes(message.state)) {
+        pending.reject(new Error("invalid-operation-status"));
+        return;
+      }
+      pending.resolve({
+        state: message.state as AgentOperationStatus["state"],
+        ...(message.result !== undefined ? { result: message.result } : {}),
+        ...(typeof message.error === "string" ? { error: message.error.slice(0, 2_000) } : {}),
+      });
       return;
     }
 
@@ -281,6 +376,9 @@ export class AgentHub {
     if (message.type === "result") {
       const pending = this.pending.get(message.requestId);
       if (!pending || pending.deviceId !== deviceId) return;
+      // Test only (operations-e2e.mjs, never in production): an approved
+      // operation's answer is lost on the way, so it must come from the journal.
+      if (pending.operationId && dropOperationResults()) return;
       clearTimeout(pending.timer);
       pending.abortCleanup?.();
       if (pending.control) {
@@ -290,7 +388,8 @@ export class AgentHub {
       }
       this.pending.delete(message.requestId);
       if (message.ok) pending.resolve(message.data);
-      else pending.reject(Object.assign(new Error(message.error.message), { code: message.error.code }));
+      // phase "agent": the agent answered (B03: refused or failed, not lost).
+      else pending.reject(Object.assign(new Error(message.error.message), { code: message.error.code, phase: "agent" }));
     }
   }
 
@@ -323,10 +422,10 @@ export class AgentHub {
 
   request(deviceId: string, action: AgentAction, approvalToken?: string | null, signal?: AbortSignal,
     onProgress?: (progress: SearchProgress) => void, searchSessionId?: string,
-    startPaused?: boolean, undoScope?: UndoScope) {
-    if (signal?.aborted) return Promise.reject(new Error("request_cancelled"));
+    startPaused?: boolean, undoScope?: UndoScope, operationId?: string): Promise<unknown> {
+    if (signal?.aborted) return Promise.reject(notSent("request_cancelled"));
     if (this.pending.size >= MAX_PENDING_TOTAL) {
-      return Promise.reject(new Error("gateway-overloaded"));
+      return Promise.reject(notSent("gateway-overloaded"));
     }
 
     let devicePending = 0;
@@ -334,14 +433,38 @@ export class AgentHub {
       if (pending.deviceId === deviceId) devicePending += 1;
     }
     if (devicePending >= MAX_PENDING_PER_DEVICE) {
-      return Promise.reject(new Error("device-request-limit"));
+      return Promise.reject(notSent("device-request-limit"));
     }
 
     const socket = this.sockets.get(deviceId);
     if (!this.ready.has(deviceId) || !socket || socket.readyState !== 1) {
-      return Promise.reject(new Error("device-offline"));
+      return Promise.reject(notSent("device-offline"));
     }
+    if (operationId) return this.requestOperation(deviceId, socket, action, approvalToken, undoScope, operationId);
+    return this.send(deviceId, socket, action, approvalToken, signal, onProgress, searchSessionId,
+      startPaused, undoScope);
+  }
 
+  /**
+   * B03: APPROVED → DISPATCHED first; only the request that wins that update
+   * sends, so an operation already declared NOT_EXECUTED_PROVEN (or sent by
+   * someone else) never goes out. No cancel on timeout: the agent's journal
+   * keeps the outcome and the reconciler asks for it.
+   */
+  private async requestOperation(deviceId: string, socket: WebSocket, action: AgentAction,
+    approvalToken: string | null | undefined, undoScope: UndoScope | undefined, operationId: string) {
+    const dispatched = await transition(dbQuery, operationId, "DISPATCHED", { deviceId, from: ["APPROVED"] });
+    if (!dispatched) throw notSent("operation_not_dispatchable");
+    if (this.sockets.get(deviceId) !== socket || !this.ready.has(deviceId) || socket.readyState !== 1) {
+      throw notSent("device-offline");
+    }
+    return this.send(deviceId, socket, action, approvalToken, undefined, undefined, undefined, undefined,
+      undoScope, operationId);
+  }
+
+  private send(deviceId: string, socket: WebSocket, action: AgentAction, approvalToken?: string | null,
+    signal?: AbortSignal, onProgress?: (progress: SearchProgress) => void, searchSessionId?: string,
+    startPaused?: boolean, undoScope?: UndoScope, operationId?: string) {
     const requestId = crypto.randomUUID();
     const message: GatewayMessage = {
       type: "request",
@@ -350,6 +473,7 @@ export class AgentHub {
       ...(startPaused !== undefined ? { startPaused } : {}),
       ...(approvalToken !== undefined ? { approvalToken } : {}),
       ...(undoScope !== undefined ? { undoScope } : {}),
+      ...(operationId !== undefined ? { operationId } : {}),
     };
 
     return new Promise<unknown>((resolve, reject) => {
@@ -361,10 +485,14 @@ export class AgentHub {
           pending.control.resolve(false);
         }
         this.pending.delete(requestId);
-        try {
-          const cancel: GatewayMessage = { type: "cancel", requestId };
-          socket.send(JSON.stringify(cancel));
-        } catch {}
+        // An approved operation is not cancelled: it may already be running,
+        // and its outcome is fetched from the agent's journal later (B03).
+        if (!operationId) {
+          try {
+            const cancel: GatewayMessage = { type: "cancel", requestId };
+            socket.send(JSON.stringify(cancel));
+          } catch {}
+        }
         reject(new Error("device-request-timeout"));
       }, this.timeoutMs);
 
@@ -379,7 +507,7 @@ export class AgentHub {
       };
       const abortCleanup = () => signal?.removeEventListener("abort", onAbort);
       this.pending.set(requestId, { deviceId, resolve, reject, timer, abortCleanup,
-        signal, onProgress, searchSessionId,
+        signal, onProgress, searchSessionId, operationId,
         isSearch: action.kind === "fs_search" || action.kind === "text_search" });
       if (signal) signal.addEventListener("abort", onAbort, { once: true });
       socket.send(JSON.stringify(message), (error) => {

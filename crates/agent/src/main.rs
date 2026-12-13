@@ -8,6 +8,7 @@ mod image_ops;
 mod log_ops;
 mod macos_security;
 mod macos_services;
+mod operation_journal;
 mod ops;
 mod parent_watch;
 mod pdf_ops;
@@ -457,6 +458,17 @@ pub(crate) async fn run_until_shutdown(
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
     let policy = Arc::new(PathPolicy::new(&config.allowed_roots)?.with_protected(&protected));
+    // B03: read the operation journal now: entries a previous process left
+    // accepted or running become interrupted, old ones are compacted. A
+    // corrupt journal refuses high-risk actions until it is looked at.
+    let device_for_journal = config.device_id.clone();
+    let journal =
+        tokio::task::spawn_blocking(move || operation_journal::open_at_start(&device_for_journal))
+            .await
+            .unwrap_or("corrupt");
+    if journal != "ok" {
+        error!("operation journal is corrupt: high-risk actions are refused until it is repaired");
+    }
     let terminals = TerminalManager::for_device(&config.device_id)?;
     let tasks = TaskManager::default();
     let active = Arc::new(Mutex::new(HashMap::<String, ActiveRequest>::new()));
@@ -651,6 +663,10 @@ async fn connected_loop(
         // gpus and temperatures in health_snapshot (GPU, VRAM and CPU
         // temperature on İzleme; gpu_temp_high / cpu_temp_high alerts).
         "gpu".into(),
+        // B03: approved operations carry an operation id, are journaled
+        // before they run (operation_accepted/operation_running) and can be
+        // asked about after a lost connection (operation_status).
+        "operations".into(),
     ];
     if root_capable {
         hello_capabilities.push("root-capable".into());
@@ -749,7 +765,35 @@ async fn connected_loop(
                         approval_token,
                         start_paused,
                         undo_scope,
+                        operation_id,
                     } => {
+                        if let Some(operation_id) = operation_id {
+                            // An approved operation is not tied to this
+                            // connection: a dropped socket or a gateway
+                            // timeout does not stop it, its outcome goes to
+                            // the journal and the gateway asks for it later.
+                            let run = OperationRun {
+                                writer: Arc::clone(&writer),
+                                request_id,
+                                operation_id,
+                                action,
+                                approval_token,
+                                approval_key: config.approval_key.clone(),
+                                device_id: config.device_id.clone(),
+                                policy: Arc::clone(&policy),
+                                terminals: terminals.clone(),
+                                tasks: tasks.clone(),
+                                undo_scope,
+                                capabilities,
+                            };
+                            // Journaled before the next message is read, so
+                            // an operation_status that follows this request
+                            // sees it (and never tombstones it).
+                            if accept_operation(&run).await {
+                                tokio::spawn(run_operation(run));
+                            }
+                            continue;
+                        }
                         let task_writer = Arc::clone(&writer);
                         let task_policy = Arc::clone(&policy);
                         let task_terminals = terminals.clone();
@@ -824,6 +868,7 @@ async fn connected_loop(
                                     // normal operation while waiting for a channel close.
                                     search_progress: is_search.then_some(progress_tx),
                                     capabilities,
+                                    pre_authorized: false,
                                 },
                                 action,
                             )
@@ -866,6 +911,36 @@ async fn connected_loop(
                         );
                         let _ = start_tx.send(());
                     }
+                    GatewayMessage::OperationStatus {
+                        request_id,
+                        operation_id,
+                    } => {
+                        let device_id = config.device_id.clone();
+                        let op = operation_id.clone();
+                        let answer = tokio::task::spawn_blocking(move || {
+                            operation_journal::status(&device_id, &op)
+                        })
+                        .await
+                        .map_err(|error| anyhow!("operation journal task failed: {error}"))
+                        .and_then(|answer| answer);
+                        let reply = match answer {
+                            Ok(status) => AgentMessage::OperationStatus {
+                                request_id,
+                                operation_id,
+                                state: status.state.into(),
+                                result: status.result,
+                                error: status.error,
+                            },
+                            Err(error) => AgentMessage::OperationStatus {
+                                request_id,
+                                operation_id,
+                                state: "error".into(),
+                                result: None,
+                                error: Some(error.to_string()),
+                            },
+                        };
+                        send(&writer, reply).await?;
+                    }
                     GatewayMessage::Cancel { request_id } => {
                         let request = active.lock().await.get(&request_id).cloned();
                         if let Some(request) = request {
@@ -905,6 +980,164 @@ async fn connected_loop(
 
     heartbeat.abort();
     Ok(())
+}
+
+struct OperationRun<S> {
+    writer: Arc<Mutex<S>>,
+    request_id: String,
+    operation_id: String,
+    action: AgentAction,
+    approval_token: Option<String>,
+    approval_key: String,
+    device_id: String,
+    policy: Arc<PathPolicy>,
+    terminals: TerminalManager,
+    tasks: TaskManager,
+    undo_scope: Option<protocol::UndoScope>,
+    capabilities: config::DeviceCapabilities,
+}
+
+fn operation_refusal(request_id: &str, code: &str, message: String) -> AgentMessage {
+    AgentMessage::Result {
+        request_id: request_id.to_owned(),
+        ok: false,
+        data: None,
+        error: Some(AgentError {
+            code: code.into(),
+            message,
+        }),
+    }
+}
+
+/// B03, first half, in message order: authorize the approved operation and
+/// journal it as accepted (fsync), then send `operation_accepted`. A known
+/// operation id or nonce, a refused approval or an unusable journal ends it
+/// here with an error result; nothing runs. Returns whether it may run.
+async fn accept_operation<S>(run: &OperationRun<S>) -> bool
+where
+    S: Sink<Message> + Unpin,
+    S::Error: std::error::Error + Send + Sync + 'static,
+{
+    let capabilities = run.capabilities;
+    let token = run.approval_token.clone();
+    let key = run.approval_key.clone();
+    let device_id = run.device_id.clone();
+    let operation_id = run.operation_id.clone();
+    let action = run.action.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        let nonce = ops::authorize(capabilities, token.as_deref(), &key, &device_id, &action)
+            .map_err(|error| ("operation_failed", error.to_string()))?;
+        match operation_journal::begin(
+            &device_id,
+            &operation_id,
+            nonce.as_deref(),
+            action.kind_name(),
+        ) {
+            Ok(operation_journal::Begin::Started) => Ok(()),
+            Ok(operation_journal::Begin::Known(status)) => Err((
+                "operation_already_recorded",
+                format!(
+                    "operation already recorded on this device ({}); it does not run again",
+                    status.state
+                ),
+            )),
+            Err(error) => Err(("operation_refused", error.to_string())),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| Err(("operation_refused", "operation journal task failed".into())));
+    if let Err((code, message)) = outcome {
+        let _ = send(
+            &run.writer,
+            operation_refusal(&run.request_id, code, message),
+        )
+        .await;
+        return false;
+    }
+    let _ = send(
+        &run.writer,
+        AgentMessage::OperationAccepted {
+            request_id: run.request_id.clone(),
+            operation_id: run.operation_id.clone(),
+        },
+    )
+    .await;
+    true
+}
+
+/// B03, second half, not tied to the connection: journal running →
+/// `operation_running` → run → journal the outcome → result. A dropped socket
+/// or a gateway timeout does not stop it; the gateway asks the journal later.
+async fn run_operation<S>(run: OperationRun<S>)
+where
+    S: Sink<Message> + Unpin,
+    S::Error: std::error::Error + Send + Sync + 'static,
+{
+    let OperationRun {
+        writer,
+        request_id,
+        operation_id,
+        action,
+        approval_token,
+        approval_key,
+        device_id,
+        policy,
+        terminals,
+        tasks,
+        undo_scope,
+        capabilities,
+    } = run;
+    if let Err(error) = operation_journal::running(&device_id, &operation_id) {
+        // Fail closed: what cannot be journaled does not run.
+        let _ = send(
+            &writer,
+            operation_refusal(&request_id, "operation_refused", error.to_string()),
+        )
+        .await;
+        return;
+    }
+    let _ = send(
+        &writer,
+        AgentMessage::OperationRunning {
+            request_id: request_id.clone(),
+            operation_id: operation_id.clone(),
+        },
+    )
+    .await;
+    let result = ops::execute(
+        ops::ExecutionContext {
+            policy: &policy,
+            terminals: &terminals,
+            tasks: &tasks,
+            approval_token: approval_token.as_deref(),
+            approval_key: &approval_key,
+            device_id: &device_id,
+            undo_scope: undo_scope.as_ref(),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(false)),
+            search_progress: None,
+            capabilities,
+            pre_authorized: true,
+        },
+        action,
+    )
+    .await;
+    if let Err(error) = operation_journal::finish(&device_id, &operation_id, &result) {
+        error!(%error, "cannot journal the operation outcome");
+    }
+    let message = match result {
+        Ok(data) => AgentMessage::Result {
+            request_id,
+            ok: true,
+            data: Some(data),
+            error: None,
+        },
+        Err(error) => operation_refusal(&request_id, "operation_failed", error.to_string()),
+    };
+    if let Err(error) = send(&writer, message).await {
+        // The gateway asks for it again (operation_status) after reconnecting.
+        warn!(%error, "operation result not delivered; it stays in the journal");
+    }
 }
 
 async fn send<S>(writer: &Arc<Mutex<S>>, message: AgentMessage) -> Result<()>

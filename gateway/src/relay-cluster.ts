@@ -468,9 +468,12 @@ export async function callRelay<T>(
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(
+    // B03: whether the relay proved the request was never sent ("not_sent")
+    // or the agent answered ("agent") decides the operation's state.
+    const phase = result?.phase === "not_sent" || result?.phase === "agent" ? { phase: result.phase } : {};
+    throw Object.assign(new Error(
       typeof result?.error === "string" ? result.error : `relay_http_${response.status}`,
-    );
+    ), phase);
   }
   return result as T;
 }

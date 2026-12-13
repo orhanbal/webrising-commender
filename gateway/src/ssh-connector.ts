@@ -37,6 +37,7 @@ import { redactSecrets } from "./security.js";
 import { maskJournal } from "./device-services.js";
 import { maskFirewall, maskSummary } from "./network-security.js";
 import { safetyNetCheck } from "./safety-net.js";
+import { createOperation, operationSummary, transition, type OperationState } from "./operations.js";
 import { sshAllowlistMatch } from "./command-allowlist.js";
 import { confirmNameMatches, NAME_MISMATCH_MESSAGE, NEVER_AUTO_APPROVED, pendingPowerOperation, powerToolSchema, recordPowerOperation } from "./machine-power.js";
 import { DOCKER_LOG_LINES_MAX, dockerContainerSchema, dockerDaemonSchema, dockerSinceSchema, isProtectedService, journalUnitSchema, SERVICE_ACTIONS, systemdServiceUnitSchema } from "./protocol.js";
@@ -750,6 +751,20 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
      (principal.oauthClientKind || principal.actor).slice(0, 100), CLAIM_WITHIN_MS, CLAIM_WITHIN_MS + timeoutMs + 30_000],
   );
   const callId = inserted.rows[0]!.id;
+  // B03: an approved change gets an operation row too (no agent journal here:
+  // DISPATCHED → SUCCEEDED / FAILED, NOT_EXECUTED_PROVEN when the computer
+  // never picked it up, UNKNOWN when it took it and did not answer).
+  const opQuery = (t: string, v?: unknown[]) => db.query(t, v as unknown[]);
+  const operationId = action && (approvalId !== null || preApproved)
+    ? await createOperation(opQuery, {
+      organizationId: principal.organizationId, sshTargetId: row.target_id, approvalRequestId: approvalId,
+      actionKind: String(action.kind ?? tool), summary: operationSummary({ ...action, kind: String(action.kind ?? tool) }),
+      requestedBy: principal.actor, state: "DISPATCHED",
+    }).then((op) => op.id).catch(() => null)
+    : null;
+  const settle = async (state: OperationState, patch: { result?: unknown; error?: string; reason?: string } = {}) => {
+    if (operationId) await transition(opQuery, operationId, state, patch).catch(() => undefined);
+  };
 
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
@@ -759,12 +774,16 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
       [callId],
     );
     const s = state.rows[0];
-    if (!s) return err("connector_error", "the call was lost; try again");
+    if (!s) {
+      await settle("UNKNOWN", { reason: "connector_call_lost", error: "the call was lost" });
+      return err("connector_error", "the call was lost; try again");
+    }
     if (s.status === "done" && s.result) {
       // Nothing of the call (command, content, output) is kept once answered.
       await db.query("delete from connector_calls where id=$1", [callId]);
       const r = s.result;
       if (r.ok) {
+        await settle("SUCCEEDED", { result: r.result });
         await audit(tool, risk, "success", { ...where, ...(approvalId ? { approvalRequestId: approvalId } : {}) });
         if (tool === "machine_power") {
           // The watcher follows it (went_down, back, timed_out) through this person's computer.
@@ -779,12 +798,15 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
           : maskOutput(r.result);
         return { data, isError: false };
       }
+      await settle("FAILED", { error: `${r.error}${r.message ? `: ${r.message}` : ""}` });
       await audit(tool, risk, "error", { ...where, reason: r.error });
       return err(r.error, r.message);
     }
     if (s.unclaimed) {
       const expired = await db.query("delete from connector_calls where id=$1 and status='queued' returning id", [callId]);
       if (expired.rowCount) {
+        // Never claimed, now deleted: proven not to have run.
+        await settle("NOT_EXECUTED_PROVEN", { reason: "connector_offline", error: "the computer did not pick it up" });
         if (approvalId && action) await restoreSshApproval(principal.organizationId, approvalId, action);
         await audit(tool, risk, "error", { ...where, reason: "connector_offline", ...(approvalId ? { approvalRestored: approvalId } : {}) });
         return err("connector_offline", OFFLINE_MESSAGE, approvalId ? { approval_request_id: approvalId } : {});
@@ -793,8 +815,10 @@ export async function sshTargetCall(principal: Principal, tool: string, rawArgs:
     }
     if (s.late) {
       await db.query("delete from connector_calls where id=$1", [callId]);
+      await settle("UNKNOWN", { reason: "connector_timeout", error: "the computer did not answer in time" });
       await audit(tool, risk, "error", { ...where, reason: "connector_timeout" });
-      return err("connector_timeout", "The computer did not answer in time; the operation may or may not have run. Check before retrying.");
+      return err("connector_timeout", "The computer did not answer in time; the operation may or may not have run. Check before retrying; a retry needs a new approval.",
+        operationId ? { operation_id: operationId, state: "UNKNOWN" } : {});
     }
   }
 }

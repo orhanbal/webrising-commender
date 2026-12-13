@@ -234,6 +234,7 @@ impl Local {
                 paused: Arc::new(AtomicBool::new(false)),
                 search_progress: None,
                 capabilities: self.capabilities,
+                pre_authorized: false,
             },
             action,
         )
