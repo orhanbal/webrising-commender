@@ -16,6 +16,11 @@ import { attach as attachShare, createShare, endShare, listShares } from "./term
 import { z } from "zod";
 import type { PoolClient } from "pg";
 import { consumeApproval } from "./approvals.js";
+import {
+  findByIdempotencyKey, getOperationWithName, listOperations, OperationFailed, operationView, parseListFilter,
+  reconcileOperations, requestHash, stateMessage, validIdempotencyKey, withIdempotencyKey,
+} from "./operations.js";
+import { replayOperation } from "./device-router.js";
 import { authenticateRequest, newApiToken, roleAtLeast, verifyBrowserCsrf, type Principal, type Role } from "./auth.js";
 import {
   authCookies,
@@ -222,6 +227,35 @@ const recoveryPollTimer = setInterval(() => {
 recoveryPollTimer.unref();
 await housekeeping();
 startMailWorker();
+
+// B03 (operations.ts): operations whose answer was lost are asked about —
+// at start (rows a previous process left), when an agent says hello, and
+// every 30 s. Never re-runs anything and never gives an approval back unless
+// NOT_EXECUTED_PROVEN.
+const operationReconcileDeps = {
+  query: (text: string, values?: unknown[]) => db.query(text, values as unknown[]),
+  onlineIds: () => hub.onlineIds(),
+  inflight: () => hub.inflightOperationIds(),
+  status: (deviceId: string, operationId: string) => hub.operationStatus(deviceId, operationId),
+  requestTimeoutMs: hub.timeoutMs,
+};
+let operationReconcileActive = false;
+async function reconcileOperationsNow(deviceId?: string) {
+  if (!deviceId && operationReconcileActive) return;
+  if (!deviceId) operationReconcileActive = true;
+  try {
+    await reconcileOperations(operationReconcileDeps, deviceId);
+  } catch (error) {
+    process.stderr.write(`operation reconciliation failed: ${redact(error instanceof Error ? error.message : error)}\n`);
+  } finally {
+    if (!deviceId) operationReconcileActive = false;
+  }
+}
+hub.onReady = (deviceId) => { void reconcileOperationsNow(deviceId); };
+await reconcileOperationsNow();
+const operationReconcileTimer = setInterval(() => { void reconcileOperationsNow(); },
+  Math.max(1_000, Number(process.env.OPERATIONS_RECONCILE_INTERVAL_MS || 30_000)));
+operationReconcileTimer.unref();
 
 // WECOMMANDER scheduled tasks: every gateway instance runs the scheduler;
 // due tasks are claimed in the database, so each run happens once.
@@ -439,6 +473,13 @@ function securityHeaders() {
       ? { "strict-transport-security": "max-age=31536000" }
       : {}),
   };
+}
+
+/** B03: what a REST caller is told about an approved operation that did not succeed. */
+function operationFields(error: unknown) {
+  if (!(error instanceof OperationFailed)) return {};
+  const state = error.operationState;
+  return { operationId: error.operationId, operationState: state, ...(state === "FAILED" ? {} : { message: stateMessage(state) }) };
 }
 
 /** JSON or CSV (attachment) result of a module route. */
@@ -839,7 +880,15 @@ function wantsEventStream(req: IncomingMessage) {
   return accept.includes("text/event-stream") && !accept.includes("text/html");
 }
 
-const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
+// B03: an app's REST call may carry an Idempotency-Key header; the approved
+// operation it starts is bound to it (operations.ts, DeviceRouter.request).
+const requestHandler = (req: IncomingMessage, res: ServerResponse) => {
+  const header = req.headers["idempotency-key"];
+  const key = validIdempotencyKey(Array.isArray(header) ? header[0] : header);
+  return withIdempotencyKey(key, () => handleRequest(req, res));
+};
+
+const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   try {
     const url = new URL(req.url || "/", publicBaseUrl);
     recordRequest(req.method || "GET", url.pathname, req.headers);
@@ -1088,6 +1137,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
     if (
       req.method === "POST" &&
       (url.pathname === "/internal/relay/request" ||
+        url.pathname === "/internal/relay/operation-status" ||
         url.pathname === "/internal/relay/cancel" ||
         url.pathname === "/internal/relay/disconnect" ||
         url.pathname === "/internal/relay/search-control")
@@ -1134,6 +1184,21 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         return void json(res, 200, { ok: true, accepted });
       }
 
+      // B03: operation_status to a device connected to this relay.
+      if (url.pathname === "/internal/relay/operation-status") {
+        const body = z.object({ deviceId: z.string().uuid(), operationId: z.string().uuid() }).strict().parse(parsed);
+        const owned = await db.query(
+          "select 1 from devices where id=$1 and connected_relay_id=$2 and revoked_at is null limit 1",
+          [body.deviceId, currentNodeId()],
+        );
+        if (!owned.rowCount || !hub.isOnline(body.deviceId)) return void json(res, 409, { ok: false, error: "device-offline" });
+        try {
+          return void json(res, 200, { ok: true, status: await hub.operationStatus(body.deviceId, body.operationId) });
+        } catch (error) {
+          return void json(res, 502, { ok: false, error: redact(error instanceof Error ? error.message : error) });
+        }
+      }
+
       if (url.pathname === "/internal/relay/request") {
         const body = z.object({
           deviceId: z.string().uuid(),
@@ -1144,6 +1209,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
           action: z.unknown(),
           approvalToken: z.string().nullable().optional(),
           undoScope: z.object({ organizationId: z.string().min(1).max(256), actor: z.string().min(1).max(256) }).strict().optional(),
+          operationId: z.string().uuid().optional(),
         }).parse(parsed);
         const action = parseAgentAction(body.action);
         const streamProgress = body.streamProgress === true;
@@ -1165,7 +1231,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
             [body.deviceId, currentNodeId()],
           );
           if (!device.rowCount || !hub.isOnline(body.deviceId)) {
-            return void json(res, 409, { ok: false, error: "device-offline" });
+            return void json(res, 409, { ok: false, error: "device-offline", phase: "not_sent" });
           }
           // Only signed, device-bound native searches may open an NDJSON stream.
           // Each progress frame is already bounded by AgentHub. Backpressure
@@ -1202,6 +1268,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
               body.searchSessionId,
               body.startPaused,
               body.undoScope,
+              body.operationId,
             );
             if (streamProgress) {
               writeFrame({ type: "result", ok: true, data });
@@ -1220,9 +1287,11 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
             }
             return;
           }
+          const phase = (error as { phase?: unknown } | null)?.phase;
           return void json(res, 502, {
             ok: false,
             error: redact(error instanceof Error ? error.message : error),
+            ...(phase === "not_sent" || phase === "agent" ? { phase } : {}),
           });
         } finally {
           if (body.requestId) relayCancellation.release(body.requestId, body.deviceId);
@@ -4760,7 +4829,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         await setStage("failed", null, detail.slice(0, 200));
         line("failed", detail.slice(0, 200));
         await auditControl(principal!, deviceId, "device.update", "high", "error", detail);
-        return void json(res, 422, { ok: false, error: detail, via });
+        return void json(res, 422, { ok: false, error: detail, via, ...operationFields(error) });
       }
     }
 
@@ -4809,7 +4878,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       } catch (error) {
         const detail = redact(error instanceof Error ? error.message : error);
         await auditControl(principal!, deviceId, "app.process_kill", "high", "error", `${label}: ${detail}`);
-        return void json(res, 422, { ok: false, error: detail });
+        return void json(res, 422, { ok: false, error: detail, ...operationFields(error) });
       }
     }
 
@@ -4848,7 +4917,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       } catch (error) {
         const detail = redact(error instanceof Error ? error.message : error);
         if (step?.audit) await auditControl(principal!, deviceId, step.audit, workspaceRisk(step), "error", `${step.label}: ${detail}`);
-        return void json(res, 422, { ok: false, error: detail });
+        return void json(res, 422, { ok: false, error: detail, ...operationFields(error) });
       }
     }
 
@@ -4883,7 +4952,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       } catch (error) {
         const detail = redact(error instanceof Error ? error.message : error);
         if (step.audit) await auditControl(principal!, deviceId, step.audit, "high", "error", `${step.label}: ${detail}`);
-        return void json(res, 422, { ok: false, error: detail });
+        return void json(res, 422, { ok: false, error: detail, ...operationFields(error) });
       }
     }
 
@@ -4921,7 +4990,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       } catch (error) {
         const detail = redact(error instanceof Error ? error.message : error);
         if (step.audit) await auditControl(principal!, deviceId, step.audit, "high", "error", `${step.label}: ${detail}`);
-        return void json(res, 422, { ok: false, error: detail });
+        return void json(res, 422, { ok: false, error: detail, ...operationFields(error) });
       }
     }
 
@@ -5103,7 +5172,7 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         } catch (error) {
           const detail = redact(error instanceof Error ? error.message : error);
           await audited("error", { error: detail.slice(0, 200) });
-          return void json(res, 422, { ok: false, error: detail });
+          return void json(res, 422, { ok: false, error: detail, ...operationFields(error) });
         }
       }
       // SSH: through the computer that reaches the server; the call records the operation.
@@ -5867,6 +5936,24 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
       const neededRole = risk === "low" ? "viewer" : "operator";
       if (!requireRole(principal!, neededRole, res)) return;
 
+      // B03: the same Idempotency-Key again returns that operation (its result
+      // or its state) before the one-use approval is looked at; nothing is sent.
+      const idempotencyHeader = req.headers["idempotency-key"];
+      const idempotencyKey = risk === "high"
+        ? validIdempotencyKey(Array.isArray(idempotencyHeader) ? idempotencyHeader[0] : idempotencyHeader) : null;
+      if (idempotencyKey) {
+        const existing = await findByIdempotencyKey((t, v) => db.query(t, v as unknown[]), orgId, `rest:${idempotencyKey}`);
+        if (existing) {
+          try {
+            const replay = replayOperation(existing, requestHash([principal!.actor, body.deviceId, action]));
+            return void json(res, 200, { ok: true, data: replay.data, operationId: existing.id, replayed: true });
+          } catch (error) {
+            const detail = redact(error instanceof Error ? error.message : error);
+            return void json(res, error instanceof OperationFailed ? 422 : 409,
+              { ok: false, error: detail, replayed: true, ...operationFields(error) });
+          }
+        }
+      }
       if (risk === "high" && !(await consumeApproval(body.approvalToken, body.deviceId, action))) {
         await auditControl(principal!, body.deviceId, `direct.${action.kind}`, risk, "denied", "missing_or_invalid_approval");
         return void json(res, 403, { error: "approval_required", action: action.kind });
@@ -5884,8 +5971,28 @@ const requestHandler = async (req: IncomingMessage, res: ServerResponse) => {
         // reason is in the body. Proxies such as Cloudflare replace 502/504
         // bodies with their own page, which hid messages like "path is
         // outside configured allowed roots" behind a bare "HTTP 502".
-        return void json(res, 422, { ok: false, error: detail });
+        return void json(res, 422, { ok: false, error: detail, ...operationFields(error) });
       }
+    }
+
+    // B03: approved operations and their delivery state (operations.ts). The
+    // apps' İşlemler list; viewer reads, results only for operators and up.
+    if (req.method === "GET" && url.pathname === "/api/operations") {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const filter = parseListFilter(url.searchParams);
+      if ("error" in filter) return void json(res, 400, { error: filter.error });
+      const rows = await listOperations((t, v) => db.query(t, v as unknown[]), principal!.organizationId, filter);
+      return void json(res, 200, { items: rows.map((row) => operationView(row, false)), observedAt: new Date().toISOString() });
+    }
+    const operationMatch = /^\/api\/operations\/([0-9a-f-]{36})$/i.exec(url.pathname);
+    if (req.method === "GET" && operationMatch) {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const row = await getOperationWithName((t, v) => db.query(t, v as unknown[]), principal!.organizationId,
+        operationMatch[1]!.toLowerCase());
+      if (!row) return void json(res, 404, { error: "operation_not_found" });
+      return void json(res, 200, {
+        item: { ...operationView(row, roleAtLeast(principal!, "operator")), message: stateMessage(row.state) },
+      });
     }
 
     // Viewer-safe activity feed: do not expose audit detail, actor or risk metadata.

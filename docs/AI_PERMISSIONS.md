@@ -332,3 +332,27 @@ checks are `unknown`, never escalated. Details from the machine are masked on
 the agent or the person's computer and again on the gateway, at most 300
 characters. Acting on a finding is an ordinary tool call with its usual
 approval.
+
+## Approved operations and their delivery (B03)
+
+An approval (a person's click, an allowlisted command, `full` trust, an app
+button, a scheduled task) lets exactly one operation run once. Each such
+high-risk operation gets an operation id and a state (`GET /api/operations`,
+the `operation_status` MCP tool, the apps' approvals area); see
+[OPERATION_STATE_MACHINE.md](OPERATION_STATE_MACHINE.md). What matters for
+permissions:
+
+- An approval is given back **only** when it is proven that the operation did
+  not run (`NOT_EXECUTED_PROVEN`: it never left the gateway, or the agent
+  confirmed it never saw it and wrote a tombstone so a late copy is refused).
+  Even then nothing runs by itself: the AI or the person calls again.
+- `UNKNOWN` (no answer) and `INTERRUPTED` (the agent restarted mid-run) never
+  give the approval back and are never retried automatically: the operation
+  may have run, so a retry needs a new approval.
+- The agent journals every approved operation (id, approval nonce, kind; no
+  command text) before running it and refuses the same operation id or nonce
+  a second time, also after a restart. If that journal is damaged the agent
+  refuses every new high-risk action (fail closed) until it is repaired, and
+  `policy_info` reports `operationJournal: "corrupt"`; read tools keep working.
+- A repeated call with the same idempotency key returns the first operation's
+  state or result and consumes no approval.

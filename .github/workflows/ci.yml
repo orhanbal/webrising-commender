@@ -409,6 +409,8 @@ jobs:
         run: node gateway/test/native-restart-e2e.mjs content-tampered
       - name: Device-local capabilities (read-only / no-commands) with a real Agent
         run: node gateway/test/device-capabilities-e2e.mjs
+      - name: B03 approved-operation state machine with a real Agent (agent/gateway kill, socket drop, gateway restart, lost answer, idempotency, replay, corrupt journal)
+        run: node gateway/test/operations-e2e.mjs
       - name: Restart gateway with MCP OAuth enabled
         working-directory: gateway
         env:

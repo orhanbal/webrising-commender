@@ -16,6 +16,16 @@ pub enum GatewayMessage {
         approval_token: Option<String>,
         start_paused: Option<bool>,
         undo_scope: Option<UndoScope>,
+        /// B03: the gateway's operation id (UUIDv7) of an approved operation.
+        /// The agent journals it before running and refuses a second copy.
+        #[serde(default)]
+        operation_id: Option<String>,
+    },
+    /// B03: what the operation journal knows of an operation; a never seen
+    /// operation gets a tombstone first, so it can never run later.
+    OperationStatus {
+        request_id: String,
+        operation_id: String,
     },
     Cancel {
         request_id: String,
@@ -374,6 +384,28 @@ pub enum AgentMessage {
     SearchControlAck {
         request_id: String,
         paused: bool,
+    },
+    /// B03: the operation is in the journal (on disk); it is about to run.
+    OperationAccepted {
+        request_id: String,
+        operation_id: String,
+    },
+    /// B03: the operation has started.
+    OperationRunning {
+        request_id: String,
+        operation_id: String,
+    },
+    /// B03: the answer to operation_status.
+    OperationStatus {
+        request_id: String,
+        operation_id: String,
+        /// never_seen | accepted | running | succeeded | failed | interrupted
+        /// | expired; "error" when the journal could not answer (corrupt).
+        state: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        result: Option<Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     Result {
         request_id: String,

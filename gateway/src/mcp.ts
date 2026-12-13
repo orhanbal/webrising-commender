@@ -1,4 +1,9 @@
-import { consumeApprovedRequest, ensureApprovalRequest, restoreUndeliveredApproval, UNDELIVERED_ERRORS } from "./approval-requests.js";
+import { consumeApprovedRequest, ensureApprovalRequest, restoreUndeliveredApproval } from "./approval-requests.js";
+import {
+  findByIdempotencyKey, getOperationWithName, OperationFailed, operationView, requestHash, stateMessage,
+  validIdempotencyKey, type OperationRow,
+} from "./operations.js";
+import { replayOperation } from "./device-router.js";
 import { allowlistMatch } from "./command-allowlist.js";
 import { DC_ALIAS_NAMES, DC_TOOLS, fetchUrl, planEdit, translateAlias } from "./dc-compat.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -79,6 +84,12 @@ export const tools = [
       },
       additionalProperties: false,
     },
+    ...(process.env.MCP_OAUTH_ENABLED === "true" ? { securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }] } : {}),
+  },
+  {
+    name: "operation_status",
+    description: "The state of one approved operation (B03): operation_id from a tool result (operation_id) or an error. state is APPROVED, DISPATCHED, ACCEPTED, RUNNING, SUCCEEDED, FAILED, INTERRUPTED, UNKNOWN, NOT_EXECUTED_PROVEN or DENIED, with deviceId, deviceName, actionKind, summary, error, requestedBy, the times, message (what the state means) and, for operators, the stored result (secrets masked, at most 64 KiB). UNKNOWN and INTERRUPTED mean the operation may have run: check the device; a retry needs a new approval. NOT_EXECUTED_PROVEN means it did not run and the approval is kept. Read-only: nothing runs and nothing is retried.",
+    inputSchema: { type: "object", properties: { operation_id: { type: "string" } }, required: ["operation_id"], additionalProperties: false },
     ...(process.env.MCP_OAUTH_ENABLED === "true" ? { securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }] } : {}),
   },
   {
@@ -342,7 +353,8 @@ export const tools = [
   ...SCHEDULED_TASK_TOOLS,
 ].map((entry) => {
   if (entry.name === "devices_list" || entry.name === "app_errors" || entry.name === "targets_list" || entry.name === "alerts_list" ||
-      entry.name === "incident_context" || entry.name === "metric_history" || entry.name === "endpoint_checks_list" || SCHEDULED_TASK_TOOL_NAMES.has(entry.name)) return entry;
+      entry.name === "incident_context" || entry.name === "metric_history" || entry.name === "endpoint_checks_list" ||
+      entry.name === "operation_status" || SCHEDULED_TASK_TOOL_NAMES.has(entry.name)) return entry;
   if (SSH_CAPABLE.has(entry.name)) {
     // Agent devices and SSH targets: device_id or target (one of them).
     return {
@@ -887,6 +899,19 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
     }));
   }
 
+  if (name === "operation_status") {
+    if (!roleAtLeast(principal, "viewer")) return ok(request.id, toolResult({ error: "forbidden" }, true));
+    const row = await getOperationWithName((text, values) => db.query(text, values as unknown[]), orgId,
+      String(args.operation_id ?? "").toLowerCase());
+    await audit(orgId, principal.actor, row?.device_id ?? null, name, "low", row ? "success" : "error",
+      JSON.stringify(row ? { operationId: row.id, state: row.state } : { error: "operation_not_found" }));
+    if (!row) return ok(request.id, toolResult({ error: "operation_not_found" }, true));
+    return ok(request.id, toolResult({
+      ...operationView(row, roleAtLeast(principal, "operator")),
+      message: stateMessage(row.state),
+    }));
+  }
+
   if (name === "alerts_list") {
     if (!roleAtLeast(principal, "viewer")) return ok(request.id, toolResult({ error: "forbidden" }, true));
     const parsed = listQuerySchema.safeParse({ state: args.state, since: args.since, limit: args.limit });
@@ -1105,6 +1130,18 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
   // full trust, the command allowlist and autonomous mode do not replace it.
   const managed = managedCall();
   const needsApproval = risk === "high" || (managed && risk !== "low");
+  // B03 idempotency: the same key (explicit _meta.idempotencyKey, or the same
+  // JSON-RPC id with the same parameters on the same connection) returns the
+  // operation it started, before any approval is consumed; nothing runs again.
+  const idempotency = needsApproval ? mcpIdempotency(request, principal, deviceId, action) : null;
+  if (idempotency) {
+    const existing = await findByIdempotencyKey((text, values) => db.query(text, values as unknown[]), orgId, idempotency.key);
+    if (existing) {
+      await audit(orgId, principal.actor, deviceId, name, risk, "idempotent_replay",
+        JSON.stringify({ operationId: existing.id, state: existing.state }));
+      return ok(request.id, replayResult(existing, idempotency.hash));
+    }
+  }
   if (!needsApproval && runAs === "root") {
     // A root file write: no per-call approval at this risk level, but the
     // agent only runs a root action with a gateway-signed approval for it.
@@ -1199,34 +1236,113 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
     kind: "start", callId: live.callId, deviceId, tool: name, outcome: null, risk,
     summary: redact(summarizeArgs(args)), durationMs: null, actor: principal.actor, via: currentCall()?.via ?? null,
   });
+  let operationId: string | null = null;
   try {
-    const data = await router.request(deviceId, action, approvalToken,
-      undefined, undefined, undefined, undefined,
-      { organizationId: orgId, actor: principal.actor });
-    await audit(orgId, principal.actor, deviceId, name, risk, "success", redact({ kind: action.kind, runAs }), live);
+    let data: unknown;
+    if (needsApproval && approvalToken) {
+      // B03: an approved operation (operations.ts): journaled by the agent,
+      // reconciled after a lost answer, never re-run automatically.
+      const consumed = consumedRequestId;
+      const done = await router.requestOperation(deviceId, action, approvalToken, {
+        organizationId: orgId,
+        requestedBy: principal.actor,
+        undoScope: { organizationId: orgId, actor: principal.actor },
+        approvalRequestId: consumedRequestId,
+        refundAction: action,
+        idempotencyKey: idempotency?.key ?? null,
+        requestHash: idempotency?.hash ?? null,
+        // The same key won a race: this call sent nothing, its approval goes back.
+        onIdempotentRace: async () => {
+          if (consumed) await restoreUndeliveredApproval(orgId, consumed, action);
+        },
+      });
+      if (done.replayed) {
+        await audit(orgId, principal.actor, deviceId, name, risk, "idempotent_replay",
+          JSON.stringify({ operationId: done.operation.id, state: done.operation.state }), live);
+        return ok(request.id, replayResult(done.operation, idempotency?.hash ?? null));
+      }
+      operationId = done.operation.id;
+      data = done.data;
+    } else {
+      data = await router.request(deviceId, action, approvalToken,
+        undefined, undefined, undefined, undefined,
+        { organizationId: orgId, actor: principal.actor });
+    }
+    await audit(orgId, principal.actor, deviceId, name, risk, "success",
+      redact({ kind: action.kind, runAs, ...(operationId ? { operationId } : {}) }), live);
     if (action.kind === "machine_power") {
       // The watcher follows it from here (went_down, back, timed_out).
       await recordPowerOperation((t, v) => db.query(t, v as unknown[]), { organizationId: orgId, deviceId }, {
         action: action.action, requestedBy: principal.actor, delaySeconds: action.delaySeconds ?? 5, result: data,
       }).catch(() => undefined);
     }
-    return ok(request.id, toolResult(action.kind === "docker_container_logs" ? redactDockerLogs(data)
-      : name === "service_logs" ? maskJournal(data, redactSecrets) : data));
+    const result = toolResult(action.kind === "docker_container_logs" ? redactDockerLogs(data)
+      : name === "service_logs" ? maskJournal(data, redactSecrets) : data);
+    return ok(request.id, operationId ? { ...result, _meta: { operationId } } : result);
   } catch (error) {
-    await audit(orgId, principal.actor, deviceId, name, risk, "error", redact(error instanceof Error ? error.message : error), live);
     const message = error instanceof Error ? error.message : "request_failed";
-    if (consumedRequestId && UNDELIVERED_ERRORS.has(message) &&
-        await restoreUndeliveredApproval(orgId, consumedRequestId, action)) {
-      await audit(orgId, principal.actor, deviceId, name, risk, "approval_restored",
-        JSON.stringify({ approvalRequestId: consumedRequestId, reason: message }));
-      return ok(request.id, toolResult({
-        error: message,
-        approval_request_id: consumedRequestId,
-        message: "The device did not receive the operation; the approval is kept, retry when the device is online.",
-      }, true));
+    if (error instanceof OperationFailed) {
+      const op = error.operation;
+      await audit(orgId, principal.actor, deviceId, name, risk, "error",
+        redact({ error: message, operationId: op.id, state: op.state }), live);
+      if (op.state === "NOT_EXECUTED_PROVEN" && consumedRequestId) {
+        await audit(orgId, principal.actor, deviceId, name, risk, "approval_restored",
+          JSON.stringify({ approvalRequestId: consumedRequestId, reason: message, operationId: op.id }));
+        return ok(request.id, toolResult({
+          error: message,
+          operation_id: op.id,
+          state: op.state,
+          approval_request_id: consumedRequestId,
+          message: "The device did not receive the operation; the approval is kept, retry when the device is online.",
+        }, true));
+      }
+      return ok(request.id, toolResult(operationError(op, message), true));
     }
+    await audit(orgId, principal.actor, deviceId, name, risk, "error", redact(message), live);
     return ok(request.id, toolResult({ error: message }, true));
   }
+}
+
+/** B03: the MCP error for an approved operation that did not succeed. */
+function operationError(op: OperationRow, message: string) {
+  return {
+    error: message,
+    operation_id: op.id,
+    state: op.state,
+    ...(op.state === "FAILED" ? {} : { message: stateMessage(op.state) }),
+  };
+}
+
+/** B03: an idempotent repeat of an MCP call: the stored result or the state; nothing runs. */
+function replayResult(existing: OperationRow, hash: string | null) {
+  try {
+    const replay = replayOperation(existing, hash);
+    return { ...toolResult(replay.data), _meta: { operationId: existing.id, replayed: true } };
+  } catch (error) {
+    if (error instanceof OperationFailed) {
+      return toolResult({ ...operationError(existing, error.message), replayed: true }, true);
+    }
+    return toolResult({ error: "idempotency_key_reused",
+      message: "This idempotency key belongs to a different call; use a new key." }, true);
+  }
+}
+
+/**
+ * B03: the idempotency key of an MCP call that needs an approval: the
+ * client's `_meta.idempotencyKey`, or else the JSON-RPC id with a digest of
+ * the parameters on this connection (bound for 10 minutes, since clients
+ * reuse ids across sessions). The hash binds the key to this exact call.
+ */
+function mcpIdempotency(request: JsonRpcRequest, principal: Principal, deviceId: string, action: AgentAction) {
+  const hash = requestHash([principal.actor, deviceId, action]);
+  const explicit = validIdempotencyKey(request.params?._meta?.idempotencyKey);
+  if (explicit) return { key: `mcp:${explicit}`, hash };
+  if (request.id === undefined || request.id === null) return null;
+  const { _meta: _ignored, ...params } = (request.params ?? {}) as Record<string, unknown>;
+  const digest = createHash("sha256")
+    .update(JSON.stringify([currentCall()?.key ?? principal.actor, request.id, params]))
+    .digest("hex");
+  return { key: `rpc:${digest}`, hash };
 }
 
 async function editBlock(args: any, router: DeviceRouter, principal: Principal) {

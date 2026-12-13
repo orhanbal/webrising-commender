@@ -20,12 +20,14 @@ struct ApprovalClaim {
     nonce: String,
 }
 
+/// Verifies the token for exactly `action` and records its nonce (one use).
+/// Returns the nonce, which the operation journal keeps with the operation.
 pub fn verify(
     token: &str,
     approval_key: &str,
     device_id: &str,
     action: &AgentAction,
-) -> Result<()> {
+) -> Result<String> {
     let (payload, signature) = token
         .split_once('.')
         .ok_or_else(|| anyhow!("invalid approval token format"))?;
@@ -89,7 +91,21 @@ pub fn verify(
     // One approval runs one operation, also on this side: the nonce is
     // written to disk before the operation starts, and a token whose nonce
     // was already used is refused, even after an Agent restart.
-    nonce_journal::record(device_id, &claim.nonce, claim.exp, now)
+    nonce_journal::record(device_id, &claim.nonce, claim.exp, now)?;
+    Ok(claim.nonce)
+}
+
+/// Where the approval nonce journal and the operation journal live.
+pub fn journal_dir() -> Result<std::path::PathBuf> {
+    // Unit tests keep their journals out of the real data directory.
+    #[cfg(test)]
+    let root = std::env::temp_dir().join(format!("wc-approval-nonces-{}", std::process::id()));
+    #[cfg(not(test))]
+    let root = dirs::data_local_dir()
+        .ok_or_else(|| anyhow!("local data directory unavailable"))?
+        .join("webrising-commender")
+        .join("approval-nonces");
+    Ok(root)
 }
 
 mod nonce_journal {
@@ -116,15 +132,7 @@ mod nonce_journal {
         if safe.is_empty() {
             return Err(anyhow!("invalid device id for the approval journal"));
         }
-        // Unit tests keep their journals out of the real data directory.
-        #[cfg(test)]
-        let root = std::env::temp_dir().join(format!("wc-approval-nonces-{}", std::process::id()));
-        #[cfg(not(test))]
-        let root = dirs::data_local_dir()
-            .ok_or_else(|| anyhow!("local data directory unavailable"))?
-            .join("webrising-commender")
-            .join("approval-nonces");
-        Ok(root.join(format!("{safe}.log")))
+        Ok(super::journal_dir()?.join(format!("{safe}.log")))
     }
 
     /// Loads unexpired nonces and rewrites the file without the expired ones.
