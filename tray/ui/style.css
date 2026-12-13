@@ -325,6 +325,8 @@ div.logtext .warn { color: var(--warn); }
 .remconfirm ol { margin: 6px 0; padding-left: 20px; font-size: 12px; }
 .remconfirm ol li { overflow-wrap: anywhere; }
 .remconfirm input { width: 100%; margin: 6px 0; }
+.remremoval { border-color: var(--warn); }
+.remremoval .remtext { margin: 6px 0; }
 .journal { margin-top: 8px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--danger); }
 .journal .row { margin-top: 6px; }
 

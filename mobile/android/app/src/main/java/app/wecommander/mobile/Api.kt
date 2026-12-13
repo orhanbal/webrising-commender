@@ -281,6 +281,25 @@ class Api(base: String, private val token: String? = null) {
     /** İptal: no further step starts (operator). 409 remediation_not_cancellable. */
     fun cancelRemediation(id: String): Remediation = remediationCall(remediationActionPath(id, "cancel"), JSONObject())
 
+    /** AI device-removal proposals: pending and recent, the count, and whether this person may approve (viewer and up). */
+    fun deviceRemovals(): DeviceRemovalPage = parseDeviceRemovalPage(request("GET", DEVICE_REMOVALS_PATH))
+
+    /** One device-removal proposal. 404 removal_not_found. */
+    fun deviceRemoval(id: String): DeviceRemoval =
+        request("GET", deviceRemovalPath(id) ?: throw Error.Http(400, "invalid_request"))
+            .optJSONObject("item")?.let(::parseDeviceRemoval) ?: throw Error.Http(404, "removal_not_found")
+
+    /** "Onayla ve kaldır" (admin, a person only). 409 device_online when the device connected again. */
+    fun approveDeviceRemoval(id: String): DeviceRemoval = removalCall(deviceRemovalActionPath(id, "approve"), JSONObject())
+
+    /** Reddet, with an optional reason (operator, a person only). */
+    fun rejectDeviceRemoval(id: String, reason: String?): DeviceRemoval =
+        removalCall(deviceRemovalActionPath(id, "reject"), deviceRemovalRejectBody(reason))
+
+    private fun removalCall(path: String?, body: JSONObject): DeviceRemoval =
+        request("POST", path ?: throw Error.Http(400, "invalid_request"), body)
+            .optJSONObject("item")?.let(::parseDeviceRemoval) ?: throw Error.Http(502, "bad_response")
+
     private fun remediationCall(path: String?, body: JSONObject): Remediation =
         parseRemediationDetail(request("POST", path ?: throw Error.Http(400, "invalid_request"), body))
             ?: throw Error.Http(502, "bad_response")
@@ -568,6 +587,8 @@ data class Device(
     val supersededBy: String? = null,
     /** An update request waits for this device, offline for more than 10 minutes. */
     val updateOffline: Boolean = false,
+    /** The app came from a store (App Store / Play): the store updates it, so "Güncel" reads "Store'da güncel". */
+    val appStore: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = Device(
@@ -592,6 +613,7 @@ data class Device(
             lastSeenAt = json.optNullable("last_seen_at") ?: json.optNullable("lastSeenAt"),
             supersededBy = json.optNullable("supersededBy"),
             updateOffline = json.optBooleanOrNull("updateOffline") ?: false,
+            appStore = json.optBooleanOrNull("app_store") ?: json.optBooleanOrNull("appStore") ?: false,
         )
     }
 }

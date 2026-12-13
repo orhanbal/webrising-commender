@@ -533,6 +533,37 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
             ? item
             : throw BadReply();
 
+    /// <summary>
+    /// "Eski kaydı kaldır": revokes a device record (admin). From the app the
+    /// server refuses a connected device (409 device_online: "Bu cihaz yeniden
+    /// bağlandı; kaldırılmadı.").
+    /// </summary>
+    public async Task RevokeDeviceAsync(string token, string deviceId, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Post, $"/api/devices/{DeviceGuid(deviceId):D}/revoke", token, new JsonObject(), ct).ConfigureAwait(false);
+
+    /// <summary>
+    /// AI device-removal proposals (Öneriler): open and recent ones, and whether
+    /// this person may approve. A server without the route (404, no code) gives an empty page.
+    /// </summary>
+    public async Task<DeviceRemovalPage> DeviceRemovalsAsync(string token, CancellationToken ct = default)
+    {
+        try
+        {
+            return (await SendAsync(HttpMethod.Get, DeviceRemovals.ListPath, token, null, ct).ConfigureAwait(false)) is JsonObject o
+                ? DeviceRemovals.From(o)
+                : throw BadReply();
+        }
+        catch (GatewayException e) when (e.Status == 404 && e.Code.Length == 0) { return DeviceRemovalPage.Empty; }
+    }
+
+    /// <summary>"Onayla ve kaldır" (admin, a person only). 409 device_online: it connected again and stays.</summary>
+    public async Task ApproveDeviceRemovalAsync(string token, string id, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Post, DeviceRemovals.ActionPath(id, "approve") ?? throw InvalidRequest(), token, new JsonObject(), ct).ConfigureAwait(false);
+
+    /// <summary>"Reddet", with an optional reason (operator, a person only).</summary>
+    public async Task RejectDeviceRemovalAsync(string token, string id, string? reason, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Post, DeviceRemovals.ActionPath(id, "reject") ?? throw InvalidRequest(), token, DeviceRemovals.RejectBody(reason), ct).ConfigureAwait(false);
+
     /// <summary>Öneriler (P6b): the newest AI remediation proposals and how many wait for a decision (viewer and up).</summary>
     public async Task<RemediationPage> RemediationsAsync(string token, CancellationToken ct = default) =>
         (await SendAsync(HttpMethod.Get, Remediations.ListPath(), token, null, ct).ConfigureAwait(false)) is JsonObject o

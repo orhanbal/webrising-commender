@@ -46,3 +46,8 @@ export function notifyRemediation(row: ProposalRow, event: "proposed" | "succeed
 export function pushRemediationState(row: Pick<ProposalRow, "id" | "organization_id" | "state">) {
   void pushApproval(row.organization_id, { type: "remediation", id: row.id, state: row.state });
 }
+
+/** AI device-removal proposals (device-removal.ts): best effort push (id and state only) to the admins' phones. */
+export function pushDeviceRemoval(row: { id: string; organization_id: string; state: string }) {
+  void pushApproval(row.organization_id, { type: "device_removal", id: row.id, state: row.state });
+}

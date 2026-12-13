@@ -27,6 +27,7 @@ mod perms;
 mod power;
 mod procs;
 mod remediations;
+mod removals;
 mod sched;
 mod selfupdate;
 mod services;
@@ -2572,6 +2573,9 @@ fn main() {
             remediations::remediation_reject,
             remediations::remediation_cancel,
             remediations::operation_journal_reset,
+            removals::device_removals_list,
+            removals::device_removal_approve,
+            removals::device_removal_reject,
             services::service_logs,
             perms::permissions_open,
             perms::permissions_check,

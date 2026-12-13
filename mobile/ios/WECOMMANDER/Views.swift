@@ -158,6 +158,10 @@ struct ApprovalsView: View {
             .navigationDestination(item: $model.remediationOpen) { target in
                 PhoneRemediationDetailView(id: target.id, initial: nil)
             }
+            // A tapped device-removal notification.
+            .navigationDestination(isPresented: $model.remediationsListOpen) {
+                PhoneRemediationsView()
+            }
         }
     }
 }

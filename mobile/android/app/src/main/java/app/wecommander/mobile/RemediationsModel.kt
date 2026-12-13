@@ -35,8 +35,21 @@ data class RemediationsState(
     val busy: Boolean = false,
     /** The server's refusal of the last decision, shown on the details. */
     val actionError: String? = null,
+    /** AI device-removal proposals of the organization (pending and recent). */
+    val removals: List<DeviceRemoval> = emptyList(),
+    /** Removal proposals that wait for a decision: added to the count on Onaylar. */
+    val removalsPending: Int = 0,
+    /** This person may "Onayla ve kaldır" (an admin in the app); the button is hidden otherwise. */
+    val canApproveRemovals: Boolean = false,
+    /** The removal proposal whose decision is in flight. */
+    val removalBusy: String? = null,
+    /** The server's refusal of the last removal decision. */
+    val removalError: String? = null,
 ) {
     val shown: List<Remediation> get() = filterRemediations(items, filter)
+
+    /** Everything on Öneriler that waits for a person: the badge. */
+    val totalPending: Int get() = pending + removalsPending
 }
 
 /**
@@ -127,6 +140,54 @@ class RemediationsModel(
                 if (e is Api.Error.Http && e.status == 404 && e.code.isEmpty()) _state.update { it.copy(pending = 0) }
                 if (mine == seq) _state.update { it.copy(loading = false, error = if (it.open) errorFor(e) else it.error) }
             }
+            pollRemovals(api, mine)
+        }
+    }
+
+    /** The device-removal proposals; a gateway without the route shows none. */
+    private suspend fun pollRemovals(api: Api, mine: Int) {
+        try {
+            val page = withContext(Dispatchers.IO) { api.deviceRemovals() }
+            if (mine != seq) return
+            _state.update {
+                it.copy(
+                    removals = page.items,
+                    removalsPending = page.pendingCount,
+                    canApproveRemovals = page.canApprove,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is Api.Error.Unauthorized) unauthorized(e)
+            if (e is Api.Error.Http && e.status == 404 && e.code.isEmpty()) {
+                _state.update { it.copy(removals = emptyList(), removalsPending = 0, canApproveRemovals = false) }
+            }
+        }
+    }
+
+    /** "Onayla ve kaldır", after the confirmation dialog (admin in the app; the server re-checks that the device is offline). */
+    fun approveRemoval(id: String) = decideRemoval(id) { it.approveDeviceRemoval(id) }
+
+    fun rejectRemoval(id: String, reason: String?) = decideRemoval(id) { it.rejectDeviceRemoval(id, reason) }
+
+    private fun decideRemoval(id: String, call: (Api) -> DeviceRemoval) {
+        val api = api() ?: return
+        if (_state.value.removalBusy != null) return
+        _state.update { it.copy(removalBusy = id, removalError = null) }
+        scope.launch {
+            try {
+                val item = withContext(Dispatchers.IO) { call(api) }
+                Notifications.cancelDeviceRemoval(app, id)
+                _state.update { s -> s.copy(removalBusy = null, removals = s.removals.map { if (it.id == item.id) item else it }) }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(removalBusy = null) }
+                throw e
+            } catch (e: Exception) {
+                if (e is Api.Error.Unauthorized) unauthorized(e)
+                _state.update { it.copy(removalBusy = null, removalError = deviceRemovalErrorText(app, e)) }
+            }
+            poll()
         }
     }
 

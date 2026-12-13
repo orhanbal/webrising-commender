@@ -95,6 +95,13 @@ final class AppModel: ObservableObject {
     private var remediationsFetching = false
     /// The states of the last read; nil before the first one after sign-in.
     private var remediationStates: [String: String]?
+    /// Öneriler's list (a tapped device-removal notification).
+    @Published var remediationsListOpen = false
+    /// Of `remediationPending`: the remediation proposals and the AI device-removal proposals (DeviceRemovals).
+    private var proposalPending = 0
+    private var removalPending = 0
+    /// The removal proposals already seen pending; nil before the first read after sign-in.
+    private var removalsKnown: Set<String>?
 
     // Uç noktalar (PhoneEndpointsView.swift): read when the tab opens and every 30 seconds while it is on screen.
     @Published private(set) var endpointChecks: [EndpointCheck] = []
@@ -216,15 +223,29 @@ final class AppModel: ObservableObject {
         remediationsFetching = true
         defer { remediationsFetching = false }
         lastRemediations = Date()
+        if let page = try? await gateway.deviceRemovals(token: token), self.token != nil { noteRemovals(page) }
         guard let list = try? await gateway.remediations(token: token) else { return }
         guard self.token != nil else { return }
         noteRemediations(list)
     }
 
+    /// A read of the device-removal proposals: the count joins Öneriler's and a new one is notified.
+    func noteRemovals(_ page: DeviceRemovalPage) {
+        let now = Date()
+        removalPending = page.pendingCount
+        remediationPending = proposalPending + removalPending
+        let fresh = DeviceRemovals.fresh(known: removalsKnown ?? [], items: page.items, now: now)
+        removalsKnown = Set(page.pending(now: now).map(\.id))
+        if notifications {
+            for item in fresh.prefix(5) { notifier.showDeviceRemoval(item) }
+        }
+    }
+
     /// A read of the whole list (here or on the Öneriler screen): the count follows it and what is new is notified.
     func noteRemediations(_ list: RemediationList) {
         let now = Date()
-        remediationPending = list.pendingCount
+        proposalPending = list.pendingCount
+        remediationPending = proposalPending + removalPending
         let notices = Remediations.notices(known: remediationStates ?? [:], items: list.items, now: now)
         remediationStates = Remediations.states(list.items, now: now)
         if notifications {
@@ -234,8 +255,13 @@ final class AppModel: ObservableObject {
 
     /// A tapped proposal notification: Onaylar opens on that proposal.
     func openRemediation(_ id: String) {
-        guard token != nil, !id.isEmpty else { return }
+        guard token != nil else { return }
         tab = .approvals
+        // No id (a device-removal notification): Öneriler's list, the removals on top.
+        if id.isEmpty {
+            remediationsListOpen = true
+            return
+        }
         remediationOpen = RemediationTarget(id: id)
     }
 
@@ -368,6 +394,10 @@ final class AppModel: ObservableObject {
         operationAttention = 0
         lastOperations = .distantPast
         remediationPending = 0
+        proposalPending = 0
+        removalPending = 0
+        removalsKnown = nil
+        remediationsListOpen = false
         remediationOpen = nil
         lastRemediations = .distantPast
         remediationStates = nil

@@ -50,6 +50,14 @@ class PushService : FirebaseMessagingService() {
                 }
                 Events.changed()
             }
+            // An AI proposal to remove an old, offline device: only its id and state; read it over our own connection.
+            "device_removal" -> {
+                val api = Store(this).api() ?: return
+                val item = runCatching { api.deviceRemoval(id) }.getOrNull()
+                if (item != null && item.pending) Notifications.showDeviceRemoval(this, item)
+                else Notifications.cancelDeviceRemoval(this, id)
+                Events.changed()
+            }
             // Many at once: only how many.
             "alert_digest" -> {
                 val count = message.data["count"]?.toIntOrNull() ?: return

@@ -97,6 +97,10 @@ public sealed class FleetItem
     [JsonPropertyName("powerOperation")] public PowerOperation? PowerOperation { get; set; }
     /// <summary>P6b: "ok" or "corrupt" (a corrupt journal blocks new high-risk actions); null: an older agent or an SSH server.</summary>
     [JsonPropertyName("operationJournal")] public string? OperationJournal { get; set; }
+    /// <summary>An old record of a machine that enrolled again: the newer record's id (docs/DEVICE_IDENTITY.md); null: none.</summary>
+    [JsonPropertyName("supersededBy")] public string? SupersededBy { get; set; }
+    /// <summary>An update request waits for this long-offline device.</summary>
+    [JsonPropertyName("updateOffline")] public bool UpdateOffline { get; set; }
 
     /// <summary>A saved SSH server (no agent: no processes, update, version, ping or network speed).</summary>
     [JsonIgnore] public bool IsSsh => string.Equals(Kind, "ssh", StringComparison.OrdinalIgnoreCase);
@@ -173,12 +177,12 @@ public static class FleetMonitor
     /// update available, online, and not already requested.
     /// </summary>
     public static IReadOnlyList<Device> UpdateCandidates(IEnumerable<Device> devices) =>
-        devices.Where(d => d.RevokedAt is null && d.UpdateAvailable == true && d.Online && string.IsNullOrEmpty(d.UpdateRequestedAt)
+        devices.Where(d => d.RevokedAt is null && d.SupersededBy is null && d.UpdateAvailable == true && d.Online && string.IsNullOrEmpty(d.UpdateRequestedAt)
             && !UpdateProgress.IsRunning(d.Update)).ToList();
 
     /// <summary>"Tümünü güncelle" is offered when two or more devices have an update.</summary>
     public static bool OfferUpdateAll(IEnumerable<Device> devices) =>
-        devices.Count(d => d.RevokedAt is null && d.UpdateAvailable == true && string.IsNullOrEmpty(d.UpdateRequestedAt)
+        devices.Count(d => d.RevokedAt is null && d.SupersededBy is null && d.UpdateAvailable == true && string.IsNullOrEmpty(d.UpdateRequestedAt)
             && !UpdateProgress.IsRunning(d.Update)) >= 2;
 
     /// <summary>The update button is for owner and admin; an unknown role is left to the server (403).</summary>
@@ -462,6 +466,8 @@ public static class RemoteUpdate
     {
         if (string.IsNullOrEmpty(ownDeviceId)) return (RemoteUpdateStep.None, null);
         var own = devices.FirstOrDefault(d => string.Equals(d.Id, ownDeviceId, StringComparison.OrdinalIgnoreCase));
+        // An old record of this machine (docs/DEVICE_IDENTITY.md): its request is not this app's to answer.
+        if (own is not null && !string.IsNullOrEmpty(own.SupersededBy)) return (RemoteUpdateStep.None, null);
         var key = own?.UpdateRequestedAt;
         if (string.IsNullOrEmpty(key) || key == handledKey) return (RemoteUpdateStep.None, key);
         if (packaged) return (RemoteUpdateStep.StoreUpdate, key);

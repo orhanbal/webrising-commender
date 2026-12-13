@@ -72,6 +72,12 @@ final class RemediationsModel: ObservableObject {
     @Published private(set) var working = false
     @Published private(set) var actionError: String?
     @Published private(set) var actionDone: String?
+    /// AI device-removal proposals (DeviceRemovals in CenterCore), shown above the list.
+    @Published private(set) var removals = DeviceRemovalPage.empty
+    /// The removal proposal whose decision is in flight.
+    @Published private(set) var removalWorking: String?
+    @Published private(set) var removalError: String?
+    @Published private(set) var removalDone: String?
 
     private(set) weak var app: AppModel?
     private var timer: Timer?
@@ -135,6 +141,10 @@ final class RemediationsModel: ObservableObject {
             self.error = Remediations.errorText(error)
             loaded = true
         }
+        if let page = try? await app.gateway.deviceRemovals(token: token), mine == generation {
+            removals = page
+            app.noteRemovals(page)
+        }
         // The open detail follows the run (steps and checks move while it runs).
         if let id = selectedId {
             let fresh = items.first(where: { $0.id == id })
@@ -180,6 +190,37 @@ final class RemediationsModel: ObservableObject {
         }
     }
 
+    /// "Onayla ve kaldır", after the confirmation (an admin; the server re-checks that the device is offline).
+    func approveRemoval(_ id: String) {
+        actRemoval(id, done: DeviceRemovals.removedText) { gateway, token in
+            try await gateway.approveDeviceRemoval(token: token, id: id)
+        }
+    }
+
+    func rejectRemoval(_ id: String, reason: String) {
+        actRemoval(id, done: DeviceRemovals.rejectedText) { gateway, token in
+            try await gateway.rejectDeviceRemoval(token: token, id: id, reason: reason)
+        }
+    }
+
+    private func actRemoval(_ id: String, done: String,
+                            _ call: @escaping (GatewayClient, String) async throws -> DeviceRemovalItem) {
+        guard let app, let token = app.token, removalWorking == nil else { return }
+        removalWorking = id
+        removalError = nil
+        removalDone = nil
+        Task {
+            do {
+                _ = try await call(app.gateway, token)
+                removalDone = done
+            } catch {
+                removalError = DeviceRemovals.errorText(error)
+            }
+            removalWorking = nil
+            await load()
+        }
+    }
+
     private func act(_ id: String, done: String,
                      _ call: @escaping (GatewayClient, String) async throws -> RemediationProposal) {
         guard let app, let token = app.token, !working else { return }
@@ -216,6 +257,7 @@ struct RemediationsView: View {
             if let error = model.error {
                 ServerNotice(title: nil, text: error, kind: .error, actionTitle: L.t("Yenile"), action: { model.refresh() })
             }
+            DeviceRemovalsSection(model: model)
             HSplitView {
                 list.frame(minWidth: 320, idealWidth: 400)
                 RemediationDetailView(model: model).frame(minWidth: 340, maxWidth: .infinity)
@@ -275,6 +317,82 @@ struct RemediationsView: View {
             }
             .listStyle(.inset)
         }
+    }
+}
+
+/// Pending AI device-removal proposals above the list: the device, when it was last seen and
+/// the AI's reason, "Onayla ve kaldır" (admins only, after a confirmation) and "Reddet".
+private struct DeviceRemovalsSection: View {
+    @ObservedObject var model: RemediationsModel
+    @State private var approveAsk: DeviceRemovalItem?
+    @State private var rejecting: String?
+    @State private var reason = ""
+
+    var body: some View {
+        let pending = model.removals.pending(now: model.now)
+        if !pending.isEmpty || model.removalDone != nil || model.removalError != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                if !pending.isEmpty {
+                    Text(DeviceRemovals.sectionTitle).font(.headline)
+                }
+                if let error = model.removalError {
+                    Text(error).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                } else if let done = model.removalDone {
+                    Text(done).font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(pending) { item in row(item) }
+            }
+            .alert(approveAsk.map(DeviceRemovals.confirmTitle) ?? "", isPresented: Binding(
+                get: { approveAsk != nil }, set: { if !$0 { approveAsk = nil } }), presenting: approveAsk) { item in
+                Button(DeviceRemovals.approveButton, role: .destructive) { model.approveRemoval(item.id); approveAsk = nil }
+                Button(L.t("Vazgeç"), role: .cancel) { approveAsk = nil }
+            } message: { _ in
+                Text(DeviceRemovals.confirmText)
+            }
+        }
+    }
+
+    private func row(_ item: DeviceRemovalItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                RemediationBadge(text: Remediations.stateText("PROPOSED"), tone: .warning)
+                Text(item.name).fontWeight(.medium).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(item.online ? L.t("Çevrimiçi") : DeviceRemovals.lastSeenText(item, now: model.now))
+                    .font(.caption).foregroundStyle(item.online ? .orange : .secondary)
+            }
+            if !item.reason.isEmpty {
+                Text(item.reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            if rejecting == item.id {
+                HStack {
+                    TextField(L.t("Gerekçe (isteğe bağlı)"), text: $reason).textFieldStyle(.roundedBorder)
+                    Button(L.t("Evet, reddet")) {
+                        model.rejectRemoval(item.id, reason: reason)
+                        rejecting = nil
+                        reason = ""
+                    }
+                    .buttonStyle(.borderedProminent).tint(.red)
+                    Button(L.t("Vazgeç")) { rejecting = nil; reason = "" }
+                }
+            } else {
+                HStack {
+                    if model.removals.canApprove {
+                        Button(DeviceRemovals.approveButton) { approveAsk = item }
+                            .buttonStyle(.borderedProminent).tint(.red)
+                    }
+                    Button(DeviceRemovals.rejectButton) { rejecting = item.id; reason = "" }
+                    if model.removalWorking == item.id { ProgressView().controlSize(.small) }
+                    if !model.removals.canApprove {
+                        Text(DeviceRemovals.adminOnlyText).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .disabled(model.removalWorking != nil)
+        .padding(10)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.5)))
     }
 }
 

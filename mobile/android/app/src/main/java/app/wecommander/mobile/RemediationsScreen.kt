@@ -184,6 +184,8 @@ fun RemediationsScreen(
     model: RemediationsModel,
     onApprove: (Remediation) -> Unit,
     onAlert: (String) -> Unit,
+    /** "Onayla ve kaldır" after its confirmation dialog (MainActivity adds the fingerprint check). */
+    onApproveRemoval: (DeviceRemoval) -> Unit = { model.approveRemoval(it.id) },
 ) {
     if (state.detailsId != null) {
         RemediationDetailsScreen(state, modifier, model, onApprove, onAlert)
@@ -226,10 +228,24 @@ fun RemediationsScreen(
                     contentPadding = PaddingValues(RemediationsGap),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val removals = state.removals.filter { it.pending }
+                    if (removals.isNotEmpty()) {
+                        item(key = "removals-title") {
+                            Text(stringResource(R.string.removals_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        }
+                        state.removalError?.let { error ->
+                            item(key = "removals-error") { Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                        }
+                        items(removals, key = { "removal-" + it.id }) { removal ->
+                            DeviceRemovalCard(removal, state.canApproveRemovals, state.removalBusy, onApproveRemoval) { reason ->
+                                model.rejectRemoval(removal.id, reason)
+                            }
+                        }
+                    }
                     state.error?.let { error ->
                         item { Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                     }
-                    if (state.loaded && shown.isEmpty()) {
+                    if (state.loaded && shown.isEmpty() && !(state.items.isEmpty() && removals.isNotEmpty())) {
                         item {
                             Text(
                                 stringResource(if (state.items.isEmpty()) R.string.remediations_empty else R.string.remediations_empty_filter),
@@ -244,6 +260,95 @@ fun RemediationsScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * A pending AI proposal to remove an old device record: the device, when it was last seen and
+ * the AI's reason. "Onayla ve kaldır" (admins only, after a confirmation) and "Reddet".
+ */
+@Composable
+private fun DeviceRemovalCard(
+    item: DeviceRemoval,
+    canApprove: Boolean,
+    busy: String?,
+    onApprove: (DeviceRemoval) -> Unit,
+    onReject: (String?) -> Unit,
+) {
+    var confirmApprove by remember { mutableStateOf(false) }
+    var confirmReject by remember { mutableStateOf(false) }
+    var reason by remember { mutableStateOf("") }
+    val name = item.title ?: stringResource(R.string.unknown_device)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        border = BorderStroke(1.dp, OperationOrange),
+    ) {
+        Column(Modifier.padding(RemediationsGap), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(
+                    item.hostname?.takeIf { it != item.title },
+                    item.platform,
+                    when {
+                        item.online -> stringResource(R.string.removals_online_now)
+                        item.lastSeenAt != null -> stringResource(R.string.removals_last_seen, remediationTime(item.lastSeenAt))
+                        else -> stringResource(R.string.removals_never_seen)
+                    },
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium, color = if (item.online) Brand.Warning else muted,
+            )
+            if (item.reason.isNotEmpty()) Text(stringResource(R.string.removals_reason, item.reason), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                listOfNotNull(
+                    item.createdBy.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.remediations_proposed_by, it) },
+                    remediationTime(item.createdAt),
+                    stringResource(R.string.remediations_approve_by, remediationTime(item.expiresAt)),
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            val working = busy == item.id
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (canApprove) {
+                    Button(onClick = { confirmApprove = true }, enabled = busy == null) { Text(stringResource(R.string.removals_approve)) }
+                }
+                OutlinedButton(onClick = { reason = ""; confirmReject = true }, enabled = busy == null) { Text(stringResource(R.string.removals_reject)) }
+                if (working) CircularProgressIndicator(Modifier.padding(start = 4.dp), strokeWidth = 2.dp)
+            }
+            if (!canApprove) Text(stringResource(R.string.removals_admin_only), style = MaterialTheme.typography.labelMedium, color = muted)
+        }
+    }
+    if (confirmApprove) {
+        AlertDialog(
+            onDismissRequest = { confirmApprove = false },
+            title = { Text(stringResource(R.string.removals_confirm_title, name)) },
+            text = { Text(stringResource(R.string.removals_confirm_body)) },
+            confirmButton = {
+                TextButton(onClick = { confirmApprove = false; onApprove(item) }) {
+                    Text(stringResource(R.string.removals_approve), color = Brand.Danger)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmApprove = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    if (confirmReject) {
+        AlertDialog(
+            onDismissRequest = { confirmReject = false },
+            title = { Text(stringResource(R.string.removals_confirm_reject_title, name)) },
+            text = {
+                OutlinedTextField(
+                    reason, { reason = it.take(REMEDIATION_REASON_MAX) },
+                    label = { Text(stringResource(R.string.remediations_reason_optional)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmReject = false; onReject(reason.ifBlank { null }) }) { Text(stringResource(R.string.removals_reject)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmReject = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 }
 

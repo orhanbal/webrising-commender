@@ -26,6 +26,12 @@ final class PhoneRemediationsModel: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var loading = false
     @Published var filter = RemediationFilter.all
+    /// AI device-removal proposals (DeviceRemovals in CenterCore), shown above the list.
+    @Published private(set) var removals = DeviceRemovalPage.empty
+    /// The removal proposal whose decision is in flight.
+    @Published private(set) var removalWorking: String?
+    @Published private(set) var removalError: String?
+    @Published private(set) var removalDone: String?
 
     private weak var app: AppModel?
     private var generation = 0
@@ -57,6 +63,41 @@ final class PhoneRemediationsModel: ObservableObject {
             self.error = Remediations.errorText(error)
             loaded = true
         }
+        if let page = try? await app.gateway.deviceRemovals(token: token), mine == generation {
+            removals = page
+            app.noteRemovals(page)
+        }
+    }
+
+    /// "Onayla ve kaldır" after the confirmation (and Face ID when that setting is on).
+    func approveRemoval(_ item: DeviceRemovalItem) async {
+        guard let app else { return }
+        if app.confirmWithBiometrics, !(await Biometrics.confirm(DeviceRemovals.confirmTitle(item))) { return }
+        await actRemoval(item.id, done: DeviceRemovals.removedText) { gateway, token in
+            try await gateway.approveDeviceRemoval(token: token, id: item.id)
+        }
+    }
+
+    func rejectRemoval(_ id: String, reason: String) async {
+        await actRemoval(id, done: DeviceRemovals.rejectedText) { gateway, token in
+            try await gateway.rejectDeviceRemoval(token: token, id: id, reason: reason)
+        }
+    }
+
+    private func actRemoval(_ id: String, done: String,
+                            _ call: (GatewayClient, String) async throws -> DeviceRemovalItem) async {
+        guard let app, let token = app.token, removalWorking == nil else { return }
+        removalWorking = id
+        removalError = nil
+        removalDone = nil
+        do {
+            _ = try await call(app.gateway, token)
+            removalDone = done
+        } catch {
+            removalError = DeviceRemovals.errorText(error)
+        }
+        removalWorking = nil
+        await load()
     }
 }
 
@@ -135,6 +176,7 @@ struct PhoneRemediationsView: View {
                 Text(L.t("Yapay zekânın önerdiği düzeltmeler. Sen adımları görüp onaylamadan hiçbiri çalışmaz; cihaz tam yetkide olsa bile."))
             }
             .brandRow()
+            PhoneDeviceRemovalsSection(model: model, now: now)
             let shown = model.shown(now: now)
             if !model.loaded {
                 HStack(spacing: 8) { ProgressView(); Text(L.t("Yükleniyor…")).foregroundStyle(.secondary) }
@@ -173,6 +215,85 @@ struct PhoneRemediationsView: View {
                 try? await Task.sleep(nanoseconds: UInt64(Remediations.refreshEvery * 2 * 1_000_000_000))
             }
         }
+    }
+}
+
+/// Pending AI device-removal proposals: the device, when it was last seen and the AI's reason,
+/// "Onayla ve kaldır" (admins only, after a confirmation) and "Reddet".
+private struct PhoneDeviceRemovalsSection: View {
+    @ObservedObject var model: PhoneRemediationsModel
+    let now: Date
+    @State private var approveAsk: DeviceRemovalItem?
+    @State private var rejectAsk: DeviceRemovalItem?
+    @State private var reason = ""
+
+    var body: some View {
+        let pending = model.removals.pending(now: now)
+        if !pending.isEmpty || model.removalError != nil || model.removalDone != nil {
+            Section {
+                if let error = model.removalError {
+                    Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+                        .brandRow()
+                } else if let done = model.removalDone {
+                    Text(done).font(.footnote).foregroundStyle(.secondary).brandRow()
+                }
+                ForEach(pending) { item in
+                    row(item).brandRow()
+                }
+            } header: {
+                if !pending.isEmpty { Text(DeviceRemovals.sectionTitle) }
+            } footer: {
+                if !pending.isEmpty && !model.removals.canApprove { Text(DeviceRemovals.adminOnlyText) }
+            }
+            .alert(approveAsk.map(DeviceRemovals.confirmTitle) ?? "", isPresented: Binding(
+                get: { approveAsk != nil }, set: { if !$0 { approveAsk = nil } }), presenting: approveAsk) { item in
+                Button(DeviceRemovals.approveButton, role: .destructive) {
+                    approveAsk = nil
+                    Task { await model.approveRemoval(item) }
+                }
+                Button(L.t("Vazgeç"), role: .cancel) { approveAsk = nil }
+            } message: { _ in
+                Text(DeviceRemovals.confirmText)
+            }
+            .alert(rejectAsk.map { L.f("{0} için kaldırma önerisi reddedilsin mi?", $0.name) } ?? "", isPresented: Binding(
+                get: { rejectAsk != nil }, set: { if !$0 { rejectAsk = nil } }), presenting: rejectAsk) { item in
+                TextField(L.t("Gerekçe (isteğe bağlı)"), text: $reason)
+                Button(DeviceRemovals.rejectButton, role: .destructive) {
+                    let text = reason
+                    reason = ""
+                    rejectAsk = nil
+                    Task { await model.rejectRemoval(item.id, reason: text) }
+                }
+                Button(L.t("Vazgeç"), role: .cancel) { reason = ""; rejectAsk = nil }
+            } message: { _ in
+                Text(L.t("Öneri reddedilir; cihaz kaldırılmaz."))
+            }
+        }
+    }
+
+    private func row(_ item: DeviceRemovalItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(item.name).font(.headline).lineLimit(1)
+                Spacer(minLength: 4)
+                if model.removalWorking == item.id { ProgressView() }
+            }
+            Text(item.online ? L.t("Çevrimiçi") : DeviceRemovals.lastSeenText(item, now: now))
+                .font(.caption).foregroundStyle(item.online ? Brand.warning : .secondary)
+            if !item.reason.isEmpty {
+                Text(item.reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                if model.removals.canApprove {
+                    Button(DeviceRemovals.approveButton, role: .destructive) { approveAsk = item }
+                        .buttonStyle(.borderedProminent).tint(.red)
+                }
+                Button(DeviceRemovals.rejectButton) { reason = ""; rejectAsk = item }
+                    .buttonStyle(.bordered)
+            }
+            .disabled(model.removalWorking != nil)
+        }
+        .padding(.vertical, 4)
     }
 }
 

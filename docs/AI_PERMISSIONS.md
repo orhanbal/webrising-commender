@@ -461,3 +461,24 @@ trust keeps affecting only today's single tool calls. In detail
 - Resetting a corrupt operation journal is likewise a person's click in an app
   (`POST /api/devices/:id/operation-journal/reset`), never an AI tool, never
   allowlisted and never automatic under `full` trust.
+
+## AI device removals always need an admin
+
+An AI client can propose removing a stale device record with
+`device_remove_propose {deviceId, reason}` and follow it with
+`device_remove_status {proposalId}`; it never removes anything itself
+([DEVICE_IDENTITY.md](DEVICE_IDENTITY.md#ai-device-removal-proposals)):
+
+- Only a device of the caller's workspace that is not revoked and not
+  connected: offline for more than 10 minutes, or listed with `supersededBy`.
+  A connected device is refused (`device_online`). One open proposal per
+  device; it expires after 7 days.
+- Only a person approves: `POST /api/device-removals/:id/approve` from a
+  signed-in session or a Center token with a user, admin or higher. An OAuth
+  (AI) client, an API token or the control key gets
+  `403 human_approval_required`; there is no MCP tool to approve. Rejecting
+  (`POST /api/device-removals/:id/reject {reason?}`) needs operator.
+- On approval the gateway checks again that the device is offline
+  (`409 device_online` otherwise, and the proposal keeps waiting), then revokes
+  it with the normal revoke path (`device.revoke` in the audit log, with the
+  proposal id).

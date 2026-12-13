@@ -58,6 +58,12 @@ public sealed class Device
     [JsonPropertyName("update")] public DeviceUpdate? Update { get; set; }
     /// <summary>P6b: "ok" or "corrupt" (Core/Remediations.cs OperationJournal); null: an older agent or not known.</summary>
     [JsonPropertyName("operationJournal")] public string? OperationJournal { get; set; }
+    /// <summary>An old record of a machine that enrolled again: the newer record's id (docs/DEVICE_IDENTITY.md); null: none.</summary>
+    [JsonPropertyName("supersededBy")] public string? SupersededBy { get; set; }
+    /// <summary>An update request waits for this long-offline device ("Çevrimdışı — güncelleme bağlanınca yapılacak").</summary>
+    [JsonPropertyName("updateOffline")] public bool UpdateOffline { get; set; }
+    /// <summary>The WECOMMANDER app on that computer came from the Microsoft Store (update_available then follows the Store).</summary>
+    [JsonPropertyName("app_store")] public bool AppStore { get; set; }
 }
 
 public sealed class AutonomyItem

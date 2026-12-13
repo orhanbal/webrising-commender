@@ -20,7 +20,10 @@ export type PushMessage =
   | { type: "alert_digest"; id: string; count: number }
   // P6b remediation proposals: only the proposal id and its state; the
   // phone reads /api/remediations/:id (PROPOSED: waits for a decision).
-  | { type: "remediation"; id: string; state: string };
+  | { type: "remediation"; id: string; state: string }
+  // AI device-removal proposals (device-removal.ts): the proposal id and its
+  // state; the phone reads /api/device-removals.
+  | { type: "device_removal"; id: string; state: string };
 
 type Query = <T = Record<string, unknown>>(text: string, values?: unknown[]) => Promise<{ rows: T[]; rowCount: number | null }>;
 
@@ -128,7 +131,7 @@ export function fcmBody(token: string, message: PushMessage, now: number) {
     data.status = message.status;
   } else if (message.type === "alert") {
     data.state = message.state;
-  } else if (message.type === "remediation") {
+  } else if (message.type === "remediation" || message.type === "device_removal") {
     data.state = message.state;
   } else if (message.type === "alert_digest") {
     data.count = String(message.count);

@@ -756,6 +756,11 @@ public enum FleetUpdate {
         }
     }
 
+    /// The muted button of an up-to-date device: "Store'da güncel" for a store copy (the store updates it), else "Güncel".
+    public static func upToDateText(_ device: Device) -> String {
+        device.appStore ? L.t("Store'da güncel") : L.t("Güncel")
+    }
+
     public static func confirmText(_ name: String) -> String {
         L.f("{0} güncellensin mi? Cihazdaki WECOMMANDER kısa bir süre yeniden başlayacak.", name)
     }

@@ -1261,6 +1261,28 @@ export async function migrate() {
       on devices(organization_id,machine_key)
       where machine_key is not null and revoked_at is null;
 
+    -- An AI's proposal to remove an offline device record (device-removal.ts).
+    -- Nothing is removed until an admin approves it in an app; one open
+    -- proposal per device.
+    create table if not exists device_removal_proposals (
+      id uuid primary key,
+      organization_id uuid not null references organizations(id) on delete cascade,
+      device_id uuid not null references devices(id) on delete cascade,
+      created_by text not null,
+      reason text not null check (char_length(reason) between 1 and 1000),
+      state text not null check (state in ('PROPOSED','REMOVED','REJECTED','EXPIRED')),
+      decided_by text,
+      decided_at timestamptz,
+      decision_reason text,
+      expires_at timestamptz not null default now() + interval '7 days',
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    );
+    create unique index if not exists device_removal_proposals_open_idx
+      on device_removal_proposals(device_id) where state='PROPOSED';
+    create index if not exists device_removal_proposals_org_created_idx
+      on device_removal_proposals(organization_id,created_at desc);
+
     insert into organizations(name)
       select 'Self Hosted'
       where not exists(select 1 from organizations);
@@ -1397,6 +1419,9 @@ export async function housekeeping() {
   await db.query("delete from operations where finished_at < now() - interval '90 days'");
   // P6b remediation proposals: 180 days (open ones are expired or settled long before).
   await db.query("delete from remediation_proposals where created_at < now() - interval '180 days'");
+  // AI device-removal proposals: expire after 7 days, kept 180 days.
+  await db.query("update device_removal_proposals set state='EXPIRED', updated_at=now() where state='PROPOSED' and expires_at<=now()");
+  await db.query("delete from device_removal_proposals where created_at < now() - interval '180 days'");
   await db.query("update operations set refund_action=null where refund_action is not null and created_at < now() - interval '15 minutes'");
   // Endpoint checks (P5b): results 7 days.
   await db.query("delete from endpoint_results where at < now() - interval '7 days'");

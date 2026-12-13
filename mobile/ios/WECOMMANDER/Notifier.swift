@@ -78,6 +78,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.add(UNNotificationRequest(identifier: "remediation:" + notice.id + ":" + notice.state, content: content, trigger: nil))
     }
 
+    /// An AI proposal to remove an old, offline device; a tap opens Öneriler, where it is decided.
+    func showDeviceRemoval(_ item: DeviceRemovalItem) {
+        let content = UNMutableNotificationContent()
+        content.title = DeviceRemovals.notificationTitle(item)
+        content.body = item.reason
+        content.sound = .default
+        // An empty remediation id: Öneriler's list, the removals on top.
+        content.userInfo = ["remediation": ""]
+        content.threadIdentifier = "remediations"
+        center.add(UNNotificationRequest(identifier: "device-removal:" + item.id, content: content, trigger: nil))
+    }
+
     func showPlain(_ title: String, _ body: String) {
         let content = UNMutableNotificationContent()
         content.title = title
@@ -111,7 +123,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             return
         }
         // This app's notice ({remediation: id}) or, once Apple push is set up, the gateway's {type: "remediation", id, state}.
-        if let id = info["remediation"] as? String ?? (info["type"] as? String == "remediation" ? info["id"] as? String : nil) {
+        // A device-removal push ({type: "device_removal", id, state}) opens Öneriler's list.
+        if let id = info["remediation"] as? String ?? (info["type"] as? String == "remediation" ? info["id"] as? String : nil)
+            ?? (info["type"] as? String == "device_removal" ? "" : nil) {
             await onOpenRemediation?(id)
             return
         }

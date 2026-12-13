@@ -116,7 +116,10 @@ import {
   listView as remediationListItem, parseListFilter as parseRemediationFilter, pendingCount as remediationPendingCount,
   rejectProposal, RemediationWorker, SCHEDULED_RUN_WAIT_MS,
 } from "./remediation.js";
-import { auditRemediation, notifyRemediation, pushRemediationState, remediationQuery } from "./remediation-runtime.js";
+import { auditRemediation, notifyRemediation, pushDeviceRemoval, pushRemediationState, remediationQuery } from "./remediation-runtime.js";
+import {
+  approveRemoval, getRemoval, listRemovals, pendingRemovals, rejectRemoval, removalView, settleRemovedDevice,
+} from "./device-removal.js";
 import { principalUserId } from "./ssh-connector.js";
 
 const host = process.env.HOST || "0.0.0.0";
@@ -710,6 +713,23 @@ async function ownSshTargets(principal: Principal) {
     [principal.organizationId, principal.userId, CONNECTOR_ONLINE_SECONDS],
   );
   return rows.rows.map((r) => ({ ...r, root_capable: r.sudo === "sudoers", trust_level: r.trust }));
+}
+
+/**
+ * The one revoke path (POST /api/devices/:id/revoke, an approved AI device
+ * removal): marks the record revoked, drops its connection, settles open
+ * removal proposals and writes `device.revoke`. Null when there is no such device.
+ */
+async function revokeDevice(principal: Principal, deviceId: string, detail: Record<string, unknown> | null) {
+  const revoked = await db.query(
+    "update devices set revoked_at=coalesce(revoked_at,now()) where id=$1 and organization_id=$2 returning id,revoked_at",
+    [deviceId, principal.organizationId],
+  );
+  if (!revoked.rowCount) return null;
+  await deviceRouter.disconnect(deviceId);
+  await settleRemovedDevice(remediationQuery, principal.organizationId, deviceId, principal.actor).catch(() => undefined);
+  await auditControl(principal, deviceId, "device.revoke", "high", "success", detail ? JSON.stringify(detail) : "");
+  return revoked.rows[0] as { id: string; revoked_at: Date };
 }
 
 async function auditControl(
@@ -5817,22 +5837,16 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (req.method === "POST" && revokeMatch) {
       if (!requireRole(principal!, "admin", res)) return;
       const deviceId = revokeMatch[1]!;
-      const orgId = principal!.organizationId;
       // From an app (center token) only a record that is not connected: the
       // apps offer it for an old record of a re-enrolled machine. The web
       // dashboard (browser session) and API tokens may revoke any device.
       if (principal!.authKind === "center" && (await deviceRouter.isOnline(deviceId))) {
         return void json(res, 409, { error: "device_online" });
       }
-      const revoked = await db.query(
-        "update devices set revoked_at=coalesce(revoked_at,now()) where id=$1 and organization_id=$2 returning id,revoked_at",
-        [deviceId, orgId],
-      );
-      if (!revoked.rowCount) return void json(res, 404, { error: "device_not_found" });
-      await deviceRouter.disconnect(deviceId);
-      await auditControl(principal!, deviceId, "device.revoke", "high", "success",
-        principal!.authKind === "center" ? JSON.stringify({ via: "app" }) : "");
-      return void json(res, 200, { ok: true, item: revoked.rows[0] });
+      const revoked = await revokeDevice(principal!, deviceId,
+        principal!.authKind === "center" ? { via: "app" } : null);
+      if (!revoked) return void json(res, 404, { error: "device_not_found" });
+      return void json(res, 200, { ok: true, item: revoked });
     }
 
     // Per-device allowlist of routine commands that skip per-call approval.
@@ -6216,6 +6230,57 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (op === "approve") remediationWorker.kick(id);
       } else if (out.status === 403 || out.status === 409) {
         await auditControl(principal!, null, `remediation.${op}`, "high", "denied",
+          JSON.stringify({ proposalId: id, error: (out.body as { error?: string })?.error ?? "denied",
+            ...(out.status === 403 && !humanApprover(principal!) ? { authKind: principal!.authKind } : {}) }));
+      }
+      return void json(res, out.status, out.body);
+    }
+
+    // AI device-removal proposals (device-removal.ts): the apps' Öneriler list
+    // (viewer) and the decision. Approve: an admin person in an app (never an
+    // MCP/OAuth client or API token); the device must still be offline.
+    if (req.method === "GET" && url.pathname === "/api/device-removals") {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const orgId = principal!.organizationId;
+      const rows = await listRemovals(remediationQuery, orgId);
+      const online = await deviceRouter.onlineStatuses([...new Set(rows.map((r) => r.device_id))]);
+      return void json(res, 200, {
+        items: rows.map((row) => removalView(row, online.has(row.device_id))),
+        pendingCount: await pendingRemovals(remediationQuery, orgId),
+        // Whether this person may approve (admin, in an app); the apps hide "Onayla ve kaldır" otherwise.
+        canApprove: humanApprover(principal!) && roleAtLeast(principal!, "admin"),
+        observedAt: new Date().toISOString(),
+      });
+    }
+    const removalMatch = /^\/api\/device-removals\/([0-9a-f-]{36})(?:\/(approve|reject))?$/i.exec(url.pathname);
+    if (removalMatch && req.method === "GET" && !removalMatch[2]) {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const row = await getRemoval(remediationQuery, principal!.organizationId, removalMatch[1]!);
+      if (!row) return void json(res, 404, { error: "removal_not_found" });
+      return void json(res, 200, { item: removalView(row, await deviceRouter.isOnline(row.device_id)) });
+    }
+    if (removalMatch && req.method === "POST" && removalMatch[2]) {
+      const id = removalMatch[1]!.toLowerCase();
+      const op = removalMatch[2]!.toLowerCase() as "approve" | "reject";
+      let body: unknown = {};
+      try {
+        body = await readJson(req);
+      } catch {
+        return void json(res, 400, { error: "invalid_request" });
+      }
+      const out = op === "approve"
+        ? await approveRemoval(principal!, id, {
+          query: remediationQuery,
+          isOnline: (deviceId) => deviceRouter.isOnline(deviceId),
+          revoke: async (p, deviceId, detail) => Boolean(await revokeDevice(p, deviceId, detail)),
+        })
+        : await rejectRemoval(principal!, id, body, remediationQuery);
+      if (out.status === 200 && out.row) {
+        await auditControl(principal!, out.row.device_id, `device_removal.${op}`, "high", "success",
+          JSON.stringify({ proposalId: id, state: out.row.state }));
+        pushDeviceRemoval(out.row);
+      } else if (out.status === 403 || out.status === 409) {
+        await auditControl(principal!, null, `device_removal.${op}`, "high", "denied",
           JSON.stringify({ proposalId: id, error: (out.body as { error?: string })?.error ?? "denied",
             ...(out.status === 403 && !humanApprover(principal!) ? { authKind: principal!.authKind } : {}) }));
       }

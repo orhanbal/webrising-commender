@@ -807,5 +807,7 @@
  "Bilgisayar yeni kaydıyla bağlı; bu eski kayıt bir günden uzun süredir çevrimdışı. Kaldırınca eski kaydın erişimi iptal edilir (geçmişi denetim kaydında kalır). Bilgisayarın kendisi etkilenmez.": "L’ordinateur est connecté sous son enregistrement plus récent ; cet ancien enregistrement est hors ligne depuis plus d’un jour. Le supprimer révoque l’ancien enregistrement (son historique reste dans le journal d’audit). L’ordinateur lui-même n’est pas concerné.",
  "Eski kayıt kaldırıldı.": "L’ancien enregistrement a été supprimé.",
  "Çevrimdışı — güncelleme bağlanınca yapılacak": "Hors ligne — la mise à jour se fera à la connexion",
- "Bu cihaz yeniden bağlandı; kaldırılmadı.": "Cet appareil est de nouveau connecté ; il n’a pas été supprimé."
+ "Bu cihaz yeniden bağlandı; kaldırılmadı.": "Cet appareil est de nouveau connecté ; il n’a pas été supprimé.",
+ "{0} için kaldırma önerisi reddedilsin mi?": "Refuser la proposition de retirer {0} ?",
+ "Öneri reddedilir; cihaz kaldırılmaz.": "La proposition est refusée ; l’appareil n’est pas retiré."
 }
