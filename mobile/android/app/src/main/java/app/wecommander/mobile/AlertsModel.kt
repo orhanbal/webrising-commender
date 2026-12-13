@@ -163,6 +163,20 @@ class AlertsModel(
         loadDetails()
     }
 
+    /** Opens an alert known only by its id (a proposal's linked alert): reads it first. */
+    fun openDetailsById(id: String, onFailed: (String) -> Unit) {
+        val api = api() ?: return
+        scope.launch {
+            try {
+                val item = io { api.alert(id) }
+                if (item != null) openDetails(item) else onFailed(app.getString(R.string.remediations_alert_not_found))
+            } catch (e: Exception) {
+                if (e is Api.Error.Unauthorized) unauthorized(e)
+                onFailed(errorText(app, e))
+            }
+        }
+    }
+
     fun closeDetails() {
         detailsSeq++
         _state.update { it.copy(detailsFor = null, details = null, detailsLoading = false, detailsError = null) }

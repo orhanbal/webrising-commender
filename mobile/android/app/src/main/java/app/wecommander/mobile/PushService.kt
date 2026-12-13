@@ -37,6 +37,19 @@ class PushService : FirebaseMessagingService() {
                 if (item != null) Notifications.showAlert(this, item)
                 Events.changed()
             }
+            // An AI remediation proposal (P6b): only its id and state; read it over our own connection.
+            "remediation" -> {
+                val api = Store(this).api() ?: return
+                val item = runCatching { api.remediation(id) }.getOrNull()
+                if (item != null) when (item.state) {
+                    RemediationState.PROPOSED, RemediationState.SUCCEEDED, RemediationState.FAILED,
+                    RemediationState.PARTIAL, RemediationState.VERIFY_FAILED,
+                    -> Notifications.showRemediation(this, item)
+                    // Approved (it runs now), decided elsewhere, expired or cancelled: the waiting notification goes away.
+                    else -> Notifications.cancelRemediation(this, id)
+                }
+                Events.changed()
+            }
             // Many at once: only how many.
             "alert_digest" -> {
                 val count = message.data["count"]?.toIntOrNull() ?: return

@@ -398,6 +398,20 @@ public sealed partial class ServersWindow
 
     private bool _powerDialogOpen;
 
+    /// <summary>"Günlüğü sıfırla" on a card: confirm, reset, and say what happened in the page's message bar.</summary>
+    private async Task ResetJournal(string deviceId, string deviceName)
+    {
+        if (_powerDialogOpen || Content?.XamlRoot is null || deviceId.Length == 0) return;
+        _powerDialogOpen = true;
+        try
+        {
+            if (await JournalResetUi.ConfirmAndResetAsync(Content.XamlRoot, d => ShowDialog(d), deviceId, deviceName) is not { } r) return;
+            Show(r.Text, r.Ok ? InfoBarSeverity.Success : InfoBarSeverity.Error);
+        }
+        finally { _powerDialogOpen = false; }
+        await MonitorRefresh(_monitorVisit);
+    }
+
     private sealed class MonitorCard
     {
         private readonly ServersWindow _owner;
@@ -458,6 +472,8 @@ public sealed partial class ServersWindow
         private readonly MenuFlyoutSeparator _powerSeparator = new() { Visibility = Visibility.Collapsed };
         // "Yeniden başlatılıyor…", "Geri geldi (açılış 12:03)", "15 dk içinde dönmedi" (red), "Kapatıldı".
         private readonly TextBlock _power = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        // P6b: "İşlem günlüğü bozuk" with "Günlüğü sıfırla" (agent devices whose journal is corrupt).
+        private readonly StackPanel _journal = new() { Visibility = Visibility.Collapsed };
         // "…": the card's menu (Yapay zekâ yetkileri, for devices and SSH servers alike); also on right click.
         private readonly Button _more = new() { Padding = new Thickness(6, 2, 6, 3), VerticalAlignment = VerticalAlignment.Center };
         private string _id = "", _deviceName = "";
@@ -631,6 +647,8 @@ public sealed partial class ServersWindow
             content.Children.Add(_os);
             content.Children.Add(_error);
             content.Children.Add(_power);
+            _journal.Children.Add(JournalResetUi.Warning(() => _owner.ResetJournal(_id, _deviceName)));
+            content.Children.Add(_journal);
             content.Children.Add(_meters);
             foreach (var line in _gpuLines) _gpus.Children.Add(line);
             content.Children.Add(_gpus);
@@ -737,6 +755,7 @@ public sealed partial class ServersWindow
                 : item.PowerOperation?.State == "back" ? new SolidColorBrush(FleetSuccess) : new SolidColorBrush(FleetWarning);
             _power.FontWeight = MachinePower.IsCritical(item.PowerOperation) ? FontWeights.SemiBold : FontWeights.Normal;
             _power.Visibility = _power.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _journal.Visibility = !ssh && OperationJournal.IsCorrupt(item.OperationJournal) ? Visibility.Visible : Visibility.Collapsed;
             _dot.Fill = status switch
             {
                 FleetStatus.Online => new SolidColorBrush(FleetSuccess),

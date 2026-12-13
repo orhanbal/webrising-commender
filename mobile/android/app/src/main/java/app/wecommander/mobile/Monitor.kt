@@ -133,6 +133,8 @@ data class FleetItem(
     val canPower: Boolean = false,
     /** The restart or shutdown the gateway follows for this card; null: none to show. */
     val powerOperation: PowerOperation? = null,
+    /** P6b: "ok" or "corrupt" (a corrupt journal blocks new high-risk actions); null: an older agent or an SSH server. */
+    val operationJournal: String? = null,
 ) {
     val isSsh: Boolean get() = kind == FleetKind.Ssh
 
@@ -157,6 +159,7 @@ data class FleetItem(
                 canEndProcesses = json.optBooleanOrNull("canEndProcesses") ?: false,
                 canPower = json.optBooleanOrNull("canPower") ?: false,
                 powerOperation = json.optJSONObject("powerOperation")?.let { runCatching { PowerOperation.from(it) }.getOrNull() },
+                operationJournal = json.optNullable("operationJournal"),
             )
         }
     }

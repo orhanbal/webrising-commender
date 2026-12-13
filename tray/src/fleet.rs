@@ -206,6 +206,9 @@ pub struct FleetItem {
     pub error: Option<String>,
     /// A remote update running or just finished.
     pub update: Option<UpdateProgress>,
+    /// The agent's operation journal (P6b): "ok" or "corrupt"; None for an
+    /// older agent or an SSH server.
+    pub operation_journal: Option<String>,
 }
 
 impl FleetItem {

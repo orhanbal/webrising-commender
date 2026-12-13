@@ -16,6 +16,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var onDecision: ((String, Bool) async -> Void)?
     /// A tapped alert notification: open Alarmlar.
     var onOpenAlerts: (() async -> Void)?
+    /// A tapped remediation proposal notification: Onaylar opens on it (PhoneRemediationsView.swift).
+    var onOpenRemediation: ((String) async -> Void)?
 
     override init() {
         super.init()
@@ -61,6 +63,21 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.add(UNNotificationRequest(identifier: "alert:" + item.id, content: content, trigger: nil))
     }
 
+    /// A new remediation proposal waiting for a decision, or the end of one; a tap opens it. Only the
+    /// title: the steps are read and approved in the app.
+    func showRemediation(_ notice: RemediationNotice) {
+        let content = UNMutableNotificationContent()
+        content.title = notice.title
+        content.body = notice.body
+        if notice.kind == .proposed {
+            content.sound = .default
+            content.interruptionLevel = .timeSensitive
+        }
+        content.userInfo = ["remediation": notice.id]
+        content.threadIdentifier = "remediations"
+        center.add(UNNotificationRequest(identifier: "remediation:" + notice.id + ":" + notice.state, content: content, trigger: nil))
+    }
+
     func showPlain(_ title: String, _ body: String) {
         let content = UNMutableNotificationContent()
         content.title = title
@@ -88,8 +105,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         -> UNNotificationPresentationOptions { [.banner, .sound, .list] }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if response.notification.request.content.userInfo["alert"] != nil {
+        let info = response.notification.request.content.userInfo
+        if info["alert"] != nil {
             await onOpenAlerts?()
+            return
+        }
+        // This app's notice ({remediation: id}) or, once Apple push is set up, the gateway's {type: "remediation", id, state}.
+        if let id = info["remediation"] as? String ?? (info["type"] as? String == "remediation" ? info["id"] as? String : nil) {
+            await onOpenRemediation?(id)
             return
         }
         guard let id = response.notification.request.content.userInfo["id"] as? String else { return }

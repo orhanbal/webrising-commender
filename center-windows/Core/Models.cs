@@ -56,6 +56,8 @@ public sealed class Device
     [JsonPropertyName("update_requested_at")] public string? UpdateRequestedAt { get; set; }
     /// <summary>The running or just finished update with its stage and percent (Core/LiveProgress.cs); null: none.</summary>
     [JsonPropertyName("update")] public DeviceUpdate? Update { get; set; }
+    /// <summary>P6b: "ok" or "corrupt" (Core/Remediations.cs OperationJournal); null: an older agent or not known.</summary>
+    [JsonPropertyName("operationJournal")] public string? OperationJournal { get; set; }
 }
 
 public sealed class AutonomyItem

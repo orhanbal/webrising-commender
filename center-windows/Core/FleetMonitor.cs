@@ -95,6 +95,8 @@ public sealed class FleetItem
     [JsonPropertyName("canPower")] public bool? CanPower { get; set; }
     /// <summary>The restart or shutdown the gateway follows for this card (null: none to show).</summary>
     [JsonPropertyName("powerOperation")] public PowerOperation? PowerOperation { get; set; }
+    /// <summary>P6b: "ok" or "corrupt" (a corrupt journal blocks new high-risk actions); null: an older agent or an SSH server.</summary>
+    [JsonPropertyName("operationJournal")] public string? OperationJournal { get; set; }
 
     /// <summary>A saved SSH server (no agent: no processes, update, version, ping or network speed).</summary>
     [JsonIgnore] public bool IsSsh => string.Equals(Kind, "ssh", StringComparison.OrdinalIgnoreCase);

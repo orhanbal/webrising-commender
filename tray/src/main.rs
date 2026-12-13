@@ -25,6 +25,7 @@ mod oplog;
 mod perms;
 mod power;
 mod procs;
+mod remediations;
 mod sched;
 mod selfupdate;
 mod services;
@@ -2542,6 +2543,12 @@ fn main() {
             history::metric_history,
             operations::operations_list,
             operations::operation_detail,
+            remediations::remediations_list,
+            remediations::remediation_detail,
+            remediations::remediation_approve,
+            remediations::remediation_reject,
+            remediations::remediation_cancel,
+            remediations::operation_journal_reset,
             services::service_logs,
             perms::permissions_open,
             perms::permissions_check,

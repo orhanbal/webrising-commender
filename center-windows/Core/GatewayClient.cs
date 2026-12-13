@@ -533,6 +533,48 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
             ? item
             : throw BadReply();
 
+    /// <summary>Öneriler (P6b): the newest AI remediation proposals and how many wait for a decision (viewer and up).</summary>
+    public async Task<RemediationPage> RemediationsAsync(string token, CancellationToken ct = default) =>
+        (await SendAsync(HttpMethod.Get, Remediations.ListPath(), token, null, ct).ConfigureAwait(false)) is JsonObject o
+            ? Remediations.From(o)
+            : throw BadReply();
+
+    /// <summary>One proposal with its steps, checks, results and stepsHash. 404 remediation_not_found.</summary>
+    public async Task<RemediationItem> RemediationAsync(string token, string id, CancellationToken ct = default) =>
+        await RemediationCallAsync(HttpMethod.Get, Remediations.ItemPath(id), token, null, ct).ConfigureAwait(false);
+
+    /// <summary>
+    /// Onayla: sends back the stepsHash of <paramref name="seen"/>, the detail the
+    /// person looked at (admin, a person only). 409 steps_hash_mismatch when the
+    /// steps changed, remediation_expired, remediation_not_pending.
+    /// </summary>
+    public async Task<RemediationItem> ApproveRemediationAsync(string token, RemediationItem seen, CancellationToken ct = default) =>
+        await RemediationCallAsync(HttpMethod.Post, Remediations.ActionPath(seen.Id, "approve"), token,
+            Remediations.ApproveBody(seen) ?? throw InvalidRequest(), ct).ConfigureAwait(false);
+
+    /// <summary>Reddet, with an optional reason (operator, a person only).</summary>
+    public async Task<RemediationItem> RejectRemediationAsync(string token, string id, string? reason, CancellationToken ct = default) =>
+        await RemediationCallAsync(HttpMethod.Post, Remediations.ActionPath(id, "reject"), token, Remediations.RejectBody(reason), ct).ConfigureAwait(false);
+
+    /// <summary>İptal: no further step starts (operator). 409 remediation_not_cancellable.</summary>
+    public async Task<RemediationItem> CancelRemediationAsync(string token, string id, CancellationToken ct = default) =>
+        await RemediationCallAsync(HttpMethod.Post, Remediations.ActionPath(id, "cancel"), token, new JsonObject(), ct).ConfigureAwait(false);
+
+    private async Task<RemediationItem> RemediationCallAsync(HttpMethod method, string? path, string token, object? body, CancellationToken ct) =>
+        (await SendAsync(method, path ?? throw InvalidRequest(), token, body, ct).ConfigureAwait(false)) is JsonObject o
+        && Remediations.Detail(o) is { } item
+            ? item
+            : throw BadReply();
+
+    /// <summary>
+    /// "Günlüğü sıfırla" (P6b): moves the corrupt operation journal aside and starts
+    /// a fresh one (operator, a person only). 409 agent_update_required, device_offline,
+    /// journal_not_corrupt; 422 with the agent's error. Returns where the old file went.
+    /// </summary>
+    public async Task<string?> ResetOperationJournalAsync(string token, string deviceId, CancellationToken ct = default) =>
+        (await SendAsync(HttpMethod.Post, OperationJournal.ResetPath(deviceId) ?? throw InvalidRequest(), token, new JsonObject(), ct).ConfigureAwait(false))?["movedTo"] is JsonValue v
+        && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
+
     /// <summary>"Onayla": someone is on it (changes nothing on the machine). 409 already_resolved.</summary>
     public async Task<AlertItem> AcknowledgeAlertAsync(string token, string id, CancellationToken ct = default) =>
         Read<AlertItem>(await SendAsync(HttpMethod.Post, $"/api/alerts/{Uuid(id)}/acknowledge", token, new { }, ct).ConfigureAwait(false));

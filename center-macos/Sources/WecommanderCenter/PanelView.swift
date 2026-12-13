@@ -176,8 +176,9 @@ private struct SignedInView: View {
         VStack(alignment: .leading, spacing: 10) {
             Picker("", selection: $tab) {
                 ForEach(Tab.allCases) { t in
-                    // Onaylar counts the pending requests and the operations that need attention (İşlemler).
-                    let count = model.pending.count + model.operationAttention
+                    // Onaylar counts the pending requests, the remediation proposals waiting for a decision
+                    // (Öneriler) and the operations that need attention (İşlemler).
+                    let count = model.pending.count + model.remediationPending + model.operationAttention
                     Text(t == .approvals && count > 0 ? L.f("Onaylar ({0})", count) : L.t(t.rawValue)).tag(t)
                 }
             }
@@ -200,6 +201,7 @@ private struct ApprovalsView: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            RemediationsEntry(model: model)
             OperationsEntry(model: model)
             if model.pending.isEmpty {
                 VStack(spacing: 8) {
@@ -213,6 +215,30 @@ private struct ApprovalsView: View {
                 ApprovalCard(model: model, item: item)
             }
         }
+    }
+}
+
+/// Öneriler: the AI's remediation proposals (RemediationsWindow.swift), with the count of those
+/// waiting for a decision. Nothing in a proposal runs until it is approved there.
+private struct RemediationsEntry: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let pending = model.remediationPending
+        HStack(spacing: 8) {
+            WCIcon(.ai, size: 15).foregroundStyle(pending > 0 ? Color.accentColor : Color.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(pending > 0 ? L.f("Öneriler ({0})", pending) : L.t("Öneriler")).font(.callout.weight(.semibold))
+                Text(pending > 0 ? L.f("{0} düzeltme önerisi onayını bekliyor.", pending)
+                                 : L.t("Yapay zekânın önerdiği düzeltmeler; sen onaylamadan çalışmaz."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Button(L.t("Aç")) { RemediationsWindows.show(app: model) }.controlSize(.small)
+        }
+        .padding(10)
+        .background((pending > 0 ? Color.accentColor : Color.primary).opacity(pending > 0 ? 0.10 : 0.04),
+                    in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -397,19 +423,24 @@ private struct DevicesView: View {
                 Text(L.t("Henüz cihaz yok.")).font(.callout).foregroundStyle(.secondary)
             }
             ForEach(model.devices) { d in
-                HStack(spacing: 10) {
-                    Circle().fill(d.online ? Color.green : Color.secondary.opacity(0.4)).frame(width: 8, height: 8)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(d.name).font(.callout.weight(.medium))
-                        Text([d.platform ?? "", d.online ? L.t("çevrimiçi") : L.t("çevrimdışı"), Texts.trustLabel(d.trustLevel),
-                              d.runAs == "root" ? "root" : "", d.safetyNet == false ? L.t("güvenlik ağı kapalı") : ""]
-                                .filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Circle().fill(d.online ? Color.green : Color.secondary.opacity(0.4)).frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(d.name).font(.callout.weight(.medium))
+                            Text([d.platform ?? "", d.online ? L.t("çevrimiçi") : L.t("çevrimdışı"), Texts.trustLabel(d.trustLevel),
+                                  d.runAs == "root" ? "root" : "", d.safetyNet == false ? L.t("güvenlik ağı kapalı") : ""]
+                                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        // AI permissions (trust, run as, safety net, allowed commands) in their own window; widening asks for the password.
+                        Button(L.t("Yapay zekâ yetkileri")) { model.openDevicePermissions(d) }
+                            .buttonStyle(.link).font(.caption)
                     }
-                    Spacer()
-                    // AI permissions (trust, run as, safety net, allowed commands) in their own window; widening asks for the password.
-                    Button(L.t("Yapay zekâ yetkileri")) { model.openDevicePermissions(d) }
-                        .buttonStyle(.link).font(.caption)
+                    if Remediations.journalCorrupt(d.operationJournal) {
+                        OperationJournalWarning(app: model, deviceId: d.id, deviceName: d.name)
+                    }
                 }
                 .padding(8)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))

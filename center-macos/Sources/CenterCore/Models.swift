@@ -86,9 +86,11 @@ public struct Device: Decodable, Identifiable, Equatable {
     public let updateRequestedAt: String?
     /// The progress of a remote update (UpdateProgress.swift); nil when there is nothing to show.
     public let update: DeviceUpdateProgress?
+    /// The agent's operation journal (P6b): "ok" or "corrupt"; nil for an older agent (Remediations.swift).
+    public let operationJournal: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, platform, online, hostname
+        case id, name, platform, online, hostname, operationJournal
         case agentVersion = "agent_version"
         case updateAvailable = "update_available"
         case updateVia = "update_via"
@@ -124,6 +126,7 @@ public struct Device: Decodable, Identifiable, Equatable {
         updateVia = try? c.decodeIfPresent(String.self, forKey: .updateVia)
         updateRequestedAt = try? c.decodeIfPresent(String.self, forKey: .updateRequestedAt)
         update = try? c.decodeIfPresent(DeviceUpdateProgress.self, forKey: .update)
+        operationJournal = try? c.decodeIfPresent(String.self, forKey: .operationJournal)
     }
 }
 

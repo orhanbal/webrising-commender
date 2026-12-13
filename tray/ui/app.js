@@ -150,6 +150,7 @@ function renderDevices() {
          d.trustLevel === "full" ? `otonom (${until(d.trustFullUntil)})` : d.trustLevel === "strict" ? "sıkı" : "standart"]
           .filter(Boolean).join(" · ")),
       actionRow([...(d.online ? deviceButtons(d) : []), permsButton({ kind: "device", id: d.id, name: d.name })]),
+      journalNode(d),
       updateControls(d, progressFor(d.id))))));
 }
 
@@ -440,6 +441,8 @@ function monitorCard(c) {
     permsButton({ kind: "device", id: c.id, name: c.name }),
     ...powerButtons(c, "device")]);
   if (actions) body.push(actions);
+  const journalWarning = journalNode({ id: c.id, name: c.name, operationJournal: c.operationJournal || device.operationJournal });
+  if (journalWarning) body.push(journalWarning);
   return el("li", { class: "item mon" }, head, ...body,
     updateControls(Object.assign({ id: c.id, name: c.name, online: c.online }, device), progressFor(c.id, c.updateView)));
 }
@@ -953,7 +956,7 @@ function closeProcs() {
 
 // A device screen (Süreçler, Konteynerler, Servisler, Ağ ve güvenlik, Geçmiş, Terminal, Dosyalar, Yapay zekâ yetkileri) takes the whole panel; only
 // one is open at a time.
-const SCREENS = ["procScreen", "ctrScreen", "svcScreen", "netScreen", "histScreen", "termScreen", "fileScreen", "permScreen", "opsScreen"];
+const SCREENS = ["procScreen", "ctrScreen", "svcScreen", "netScreen", "histScreen", "termScreen", "fileScreen", "permScreen", "opsScreen", "remScreen"];
 
 function enterScreen(id) {
   if (id !== "procScreen") closeProcs();
@@ -965,6 +968,7 @@ function enterScreen(id) {
   if (id !== "fileScreen") closeFiles();
   if (id !== "permScreen") closePerms();
   if (id !== "opsScreen") closeOps();
+  if (id !== "remScreen") closeRem();
   document.querySelector(".tabs").hidden = true;
   for (const panel of document.querySelectorAll(".tab")) panel.hidden = true;
   for (const screen of SCREENS) $(screen).hidden = screen !== id;
@@ -1899,6 +1903,331 @@ setInterval(() => { if (!document.hidden) refreshOpsBadge(); }, 30000);
 function opsButton(subject) {
   return el("button", { class: "mini", title: "Bu cihazda onayla çalışan yüksek riskli işlemler ve cihaza ulaşıp ulaşmadıkları.",
     onclick: () => openOps(subject) }, "İşlemler");
+}
+
+// ---- Öneriler (remediations.rs): the AI's remediation proposals ----
+// Opened from Onaylar. Pending ones come first; the chips filter. Onayla first lists every step
+// (rem.confirm keeps the proposal as it was shown) and then sends that proposal's stepsHash, so the
+// server refuses it if the steps are not those; Reddet takes an optional reason; İptal stops an
+// approved or running proposal before its next step. Read every 5 s while on screen (not while a
+// confirmation is open). Nothing runs without Onayla, also on a device with full trust.
+const rem = { filter: "all", view: null, error: null, loading: false, gen: 0, timer: null,
+  detailId: null, detail: null, detailError: null, confirm: null, reason: "", working: false, notice: null, badge: 0 };
+const REM_FINAL = new Set(["REJECTED", "EXPIRED", "CANCELLED", "SUCCEEDED", "FAILED", "PARTIAL", "VERIFY_FAILED"]);
+
+function remOpen() { return !$("remScreen").hidden; }
+
+function openRem(id) {
+  rem.view = null; rem.error = null; rem.filter = "all"; rem.working = false;
+  rem.detailId = id || null; rem.detail = null; rem.detailError = null; rem.confirm = null; rem.notice = null;
+  enterScreen("remScreen");
+  renderRem();
+  if (rem.detailId) loadRemDetail(); else loadRem();
+  clearInterval(rem.timer);
+  rem.timer = setInterval(() => {
+    if (!remOpen() || document.hidden || rem.working || rem.confirm) return;
+    if (!rem.detailId) loadRem();
+    else if (!rem.detail || !REM_FINAL.has(rem.detail.state)) loadRemDetail();
+  }, 5000);
+}
+
+function closeRem() {
+  clearInterval(rem.timer);
+  rem.timer = null;
+  if (!remOpen()) return;
+  rem.view = null; rem.error = null; rem.loading = false; rem.gen += 1;
+  rem.detailId = null; rem.detail = null; rem.detailError = null; rem.confirm = null; rem.notice = null;
+  leaveScreen("remScreen");
+}
+
+// Esc and ← close a confirmation first, then the detail, then the screen.
+function remBack() {
+  if (rem.confirm) { rem.confirm = null; renderRem(); return; }
+  if (rem.detailId) {
+    rem.detailId = null; rem.detail = null; rem.detailError = null; rem.notice = null;
+    renderRem(); loadRem(); return;
+  }
+  closeRem();
+}
+
+async function loadRem() {
+  if (!remOpen()) return;
+  rem.gen += 1;
+  const gen = rem.gen;
+  rem.loading = true;
+  renderRem();
+  try {
+    const view = await invoke("remediations_list", { filter: rem.filter });
+    if (rem.gen === gen) { rem.view = view; rem.error = null; setRemBadge(view.pendingBadge); }
+  } catch (error) {
+    if (rem.gen === gen) rem.error = errorText(error);
+  }
+  if (rem.gen !== gen) return;
+  rem.loading = false;
+  renderRem();
+}
+
+async function loadRemDetail() {
+  const id = rem.detailId;
+  if (!id) return;
+  rem.loading = true;
+  renderRem();
+  try {
+    const detail = await invoke("remediation_detail", { id });
+    if (rem.detailId === id) { rem.detail = detail; rem.detailError = null; }
+  } catch (error) {
+    if (rem.detailId === id) rem.detailError = errorText(error);
+  }
+  rem.loading = false;
+  renderRem();
+}
+
+function showRemDetail(id) {
+  rem.detailId = id; rem.detail = null; rem.detailError = null; rem.confirm = null; rem.notice = null;
+  renderRem();
+  loadRemDetail();
+}
+
+function remPill(text, tone) {
+  return el("span", { class: "pill " + (tone || "muted") }, text);
+}
+
+function renderRem() {
+  if (!remOpen()) return;
+  const v = rem.view;
+  $("remRefresh").disabled = rem.loading || rem.working;
+  const counts = (v && v.counts) || {};
+  for (const b of document.querySelectorAll("#remChips .chip")) {
+    const on = b.dataset.filter === rem.filter;
+    const n = counts[b.dataset.filter];
+    b.textContent = b.dataset.label + (b.dataset.filter !== "all" && n ? ` (${n})` : "");
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  }
+  const detail = !!rem.detailId;
+  $("remTitle").textContent = detail ? "Öneri" : "Öneriler";
+  $("remChips").hidden = detail;
+  $("remList").hidden = detail;
+  $("remDetail").hidden = !detail;
+  const error = detail ? rem.detailError : rem.error;
+  $("remError").hidden = !error;
+  $("remError").textContent = error || "";
+  if (detail) {
+    $("remStatus").textContent = rem.loading && !rem.detail ? "Okunuyor…" : "";
+    renderRemDetail();
+    return;
+  }
+  $("remStatus").textContent = rem.loading && !v ? "Okunuyor…"
+    : v && !v.rows.length ? (counts.all ? "Bu filtrede öneri yok." : "Henüz düzeltme önerisi yok.") : "";
+  $("remList").replaceChildren(...(v ? v.rows : []).map((r) => el("li", {
+    class: "item remrow", tabindex: "0", role: "button", title: "Ayrıntılar",
+    onclick: () => showRemDetail(r.id),
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showRemDetail(r.id); } },
+  },
+    el("div", { class: "meta" }, remPill(r.stateText, r.tone), el("strong", { class: "ellipsis" }, r.title), el("span", { class: "time" }, r.time)),
+    el("div", { class: "small muted ellipsis" }, r.target, " · ", el("span", { class: "pill " + r.riskTone }, r.riskText),
+      r.createdBy ? " · " + r.createdBy : ""),
+    r.expiry ? el("div", { class: "small", style: "color: var(--accent)" }, r.expiry) : null,
+    r.warning ? el("div", { class: "small warntext" }, "⚠ " + r.warning) : null)));
+}
+
+function renderRemDetail() {
+  const d = rem.detail;
+  if (!d) { $("remDetail").replaceChildren(); return; }
+  const nodes = [
+    el("div", { class: "meta" }, remPill(d.stateText, d.tone), remPill(d.riskText, d.riskTone)),
+    el("div", { class: "remtitle" }, d.title),
+  ];
+  if (d.warning) {
+    nodes.push(el("div", { class: d.warningKind === "danger" ? "error" : d.warningKind === "warn" ? "banner" : "small muted" },
+      (d.warningKind === "info" ? "" : "⚠ ") + d.warning));
+  }
+  if (rem.notice) nodes.push(noticeNode(rem.notice));
+  const actions = remActions(d);
+  if (actions) nodes.push(actions);
+  const fields = el("dl", { class: "opsfields" });
+  for (const f of d.fields) fields.append(el("dt", {}, f.label), el("dd", { class: f.mono ? "mono" : "" }, f.value));
+  nodes.push(fields);
+  if (d.alertId) {
+    nodes.push(el("div", { class: "row small" }, "Bağlı alarm: ", el("code", {}, d.alertId.slice(0, 8)),
+      el("button", { class: "mini", onclick: () => { closeRem(); selectTab("alerts"); } }, "Alarmlar'da aç")));
+  }
+  if (d.diagnosis) nodes.push(el("div", { class: "remsection" }, "Teşhis"), el("p", { class: "remtext" }, d.diagnosis));
+  if (d.steps.length) {
+    nodes.push(el("div", { class: "remsection" }, "Adımlar"));
+    for (const s of d.steps) {
+      nodes.push(el("div", { class: "remstep" },
+        el("div", { class: "meta" }, el("strong", {}, `${s.number}. ${s.toolText}`),
+          s.resultText ? remPill(s.resultText, s.resultTone) : remPill(s.riskText, s.riskTone)),
+        s.args.length ? el("code", {}, s.args.join("\n")) : null,
+        s.why ? el("div", { class: "small muted" }, "Neden: " + s.why) : null,
+        s.error ? el("div", { class: "small dangertext" }, s.error) : null,
+        s.warning ? el("div", { class: "small warntext" }, "⚠ " + s.warning) : null));
+    }
+  }
+  if (d.verify.length) {
+    nodes.push(el("div", { class: "remsection" }, "Doğrulama"));
+    if (d.waitText) nodes.push(el("div", { class: "small muted" }, d.waitText));
+    for (const c of d.verify) {
+      nodes.push(el("div", { class: "remcheck" },
+        el("div", { class: "meta" }, el("strong", { class: "small" }, c.text),
+          c.ok == null ? null : remPill(c.ok ? "Geçti" : "Geçmedi", c.ok ? "ok" : "danger")),
+        c.args ? el("code", {}, c.args) : null,
+        c.expect ? el("div", { class: "small muted" }, c.expect) : null,
+        c.observed ? el("div", { class: "small " + (c.ok === false ? "dangertext" : "muted") }, c.observed) : null));
+    }
+  }
+  if (d.message) nodes.push(el("p", { class: "small muted" }, d.message));
+  $("remDetail").replaceChildren(...nodes);
+}
+
+function remActions(d) {
+  if (rem.confirm && rem.confirm.id === d.id) return remConfirmNode(rem.confirm);
+  if (d.roleNote) return el("p", { class: "small muted" }, d.roleNote);
+  const buttons = [];
+  if (d.canReject) {
+    buttons.push(el("button", { class: "primary", disabled: rem.working || !d.canApprove,
+      title: "Önce her adımı gösterir; onaylarsan yalnız bu adımlar çalışır.",
+      // The confirmation keeps this proposal as shown: its steps and its stepsHash.
+      onclick: () => { rem.confirm = { kind: "approve", id: d.id, hash: d.stepsHash, shown: d }; renderRem(); } }, "Onayla"));
+    buttons.push(el("button", { disabled: rem.working,
+      onclick: () => { rem.confirm = { kind: "reject", id: d.id }; rem.reason = ""; renderRem(); } }, "Reddet"));
+  }
+  if (d.canCancel) {
+    buttons.push(el("button", { disabled: rem.working, title: "Sonraki adım başlamadan durdurur.",
+      onclick: () => { rem.confirm = { kind: "cancel", id: d.id }; renderRem(); } }, "İptal"));
+  }
+  return buttons.length ? el("div", { class: "row" }, ...buttons) : null;
+}
+
+function remConfirmNode(c) {
+  const back = el("button", { onclick: () => { rem.confirm = null; renderRem(); } }, "Vazgeç");
+  if (c.kind === "approve") {
+    const shown = c.shown;
+    return el("div", { class: "card warn remconfirm" },
+      el("strong", {}, shown.approvalTitle),
+      el("ol", {}, ...shown.approvalSteps.map((line) => el("li", {}, line.replace(/^\d+\.\s*/, "")))),
+      el("p", { class: "small muted" }, shown.approvalNote),
+      el("div", { class: "row" },
+        el("button", { class: "primary", disabled: rem.working || !c.hash,
+          onclick: () => remDecide("remediation_approve", { id: c.id, stepsHash: c.hash }, "Onaylandı; adımlar sırayla çalışıyor.") }, "Evet, onayla"),
+        back));
+  }
+  if (c.kind === "reject") {
+    const input = el("input", { type: "text", maxlength: "500", placeholder: "Gerekçe (isteğe bağlı)", "aria-label": "Gerekçe (isteğe bağlı)" });
+    input.value = rem.reason;
+    input.addEventListener("input", () => { rem.reason = input.value; });
+    return el("div", { class: "card warn remconfirm" },
+      el("strong", {}, "Öneri reddedilsin mi?"),
+      el("p", { class: "small muted" }, "Hiçbir adım çalışmaz. Yapay zekâ gerekirse yeni bir öneri yapabilir."),
+      input,
+      el("div", { class: "row" },
+        el("button", { class: "danger", disabled: rem.working,
+          onclick: () => remDecide("remediation_reject", { id: c.id, reason: rem.reason.trim() || null }, "Öneri reddedildi; hiçbir adım çalışmadı.") }, "Evet, reddet"),
+        back));
+  }
+  return el("div", { class: "card warn remconfirm" },
+    el("strong", {}, "Öneri iptal edilsin mi?"),
+    el("p", { class: "small muted" }, "Şu an çalışan adım biter; sonraki adımlar çalışmaz. Çalışmış adımlar geri alınmaz."),
+    el("div", { class: "row" },
+      el("button", { class: "danger", disabled: rem.working,
+        onclick: () => remDecide("remediation_cancel", { id: c.id }, "İptal edildi; sonraki adımlar çalışmayacak.") }, "Evet, iptal et"),
+      back));
+}
+
+async function remDecide(command, args, done) {
+  if (rem.working) return;
+  rem.working = true; rem.notice = null; rem.confirm = null; rem.reason = "";
+  renderRem();
+  try {
+    const detail = await invoke(command, args);
+    if (rem.detailId === args.id) rem.detail = detail;
+    rem.notice = { ok: true, text: done };
+  } catch (error) {
+    rem.notice = { ok: false, text: errorText(error) };
+    // Expired, already decided or changed: show what the server has now.
+    rem.working = false;
+    await loadRemDetail();
+  }
+  rem.working = false;
+  renderRem();
+  refreshRemBadge();
+}
+
+// The count on Onaylar: proposals waiting for a decision. The 30-second read also notifies a new
+// pending proposal and the end of one seen running (remediations.rs, when notifications are on).
+function setRemBadge(n) {
+  rem.badge = n || 0;
+  $("remCount").hidden = !rem.badge;
+  $("remCount").textContent = String(rem.badge);
+  $("remPending").hidden = !rem.badge;
+  $("remPending").textContent = String(rem.badge);
+  $("remEntry").classList.toggle("accent", rem.badge > 0);
+  $("remEntryText").textContent = rem.badge
+    ? `${rem.badge} düzeltme önerisi onayını bekliyor.`
+    : "Yapay zekânın önerdiği düzeltmeler; sen onaylamadan çalışmaz.";
+}
+
+async function refreshRemBadge() {
+  if (!state || state.phase !== "signedIn") return;
+  try {
+    const view = await invoke("remediations_list", { filter: "all", notify: true });
+    setRemBadge(view.pendingBadge);
+  } catch (_) { /* an older server or a network error: the badge keeps its count */ }
+}
+
+for (const b of document.querySelectorAll("#remChips .chip")) b.dataset.label = b.textContent;
+$("remBack").addEventListener("click", remBack);
+$("remRefresh").addEventListener("click", () => (rem.detailId ? loadRemDetail() : loadRem()));
+$("remOpen").addEventListener("click", () => openRem(null));
+document.querySelectorAll("#remChips .chip").forEach((b) => b.addEventListener("click", () => {
+  if (!remOpen() || rem.filter === b.dataset.filter) return;
+  rem.filter = b.dataset.filter;
+  loadRem();
+}));
+// Also while the panel is hidden: a new proposal is notified within 30 seconds.
+setInterval(refreshRemBadge, 30000);
+
+// ---- "İşlem günlüğü bozuk" on a device card (İzleme and Cihazlar) ----
+// The agent refuses new high-risk operations until a person resets its journal here (operators and
+// up; a confirmation explains it first). The cards are drawn again every few seconds: the state
+// lives in `journal`, and the warning redraws only itself.
+const journal = { confirm: null, busy: new Set(), result: {} };
+
+function journalNode(d) {
+  if (d.operationJournal !== "corrupt" || d.ssh === true || d.kind === "ssh") return null;
+  const node = el("div", { class: "journal", "data-journal": d.id });
+  // Both lists may show this device: redraw every copy of the warning.
+  const redraw = () => document.querySelectorAll(".journal").forEach((n) => {
+    if (n.dataset.journal === d.id) n.replaceWith(journalNode(d) || el("span"));
+  });
+  const result = journal.result[d.id];
+  const busyNow = journal.busy.has(d.id);
+  node.append(el("strong", { class: "small dangertext" }, "⚠ İşlem günlüğü bozuk"));
+  node.append(result
+    ? el("div", { class: "small " + (result.ok ? "oktext" : "dangertext") }, result.text)
+    : el("div", { class: "small muted" }, "Cihazın işlem günlüğü okunamıyor. Ajan, günlük sıfırlanana kadar yeni yüksek riskli işlemleri reddeder."));
+  if (role() === "viewer" || (result && result.ok)) return node;
+  if (journal.confirm === d.id) {
+    node.append(el("p", { class: "small" }, "İşlem günlüğü sıfırlansın mı? Bozuk günlük silinmez: cihazda yanına taşınır (en çok 3 kopya saklanır) ve yeni, boş bir günlük başlar. Cihaz eski işlemlerin durumunu bu günlükten artık okuyamaz; sunucudaki İşlemler listesi kalır. Tekrar kullanım koruması olduğu gibi kalır."),
+      el("div", { class: "row" },
+        el("button", { class: "danger mini", disabled: busyNow, onclick: async () => {
+          journal.busy.add(d.id); delete journal.result[d.id]; redraw();
+          try {
+            const text = await invoke("operation_journal_reset", { deviceId: d.id });
+            journal.result[d.id] = { ok: true, text };
+          } catch (error) {
+            journal.result[d.id] = { ok: false, text: errorText(error) };
+          }
+          journal.busy.delete(d.id); journal.confirm = null;
+          redraw();
+        } }, busyNow ? "Sıfırlanıyor…" : "Günlüğü sıfırla"),
+        el("button", { class: "mini", disabled: busyNow, onclick: () => { journal.confirm = null; redraw(); } }, "Vazgeç")));
+  } else {
+    node.append(el("div", { class: "row" }, el("button", { class: "mini", disabled: busyNow,
+      onclick: () => { journal.confirm = d.id; redraw(); } }, busyNow ? "Sıfırlanıyor…" : "Günlüğü sıfırla")));
+  }
+  return node;
 }
 
 function historyButton(subject) {
@@ -3053,8 +3382,8 @@ function render(next) {
   // A new sign-in starts with İzleme closed on the app side: say again.
   if (state.phase !== lastPhase) {
     lastPhase = state.phase;
-    if (state.phase !== "signedIn") { closeOps(); setOpsBadge(0); }
-    if (state.phase === "signedIn") refreshOpsBadge();
+    if (state.phase !== "signedIn") { closeOps(); setOpsBadge(0); closeRem(); setRemBadge(0); }
+    if (state.phase === "signedIn") { refreshOpsBadge(); refreshRemBadge(); }
     if (state.phase !== "signedIn") { closeProcs(); closeCtrs(); closeSvcs(); closeHistory(); closeTerm(); closeFiles(); closePerms(); tasks.view = null; tasks.pane = null; tasks.notice = null; alerts.view = null; alerts.settings = null; alerts.notice = null; alerts.detail = null; eps.view = null; eps.pane = null; eps.notice = null; eps.deleting = null; eps.focus = null; }
     if (state.phase === "signedIn" && tab === "monitor") syncMonitorViews();
     if (state.phase === "signedIn" && tab === "tasks") loadTasks();
@@ -3793,6 +4122,7 @@ document.addEventListener("keydown", (event) => {
   if (netOpen()) { closeNet(); return; }
   if (histOpen()) { closeHistory(); return; }
   if (opsOpen()) { opsBack(); return; }
+  if (remOpen()) { remBack(); return; }
   if (termOpen()) { closeTerm(); return; }
   if (filesOpen()) { filesBack(); return; }
   if (permsOpen()) { closePerms(); return; }

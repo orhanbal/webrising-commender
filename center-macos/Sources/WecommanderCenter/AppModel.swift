@@ -26,6 +26,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var operationAttention = 0
     private var lastOperations = Date.distantPast
     private var operationsFetching = false
+    /// Öneriler (RemediationsWindow.swift): AI remediation proposals waiting for a decision, the
+    /// count on Onaylar; read every 30 seconds while signed in. A new pending proposal and the end
+    /// of one this app saw running are notified (the server pushes the same events to phones).
+    @Published private(set) var remediationPending = 0
+    private var lastRemediations = Date.distantPast
+    private var remediationsFetching = false
+    /// The states of the last read; nil before the first one after sign-in.
+    private var remediationStates: [String: String]?
     @Published var error: String?
     @Published private(set) var lastSync: Date?
     @Published private(set) var link: (id: String, secret: String, url: String, deadline: Date)?
@@ -125,6 +133,10 @@ final class AppModel: ObservableObject {
         }
         notifier.onOpen = { [weak self] in self?.showPanel?() }
         notifier.onOpenAlerts = { [weak self] in self?.showAlerts?() }
+        notifier.onOpenRemediation = { [weak self] id in
+            guard let self else { return }
+            RemediationsWindows.show(app: self, focus: id.isEmpty ? nil : id)
+        }
         notifier.onStateChange = { [weak self] in
             guard let self else { return }
             self.notificationState = self.notifier.state
@@ -157,6 +169,10 @@ final class AppModel: ObservableObject {
             lastOperations = Date()
             Task { await refreshOperationAttention() }
         }
+        if token != nil, !remediationsFetching, Date().timeIntervalSince(lastRemediations) >= Remediations.badgeEvery {
+            lastRemediations = Date()
+            Task { await refreshRemediations() }
+        }
         guard !syncing else { return }
         syncing = true
         defer { syncing = false }
@@ -183,6 +199,37 @@ final class AppModel: ObservableObject {
     func noteOperations(_ items: [ApprovedOperation]) {
         operationAttention = ApprovedOperations.attentionCount(items, now: Date())
         publish()
+    }
+
+    /// The count on Onaylar and the notifications of Öneriler. A failed read (also an older server
+    /// without proposals) keeps the last count; the window shows the error.
+    func refreshRemediations() async {
+        guard let token, !remediationsFetching else { return }
+        remediationsFetching = true
+        defer { remediationsFetching = false }
+        lastRemediations = Date()
+        guard let list = try? await gateway.remediations(token: token) else { return }
+        guard self.token != nil else { return }
+        noteRemediations(list)
+    }
+
+    /// A read of the whole list (here or in the Öneriler window): the count follows it and what is new is notified.
+    func noteRemediations(_ list: RemediationList) {
+        let now = Date()
+        remediationPending = list.pendingCount
+        let notices = Remediations.notices(known: remediationStates ?? [:], items: list.items, now: now)
+        remediationStates = Remediations.states(list.items, now: now)
+        if settings.notifications {
+            for notice in notices.prefix(5) { notifier.showRemediation(notice) }
+        }
+        publish()
+    }
+
+    /// "Günlüğü sıfırla" on a device card; İzleme and Cihazlar read again afterwards.
+    func resetOperationJournal(deviceId: String) async throws {
+        guard let token else { throw GatewayError(.unauthorized, 401, "", L.t("Önce oturum aç.")) }
+        try await gateway.resetOperationJournal(token: token, deviceId: deviceId)
+        requestSync()
     }
 
     /// Every 3 seconds while a device updates (its progress bar moves), otherwise every 4.
@@ -354,6 +401,9 @@ final class AppModel: ObservableObject {
         autonomy = []
         operationAttention = 0
         lastOperations = .distantPast
+        remediationPending = 0
+        lastRemediations = .distantPast
+        remediationStates = nil
         seen.removeAll()
         decidedHere.removeAll()
         updateConfirm = nil

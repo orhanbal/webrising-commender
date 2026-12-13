@@ -19,6 +19,8 @@ object Notifications {
     /** On the intent that opens the app: which screen ([OPEN_ALERTS]). */
     const val EXTRA_OPEN = "open"
     const val OPEN_ALERTS = "alerts"
+    /** "remediation:<id>": open Öneriler on that proposal's details. */
+    const val OPEN_REMEDIATION = "remediation:"
     const val EXTRA_ID = "approvalId"
     const val EXTRA_APPROVE = "approve"
 
@@ -206,6 +208,59 @@ object Notifications {
             NotificationManagerCompat.from(context).notify("alert-digest", 9, notification)
         } catch (_: SecurityException) {
         }
+    }
+
+    private fun remediationTag(id: String) = "remediation:$id"
+
+    /**
+     * An AI remediation proposal (P6b), read over the app's own connection: a new one waits for
+     * the person's approval, or its run ended. A tap opens its details in Öneriler, where the
+     * steps are shown before Onayla; the notification itself has no approve button.
+     */
+    fun showRemediation(context: Context, item: Remediation) {
+        if (!allowed(context)) return
+        val place = item.deviceName ?: context.getString(R.string.unknown_device)
+        val title = when (item.state) {
+            RemediationState.PROPOSED -> context.getString(R.string.remediations_notification_proposed, place)
+            RemediationState.SUCCEEDED -> context.getString(R.string.remediations_notification_succeeded, place)
+            RemediationState.FAILED, RemediationState.PARTIAL, RemediationState.VERIFY_FAILED ->
+                context.getString(R.string.remediations_notification_failed, place)
+            else -> return
+        }
+        val open = PendingIntent.getActivity(
+            context, notificationId(item.id) + 5,
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_OPEN, OPEN_REMEDIATION + item.id)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_APPROVALS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(item.title)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(item.title))
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(if (item.state == RemediationState.PROPOSED) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL_APPROVALS)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(context.getString(R.string.remediations_notification_public))
+                    .build(),
+            )
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .apply { item.expiresAt?.takeIf { item.state == RemediationState.PROPOSED }?.let { setTimeoutAfter((it - System.currentTimeMillis()).coerceAtLeast(1_000)) } }
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(remediationTag(item.id), notificationId(item.id), notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancelRemediation(context: Context, id: String) {
+        NotificationManagerCompat.from(context).cancel(remediationTag(id), notificationId(id))
     }
 
     fun cancelAlert(context: Context, id: String) {

@@ -419,6 +419,12 @@ public partial class App : Application
                 Toast(e.Message);
             }
         }
+        else if (action == "remediation")
+        {
+            // A new AI proposal or the end of its run: open it in Öneriler.
+            try { RemediationsWindow.OpenFor(id); }
+            catch (Exception e) { LogCrash(e); }
+        }
         else if (action == "alerts")
         {
             ShowServers();
@@ -523,6 +529,8 @@ public partial class App : Application
             try { PollAlerts(); } catch (Exception e) { LogCrash(e); }
             // İşlemler (App.Operations.cs): the count on the approvals entry, every 30 s, in the background.
             try { PollOperations(); } catch (Exception e) { LogCrash(e); }
+            // Öneriler (App.Remediations.cs): the count of AI proposals that wait, and their notifications, every 30 s.
+            try { PollRemediations(); } catch (Exception e) { LogCrash(e); }
             // How this copy was installed, for "Güncelleme var" on its own device (App.StoreUpdate.cs).
             try { ReportAppInfoIfDue(); } catch (Exception e) { LogCrash(e); }
             if (_link is not null) await PollLinkAsync();
@@ -918,6 +926,7 @@ public partial class App : Application
         _decidedHere.Clear();
         ResetAlerts();
         ResetOperations();
+        ResetRemediations();
         Error = message;
         LocalStore.DeleteToken();
         try
