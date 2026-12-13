@@ -47,6 +47,8 @@ struct FleetView: View {
     @State private var permissions: AiPermissionsTarget?
     /// The device or SSH server whose "Geçmiş" (the server's metric history) is open.
     @State private var history: HistoryTarget?
+    /// The device or SSH server whose "İşlemler" (approved operations) is open.
+    @State private var operations: OperationsTarget?
 
     var body: some View {
         NavigationStack {
@@ -73,6 +75,7 @@ struct FleetView: View {
             .navigationDestination(item: $workspace) { target in WorkspaceDestination(target: target) }
             .navigationDestination(item: $permissions) { target in AiPermissionsView(target: target) }
             .navigationDestination(item: $history) { target in PhoneMetricHistoryView(target: target) }
+            .navigationDestination(item: $operations) { target in PhoneOperationsView(target: target) }
         }
         .onAppear { model.fleetVisible = true }
         .onDisappear { model.fleetVisible = false }
@@ -131,7 +134,9 @@ struct FleetView: View {
                              openPermissions: {
                                  permissions = AiPermissionsTarget(kind: item.isSSH ? .ssh : .device, id: item.id, name: item.name)
                              },
-                             openHistory: { history = HistoryTarget(subject: ServerSubject(fleetItem: item)) })
+                             openHistory: { history = HistoryTarget(subject: ServerSubject(fleetItem: item)) },
+                             // An SSH server's İzleme id is its target_id ("ssh-…"), as the operations list expects.
+                             openOperations: { operations = OperationsTarget(deviceId: item.id, name: item.name) })
                     .listRowBackground(
                         RoundedRectangle(cornerRadius: 18).fill(Brand.surfaceHigh)
                             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Brand.stroke, lineWidth: 1))
@@ -172,6 +177,8 @@ struct FleetCardRow: View {
     var openPermissions: (() -> Void)? = nil
     /// "Geçmiş": the server's metric history of the device or SSH server (any state).
     var openHistory: (() -> Void)? = nil
+    /// "İşlemler": the approved operations of the device or SSH server (in the card's menu).
+    var openOperations: (() -> Void)? = nil
     /// Yeniden başlat / Kapat waiting for the typed name.
     @State private var powerAsk: PowerAction?
 
@@ -288,6 +295,9 @@ struct FleetCardRow: View {
             }
             if let openHistory {
                 Button { openHistory() } label: { Label(L.t("Geçmiş"), systemImage: "chart.xyaxis.line") }
+            }
+            if let openOperations {
+                Button { openOperations() } label: { Label(L.t("İşlemler"), systemImage: "list.bullet.rectangle") }
             }
             if let openPermissions {
                 Button { openPermissions() } label: { Label(L.t("Yapay zekâ yetkileri"), systemImage: "lock.shield") }

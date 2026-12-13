@@ -516,6 +516,23 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
             ? MetricHistories.From(o)
             : throw BadReply();
 
+    /// <summary>
+    /// İşlemler (V2 B03): the newest approved operations, of one device or SSH
+    /// server when <paramref name="deviceId"/> is given (viewer and up).
+    /// 404 without a code: a server from before the operations routes.
+    /// </summary>
+    public async Task<OperationPage> OperationsAsync(string token, string? deviceId = null, CancellationToken ct = default) =>
+        (await SendAsync(HttpMethod.Get, Operations.ListPath(deviceId), token, null, ct).ConfigureAwait(false)) is JsonObject o
+            ? Operations.From(o)
+            : throw BadReply();
+
+    /// <summary>One operation with the server's explanation and (operator and up) its result. 404 operation_not_found.</summary>
+    public async Task<OperationItem> OperationAsync(string token, string id, CancellationToken ct = default) =>
+        (await SendAsync(HttpMethod.Get, Operations.ItemPath(id) ?? throw InvalidRequest(), token, null, ct).ConfigureAwait(false)) is JsonObject o
+        && Operations.Detail(o) is { } item
+            ? item
+            : throw BadReply();
+
     /// <summary>"Onayla": someone is on it (changes nothing on the machine). 409 already_resolved.</summary>
     public async Task<AlertItem> AcknowledgeAlertAsync(string token, string id, CancellationToken ct = default) =>
         Read<AlertItem>(await SendAsync(HttpMethod.Post, $"/api/alerts/{Uuid(id)}/acknowledge", token, new { }, ct).ConfigureAwait(false));

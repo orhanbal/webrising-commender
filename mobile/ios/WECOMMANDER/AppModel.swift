@@ -79,6 +79,12 @@ final class AppModel: ObservableObject {
     /// The badge on Alarmlar.
     var openAlertCount: Int { alerts.filter(\.isOpen).count }
 
+    // İşlemler (PhoneOperationsView.swift): UNKNOWN / INTERRUPTED operations of the last 24 hours,
+    // counted on Onaylar; read every 30 seconds while the app is open.
+    @Published private(set) var operationAttention = 0
+    private var lastOperations = Date.distantPast
+    private var operationsFetching = false
+
     // Uç noktalar (PhoneEndpointsView.swift): read when the tab opens and every 30 seconds while it is on screen.
     @Published private(set) var endpointChecks: [EndpointCheck] = []
     @Published private(set) var endpointsLoaded = false
@@ -145,6 +151,10 @@ final class AppModel: ObservableObject {
             lastAlerts = Date()
             Task { await refreshAlerts() }
         }
+        if token != nil, !operationsFetching, Date().timeIntervalSince(lastOperations) >= ApprovedOperations.badgeEvery {
+            lastOperations = Date()
+            Task { await refreshOperationAttention() }
+        }
         if link != nil {
             if Date().timeIntervalSince(lastSync ?? .distantPast) >= 2 { lastSync = Date(); await pollLink() }
         } else if token != nil, Date().timeIntervalSince(lastSync ?? .distantPast) >= syncInterval {
@@ -164,6 +174,22 @@ final class AppModel: ObservableObject {
     func refresh() async {
         lastSync = nil
         await sync()
+    }
+
+    /// The count on Onaylar. A failed read keeps the last count (the İşlemler screen shows the error).
+    func refreshOperationAttention() async {
+        guard let token, !operationsFetching else { return }
+        operationsFetching = true
+        defer { operationsFetching = false }
+        lastOperations = Date()
+        guard let items = try? await gateway.approvedOperations(token: token) else { return }
+        guard self.token != nil else { return }
+        operationAttention = ApprovedOperations.attentionCount(items, now: Date())
+    }
+
+    /// The İşlemler screen just read the whole list (every device): the count follows it.
+    func noteOperations(_ items: [ApprovedOperation]) {
+        operationAttention = ApprovedOperations.attentionCount(items, now: Date())
     }
 
     func sync() async {
@@ -276,6 +302,8 @@ final class AppModel: ObservableObject {
         pending = []
         devices = []
         autonomy = []
+        operationAttention = 0
+        lastOperations = .distantPast
         seen.removeAll()
         decidedHere.removeAll()
         fleet = []

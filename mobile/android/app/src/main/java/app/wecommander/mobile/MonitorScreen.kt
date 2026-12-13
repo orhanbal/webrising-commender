@@ -114,6 +114,8 @@ fun MonitorScreen(
     onNetwork: (PermissionRef) -> Unit = {},
     /** Geçmiş (INF-15): the metric history of an agent device or (an "ssh" card) its shared SSH server. */
     onHistory: (PermissionRef) -> Unit = {},
+    /** İşlemler (V2 B03) of one agent device or (an "ssh" card) its shared SSH server. */
+    onOperations: (PermissionRef) -> Unit = {},
 ) {
     var segment by rememberSaveable { mutableStateOf(MonitorSegment.Devices) }
     val progress = mergedProgress(state.devices, monitor.items)
@@ -144,7 +146,7 @@ fun MonitorScreen(
         when (segment) {
             MonitorSegment.Devices -> MonitorDevices(
                 state, monitor, progress, Modifier.weight(1f), model, onProcesses, onTerminal, onFiles, onPermissions,
-                onContainers, onServices, onNetwork, onHistory,
+                onContainers, onServices, onNetwork, onHistory, onOperations,
             )
             MonitorSegment.Live -> LiveActivityScreen(state, monitor, live, Modifier.weight(1f), model)
         }
@@ -175,6 +177,7 @@ private fun MonitorDevices(
     onServices: (PermissionRef) -> Unit,
     onNetwork: (PermissionRef) -> Unit,
     onHistory: (PermissionRef) -> Unit,
+    onOperations: (PermissionRef) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -247,6 +250,7 @@ private fun MonitorDevices(
                         onServices = { onServices(HostSubject.of(item).ref) },
                         onNetwork = { onNetwork(HostSubject.of(item).ref) },
                         onHistory = { onHistory(HostSubject.of(item).ref) },
+                        onOperations = { onOperations(PermissionRef.of(item)) },
                         onPower = if (showsPower(item, state.me?.role)) { action -> powerAsk = item to action } else null,
                     )
                 }
@@ -349,6 +353,8 @@ fun MonitorCard(
     onNetwork: (() -> Unit)? = null,
     /** Geçmiş (in the card's menu): the server's metric history, also while the machine is offline. */
     onHistory: (() -> Unit)? = null,
+    /** İşlemler (in the card's menu): this machine's approved operations and their delivery state. */
+    onOperations: (() -> Unit)? = null,
     /** Yeniden başlat / Kapat (in the card's menu): admins only, never for an SSH server shared read-only. */
     onPower: ((PowerAction) -> Unit)? = null,
 ) {
@@ -416,6 +422,12 @@ fun MonitorCard(
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.history_button)) },
                                     onClick = { menu = false; onHistory() },
+                                )
+                            }
+                            if (onOperations != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.operations_button)) },
+                                    onClick = { menu = false; onOperations() },
                                 )
                             }
                             if (onPower != null) {

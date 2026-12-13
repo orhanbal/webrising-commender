@@ -189,6 +189,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val network = NetworkModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
     val history = HistoryModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
 
+    /** İşlemler (V2 B03): approved operations and their delivery state; the count on Onaylar. */
+    val operations = OperationsModel(app, viewModelScope, api = { store.api() }, unauthorized = { fail(it) })
+
     /** A long poll cannot be interrupted; a reply that arrives after the loop restarted is dropped. */
     @Volatile
     private var liveGeneration = 0
@@ -329,6 +332,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         endpoints.reset()
         network.reset()
         history.reset()
+        operations.reset()
         liveGeneration++
         synchronized(liveCursor) { liveCursor.reset() }
         _live.value = LiveState()
