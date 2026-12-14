@@ -11,8 +11,8 @@
 #   -Msix    path to WECOMMANDER-Store-x64.msix
 #   -Version the package version inside it (1.0.<build>.0)
 #
-# It never deletes a submission someone else started: when one is pending, it
-# stops and says so. A version that is not newer than every package already in
+# It never deletes a pending submission: while one is pending (in
+# certification, or started by hand) it sends nothing and says so. A version that is not newer than every package already in
 # the Store is skipped (a rollback, or a release that was submitted before).
 
 param(
@@ -48,7 +48,10 @@ function Call([string]$method, [string]$path, $body = $null) {
 
 $app = Call GET "applications/$AppId"
 if ($app.pendingApplicationSubmission) {
-  throw "A submission ($($app.pendingApplicationSubmission.id)) is already pending in Partner Center. Finish or delete it there, then run this workflow again."
+  # Usually the previous release still in certification; the next run sends
+  # this one once it is done. One started by hand in Partner Center is left alone.
+  Write-Host "::notice::A submission ($($app.pendingApplicationSubmission.id)) is still pending in Partner Center; nothing sent now. A later run sends $Version once it is finished."
+  exit 0
 }
 
 # Skip a version that is not newer than what the Store already has.
