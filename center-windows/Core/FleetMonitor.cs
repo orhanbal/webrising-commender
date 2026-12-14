@@ -101,6 +101,10 @@ public sealed class FleetItem
     [JsonPropertyName("supersededBy")] public string? SupersededBy { get; set; }
     /// <summary>An update request waits for this long-offline device.</summary>
     [JsonPropertyName("updateOffline")] public bool UpdateOffline { get; set; }
+    /// <summary>Agents: "online", "booted" (on, no one signed in: Core/DevicePresence.cs) or "offline"; <see cref="Status"/> stays "offline" while booted.</summary>
+    [JsonPropertyName("state")] public string? State { get; set; }
+    /// <summary>The Windows helper's report while "booted" (null otherwise).</summary>
+    [JsonPropertyName("presence")] public PresenceInfo? Presence { get; set; }
 
     /// <summary>A saved SSH server (no agent: no processes, update, version, ping or network speed).</summary>
     [JsonIgnore] public bool IsSsh => string.Equals(Kind, "ssh", StringComparison.OrdinalIgnoreCase);
@@ -645,11 +649,13 @@ public static class FleetView
         _ => L.T("Tümü"),
     };
 
-    /// <summary>"Yanıt vermiyor", "Son görülme: 5 dk önce", "Çevrimdışı" ("Bilgisayar çevrimdışı" for an SSH server) or "" for an online device.</summary>
+    /// <summary>"Yanıt vermiyor", "Açık, oturum açılmadı · …", "Son görülme: 5 dk önce", "Çevrimdışı" ("Bilgisayar çevrimdışı" for an SSH server) or "" for an online device.</summary>
     public static string StatusText(FleetItem item, DateTimeOffset now) => StatusOf(item) switch
     {
         FleetStatus.Unresponsive => L.T("Yanıt vermiyor"),
         FleetStatus.Offline when item.IsSsh => L.T("Bilgisayar çevrimdışı"),
+        // On, no one signed in (docs/DEVICE_PRESENCE.md): not offline, nothing to do on it yet.
+        FleetStatus.Offline when DevicePresence.IsBooted(item) => DevicePresence.StatusLine(item.Presence, now),
         FleetStatus.Offline => LastSeen(item.LastSeenAt, now),
         _ => "",
     };

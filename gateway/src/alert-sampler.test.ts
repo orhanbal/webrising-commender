@@ -263,3 +263,43 @@ test("samples are stamped with when the round started reading, not when they wer
   assert.ok(age >= 0.1, `the reading is at least the round's duration old (${age} s)`);
   assert.ok(age < 5, `and not more (${age} s)`);
 });
+
+test("pre-sign-in presence: a booted device is not offline, resolves an open offline alert and feeds the disk rule", async () => {
+  const presence = { presence_at: null as Date | null, presence_booted_at: new Date(), presence_metrics: {
+    cpuPercent: 5, memUsedBytes: 1e9, memTotalBytes: 4e9, disks: [{ mount: "C:\\", usedBytes: 97e9, totalBytes: 100e9 }] } };
+  const dev = { ...device(id(1), ORG_A, "windows"), ...presence };
+  const online = [id(1)];
+  const f = fake({ devices: [dev], online });
+  f.deps.online = async (ids) => new Set(ids.filter((x) => online.includes(x)));
+  const state = newSamplerState();
+  await sampleRound(f.deps, state, { deep: false });
+  // The agent goes away (the user signed out) and nothing reports: offline after 2 samples.
+  online.length = 0;
+  await sampleRound(f.deps, state, { deep: false });
+  await sampleRound(f.deps, state, { deep: false });
+  assert.deepEqual(f.opened.map((o) => o.rule), ["offline"]);
+  // The helper reports: "booted" resolves the offline alert like a reconnect.
+  dev.presence_at = new Date();
+  await sampleRound(f.deps, state, { deep: false });
+  assert.deepEqual(f.resolved.map((r) => r.rule), ["offline"]);
+  const s = f.samples.at(-1)!;
+  assert.deepEqual([s.online, s.cpu, s.mem, s.disk, s.diskMount], [false, 5, 25, 97, "C:\\"], "stored as not connected, with the helper's numbers");
+  // Staying booted: no new offline alert; the disk rule (3 samples at >= 90 %) opens on the helper's numbers.
+  await sampleRound(f.deps, state, { deep: false });
+  await sampleRound(f.deps, state, { deep: false });
+  assert.deepEqual(f.opened.map((o) => o.rule), ["offline", "disk_full"]);
+  assert.equal(f.calls.filter((c) => c.id === id(1)).length, 1, "a booted device is never contacted");
+});
+
+test("pre-sign-in presence: a device that boots and reports before ever connecting raises no offline alert", async () => {
+  const dev = { ...device(id(2), ORG_A, "windows"), presence_at: new Date(), presence_booted_at: null, presence_metrics: null };
+  const f = fake({ devices: [dev], online: [] });
+  const state = newSamplerState();
+  for (let i = 0; i < 4; i++) await sampleRound(f.deps, state, { deep: false });
+  assert.equal(f.opened.length, 0);
+  // A stale report (older than 3 minutes): offline again; the device was "on", so the rule opens.
+  dev.presence_at = new Date(Date.now() - 4 * 60_000);
+  await sampleRound(f.deps, state, { deep: false });
+  await sampleRound(f.deps, state, { deep: false });
+  assert.deepEqual(f.opened.map((o) => o.rule), ["offline"]);
+});

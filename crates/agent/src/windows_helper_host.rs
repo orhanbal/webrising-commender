@@ -20,7 +20,7 @@
 //!   pipe that SYSTEM or Administrators do not own ([`check_pipe_owner`]).
 #![cfg(windows)]
 
-use crate::windows_helper::{self as wh, HelperConfig, HelperRequest};
+use crate::windows_helper::{self as wh, HelperConfig, HelperRequest, PresenceConfig};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -28,12 +28,12 @@ use std::{
     os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::windows::named_pipe::{NamedPipeServer, ServerOptions},
-    sync::{watch, Semaphore},
+    sync::{watch, Notify, Semaphore},
 };
 use windows_service::{
     define_windows_service,
@@ -405,7 +405,204 @@ fn load_config(data_dir: &Path) -> HelperConfig {
         .unwrap_or_default()
 }
 
+// ---- pre-sign-in presence ---------------------------------------------------------
+
+/// The presence settings and how the last report went (for `ping`).
+#[derive(Default)]
+struct PresenceRuntime {
+    config: Option<PresenceConfig>,
+    last_sent_at: Option<String>,
+    last_error: Option<String>,
+}
+
+#[derive(Default)]
+struct PresenceShared {
+    state: std::sync::Mutex<PresenceRuntime>,
+    /// Report now (a new config, or cleared).
+    wake: Notify,
+}
+
+impl PresenceShared {
+    fn lock(&self) -> std::sync::MutexGuard<'_, PresenceRuntime> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn config(&self) -> Option<PresenceConfig> {
+        self.lock().config.clone()
+    }
+
+    fn set(&self, config: Option<PresenceConfig>) {
+        {
+            let mut state = self.lock();
+            state.config = config;
+            state.last_sent_at = None;
+            state.last_error = None;
+        }
+        self.wake.notify_one();
+    }
+
+    fn record(&self, config: &PresenceConfig, outcome: &wh::PresenceOutcome) {
+        let mut state = self.lock();
+        // A report for a config that was replaced meanwhile says nothing.
+        if state.config.as_ref() != Some(config) {
+            return;
+        }
+        match outcome {
+            wh::PresenceOutcome::Sent(_) => {
+                state.last_sent_at = Some(crate::system_ops::rfc3339(unix_now()));
+                state.last_error = None;
+            }
+            wh::PresenceOutcome::Unauthorized => {
+                state.last_error = Some(wh::PRESENCE_UNAUTHORIZED.into())
+            }
+            wh::PresenceOutcome::RateLimited => state.last_error = Some("rate_limited".into()),
+            wh::PresenceOutcome::Failed(error) => state.last_error = Some(error.clone()),
+        }
+    }
+
+    fn status(&self) -> serde_json::Map<String, Value> {
+        let state = self.lock();
+        wh::presence_status(
+            state.config.as_ref(),
+            state.last_sent_at.as_deref(),
+            state.last_error.as_deref(),
+        )
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn load_presence(data_dir: &Path) -> Option<PresenceConfig> {
+    std::fs::read_to_string(data_dir.join(wh::PRESENCE_FILE))
+        .ok()
+        .and_then(|text| PresenceConfig::parse(&text))
+}
+
+/// presence.json through a new file renamed over the old one. The new file
+/// is locked to SYSTEM and Administrators before the key is written into it
+/// (the data folder lets Users read).
+fn write_presence(data_dir: &Path, config: &PresenceConfig) -> Result<()> {
+    use std::io::Write;
+    let tmp = data_dir.join(format!("{}.tmp", wh::PRESENCE_FILE));
+    let _ = std::fs::remove_file(&tmp);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .context("cannot write presence.json")?;
+    if let Err(error) = run_admin_tool("icacls.exe", &wh::private_file_icacls_args(&tmp)) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    file.write_all(config.to_text().as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, data_dir.join(wh::PRESENCE_FILE)).context("cannot write presence.json")
+}
+
+fn remove_presence(data_dir: &Path) -> Result<()> {
+    match std::fs::remove_file(data_dir.join(wh::PRESENCE_FILE)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).context("cannot remove presence.json"),
+    }
+}
+
+/// One report: the machine's basic health and boot time. The key goes only
+/// into the Authorization header; errors are kept as short words, never with
+/// the request.
+async fn report_presence(client: &reqwest::Client, config: &PresenceConfig) -> wh::PresenceOutcome {
+    let metrics = tokio::task::spawn_blocking(crate::system_ops::presence_metrics)
+        .await
+        .unwrap_or_default();
+    let body = wh::presence_body(sysinfo::System::boot_time(), &metrics);
+    let response = match client
+        .post(config.endpoint())
+        .header(reqwest::header::AUTHORIZATION, config.authorization())
+        .json(&body)
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            return wh::PresenceOutcome::Failed(
+                if error.is_timeout() {
+                    "timeout"
+                } else {
+                    "network"
+                }
+                .into(),
+            )
+        }
+    };
+    let status = response.status().as_u16();
+    let value = response.json::<Value>().await.unwrap_or(Value::Null);
+    wh::presence_outcome(status, &value)
+}
+
+/// Reports right away, then every interval the gateway names (60 s), with a
+/// back-off on errors (5 min at most). A wall-clock jump of more than twice
+/// the interval (resume from sleep or Fast Startup) reports at once. Ends
+/// when the service stops.
+async fn presence_loop(shared: Arc<PresenceShared>, mut shutdown: watch::Receiver<bool>) {
+    const TICK: Duration = Duration::from_secs(5);
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+    else {
+        return;
+    };
+    let mut failures: u32 = 0;
+    let mut delay = Duration::ZERO;
+    let mut last_attempt = Instant::now();
+    let mut last_tick_wall = SystemTime::now();
+    loop {
+        if *shutdown.borrow() {
+            break;
+        }
+        let wall = SystemTime::now();
+        let gap = wall.duration_since(last_tick_wall).unwrap_or_default();
+        last_tick_wall = wall;
+        if wh::resumed_from_sleep(gap, wh::PRESENCE_INTERVAL) {
+            delay = Duration::ZERO;
+            failures = 0;
+        }
+        if let Some(config) = shared.config() {
+            if last_attempt.elapsed() >= delay {
+                let outcome = tokio::select! {
+                    _ = shutdown.changed() => break,
+                    outcome = report_presence(&client, &config) => outcome,
+                };
+                last_attempt = Instant::now();
+                failures = match outcome {
+                    wh::PresenceOutcome::Sent(_) => 0,
+                    _ => failures.saturating_add(1),
+                };
+                delay = wh::presence_delay(&outcome, failures);
+                shared.record(&config, &outcome);
+            }
+        }
+        tokio::select! {
+            _ = shutdown.changed() => break,
+            _ = shared.wake.notified() => {
+                delay = Duration::ZERO;
+                failures = 0;
+            }
+            _ = tokio::time::sleep(TICK) => {}
+        }
+    }
+}
+
 async fn serve(data_dir: PathBuf, mut shutdown: watch::Receiver<bool>) -> Result<()> {
+    let presence = Arc::new(PresenceShared::default());
+    presence.lock().config = load_presence(&data_dir);
+    tokio::spawn(presence_loop(Arc::clone(&presence), shutdown.clone()));
     let owners = load_config(&data_dir).owners;
     let security = PipeSecurity::new(&wh::pipe_sddl(&owners))?;
     let mut server = security
@@ -426,8 +623,9 @@ async fn serve(data_dir: PathBuf, mut shutdown: watch::Receiver<bool>) -> Result
             continue; // busy: dropped
         };
         let data_dir = Arc::clone(&data_dir);
+        let presence = Arc::clone(&presence);
         tokio::spawn(async move {
-            handle(pipe, &data_dir).await;
+            handle(pipe, &data_dir, &presence).await;
             drop(permit);
         });
     }
@@ -478,7 +676,7 @@ fn audit(data_dir: &Path, sid: &str, op: &str, target: &str, outcome: &Result<()
     }
 }
 
-async fn handle(mut pipe: NamedPipeServer, data_dir: &Path) {
+async fn handle(mut pipe: NamedPipeServer, data_dir: &Path, presence: &PresenceShared) {
     let line = tokio::time::timeout(Duration::from_secs(10), read_request(&mut pipe))
         .await
         .unwrap_or_else(|_| Err("bad_request: timed out".into()));
@@ -497,7 +695,7 @@ async fn handle(mut pipe: NamedPipeServer, data_dir: &Path) {
                 Ok(request) => {
                     op = request.op().to_owned();
                     target = request.target();
-                    execute(&request).await
+                    execute(&request, data_dir, presence).await
                 }
                 Err(error) => wh::error_response(&error),
             }
@@ -524,10 +722,30 @@ async fn handle(mut pipe: NamedPipeServer, data_dir: &Path) {
 
 /// Runs one allowlisted request (already validated by parse_request; the
 /// service functions check again).
-async fn execute(request: &HelperRequest) -> Value {
+async fn execute(request: &HelperRequest, data_dir: &Path, presence: &PresenceShared) -> Value {
     let result: Result<Value, String> = async {
         match request {
-            HelperRequest::Ping => Ok(wh::ping_response(crate::VERSION)),
+            HelperRequest::Ping => Ok(wh::ping_response_with(crate::VERSION, presence.status())),
+            HelperRequest::PresenceConfigure(config) => {
+                config.validate()?;
+                let dir = data_dir.to_owned();
+                let stored = config.clone();
+                tokio::task::spawn_blocking(move || write_presence(&dir, &stored))
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| format!("{e:#}"))?;
+                presence.set(Some(config.clone()));
+                Ok(wh::ok_response("presence configured"))
+            }
+            HelperRequest::PresenceClear => {
+                let dir = data_dir.to_owned();
+                tokio::task::spawn_blocking(move || remove_presence(&dir))
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| format!("{e:#}"))?;
+                presence.set(None);
+                Ok(wh::ok_response("presence cleared"))
+            }
             HelperRequest::ServiceAction { name, action } => {
                 let r = crate::windows_services::service_action(name, action).await?;
                 let mut value = wh::ok_response(&format!("{}: {}", r.command, r.sub_state));
@@ -938,17 +1156,26 @@ pub async fn status() -> Value {
             ),
             Err(_) => (false, false),
         };
-    let version = if running {
-        wh::helper_call(&HelperRequest::Ping)
-            .await
-            .ok()
-            .and_then(|v| v.get("version").and_then(Value::as_str).map(str::to_owned))
-            .unwrap_or_default()
+    let ping = if running {
+        wh::helper_call(&HelperRequest::Ping).await.ok()
     } else {
-        String::new()
+        None
     };
+    let version = ping
+        .as_ref()
+        .and_then(|v| v.get("version").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_default();
     let owners = program_data()
         .map(|dir| load_config(&wh::data_dir(&dir)).owners)
         .unwrap_or_default();
-    wh::status_value(installed, running, &version, &owners)
+    let mut value = wh::status_value(installed, running, &version, &owners);
+    // Pre-sign-in presence, as the running service reports it.
+    if let (Some(ping), Some(object)) = (ping.as_ref(), value.as_object_mut()) {
+        for key in ["presence", "presenceLastSentAt", "presenceLastError"] {
+            if let Some(field) = ping.get(key) {
+                object.insert(key.into(), field.clone());
+            }
+        }
+    }
+    value
 }

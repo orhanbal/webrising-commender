@@ -432,16 +432,38 @@ public sealed partial class CenterPanel : UserControl
                 Width = 8,
                 Height = 8,
                 VerticalAlignment = VerticalAlignment.Center,
-                Fill = d.Online ? ThemeBrush("SystemFillColorSuccessBrush") : ThemeBrush("ControlStrongFillColorDisabledBrush"),
+                Fill = d.Online ? ThemeBrush("SystemFillColorSuccessBrush")
+                    : DevicePresence.IsBooted(d) ? ThemeBrush("SystemFillColorCautionBrush")
+                    : ThemeBrush("ControlStrongFillColorDisabledBrush"),
             });
             var text = new StackPanel();
             text.Children.Add(new TextBlock { Text = d.Name, FontWeight = FontWeights.SemiBold });
             text.Children.Add(new TextBlock
             {
-                Text = string.Join(" · ", new[] { platform, d.Online ? L.T("çevrimiçi") : L.T("çevrimdışı"), trust }.Where(s => s.Length > 0)),
+                Text = string.Join(" · ", new[] { platform, d.Online ? L.T("çevrimiçi") : DevicePresence.IsBooted(d) ? DevicePresence.Label : L.T("çevrimdışı"), trust }.Where(s => s.Length > 0)),
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                 Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
             });
+            // On, no one signed in (docs/DEVICE_PRESENCE.md): its boot time and health, and why nothing can be done yet.
+            if (DevicePresence.IsBooted(d))
+            {
+                var summary = DevicePresence.Summary(d.Presence, DateTimeOffset.UtcNow);
+                if (summary.Length > 0)
+                    text.Children.Add(new TextBlock
+                    {
+                        Text = summary,
+                        Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                        Foreground = ThemeBrush("TextFillColorSecondaryBrush"),
+                    });
+                text.Children.Add(new TextBlock
+                {
+                    Text = DevicePresence.Banner,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxWidth = 360,
+                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                    Foreground = ThemeBrush("SystemFillColorCautionBrush"),
+                });
+            }
             // The agent's version; the one button next to it ("Güncelleme var" / "Güncel") is İzleme's too.
             var version = FleetUpdateUi.VersionLine(d.AgentVersion, d);
             if (version.Length > 0)

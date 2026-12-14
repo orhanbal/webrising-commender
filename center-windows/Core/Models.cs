@@ -64,6 +64,10 @@ public sealed class Device
     [JsonPropertyName("updateOffline")] public bool UpdateOffline { get; set; }
     /// <summary>The WECOMMANDER app on that computer came from the Microsoft Store (update_available then follows the Store).</summary>
     [JsonPropertyName("app_store")] public bool AppStore { get; set; }
+    /// <summary>"online", "booted" (on, no one signed in: Core/DevicePresence.cs) or "offline"; older gateways omit it.</summary>
+    [JsonPropertyName("state")] public string? State { get; set; }
+    /// <summary>The Windows helper's report while "booted" (null otherwise).</summary>
+    [JsonPropertyName("presence")] public PresenceInfo? Presence { get; set; }
 }
 
 public sealed class AutonomyItem

@@ -223,10 +223,15 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
     public let supersededBy: String?
     /// An update request waits for this device, offline for more than 10 minutes.
     public let updateOffline: Bool
+    /// Agents: "online", "booted" (on, no one signed in: DevicePresence.swift) or "offline"; `status` stays offline while booted.
+    public let state: String
+    /// The Windows helper's report while "booted" (nil otherwise).
+    public let presence: PresenceInfo?
 
     enum CodingKeys: String, CodingKey {
         case id, name, platform, agentVersion, online, health, error, update, status, rttMs, lastSeenAt
         case kind, via, canEndProcesses, canPower, powerOperation, operationJournal, supersededBy, updateOffline
+        case state, presence
     }
 
     public init(id: String, name: String, platform: String? = nil, agentVersion: String? = nil, online: Bool,
@@ -234,7 +239,8 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
                 status: FleetStatus? = nil, rttMs: Double? = nil, lastSeenAt: String? = nil,
                 kind: FleetItemKind = .agent, via: String? = nil, canEndProcesses: Bool = false,
                 canPower: Bool = false, powerOperation: PowerOperation? = nil, operationJournal: String? = nil,
-                supersededBy: String? = nil, updateOffline: Bool = false) {
+                supersededBy: String? = nil, updateOffline: Bool = false,
+                state: String? = nil, presence: PresenceInfo? = nil) {
         self.id = id; self.name = name; self.platform = platform; self.agentVersion = agentVersion
         self.online = online; self.health = health; self.error = error; self.update = update
         self.status = status ?? Self.derivedStatus(online: online, health: health)
@@ -244,6 +250,8 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
         self.canPower = canPower; self.powerOperation = powerOperation
         self.operationJournal = operationJournal
         self.supersededBy = supersededBy; self.updateOffline = updateOffline
+        self.state = DevicePresence.state(online: online, raw: state)
+        self.presence = presence
     }
 
     public init(from decoder: Decoder) throws {
@@ -280,7 +288,12 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
         operationJournal = try? c.decodeIfPresent(String.self, forKey: .operationJournal)
         supersededBy = (try? c.decodeIfPresent(String.self, forKey: .supersededBy)).flatMap { $0.isEmpty ? nil : $0 }
         updateOffline = (try? c.decodeIfPresent(Bool.self, forKey: .updateOffline)) ?? false
+        state = DevicePresence.state(online: isOnline, raw: try? c.decodeIfPresent(String.self, forKey: .state))
+        presence = try? c.decodeIfPresent(PresenceInfo.self, forKey: .presence)
     }
+
+    /// On, no one signed in (DevicePresence.swift); never an SSH server.
+    public var isBooted: Bool { !isSSH && state == DevicePresence.booted }
 
     /// A saved SSH server (no agent: no Süreçler, no Güncelle, no version, ping or network speed).
     public var isSSH: Bool { kind == .ssh }
@@ -315,13 +328,15 @@ public struct FleetItem: Decodable, Identifiable, Equatable, Sendable {
     }
 
     /// The text next to the status dot: "Çevrimiçi", "Yanıt vermiyor",
-    /// "Son görülme: 5 dk önce" or "Çevrimdışı" when it was never seen.
+    /// "Son görülme: 5 dk önce" or "Çevrimdışı" when it was never seen;
+    /// "Açık, oturum açılmadı · …" while booted (DevicePresence.swift).
     public func statusText(now: Date) -> String {
         switch status {
         case .online: return L.t("Çevrimiçi")
         case .unresponsive: return L.t("Yanıt vermiyor")
         case .offline:
             if isSSH { return L.t("Bilgisayar çevrimdışı") }
+            if isBooted { return DevicePresence.statusLine(presence, now: now) }
             guard let seen = lastSeenAt.flatMap({ GatewayDates.parse($0) }) else { return L.t("Çevrimdışı") }
             return L.f("Son görülme: {0}", FleetText.ago(seen, now: now))
         }

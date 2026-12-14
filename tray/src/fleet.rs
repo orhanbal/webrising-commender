@@ -215,6 +215,14 @@ pub struct FleetItem {
     /// An update request waits for this device, offline for more than 10
     /// minutes; false from older gateways (see `shown_update_view`).
     pub update_offline: bool,
+    /// The gateway's "online", "booted" (on, no one signed in; see
+    /// docs/DEVICE_PRESENCE.md) or "offline"; None from older gateways.
+    /// Sent to the window as `deviceState`, since the card's own `state`
+    /// keeps its meaning.
+    #[serde(rename(deserialize = "state", serialize = "deviceState"))]
+    pub device_state: Option<String>,
+    /// The helper's last presence report; only while `device_state` is "booted".
+    pub presence: Option<Presence>,
 }
 
 impl FleetItem {
@@ -223,6 +231,63 @@ impl FleetItem {
     pub fn is_ssh(&self) -> bool {
         self.kind.as_deref() == Some("ssh")
     }
+
+    /// On, but no one signed in: the WECOMMANDER helper reports the machine
+    /// while the agent is not connected. Never an SSH server.
+    pub fn is_booted(&self) -> bool {
+        is_booted(
+            self.kind.as_deref(),
+            self.online,
+            self.device_state.as_deref(),
+        )
+    }
+}
+
+/// "booted" from the gateway, for an agent device that is not connected.
+pub fn is_booted(kind: Option<&str>, online: bool, state: Option<&str>) -> bool {
+    kind != Some("ssh") && !online && state == Some("booted")
+}
+
+pub use crate::api::Presence;
+
+/// The status while booted (the window adds its banner, ui/app.js).
+pub const BOOTED_TEXT: &str = "Açık, oturum açılmadı";
+
+fn presence_percent(p: f64) -> String {
+    format!("%{}", p.clamp(0.0, 100.0).round())
+}
+
+/// "Açılış: 5 dk önce · CPU %12 · Bellek %40 · Disk %71 (C:)"; missing
+/// values are left out.
+pub fn presence_summary(presence: &Presence, now: f64) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(at) = presence.booted_at.as_deref().and_then(epoch_seconds) {
+        parts.push(format!("Açılış: {}", ago_text(now - at)));
+    }
+    if let Some(m) = &presence.metrics {
+        if let Some(cpu) = m.cpu_percent.filter(|c| c.is_finite()) {
+            parts.push(format!("CPU {}", presence_percent(cpu)));
+        }
+        if let (Some(used), Some(total)) = (m.mem_used_bytes, m.mem_total_bytes) {
+            if total > 0.0 && used.is_finite() {
+                parts.push(format!("Bellek {}", presence_percent(used / total * 100.0)));
+            }
+        }
+        let fullest = m
+            .disks
+            .iter()
+            .filter(|d| d.total_bytes > 0.0 && d.used_bytes.is_finite())
+            .map(|d| (d.used_bytes / d.total_bytes * 100.0, d.mount.trim()))
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((pct, mount)) = fullest {
+            parts.push(if mount.is_empty() {
+                format!("Disk {}", presence_percent(pct))
+            } else {
+                format!("Disk {} ({mount})", presence_percent(pct))
+            });
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -286,6 +351,9 @@ pub struct Card {
     pub gpu_lines: Vec<GpuLine>,
     /// "+2 GPU" when more cards than the lines; None otherwise.
     pub gpu_more: Option<String>,
+    /// On, no one signed in (amber, with the window's banner); `state` stays
+    /// "offline" and nothing can be run.
+    pub booted: bool,
     /// SSH only: the card may offer Terminal (the window also checks the
     /// role): online and not shared read-only (the gateway's canPower is
     /// false for a read-only share). Dosyalar is always offered on an SSH
@@ -707,6 +775,16 @@ pub fn status_text(item: &FleetItem, now: f64) -> Option<String> {
         ),
         // The computer that reaches the server is not connected.
         "offline" if item.is_ssh() => Some("Bilgisayar çevrimdışı".into()),
+        "offline" if item.is_booted() => Some(
+            match item
+                .presence
+                .as_ref()
+                .and_then(|p| presence_summary(p, now))
+            {
+                Some(summary) => format!("{BOOTED_TEXT} · {summary}"),
+                None => BOOTED_TEXT.into(),
+            },
+        ),
         "offline" => Some(match item.last_seen_at.as_deref().and_then(epoch_seconds) {
             Some(at) => format!("Son görülme: {}", ago_text(now - at)),
             None => "Çevrimdışı".into(),
@@ -929,6 +1007,7 @@ pub fn card_for(item: &FleetItem, now: f64) -> Card {
             && status(item) == "online"
             && !crate::power::pending(item.power_operation.as_ref()),
         ssh_terminal: item.is_ssh() && item.can_power && status(item) == "online",
+        booted: status(item) == "offline" && item.is_booted(),
         ..Card::default()
     }
 }
@@ -1256,6 +1335,64 @@ mod tests {
             }),
             ..FleetItem::default()
         }
+    }
+
+    #[test]
+    fn booted_device_parses_presence_and_reads_on_no_one_signed_in() {
+        let now = epoch_seconds("2026-12-14T10:30:00Z").unwrap();
+        let item: FleetItem = serde_json::from_value(json!({
+            "id": "a", "name": "ofis", "kind": "agent", "online": false, "status": "offline",
+            "state": "booted",
+            "presence": {
+                "at": "2026-12-14T10:29:30Z", "bootedAt": "2026-12-14T10:25:00Z",
+                "metrics": {"cpuPercent": 12.4, "memUsedBytes": 4.0e9, "memTotalBytes": 1.6e10,
+                    "disks": [{"mount": "C:\\", "usedBytes": 50, "totalBytes": 100},
+                              {"mount": "D:\\", "usedBytes": 71, "totalBytes": 100},
+                              {"mount": "E:\\", "usedBytes": 1, "totalBytes": 0}]}
+            }
+        }))
+        .unwrap();
+        assert!(item.is_booted());
+        assert_eq!(status(&item), "offline");
+        assert_eq!(importance(&item), 4);
+        let card = card_for(&item, now);
+        assert!(card.booted);
+        assert_eq!(card.state, "offline");
+        assert!(!card.power_menu);
+        assert_eq!(
+            card.status_text.as_deref(),
+            Some("Açık, oturum açılmadı · Açılış: 5 dk önce · CPU %12 · Bellek %25 · Disk %71 (D:\\)")
+        );
+        // The window gets the gateway's state as deviceState, never a second "state".
+        let v = serde_json::to_value(&card).unwrap();
+        assert_eq!(v["state"], "offline");
+        assert_eq!(v["deviceState"], "booted");
+        assert_eq!(v["booted"], true);
+        assert_eq!(v["presence"]["metrics"]["disks"][1]["mount"], "D:\\");
+    }
+
+    #[test]
+    fn booted_without_metrics_older_gateways_and_ssh() {
+        let bare: FleetItem = serde_json::from_value(json!({
+            "id": "a", "name": "x", "online": false, "state": "booted", "presence": null
+        }))
+        .unwrap();
+        assert_eq!(status_text(&bare, 0.0).as_deref(), Some(BOOTED_TEXT));
+        // An older gateway: no state, no presence.
+        let old: FleetItem =
+            serde_json::from_value(json!({"id": "a", "name": "x", "online": false})).unwrap();
+        assert!(!old.is_booted());
+        assert!(!card_for(&old, 0.0).booted);
+        assert_eq!(status_text(&old, 0.0).as_deref(), Some("Çevrimdışı"));
+        // Connected wins; an SSH server is never booted.
+        assert!(!is_booted(None, true, Some("booted")));
+        assert!(!is_booted(Some("ssh"), false, Some("booted")));
+        // Malformed presence fields are ignored, not fatal.
+        let odd: Presence = serde_json::from_value(json!({
+            "bootedAt": "not a time", "metrics": {"cpuPercent": null, "disks": []}
+        }))
+        .unwrap();
+        assert_eq!(presence_summary(&odd, 0.0), None);
     }
 
     #[test]

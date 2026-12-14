@@ -18,6 +18,12 @@
 //!   `\WECOMMANDER\` (`schtasks.exe` from System32 with an argument vector)
 //! - `power` restart/shutdown after 0-600 seconds (`shutdown.exe`;
 //!   `WECOMMANDER_POWER_DRY_RUN=1` only pretends)
+//! - `presence_configure` / `presence_clear`: pre-sign-in presence
+//!   (docs/DEVICE_PRESENCE.md). The service reports to
+//!   `<server>/api/device-presence` that the machine is on, with CPU,
+//!   memory, disks and the boot time, from boot on, before anyone signs in.
+//!   The key can only report presence; it is kept in `presence.json`, which
+//!   only SYSTEM and Administrators can read, and is never logged.
 //!
 //! Anything else is `unknown_op`. AI commands (process_exec, terminals,
 //! tasks, file tools) never reach the helper: no op takes a command line.
@@ -50,6 +56,10 @@ pub const DATA_DIR_NAME: &str = "WECOMMANDER";
 pub const CONFIG_FILE: &str = "helper.json";
 pub const LOG_FILE: &str = "helper.log";
 pub const OLD_LOG_FILE: &str = "helper.log.1";
+/// `%ProgramData%\WECOMMANDER\presence.json`: the presence server, device id
+/// and key, readable by SYSTEM and Administrators only (helper.json is
+/// readable by Users, so the key never goes there).
+pub const PRESENCE_FILE: &str = "presence.json";
 pub const LOG_ROTATE_BYTES: u64 = 1024 * 1024;
 pub const MAX_TASK_PATH: usize = 260;
 pub const MAX_POWER_DELAY: u64 = 600;
@@ -80,6 +90,8 @@ pub enum HelperRequest {
     ServiceStartMode { name: String, mode: String },
     ScheduledTask { path: String, action: String },
     Power { action: String, delay_seconds: u64 },
+    PresenceConfigure(PresenceConfig),
+    PresenceClear,
 }
 
 impl HelperRequest {
@@ -90,6 +102,8 @@ impl HelperRequest {
             Self::ServiceStartMode { .. } => "service_start_mode",
             Self::ScheduledTask { .. } => "scheduled_task",
             Self::Power { .. } => "power",
+            Self::PresenceConfigure(_) => "presence_configure",
+            Self::PresenceClear => "presence_clear",
         }
     }
 
@@ -104,6 +118,9 @@ impl HelperRequest {
                 action,
                 delay_seconds,
             } => format!("{action} {delay_seconds}s"),
+            // Never the key.
+            Self::PresenceConfigure(config) => format!("{} {}", config.server, config.device_id),
+            Self::PresenceClear => String::new(),
         }
     }
 
@@ -118,6 +135,12 @@ impl HelperRequest {
                 action,
                 delay_seconds,
             } => json!({ "action": action, "delaySeconds": delay_seconds }),
+            Self::PresenceConfigure(config) => json!({
+                "server": config.server,
+                "deviceId": config.device_id,
+                "key": config.key.expose(),
+            }),
+            Self::PresenceClear => json!({}),
         };
         value["v"] = json!(PROTOCOL_VERSION);
         value["op"] = json!(self.op());
@@ -209,6 +232,18 @@ pub fn parse_request(line: &str) -> Result<HelperRequest, String> {
                 delay_seconds,
             }
         }
+        "presence_configure" => {
+            only_fields(object, &["server", "deviceId", "key"])?;
+            HelperRequest::PresenceConfigure(PresenceConfig {
+                server: string_field(object, "server")?,
+                device_id: string_field(object, "deviceId")?,
+                key: PresenceKey(string_field(object, "key")?),
+            })
+        }
+        "presence_clear" => {
+            only_fields(object, &[])?;
+            HelperRequest::PresenceClear
+        }
         _ => return Err(UNKNOWN_OP.into()),
     };
     validate(&request)?;
@@ -257,6 +292,8 @@ pub fn validate(request: &HelperRequest) -> Result<(), String> {
             }
             Ok(())
         }
+        HelperRequest::PresenceConfigure(config) => config.validate(),
+        HelperRequest::PresenceClear => Ok(()),
     }
 }
 
@@ -352,6 +389,15 @@ pub fn ok_response(output: &str) -> Value {
 
 pub fn ping_response(version: &str) -> Value {
     json!({ "ok": true, "version": version })
+}
+
+/// `ping` with the presence fields ([`presence_status`]).
+pub fn ping_response_with(version: &str, presence: Map<String, Value>) -> Value {
+    let mut value = ping_response(version);
+    if let Some(object) = value.as_object_mut() {
+        object.extend(presence);
+    }
+    value
 }
 
 pub fn error_response(error: &str) -> Value {
@@ -492,6 +538,346 @@ pub fn status_value(installed: bool, running: bool, version: &str, owners: &[Str
     })
 }
 
+// ---- pre-sign-in presence ---------------------------------------------------------
+
+/// The presence key: shown nowhere (Debug prints `<redacted>`), sent only in
+/// the `Authorization` header and the `presence_configure` request.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PresenceKey(pub String);
+
+impl PresenceKey {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for PresenceKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// `presence.json`: where to report, as which device, with which key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceConfig {
+    pub server: String,
+    pub device_id: String,
+    pub key: PresenceKey,
+}
+
+/// What the helper is told to wait between reports by default (and at most
+/// / at least, whatever the gateway answers).
+pub const PRESENCE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+pub const PRESENCE_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+pub const PRESENCE_MAX_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
+/// The longest wait after errors.
+pub const PRESENCE_MAX_BACKOFF: std::time::Duration = std::time::Duration::from_secs(300);
+pub const PRESENCE_MAX_DISKS: usize = 32;
+pub const PRESENCE_MAX_MOUNT: usize = 260;
+/// `presenceLastError` when the gateway refused the key (the agent then
+/// fetches a new one).
+pub const PRESENCE_UNAUTHORIZED: &str = "unauthorized";
+
+/// The presence server: `https://host[:port][/path]`, or `http://` only for
+/// localhost (tests). No credentials, query or fragment. Returned without a
+/// trailing slash.
+pub fn check_presence_server(server: &str) -> Result<String, String> {
+    let bad = || bad_request("server must be an https URL (http only for localhost)");
+    let server = server.trim();
+    if server.is_empty()
+        || server.len() > 512
+        || server.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(bad());
+    }
+    let (scheme, rest) = server.split_once("://").ok_or_else(bad)?;
+    let scheme = scheme.to_ascii_lowercase();
+    let authority = rest.split('/').next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.contains('@')
+        || rest.contains('?')
+        || rest.contains('#')
+        || rest.contains('\\')
+    {
+        return Err(bad());
+    }
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or_default().to_owned()
+    } else {
+        let mut parts = authority.splitn(2, ':');
+        let host = parts.next().unwrap_or_default();
+        if let Some(port) = parts.next() {
+            if port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(bad());
+            }
+        }
+        host.to_ascii_lowercase()
+    };
+    if host.is_empty()
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+    {
+        return Err(bad());
+    }
+    let local = matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1");
+    match scheme.as_str() {
+        "https" => {}
+        "http" if local => {}
+        _ => return Err(bad()),
+    }
+    Ok(format!("{scheme}://{rest}")
+        .trim_end_matches('/')
+        .to_owned())
+}
+
+/// A device id as the gateway issues them (a UUID).
+pub fn is_device_id(value: &str) -> bool {
+    let b = value.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// A presence key as the gateway issues them (32 bytes, base64url, 43 characters).
+pub fn is_presence_key(value: &str) -> bool {
+    value.len() == 43
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+impl PresenceConfig {
+    /// Checks every field; the server is normalized (no trailing slash).
+    pub fn validate(&self) -> Result<(), String> {
+        let server = check_presence_server(&self.server)?;
+        if server != self.server {
+            return Err(bad_request("server must have no trailing slash"));
+        }
+        if !is_device_id(&self.device_id) {
+            return Err(bad_request("deviceId must be a device id"));
+        }
+        if !is_presence_key(self.key.expose()) {
+            return Err(bad_request("key must be a presence key"));
+        }
+        Ok(())
+    }
+
+    /// A request from the agent's values (normalized), or why not.
+    pub fn new(server: &str, device_id: &str, key: &str) -> Result<Self, String> {
+        let config = Self {
+            server: check_presence_server(server)?,
+            device_id: device_id.trim().to_ascii_lowercase(),
+            key: PresenceKey(key.trim().to_owned()),
+        };
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// `presence.json`, or None when missing or invalid.
+    pub fn parse(text: &str) -> Option<Self> {
+        let config: Self = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        config.validate().ok()?;
+        Some(config)
+    }
+
+    pub fn to_text(&self) -> String {
+        let mut text = serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".into());
+        text.push('\n');
+        text
+    }
+
+    pub fn endpoint(&self) -> String {
+        format!("{}/api/device-presence", self.server)
+    }
+
+    /// The `Authorization` header's value.
+    pub fn authorization(&self) -> String {
+        format!("Presence {}.{}", self.device_id, self.key.expose())
+    }
+}
+
+/// `icacls.exe`'s arguments that leave a file to SYSTEM and Administrators
+/// only (nothing inherited: the data folder gives Users read).
+pub fn private_file_icacls_args(file: &Path) -> Vec<std::ffi::OsString> {
+    vec![
+        file.as_os_str().to_owned(),
+        "/inheritance:r".into(),
+        "/grant:r".into(),
+        format!("*{SID_SYSTEM}:F").into(),
+        format!("*{SID_ADMINISTRATORS}:F").into(),
+        "/Q".into(),
+    ]
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PresenceDisk {
+    pub mount: String,
+    pub used_bytes: u64,
+    pub total_bytes: u64,
+}
+
+/// The basic health a presence report carries.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PresenceMetrics {
+    pub cpu_percent: Option<f64>,
+    pub mem_used_bytes: Option<u64>,
+    pub mem_total_bytes: Option<u64>,
+    pub disks: Vec<PresenceDisk>,
+}
+
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+/// The request body of one report, within the gateway's bounds: CPU 0-100,
+/// byte counts as safe integers, used never above total, at most 32 disks
+/// with a mount of 1-260 characters and no control characters.
+pub fn presence_body(boot_time_secs: u64, metrics: &PresenceMetrics) -> Value {
+    let bytes = |v: u64| v.min(MAX_SAFE_INTEGER);
+    let mut body = Map::new();
+    if boot_time_secs > 0 {
+        body.insert(
+            "bootedAt".into(),
+            json!(crate::system_ops::rfc3339(boot_time_secs)),
+        );
+    }
+    if let Some(cpu) = metrics.cpu_percent.filter(|c| c.is_finite()) {
+        body.insert(
+            "cpuPercent".into(),
+            json!((cpu.clamp(0.0, 100.0) * 10.0).round() / 10.0),
+        );
+    }
+    if let (Some(used), Some(total)) = (metrics.mem_used_bytes, metrics.mem_total_bytes) {
+        let total = bytes(total);
+        body.insert("memUsedBytes".into(), json!(bytes(used).min(total)));
+        body.insert("memTotalBytes".into(), json!(total));
+    }
+    let disks: Vec<Value> = metrics
+        .disks
+        .iter()
+        .filter(|d| {
+            !d.mount.is_empty()
+                && d.mount.chars().count() <= PRESENCE_MAX_MOUNT
+                && !d.mount.chars().any(|c| c.is_control())
+        })
+        .take(PRESENCE_MAX_DISKS)
+        .map(|d| {
+            let total = bytes(d.total_bytes);
+            json!({ "mount": d.mount, "usedBytes": bytes(d.used_bytes).min(total), "totalBytes": total })
+        })
+        .collect();
+    body.insert("disks".into(), Value::Array(disks));
+    Value::Object(body)
+}
+
+/// How one report went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresenceOutcome {
+    /// Accepted; the next report after `intervalSec` from the answer.
+    Sent(std::time::Duration),
+    /// 401: the key is wrong or rotated, or the device was removed.
+    Unauthorized,
+    /// 429: too soon after the last accepted report.
+    RateLimited,
+    /// Anything else (network, 5xx, 400); the text for `presenceLastError`.
+    Failed(String),
+}
+
+/// The outcome of an HTTP answer (`body` is its JSON, Null when unreadable).
+pub fn presence_outcome(status: u16, body: &Value) -> PresenceOutcome {
+    match status {
+        200..=299 if body.get("ok").and_then(Value::as_bool) == Some(true) => {
+            let interval = body
+                .get("intervalSec")
+                .and_then(Value::as_u64)
+                .map(std::time::Duration::from_secs)
+                .unwrap_or(PRESENCE_INTERVAL)
+                .clamp(PRESENCE_MIN_INTERVAL, PRESENCE_MAX_INTERVAL);
+            PresenceOutcome::Sent(interval)
+        }
+        200..=299 => PresenceOutcome::Failed("unreadable_response".into()),
+        401 | 403 => PresenceOutcome::Unauthorized,
+        429 => PresenceOutcome::RateLimited,
+        other => PresenceOutcome::Failed(format!("http_{other}")),
+    }
+}
+
+/// How long to wait before the next report: the gateway's interval after a
+/// success; after `failures` errors in a row 15 s, 30 s, 1 min, 2 min, 4 min
+/// and then 5 min at most. A refused key waits the most (the agent fixes it).
+pub fn presence_delay(outcome: &PresenceOutcome, failures: u32) -> std::time::Duration {
+    use std::time::Duration;
+    match outcome {
+        PresenceOutcome::Sent(interval) => *interval,
+        PresenceOutcome::RateLimited => PRESENCE_MIN_INTERVAL + Duration::from_secs(1),
+        PresenceOutcome::Unauthorized => PRESENCE_MAX_BACKOFF,
+        PresenceOutcome::Failed(_) => {
+            let step = failures.clamp(1, 16) - 1;
+            Duration::from_secs(15u64.saturating_mul(1u64 << step.min(10)))
+                .min(PRESENCE_MAX_BACKOFF)
+        }
+    }
+}
+
+/// The wall clock moved on far more than the loop's own tick: the machine
+/// slept or hibernated (Fast Startup resumes services instead of restarting
+/// them). Then the next report goes at once.
+pub fn resumed_from_sleep(wall_gap: std::time::Duration, interval: std::time::Duration) -> bool {
+    wall_gap > interval.saturating_mul(2)
+}
+
+/// The presence fields of `ping` and `helper status`.
+pub fn presence_status(
+    config: Option<&PresenceConfig>,
+    last_sent_at: Option<&str>,
+    last_error: Option<&str>,
+) -> Map<String, Value> {
+    let mut fields = Map::new();
+    fields.insert(
+        "presence".into(),
+        json!(if config.is_some() {
+            "configured"
+        } else {
+            "none"
+        }),
+    );
+    if let Some(config) = config {
+        fields.insert("presenceServer".into(), json!(config.server));
+        fields.insert("presenceDeviceId".into(), json!(config.device_id));
+    }
+    fields.insert("presenceLastSentAt".into(), json!(last_sent_at));
+    fields.insert("presenceLastError".into(), json!(last_error));
+    fields
+}
+
+/// The agent's side: whether the helper (its `ping` answer) needs a new key
+/// for this server and device: none yet, another device or server, or the
+/// gateway refused its key. Older helpers say nothing about presence: false.
+pub fn presence_needs_setup(ping: &Value, server: &str, device_id: &str) -> bool {
+    match ping.get("presence").and_then(Value::as_str) {
+        Some("none") => true,
+        Some("configured") => {
+            let same_server = ping
+                .get("presenceServer")
+                .and_then(Value::as_str)
+                .zip(check_presence_server(server).ok())
+                .is_some_and(|(a, b)| a.eq_ignore_ascii_case(&b));
+            let same_device = ping
+                .get("presenceDeviceId")
+                .and_then(Value::as_str)
+                .is_some_and(|d| d.eq_ignore_ascii_case(device_id.trim()));
+            !same_server
+                || !same_device
+                || ping.get("presenceLastError").and_then(Value::as_str)
+                    == Some(PRESENCE_UNAUTHORIZED)
+        }
+        _ => false,
+    }
+}
+
 // ---- audit ----------------------------------------------------------------------
 
 /// One audit line (JSON, so no field can break the line): time, client SID,
@@ -628,6 +1014,67 @@ pub async fn helper_call(request: &HelperRequest) -> anyhow::Result<Value> {
 #[cfg(windows)]
 fn host_check_server_owner(handle: std::os::windows::io::RawHandle) -> anyhow::Result<()> {
     crate::windows_helper_host::check_pipe_owner(handle)
+}
+
+/// Asks the gateway for a new presence key (`POST /api/agent/presence-key`,
+/// as this device's agent); calling again rotates it. The key is returned,
+/// never logged.
+pub async fn fetch_presence_key(
+    server: &str,
+    device_id: &str,
+    device_token: &str,
+) -> anyhow::Result<String> {
+    use anyhow::{anyhow, bail};
+    let server = check_presence_server(server).map_err(|e| anyhow!(e))?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?;
+    let response = client
+        .post(format!("{server}/api/agent/presence-key"))
+        .header("x-device-id", device_id)
+        .bearer_auth(device_token)
+        .json(&json!({}))
+        .send()
+        .await
+        .map_err(|_| anyhow!("presence key request failed"))?;
+    let status = response.status();
+    if !status.is_success() {
+        bail!("presence key refused (HTTP {})", status.as_u16());
+    }
+    let value: Value = response
+        .json()
+        .await
+        .map_err(|_| anyhow!("unreadable presence key response"))?;
+    match value.get("key").and_then(Value::as_str) {
+        Some(key) if is_presence_key(key) => Ok(key.to_owned()),
+        _ => bail!("unreadable presence key response"),
+    }
+}
+
+/// The embedded agent's part of pre-sign-in presence: when the helper
+/// answers and needs a key for this server and device ([`presence_needs_setup`]),
+/// fetches one and hands it over with `presence_configure`. With
+/// `only_if_refused`, only when the gateway refused the helper's key.
+/// Ok(None) without a helper, Ok(Some(true)) when it was configured.
+#[cfg(windows)]
+pub async fn ensure_presence(
+    server: &str,
+    device_id: &str,
+    device_token: &str,
+    only_if_refused: bool,
+) -> anyhow::Result<Option<bool>> {
+    let Ok(ping) = helper_call(&HelperRequest::Ping).await else {
+        return Ok(None);
+    };
+    let refused =
+        ping.get("presenceLastError").and_then(Value::as_str) == Some(PRESENCE_UNAUTHORIZED);
+    if !presence_needs_setup(&ping, server, device_id) || (only_if_refused && !refused) {
+        return Ok(Some(false));
+    }
+    let key = fetch_presence_key(server, device_id, device_token).await?;
+    let config = PresenceConfig::new(server, device_id, &key).map_err(|e| anyhow::anyhow!(e))?;
+    helper_call(&HelperRequest::PresenceConfigure(config)).await?;
+    Ok(Some(true))
 }
 
 /// The helper is installed, running and answers `ping`.
@@ -1088,6 +1535,308 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(dir.join(LOG_FILE)).unwrap(), line);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const DEVICE: &str = "6f1c2e4a-1b2c-4d3e-8f90-0123456789ab";
+    const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    fn presence(server: &str) -> PresenceConfig {
+        PresenceConfig::new(server, DEVICE, KEY).unwrap()
+    }
+
+    #[test]
+    fn presence_requests_parse_and_never_show_the_key() {
+        let config = presence("https://wecommander.app/");
+        assert_eq!(config.server, "https://wecommander.app");
+        let request = HelperRequest::PresenceConfigure(config.clone());
+        let line = request.to_json().to_string();
+        assert!(line.contains(KEY), "the request carries the key");
+        assert_eq!(parse_request(&line), Ok(request.clone()));
+        assert_eq!(request.op(), "presence_configure");
+        assert_eq!(
+            request.target(),
+            format!("https://wecommander.app {DEVICE}")
+        );
+        assert!(
+            !format!("{request:?}").contains(KEY),
+            "Debug redacts the key"
+        );
+        assert!(!audit_line("t", "S", request.op(), &request.target(), &Ok(())).contains(KEY));
+        assert_eq!(
+            req(json!({"v":1,"op":"presence_clear"})),
+            Ok(HelperRequest::PresenceClear)
+        );
+        for (value, expect) in [
+            (
+                json!({"v":1,"op":"presence_configure","server":"http://wecommander.app","deviceId":DEVICE,"key":KEY}),
+                "https",
+            ),
+            (
+                json!({"v":1,"op":"presence_configure","server":"https://wecommander.app","deviceId":"x","key":KEY}),
+                "deviceId",
+            ),
+            (
+                json!({"v":1,"op":"presence_configure","server":"https://wecommander.app","deviceId":DEVICE,"key":"short"}),
+                "key",
+            ),
+            (
+                json!({"v":1,"op":"presence_configure","server":"https://wecommander.app","deviceId":DEVICE}),
+                "key must be a string",
+            ),
+            (
+                json!({"v":1,"op":"presence_configure","server":"https://wecommander.app","deviceId":DEVICE,"key":KEY,"command":"x"}),
+                "unknown field",
+            ),
+            (json!({"v":1,"op":"presence_clear","x":1}), "unknown field"),
+        ] {
+            let error = req(value.clone()).unwrap_err();
+            assert!(error.contains(expect), "{value} -> {error}");
+        }
+    }
+
+    #[test]
+    fn presence_servers_are_https_or_local_http() {
+        for (input, out) in [
+            ("https://wecommander.app", "https://wecommander.app"),
+            ("https://wecommander.app/", "https://wecommander.app"),
+            (
+                "HTTPS://eu.wecommander.app:8443/base/",
+                "https://eu.wecommander.app:8443/base",
+            ),
+            ("http://127.0.0.1:8787", "http://127.0.0.1:8787"),
+            ("http://localhost:8787/", "http://localhost:8787"),
+            ("http://[::1]:8787", "http://[::1]:8787"),
+        ] {
+            assert_eq!(check_presence_server(input).as_deref(), Ok(out), "{input}");
+        }
+        for input in [
+            "",
+            "wecommander.app",
+            "http://wecommander.app",
+            "http://10.0.0.5:8787",
+            "ftp://wecommander.app",
+            "https://user:pw@wecommander.app",
+            "https://wecommander.app/?x=1",
+            "https://wecommander.app/#x",
+            "https://wecommander.app:abc",
+            "https://wecommander.app\\evil",
+            "https://wecommander .app",
+            "https://",
+        ] {
+            assert!(check_presence_server(input).is_err(), "{input}");
+        }
+        assert!(is_device_id(DEVICE));
+        assert!(!is_device_id("6f1c2e4a1b2c4d3e8f900123456789ab"));
+        assert!(is_presence_key(KEY));
+        assert!(!is_presence_key(&format!("{KEY}=")));
+    }
+
+    #[test]
+    fn presence_config_round_trips_and_reports_with_its_key() {
+        let config = presence("https://wecommander.app");
+        assert_eq!(
+            PresenceConfig::parse(&config.to_text()),
+            Some(config.clone())
+        );
+        assert_eq!(PresenceConfig::parse("{}"), None);
+        assert_eq!(PresenceConfig::parse("not json"), None);
+        assert_eq!(
+            PresenceConfig::parse(
+                &json!({"server":"http://evil.example","deviceId":DEVICE,"key":KEY}).to_string()
+            ),
+            None,
+            "an invalid file is ignored"
+        );
+        assert_eq!(
+            config.endpoint(),
+            "https://wecommander.app/api/device-presence"
+        );
+        assert_eq!(config.authorization(), format!("Presence {DEVICE}.{KEY}"));
+        let args: Vec<String> =
+            private_file_icacls_args(Path::new(r"C:\ProgramData\WECOMMANDER\presence.json.tmp"))
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+        assert_eq!(
+            args[1..],
+            [
+                "/inheritance:r",
+                "/grant:r",
+                "*S-1-5-18:F",
+                "*S-1-5-32-544:F",
+                "/Q"
+            ]
+        );
+    }
+
+    #[test]
+    fn presence_body_stays_within_the_gateway_bounds() {
+        let metrics = PresenceMetrics {
+            cpu_percent: Some(123.456),
+            mem_used_bytes: Some(20),
+            mem_total_bytes: Some(10),
+            disks: (0..40)
+                .map(|i| PresenceDisk {
+                    mount: if i == 0 {
+                        "a\nb".into()
+                    } else {
+                        format!("{i}:\\")
+                    },
+                    used_bytes: u64::MAX,
+                    total_bytes: 100,
+                })
+                .collect(),
+        };
+        let body = presence_body(1_765_530_000, &metrics);
+        assert_eq!(body["bootedAt"], "2025-12-12T09:00:00Z");
+        assert_eq!(body["cpuPercent"], 100.0);
+        assert_eq!(body["memUsedBytes"], 10);
+        assert_eq!(body["memTotalBytes"], 10);
+        let disks = body["disks"].as_array().unwrap();
+        assert_eq!(disks.len(), PRESENCE_MAX_DISKS);
+        assert_eq!(
+            disks[0],
+            json!({"mount":"1:\\","usedBytes":100,"totalBytes":100})
+        );
+        let empty = presence_body(0, &PresenceMetrics::default());
+        assert_eq!(empty, json!({"disks":[]}));
+        let huge = presence_body(
+            1,
+            &PresenceMetrics {
+                mem_used_bytes: Some(u64::MAX),
+                mem_total_bytes: Some(u64::MAX),
+                ..Default::default()
+            },
+        );
+        assert_eq!(huge["memTotalBytes"], (1u64 << 53) - 1);
+    }
+
+    #[test]
+    fn presence_outcomes_and_back_off() {
+        use std::time::Duration;
+        assert_eq!(
+            presence_outcome(200, &json!({"ok":true,"intervalSec":60})),
+            PresenceOutcome::Sent(Duration::from_secs(60))
+        );
+        assert_eq!(
+            presence_outcome(200, &json!({"ok":true,"intervalSec":1})),
+            PresenceOutcome::Sent(PRESENCE_MIN_INTERVAL)
+        );
+        assert_eq!(
+            presence_outcome(200, &json!({"ok":true,"intervalSec":99999})),
+            PresenceOutcome::Sent(PRESENCE_MAX_INTERVAL)
+        );
+        assert_eq!(
+            presence_outcome(200, &json!({"ok":true})),
+            PresenceOutcome::Sent(PRESENCE_INTERVAL)
+        );
+        assert_eq!(
+            presence_outcome(200, &Value::Null),
+            PresenceOutcome::Failed("unreadable_response".into())
+        );
+        assert_eq!(
+            presence_outcome(401, &Value::Null),
+            PresenceOutcome::Unauthorized
+        );
+        assert_eq!(
+            presence_outcome(429, &Value::Null),
+            PresenceOutcome::RateLimited
+        );
+        assert_eq!(
+            presence_outcome(502, &Value::Null),
+            PresenceOutcome::Failed("http_502".into())
+        );
+        let failed = PresenceOutcome::Failed("network".into());
+        let delays: Vec<u64> = (1..=8)
+            .map(|n| presence_delay(&failed, n).as_secs())
+            .collect();
+        assert_eq!(delays, [15, 30, 60, 120, 240, 300, 300, 300]);
+        assert_eq!(presence_delay(&failed, u32::MAX), PRESENCE_MAX_BACKOFF);
+        assert_eq!(
+            presence_delay(&PresenceOutcome::Sent(Duration::from_secs(60)), 0),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            presence_delay(&PresenceOutcome::Unauthorized, 1),
+            PRESENCE_MAX_BACKOFF
+        );
+        assert_eq!(
+            presence_delay(&PresenceOutcome::RateLimited, 1),
+            Duration::from_secs(16)
+        );
+        assert!(resumed_from_sleep(
+            Duration::from_secs(121),
+            PRESENCE_INTERVAL
+        ));
+        assert!(!resumed_from_sleep(
+            Duration::from_secs(120),
+            PRESENCE_INTERVAL
+        ));
+        assert!(!resumed_from_sleep(
+            Duration::from_secs(5),
+            PRESENCE_INTERVAL
+        ));
+    }
+
+    #[test]
+    fn presence_status_and_the_agents_setup_check() {
+        let config = presence("https://wecommander.app");
+        let none = ping_response_with("1.0.9", presence_status(None, None, None));
+        assert_eq!(
+            none,
+            json!({"ok":true,"version":"1.0.9","presence":"none","presenceLastSentAt":null,"presenceLastError":null})
+        );
+        assert!(presence_needs_setup(
+            &none,
+            "https://wecommander.app",
+            DEVICE
+        ));
+        let ok = ping_response_with(
+            "1.0.9",
+            presence_status(Some(&config), Some("2026-12-14T12:00:00Z"), None),
+        );
+        assert_eq!(ok["presence"], "configured");
+        assert_eq!(ok["presenceLastSentAt"], "2026-12-14T12:00:00Z");
+        assert!(!ok.to_string().contains(KEY), "ping never carries the key");
+        assert!(!presence_needs_setup(
+            &ok,
+            "https://wecommander.app/",
+            DEVICE
+        ));
+        assert!(
+            presence_needs_setup(&ok, "https://other.example", DEVICE),
+            "another server"
+        );
+        assert!(
+            presence_needs_setup(
+                &ok,
+                "https://wecommander.app",
+                "00000000-0000-4000-8000-000000000001"
+            ),
+            "another device"
+        );
+        let refused = ping_response_with(
+            "1.0.9",
+            presence_status(Some(&config), None, Some(PRESENCE_UNAUTHORIZED)),
+        );
+        assert!(presence_needs_setup(
+            &refused,
+            "https://wecommander.app",
+            DEVICE
+        ));
+        let failing = ping_response_with(
+            "1.0.9",
+            presence_status(Some(&config), None, Some("network")),
+        );
+        assert!(!presence_needs_setup(
+            &failing,
+            "https://wecommander.app",
+            DEVICE
+        ));
+        assert!(
+            !presence_needs_setup(&ping_response("1.0.7"), "https://wecommander.app", DEVICE),
+            "an older helper without presence"
+        );
     }
 
     #[test]

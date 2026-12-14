@@ -38,6 +38,7 @@ import { NETWORK_SECURITY_CAPABILITY, NETWORK_SECURITY_KINDS } from "./network-s
 import { detailView, getProposal, proposeRemediation } from "./remediation.js";
 import { notifyRemediation, pushDeviceRemoval, remediationQuery } from "./remediation-runtime.js";
 import { getRemoval, proposeRemoval, removalView } from "./device-removal.js";
+import { presenceFields, PRESENCE_COLUMNS, type PresenceRow } from "./device-presence.js";
 import { supersededBy } from "./device-identity.js";
 import { offlineTooLong, updateWaitsForDevice } from "./device-update.js";
 
@@ -61,13 +62,13 @@ const DOCKER_CONTAINER_ARG = { type: "string", description: "Container id or nam
 export const tools = [
   {
     name: "devices_list",
-    description: "List enrolled WebRising Commender devices and online state, with each device's AI permissions: trust (strict, standard or full: full runs high-risk tools without per-call approval), run_as (user, or root when the machine owner allowed it and an admin turned it on), root_capable and safety_net.",
+    description: "List enrolled WebRising Commender devices and online state, with each device's AI permissions: trust (strict, standard or full: full runs high-risk tools without per-call approval), run_as (user, or root when the machine owner allowed it and an admin turned it on), root_capable and safety_net. state is \"online\" (the agent is connected), \"booted\" (the machine is on but no one has signed in: a Windows PC whose WECOMMANDER helper service reports it; presence then has at, bootedAt and metrics with CPU, memory and disks) or \"offline\". On a booted device every other tool fails until someone signs in; online stays true only while the agent is connected.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     ...(process.env.MCP_OAUTH_ENABLED === "true" ? { securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }] } : {}),
   },
   {
     name: "targets_list",
-    description: "List every place this account's AI tools can act on: agent devices (kind \"agent\", folder limits enforced by the agent) and the person's saved SSH servers shared with remote AI through WECOMMANDER on their own computer (kind \"ssh\", path_policy \"none\": a command reaches everything the SSH user can). Each has target_id, name, kind, online, capabilities and, for SSH, preset (readonly or approval), sudo (never or sudoers: the computer's own setting) and the tools it supports. Every target carries trust (strict, standard, full), run_as (user or root: on agents whether commands, tasks, terminals and file writes run as root; on SSH targets whether process_exec and fs_write run through sudo -n as root), root_capable and safety_net. Pass target_id as `target` to the tools. SSH servers answer only while that computer is on and WECOMMANDER runs there; a command or change on them needs the person's one-time approval unless their trust is full (or standard with the command on the server's allowlist), and a readonly SSH target refuses every change whatever its trust. Read-only.",
+    description: "List every place this account's AI tools can act on: agent devices (kind \"agent\", folder limits enforced by the agent) and the person's saved SSH servers shared with remote AI through WECOMMANDER on their own computer (kind \"ssh\", path_policy \"none\": a command reaches everything the SSH user can). Each has target_id, name, kind, online, capabilities and, for SSH, preset (readonly or approval), sudo (never or sudoers: the computer's own setting) and the tools it supports. Every target carries trust (strict, standard, full), run_as (user or root: on agents whether commands, tasks, terminals and file writes run as root; on SSH targets whether process_exec and fs_write run through sudo -n as root), root_capable and safety_net. Agent targets also carry state: \"online\" (connected), \"booted\" (on, but no one has signed in to Windows yet: presence has the boot time and CPU, memory and disk numbers; every other tool on it fails until sign-in) or \"offline\". Pass target_id as `target` to the tools. SSH servers answer only while that computer is on and WECOMMANDER runs there; a command or change on them needs the person's one-time approval unless their trust is full (or standard with the command on the server's allowlist), and a readonly SSH target refuses every change whatever its trust. Read-only.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     ...(process.env.MCP_OAUTH_ENABLED === "true" ? { securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }] } : {}),
   },
@@ -942,23 +943,25 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
   if (name === "targets_list") {
     if (!roleAtLeast(principal, "viewer")) return ok(request.id, toolResult({ error: "forbidden" }, true));
     const devices = await db.query<{ id: string; name: string; platform: string | null; trust: string;
-      trust_full_until: Date | null; run_as: string; root_capable: boolean; safety_net: boolean; agent_root: boolean }>(
+      trust_full_until: Date | null; run_as: string; root_capable: boolean; safety_net: boolean; agent_root: boolean } & PresenceRow>(
       `select id,name,platform,
               case when trust_level='full' and trust_full_until is not null and trust_full_until<=now()
                    then 'standard' else trust_level end as trust,
               case when trust_level='full' then trust_full_until else null end as trust_full_until,
-              run_as,root_capable,safety_net,capabilities ? 'agent-root' as agent_root
+              run_as,root_capable,safety_net,capabilities ? 'agent-root' as agent_root,${PRESENCE_COLUMNS}
          from devices where organization_id=$1 and revoked_at is null order by created_at desc`,
       [orgId],
     );
     const online = await router.onlineStatuses(devices.rows.map((row) => row.id));
     const ssh = await listSshTargets(principal);
+    const listedAt = Date.now();
     await audit(orgId, principal.actor, null, name, "low", "success",
       JSON.stringify({ agents: devices.rowCount ?? 0, ssh: ssh.length }));
     return ok(request.id, toolResult({
       targets: [
         ...devices.rows.map((d) => ({
-          target_id: d.id, name: d.name, kind: "agent", online: online.has(d.id), platform: d.platform,
+          target_id: d.id, name: d.name, kind: "agent", online: online.has(d.id),
+          ...presenceFields(online.has(d.id), d, listedAt), platform: d.platform,
           capabilities: { exec: true, read: true, write: true, terminal: true, persistent_tasks: true, path_policy: "enforced" },
           trust: d.trust,
           ...(d.trust === "full" ? { trust_full_until: d.trust_full_until } : {}),
@@ -981,7 +984,7 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
               case when trust_level='full' and trust_full_until is not null and trust_full_until<=now()
                    then 'standard' else trust_level end as trust,
               case when capabilities ? 'agent-root' then 'root' else run_as end as run_as,
-              root_capable,safety_net,update_stage,update_started_at
+              root_capable,safety_net,update_stage,update_started_at,${PRESENCE_COLUMNS}
          from devices where organization_id=$1 order by created_at desc`,
       [orgId],
     );
@@ -993,9 +996,11 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
     await audit(orgId, principal.actor, null, name, "low", "success", JSON.stringify({ devices: result.rowCount }));
     return ok(
       request.id,
-      toolResult(result.rows.map(({ created_at: _c, machine_key: _k, update_stage, update_started_at, ...row }) => ({
+      toolResult(result.rows.map(({ created_at: _c, machine_key: _k, update_stage, update_started_at,
+        presence_at, presence_booted_at, presence_metrics, ...row }) => ({
         ...row,
         online: online.has(row.id),
+        ...presenceFields(online.has(row.id), row.revoked_at ? {} : { presence_at, presence_booted_at, presence_metrics }, now),
         supersededBy: superseded.get(row.id) ?? null,
         updateOffline: updateWaitsForDevice({ update_stage, update_started_at, update_percent: null, update_message: null,
           update_progress_at: null, update_from_version: null }, offlineTooLong(online.has(row.id), row.last_seen_at, now), now),

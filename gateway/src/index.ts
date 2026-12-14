@@ -51,6 +51,10 @@ import {
   offlineTooLong, updateWaitsForDevice,
 } from "./device-update.js";
 import { parseMachineKey, supersededBy } from "./device-identity.js";
+import {
+  newPresenceKey, parsePresenceAuthorization, parsePresenceReport, presenceFields, presenceKeyMatches,
+  PRESENCE_COLUMNS, PRESENCE_INTERVAL_SEC, PRESENCE_MIN_INTERVAL_MS,
+} from "./device-presence.js";
 import { readLive } from "./live-activity.js";
 import { scrubUserPaths } from "./scrub.js";
 import { appErrorFingerprint, recordAppErrorKind } from "./app-error-alerts.js";
@@ -187,6 +191,8 @@ const centerLinkPollRateLimit = new FixedWindowRateLimiter();
 const connectorClaimRateLimit = new FixedWindowRateLimiter();
 const enrollRateLimit = new FixedWindowRateLimiter();
 const agentRouteRateLimit = new FixedWindowRateLimiter();
+const presenceKeyRateLimit = new FixedWindowRateLimiter();
+const presenceIpRateLimit = new FixedWindowRateLimiter();
 const pairingRateLimit = new FixedWindowRateLimiter();
 const checkoutRateLimit = new FixedWindowRateLimiter();
 const billingSupportRateLimit = new FixedWindowRateLimiter();
@@ -326,7 +332,8 @@ const notifyAlerts = (changes: AlertChange[]) => notifyAlertChanges(changes, {
 const alertSampler = startAlertSampler({
   lock: pgSamplerLock,
   devices: async () => (await db.query(
-    `select id,organization_id,name,platform,agent_version,capabilities,root_capable,last_seen_at,${UPDATE_COLUMNS}
+    `select id,organization_id,name,platform,agent_version,capabilities,root_capable,last_seen_at,${UPDATE_COLUMNS},
+            ${PRESENCE_COLUMNS}
        from devices where revoked_at is null order by organization_id, name, created_at`,
   )).rows,
   sshTargets: async () => (await db.query(
@@ -1402,6 +1409,84 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         ok: true,
         disconnected: hub.disconnect(body.deviceId),
       });
+    }
+
+    // Pre-sign-in presence (device-presence.ts): the agent asks for the key
+    // its Windows helper service reports with. Calling again rotates it.
+    if (req.method === "POST" && url.pathname === "/api/agent/presence-key") {
+      const deviceId = String(req.headers["x-device-id"] || "");
+      const authorization = req.headers.authorization || "";
+      const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+      if (!/^[0-9a-f-]{36}$/i.test(deviceId) || !token) return void json(res, 401, { error: "unauthorized" });
+      const found = await db.query<{ id: string; organization_id: string; token_hash: string; revoked: boolean }>(
+        "select id,organization_id,token_hash,revoked_at is not null as revoked from devices where id=$1 limit 1",
+        [deviceId],
+      );
+      const row = found.rows[0];
+      if (!row || row.token_hash !== sha256(token)) return void json(res, 401, { error: "unauthorized" });
+      if (row.revoked) return void json(res, 403, { error: "device_revoked" });
+      const rate = presenceKeyRateLimit.hit(row.id, 20, 60 * 60_000);
+      if (!rate.allowed) {
+        res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+        return void json(res, 429, { error: "rate_limited" });
+      }
+      const { key, hash } = newPresenceKey();
+      const updated = await db.query(
+        "update devices set presence_key_hash=$2 where id=$1 and revoked_at is null",
+        [row.id, hash],
+      );
+      if (!updated.rowCount) return void json(res, 403, { error: "device_revoked" });
+      // Never the key itself.
+      await db.query(
+        "insert into audit_logs(organization_id,actor,device_id,tool,risk,outcome,detail) values($1,'agent',$2,'device.presence_key','low','success',$3)",
+        [row.organization_id, row.id, JSON.stringify({ rotated: true })],
+      );
+      return void json(res, 200, { key });
+    }
+
+    // Pre-sign-in presence: the helper service reports that the machine is on.
+    // No user auth: `Authorization: Presence <deviceId>.<key>`. It only stores
+    // the report and never routes anything.
+    if (req.method === "POST" && url.pathname === "/api/device-presence") {
+      const ipRate = presenceIpRateLimit.hit(remoteKey(req), 600, 60_000);
+      if (!ipRate.allowed) {
+        res.setHeader("Retry-After", String(ipRate.retryAfterSeconds));
+        return void json(res, 429, { error: "rate_limited" });
+      }
+      const auth = parsePresenceAuthorization(req.headers.authorization);
+      if (!auth) return void json(res, 401, { error: "unauthorized" });
+      let raw: unknown;
+      try {
+        raw = await readJson(req);
+      } catch (error) {
+        if (error instanceof SyntaxError) return void json(res, 400, { error: "invalid_request" });
+        throw error;
+      }
+      const found = await db.query<{ presence_key_hash: string | null; revoked: boolean }>(
+        "select presence_key_hash,revoked_at is not null as revoked from devices where id=$1 limit 1",
+        [auth.deviceId],
+      );
+      const row = found.rows[0];
+      if (!presenceKeyMatches(auth.key, row?.presence_key_hash) || !row || row.revoked) {
+        return void json(res, 401, { error: "unauthorized" });
+      }
+      const now = Date.now();
+      const report = parsePresenceReport(raw, now);
+      if (!report) return void json(res, 400, { error: "invalid_request" });
+      // One accepted report per device per 15 s, on the gateway's clock (the
+      // same clock that later decides "booted"), across instances.
+      const stored = await db.query(
+        `update devices set presence_at=$2, presence_booted_at=$3, presence_metrics=$4::jsonb
+          where id=$1 and revoked_at is null and presence_key_hash=$5
+            and (presence_at is null or presence_at <= $6 or presence_at > $2)`,
+        [auth.deviceId, new Date(now), report.bootedAt, JSON.stringify(report.metrics), row.presence_key_hash,
+          new Date(now - PRESENCE_MIN_INTERVAL_MS)],
+      );
+      if (!stored.rowCount) {
+        res.setHeader("Retry-After", String(Math.ceil(PRESENCE_MIN_INTERVAL_MS / 1000)));
+        return void json(res, 429, { error: "rate_limited" });
+      }
+      return void json(res, 200, { ok: true, intervalSec: PRESENCE_INTERVAL_SEC });
     }
 
     if (req.method === "POST" && url.pathname === "/api/agent/route") {
@@ -4783,7 +4868,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
                 trust_full_until,run_as,root_capable,safety_net,safety_net_allow_power,
                 capabilities ? 'agent-root' as agent_root,
                 update_requested_at,${UPDATE_COLUMNS},
-                app_store,store_update_available,store_checked_at,operation_journal,machine_key
+                app_store,store_update_available,store_checked_at,operation_journal,machine_key,
+                ${PRESENCE_COLUMNS}
            from devices
           where organization_id=$1
           order by created_at desc`,
@@ -4799,7 +4885,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         items: result.rows.map(({ update_stage: _s, update_percent: _p, update_message: _m, update_started_at: _a,
           update_progress_at: _g, update_from_version: _f,
           app_store: appStore, store_update_available: storeUpdate, store_checked_at: storeChecked,
-          operation_journal: operationJournal, machine_key: _machineKey, ...row }) => {
+          operation_journal: operationJournal, machine_key: _machineKey,
+          presence_at: presenceAt, presence_booted_at: presenceBootedAt, presence_metrics: presenceMetrics, ...row }) => {
           const stored = { ...row, update_stage: _s, update_percent: _p, update_message: _m,
             update_started_at: _a, update_progress_at: _g, update_from_version: _f };
           const offlineLong = offlineTooLong(online.has(row.id), row.last_seen_at, now);
@@ -4808,6 +4895,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return {
             ...row,
             online: online.has(row.id),
+            // "booted": on, no one signed in (a fresh report from the Windows helper).
+            ...presenceFields(online.has(row.id), row.revoked_at ? {} : {
+              presence_at: presenceAt, presence_booted_at: presenceBootedAt, presence_metrics: presenceMetrics,
+            }, now),
             supersededBy: superseded.get(row.id) ?? null,
             // "Çevrimdışı — güncelleme bağlanınca yapılacak" instead of a progress bar.
             updateOffline: updateWaitsForDevice(stored, offlineLong, now),
@@ -4835,7 +4926,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const items = await fleetHealth(principal!.organizationId, {
         devices: async (organizationId) => (await db.query(
           `select id,name,hostname,platform,agent_version,capabilities,root_capable,last_seen_at,created_at,machine_key,
-                  operation_journal,${UPDATE_COLUMNS}
+                  operation_journal,${UPDATE_COLUMNS},${PRESENCE_COLUMNS}
              from devices where organization_id=$1 and revoked_at is null order by name, created_at`,
           [organizationId],
         )).rows,

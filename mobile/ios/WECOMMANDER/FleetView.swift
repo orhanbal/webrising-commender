@@ -205,7 +205,7 @@ struct FleetCardRow: View {
                 }
                 Spacer()
                 Text(item.statusText(now: model.now)).font(.caption)
-                    .foregroundStyle(item.status == .unresponsive ? Brand.warning : Color.secondary)
+                    .foregroundStyle(item.status == .unresponsive || item.isBooted ? Brand.warning : Color.secondary)
                     .lineLimit(1)
             }
             if let viaText = item.viaText {
@@ -494,7 +494,8 @@ struct FleetCardRow: View {
         switch item.status {
         case .online: return Brand.success
         case .unresponsive: return Brand.warning
-        case .offline: return Color.secondary
+        // On, no one signed in (DevicePresence.swift): amber, not the grey of offline.
+        case .offline: return item.isBooted ? Brand.warning : Color.secondary
         }
     }
 

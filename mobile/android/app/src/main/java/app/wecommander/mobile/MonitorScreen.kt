@@ -66,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.semantics.Role
@@ -342,6 +343,23 @@ private fun FleetFilterBar(filter: FleetFilter, query: String, onFilter: (FleetF
 }
 
 @Composable
+fun presenceTexts(): PresenceTexts {
+    val res = LocalResources.current
+    return PresenceTexts(
+        booted = { res.getString(R.string.presence_booted_at, it) },
+        cpu = { res.getString(R.string.presence_cpu, it) },
+        memory = { res.getString(R.string.presence_memory, it) },
+        disk = { res.getString(R.string.presence_disk, it) },
+    )
+}
+
+/** "Açık, oturum açılmadı · Açılış: 43 dk önce · CPU %8 · …" (docs/DEVICE_PRESENCE.md). */
+@Composable
+fun bootedLine(presence: DevicePresence?): String =
+    listOf(stringResource(R.string.device_booted), presenceSummary(presence, System.currentTimeMillis(), presenceTexts(), agoTexts()))
+        .filter { it.isNotEmpty() }.joinToString(" · ")
+
+@Composable
 fun agoTexts() = AgoTexts(
     justNow = stringResource(R.string.ago_just_now),
     minutes = stringResource(R.string.ago_minutes),
@@ -394,7 +412,8 @@ fun MonitorCard(
                 val dot = when (item.status) {
                     FleetStatus.Online -> Brand.Success
                     FleetStatus.Unresponsive -> Brand.Warning
-                    FleetStatus.Offline -> MaterialTheme.colorScheme.outline
+                    // On, no one signed in: amber, not the grey of offline.
+                    FleetStatus.Offline -> if (item.isBooted) Brand.Warning else MaterialTheme.colorScheme.outline
                 }
                 Box(Modifier.size(10.dp).background(dot, CircleShape))
                 Spacer(Modifier.width(10.dp))
@@ -521,6 +540,9 @@ fun MonitorCard(
             when {
                 item.status == FleetStatus.Offline && item.isSsh -> Text(
                     stringResource(R.string.monitor_ssh_computer_offline), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                item.status == FleetStatus.Offline && item.isBooted -> Text(
+                    bootedLine(item.presence), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 item.status == FleetStatus.Offline -> {
                     val ago = formatAgo(item.lastSeenAt?.let(::parseTime), System.currentTimeMillis(), agoTexts())

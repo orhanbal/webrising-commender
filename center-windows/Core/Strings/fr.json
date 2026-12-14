@@ -2254,5 +2254,11 @@
  "{0} için sessizlik kaldırıldı.": "{0} n'est plus en sourdine.",
  "Uç nokta: {0}": "Point de terminaison : {0}",
  "Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez.": "Le contrôle continue de s'exécuter et ses alertes s'ouvrent toujours, mais aucune notification sur le téléphone ni aucun e-mail n'est envoyé avant la fin de la sourdine.",
- "{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.": "En sourdine jusqu'au {0} : ni notification sur le téléphone ni e-mail."
+ "{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.": "En sourdine jusqu'au {0} : ni notification sur le téléphone ni e-mail.",
+ "Açık, oturum açılmadı": "Allumé, personne n'est connecté",
+ "Bu bilgisayar açık ama oturum açılmadı. Dosya, komut ve hizmet işlemleri oturum açılınca kullanılabilir.": "Cet ordinateur est allumé, mais personne n'est connecté. Les fichiers, commandes et services seront disponibles dès qu'une session sera ouverte.",
+ "Açılış: {0}": "Démarré : {0}",
+ "Bellek {0}": "Mémoire {0}",
+ "Disk {0}": "Disque {0}",
+ "Ayrıca bilgisayar açılır açılmaz, oturum açılmadan önce de cihazın WECOMMANDER'da görünmesini sağlar.": "Il permet aussi à l'appareil d'apparaître dans WECOMMANDER dès que le PC s'allume, avant toute connexion."
 }
