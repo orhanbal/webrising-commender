@@ -965,5 +965,6 @@
  "İyi geceler": "Gute Nacht",
  "İyi günler": "Guten Tag",
  "Şu an onayını bekleyen bir şey yok.": "Im Moment wartet nichts auf deine Freigabe.",
- "Şu silinir: {0}": "Wird gelöscht: {0}"
+ "Şu silinir: {0}": "Wird gelöscht: {0}",
+ "Yeni sürüm çıkınca uygulama ve içindeki ajan kendiliğinden güncellenir. Mac 10 dakika boşta kalınca ve açık terminal yokken yapılır; işini bölmez.": "Sobald eine neue Version erscheint, aktualisieren sich die App und der enthaltene Agent selbst. Das geschieht, wenn der Mac 10 Minuten unbenutzt war und kein Terminal offen ist – deine Arbeit wird nicht unterbrochen."
 }

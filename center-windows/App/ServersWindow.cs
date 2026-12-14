@@ -24,6 +24,8 @@ public sealed partial class ServersWindow : Window
     private readonly ServersController _c;
     private readonly NavigationView _nav = new();
     private readonly TabView _tabs = new();
+    /// <summary>Terminal panes still connected (an automatic update waits while any is).</summary>
+    public int OpenTerminalCount => _tabs.TabItems.OfType<TabViewItem>().Sum(t => t.Tag is TabPage page ? page.Panes.Count(p => !p.Closed) : 0);
     private readonly Grid _filesPane = new() { Width = 340, Visibility = Visibility.Collapsed };
     private readonly ListView _fileList = new() { SelectionMode = ListViewSelectionMode.Single };
     private readonly TextBlock _filesPath = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };

@@ -377,6 +377,13 @@ struct AgentCard: View {
                 if let message = model.updateMessage {
                     Text(message).font(.caption).foregroundStyle(.secondary)
                 }
+                Toggle(L.t("Otomatik güncelle"), isOn: Binding(
+                    get: { model.settings.autoUpdate },
+                    set: { on in model.update { $0.autoUpdate = on } }))
+                    .toggleStyle(.switch)
+                    .padding(.top, 4)
+                Text(L.t("Yeni sürüm çıkınca uygulama ve içindeki ajan kendiliğinden güncellenir. Mac 10 dakika boşta kalınca ve açık terminal yokken yapılır; işini bölmez."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 HStack(spacing: 8) {
                     if model.agent?.state == .notInstalled || model.agentUpdateAvailable {

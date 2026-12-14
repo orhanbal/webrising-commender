@@ -448,14 +448,18 @@ mod tests {
         assert!(dir.join("root").is_dir());
         assert!(agent.start());
         assert_eq!(agent.state(), "running");
-        // The agent is told which process to exit with.
-        for _ in 0..50 {
-            if config.with_extension("json.parent").is_file() {
+        // The agent is told which process to exit with. The fake agent's
+        // `echo > file` creates the file before writing it, so wait for the
+        // content, not just the file.
+        let mut parent = String::new();
+        for _ in 0..250 {
+            parent =
+                std::fs::read_to_string(config.with_extension("json.parent")).unwrap_or_default();
+            if !parent.trim().is_empty() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let parent = std::fs::read_to_string(config.with_extension("json.parent")).unwrap();
         assert_eq!(parent.trim(), std::process::id().to_string());
         agent.stop();
         assert_eq!(agent.state(), "stopped");

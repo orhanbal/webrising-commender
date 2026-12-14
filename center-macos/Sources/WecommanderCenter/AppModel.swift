@@ -79,6 +79,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var latestApp: AppUpdate.Release?
     @Published private(set) var pairing = false
     @Published private(set) var updating = false
+    /// Terminals open in this app (set by the app delegate): an automatic update waits while any is.
+    var openTerminals: @MainActor () -> Int = { 0 }
     @Published private(set) var updateMessage: String?
     /// How far the app update is (0–1) while it runs; nil before anything is measured.
     @Published private(set) var updateProgress: Double?
@@ -820,7 +822,27 @@ extension AppModel {
                 notifier.showPlain("WECOMMANDER", L.f("WECOMMANDER için yeni sürüm var ({0}). Ayarlar → Bu bilgisayar'da \"Uygulamayı güncelle\"ye bas.", AppVersion.of(latest.build)))
             }
         }
+        checkAutoUpdate()
         if before != agent { publish() }
+    }
+
+    /// "Otomatik güncelle" (AutoUpdatePolicy): a newer app, with its agent, is
+    /// installed by itself once nobody has used the Mac for a while and no
+    /// terminal is open. The build is remembered first, so a failing update
+    /// is not started again for six hours.
+    private func checkAutoUpdate() {
+        guard let latest = latestApp else { return }
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        guard AutoUpdatePolicy.shouldStart(enabled: settings.autoUpdate, canUpdate: isEmbedded, updating: updating,
+                                           current: appBuild, latest: latest.build,
+                                           idle: idle, openTerminals: openTerminals(),
+                                           lastTriedBuild: settings.autoUpdateTriedBuild, lastTriedAt: settings.autoUpdateTriedAt,
+                                           now: Date()) else { return }
+        settings.autoUpdateTriedBuild = latest.build
+        settings.autoUpdateTriedAt = Date()
+        saveSettings()
+        notifier.showPlain("WECOMMANDER", L.f("Otomatik güncelleme: WECOMMANDER {0} sürümüne güncelleniyor.", AppVersion.of(latest.build)))
+        Task { await updateApp() }
     }
 
     /// A remote "Güncelle" for this Mac (an admin confirmed it in another app):

@@ -4,6 +4,46 @@ export type ReleaseNote = { id: string; date: string; platforms: ("windows" | "m
 /** Newest first; platforms empty: both apps. */
 export const releaseNotes: ReleaseNote[] = [
  {
+  "id": "2026-12-14-single-window-auto-update",
+  "date": "2026-12-14",
+  "platforms": [
+   "windows",
+   "macos"
+  ],
+  "items": {
+   "tr": [
+    "Yeni tasarım: Yönetim Merkezi artık ana pencerenin içinde. Ana sayfa, Onaylar ve Ayarlar tek pencerede; tepsi/menü çubuğu simgesi küçük bir özet açar.",
+    "Basit ve Uzman görünüm: Basit görünüm sade bir menü ve sade bir dil kullanır; Uzman görünümde tüm araçlar açıktır. Ayarlar → Görünüm'den değiştirebilirsin.",
+    "Otomatik güncelleme: yeni sürüm çıkınca uygulama ve içindeki ajan kendiliğinden güncellenir; bilgisayar boştayken ve açık terminal yokken yapılır. Ayarlar → Bu bilgisayar'dan kapatabilirsin."
+   ],
+   "en": [
+    "New design: the Management Center now lives inside the main window. Home, Approvals and Settings are in one window; the tray / menu bar icon opens a small summary.",
+    "Simple and Expert views: Simple uses a plain menu and plain language; Expert shows every tool. Switch it in Settings → Appearance.",
+    "Automatic updates: when a new version is out, the app and the agent inside it update by themselves, while the computer is idle and no terminal is open. You can turn it off in Settings → This computer."
+   ],
+   "de": [
+    "Neues Design: Das Management Center ist jetzt Teil des Hauptfensters. Startseite, Freigaben und Einstellungen sind in einem Fenster; das Tray-/Menüleistensymbol öffnet eine kleine Übersicht.",
+    "Einfache und Experten-Ansicht: Die einfache Ansicht nutzt ein schlichtes Menü und einfache Sprache; die Experten-Ansicht zeigt alle Werkzeuge. Umschalten unter Einstellungen → Darstellung.",
+    "Automatische Updates: Erscheint eine neue Version, aktualisieren sich die App und der enthaltene Agent selbst – wenn der Computer unbenutzt ist und kein Terminal offen ist. Abschaltbar unter Einstellungen → Dieser Computer."
+   ],
+   "fr": [
+    "Nouveau design : le Centre de gestion est désormais dans la fenêtre principale. Accueil, Approbations et Réglages sont dans une seule fenêtre ; l'icône de la barre des tâches / des menus ouvre un petit résumé.",
+    "Vues Simple et Expert : la vue Simple utilise un menu et un langage simples ; la vue Expert montre tous les outils. À changer dans Réglages → Apparence.",
+    "Mises à jour automatiques : quand une nouvelle version sort, l'app et l'agent qu'elle contient se mettent à jour d'eux-mêmes, quand l'ordinateur est inactif et qu'aucun terminal n'est ouvert. Désactivable dans Réglages → Cet ordinateur."
+   ],
+   "es": [
+    "Nuevo diseño: el Centro de gestión ahora está dentro de la ventana principal. Inicio, Aprobaciones y Ajustes están en una sola ventana; el icono de la bandeja / barra de menús abre un pequeño resumen.",
+    "Vistas Simple y Experta: la vista Simple usa un menú y un lenguaje sencillos; la Experta muestra todas las herramientas. Cámbiala en Ajustes → Apariencia.",
+    "Actualizaciones automáticas: cuando sale una versión nueva, la app y el agente que lleva dentro se actualizan solos, mientras el equipo está inactivo y no hay ningún terminal abierto. Puedes desactivarlo en Ajustes → Este equipo."
+   ],
+   "pt-BR": [
+    "Novo design: a Central de gerenciamento agora fica dentro da janela principal. Início, Aprovações e Configurações estão em uma única janela; o ícone da bandeja / barra de menus abre um pequeno resumo.",
+    "Visões Simples e Especialista: a Simples usa um menu e uma linguagem simples; a Especialista mostra todas as ferramentas. Troque em Configurações → Aparência.",
+    "Atualizações automáticas: quando sai uma nova versão, o app e o agente dentro dele se atualizam sozinhos, com o computador ocioso e sem terminal aberto. Você pode desligar em Configurações → Este computador."
+   ]
+  }
+ },
+ {
   "id": "2026-11-22-coolify-zombie-fix-no-key",
   "date": "2026-11-22",
   "platforms": [

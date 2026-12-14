@@ -133,6 +133,11 @@ public sealed class Settings
     [JsonPropertyName("monitorFilter")] public string? MonitorFilter { get; set; }
     /// <summary>The last remote update request (its time) this app acted on, so it is never acted on twice.</summary>
     [JsonPropertyName("remoteUpdateHandled")] public string? RemoteUpdateHandled { get; set; }
+    /// <summary>"Otomatik güncelle": install a newer app (with its agent) by itself while the computer is idle (<see cref="Core.AutoUpdate"/>; on by default).</summary>
+    [JsonPropertyName("autoUpdate")] public bool AutoUpdate { get; set; } = true;
+    /// <summary>The build the last automatic update tried, and when, so a failing one is not retried every minute.</summary>
+    [JsonPropertyName("autoUpdateTriedBuild")] public int? AutoUpdateTriedBuild { get; set; }
+    [JsonPropertyName("autoUpdateTriedAt")] public DateTime? AutoUpdateTriedAt { get; set; }
 }
 
 public sealed class SettingsStore(string directory)

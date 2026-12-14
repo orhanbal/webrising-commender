@@ -49,10 +49,17 @@ public struct CenterSettings: Codable, Equatable {
     /// The main window's menu: "simple" (Basit) or "expert" (Uzman); nil:
     /// settings from before the switch existed, which is Uzman (ViewMode.of).
     public var viewMode: String?
+    /// "Otomatik güncelle": install a newer app (with its agent) by itself
+    /// while the Mac is idle (AutoUpdatePolicy). On by default.
+    public var autoUpdate: Bool = true
+    /// The build the last automatic update tried, and when, so a failing one
+    /// is not retried every minute.
+    public var autoUpdateTriedBuild: Int?
+    public var autoUpdateTriedAt: Date?
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case server, notifications, notificationIntroShown, openPanelOnRequest, agentKeepRunning, language, watchedHosts, watchChosen, lastSeenNotes, tutorialStep, tutorialOff, aiLogEnabled, aiLogFolder, aiLogRetentionDays, monitorAlerts, monitorHistoryEnabled, remoteUpdateHandled, fleetFilter, viewMode }
+    enum CodingKeys: String, CodingKey { case server, notifications, notificationIntroShown, openPanelOnRequest, agentKeepRunning, language, watchedHosts, watchChosen, lastSeenNotes, tutorialStep, tutorialOff, aiLogEnabled, aiLogFolder, aiLogRetentionDays, monitorAlerts, monitorHistoryEnabled, remoteUpdateHandled, fleetFilter, viewMode, autoUpdate, autoUpdateTriedBuild, autoUpdateTriedAt }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -75,6 +82,9 @@ public struct CenterSettings: Codable, Equatable {
         remoteUpdateHandled = try c.decodeIfPresent(String.self, forKey: .remoteUpdateHandled)
         fleetFilter = try c.decodeIfPresent(String.self, forKey: .fleetFilter)
         viewMode = try c.decodeIfPresent(String.self, forKey: .viewMode)
+        autoUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoUpdate) ?? true
+        autoUpdateTriedBuild = try c.decodeIfPresent(Int.self, forKey: .autoUpdateTriedBuild)
+        autoUpdateTriedAt = try c.decodeIfPresent(Date.self, forKey: .autoUpdateTriedAt)
     }
 }
 

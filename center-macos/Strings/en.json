@@ -965,5 +965,6 @@
  "İyi geceler": "Good night",
  "İyi günler": "Good afternoon",
  "Şu an onayını bekleyen bir şey yok.": "Nothing is waiting for your approval right now.",
- "Şu silinir: {0}": "This will be deleted: {0}"
+ "Şu silinir: {0}": "This will be deleted: {0}",
+ "Yeni sürüm çıkınca uygulama ve içindeki ajan kendiliğinden güncellenir. Mac 10 dakika boşta kalınca ve açık terminal yokken yapılır; işini bölmez.": "When a new version is out, the app and the agent inside it update by themselves. It happens once the Mac has been idle for 10 minutes and no terminal is open, so it never interrupts your work."
 }
