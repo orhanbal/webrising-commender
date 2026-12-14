@@ -1,0 +1,88 @@
+name: store-submission
+
+# Sends the Windows Store package (MSIX) of what production now runs to the
+# Microsoft Store, so the Store copy of WECOMMANDER updates without anyone
+# uploading it in Partner Center (docs/MICROSOFT_STORE_SUBMISSION.md).
+#
+# - Runs after a successful promote-production, or by hand for one SHA.
+# - The package is the ci run's WECOMMANDER-Store-x64 artifact for that SHA
+#   (version 1.0.<ci run number>.0), built and checked there.
+# - The Partner Center credentials are secrets of the `microsoft-store`
+#   environment. Until they are set the job only says so and succeeds.
+# - A version the Store already has (or newer) is skipped; a submission that
+#   is already pending in Partner Center stops the job without touching it.
+
+on:
+  workflow_run:
+    workflows: [promote-production]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "main commit SHA whose Store package to submit (default: the production branch)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: store-submission
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    environment: microsoft-store
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STORE_APP_ID: 9P66C88PSBP6
+      STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
+      STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
+      STORE_CLIENT_SECRET: ${{ secrets.STORE_CLIENT_SECRET }}
+    steps:
+      - name: Check the Partner Center credentials
+        id: creds
+        run: |
+          if [ -z "$STORE_TENANT_ID" ] || [ -z "$STORE_CLIENT_ID" ] || [ -z "$STORE_CLIENT_SECRET" ]; then
+            echo "::notice::Store submission is not set up yet (secrets STORE_TENANT_ID, STORE_CLIENT_ID, STORE_CLIENT_SECRET in the microsoft-store environment). Nothing was sent."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: ${{ steps.creds.outputs.ready == 'true' }}
+        with:
+          ref: main
+      - name: Find the package of the released commit
+        if: ${{ steps.creds.outputs.ready == 'true' }}
+        id: pkg
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          sha="${INPUT_SHA:-}"
+          if [ -z "$sha" ]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/production" --jq .sha)
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::not a full commit SHA: $sha"; exit 1; fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0] | "\(.id) \(.run_number)"')
+          if [ -z "$run" ] || [ "$run" = "null null" ]; then echo "::error::no successful ci run on main for $sha"; exit 1; fi
+          read -r run_id run_number <<< "$run"
+          mkdir -p store-dist
+          gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n WECOMMANDER-Store-x64 -D store-dist
+          test -f store-dist/WECOMMANDER-Store-x64.msix
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=1.0.$run_number.0" >> "$GITHUB_OUTPUT"
+          echo "Package 1.0.$run_number.0 for $sha (ci run $run_id)"
+      - name: Submit to the Microsoft Store
+        if: ${{ steps.creds.outputs.ready == 'true' }}
+        shell: pwsh
+        run: >-
+          ./scripts/store-submit.ps1 -AppId $env:STORE_APP_ID
+          -Msix store-dist/WECOMMANDER-Store-x64.msix
+          -Version '${{ steps.pkg.outputs.version }}'
