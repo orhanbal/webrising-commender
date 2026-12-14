@@ -278,6 +278,7 @@ public partial class App : Application
             _settingsStore.Save(Settings);
             LocalStore.AutostartEnabled = true; // first start: come back after each sign-in
         }
+        LocalStore.RemoveStaleAutostartEntry(); // a deleted or moved copy's sign-in entry
         Token = LocalStore.LoadToken(Settings.Server);
         StartCrashGuard();
 

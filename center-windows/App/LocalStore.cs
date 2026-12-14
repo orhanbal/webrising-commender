@@ -51,6 +51,25 @@ internal static class LocalStore
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunName = "WECOMMANDER Center";
 
+    /// <summary>
+    /// Removes a "start at sign-in" entry left by a deleted or moved zip copy
+    /// (it points at a file that is gone, so Windows tries to start nothing at
+    /// each sign-in). The zip copy then registers its own path again when
+    /// autostart was on; the Store copy starts through its startup task.
+    /// </summary>
+    public static void RemoveStaleAutostartEntry()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+            if (key?.GetValue(RunName) is not string command) return;
+            if (!Wecommander.Center.Core.AutostartEntry.IsStale(command, File.Exists)) return;
+            key.DeleteValue(RunName, throwOnMissingValue: false);
+            if (!Packaging.IsPackaged) AutostartEnabled = true; // it was on: keep it on, for this copy
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+    }
+
     public static bool AutostartEnabled
     {
         get
