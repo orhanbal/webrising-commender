@@ -774,6 +774,38 @@ async fn connected_loop(
     )
     .await?;
 
+    // Pre-sign-in presence (docs/DEVICE_PRESENCE.md): the app's agent gives
+    // the Windows admin helper a presence key, once per run, and again when
+    // the gateway refused the helper's key.
+    #[cfg(windows)]
+    if parent_watch::parent_from_env().is_some() {
+        static PRESENCE_TRIED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        // Until one attempt went through (a failed one is tried again at the
+        // next connection).
+        let only_if_refused = PRESENCE_TRIED.load(Ordering::Relaxed);
+        let (server, device_id, token) = (
+            config.control_url.clone(),
+            config.device_id.clone(),
+            config.device_token.clone(),
+        );
+        tokio::spawn(async move {
+            match windows_helper::ensure_presence(&server, &device_id, &token, only_if_refused)
+                .await
+            {
+                // No helper (yet): asked again at the next connection.
+                Ok(None) => {}
+                Ok(Some(configured)) => {
+                    PRESENCE_TRIED.store(true, Ordering::Relaxed);
+                    if configured {
+                        info!("admin helper presence configured");
+                    }
+                }
+                Err(error) => warn!(%error, "admin helper presence setup failed"),
+            }
+        });
+    }
+
     let heartbeat_writer = Arc::clone(&writer);
     let heartbeat = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(20));

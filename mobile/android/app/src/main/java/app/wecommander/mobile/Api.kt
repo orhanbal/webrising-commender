@@ -589,7 +589,13 @@ data class Device(
     val updateOffline: Boolean = false,
     /** The app came from a store (App Store / Play): the store updates it, so "Güncel" reads "Store'da güncel". */
     val appStore: Boolean = false,
+    /** "online", "booted" (on, no one signed in: DevicePresence.kt) or "offline"; derived for older gateways. */
+    val state: String = deviceState(online, null),
+    /** The Windows helper's report while "booted" (null otherwise). */
+    val presence: DevicePresence? = null,
 ) {
+    val isBooted: Boolean get() = state == DEVICE_BOOTED
+
     companion object {
         fun from(json: JSONObject) = Device(
             id = json.getString("id"),
@@ -614,6 +620,8 @@ data class Device(
             supersededBy = json.optNullable("supersededBy"),
             updateOffline = json.optBooleanOrNull("updateOffline") ?: false,
             appStore = json.optBooleanOrNull("app_store") ?: json.optBooleanOrNull("appStore") ?: false,
+            state = deviceState(json.optBoolean("online"), json.optNullable("state")),
+            presence = json.optJSONObject("presence")?.let(::parsePresence),
         )
     }
 }

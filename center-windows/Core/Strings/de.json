@@ -2254,5 +2254,11 @@
  "{0} için sessizlik kaldırıldı.": "Stummschaltung für {0} aufgehoben.",
  "Uç nokta: {0}": "Endpunkt: {0}",
  "Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez.": "Die Prüfung läuft weiter und ihre Alarme werden weiterhin ausgelöst, aber bis zum Ende der Stummschaltung werden keine Telefonbenachrichtigungen oder E-Mails gesendet.",
- "{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.": "Stumm bis {0}: keine Telefonbenachrichtigung und keine E-Mail."
+ "{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.": "Stumm bis {0}: keine Telefonbenachrichtigung und keine E-Mail.",
+ "Açık, oturum açılmadı": "Eingeschaltet, niemand angemeldet",
+ "Bu bilgisayar açık ama oturum açılmadı. Dosya, komut ve hizmet işlemleri oturum açılınca kullanılabilir.": "Dieser Computer ist eingeschaltet, aber niemand ist angemeldet. Dateien, Befehle und Dienste sind verfügbar, sobald sich jemand anmeldet.",
+ "Açılış: {0}": "Gestartet: {0}",
+ "Bellek {0}": "Speicher {0}",
+ "Disk {0}": "Datenträger {0}",
+ "Ayrıca bilgisayar açılır açılmaz, oturum açılmadan önce de cihazın WECOMMANDER'da görünmesini sağlar.": "Außerdem erscheint das Gerät in WECOMMANDER gleich nach dem Einschalten des PCs, noch bevor sich jemand anmeldet."
 }

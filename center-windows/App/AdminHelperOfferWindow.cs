@@ -62,6 +62,7 @@ public sealed class AdminHelperOfferWindow : Window
             FontWeight = FontWeights.SemiBold,
         });
         root.Children.Add(new TextBlock { Text = AdminHelper.Explanation, TextWrapping = TextWrapping.Wrap });
+        root.Children.Add(new TextBlock { Text = AdminHelper.PresenceExplanation, TextWrapping = TextWrapping.Wrap });
         root.Children.Add(new TextBlock
         {
             Text = L.T("Windows kurulum için bir kez onay ister. İstersen sonra Ayarlar'dan kaldırabilirsin."),
@@ -94,7 +95,7 @@ public sealed class AdminHelperOfferWindow : Window
         if (scale <= 0) scale = 1;
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         var width = Math.Min((int)Math.Round(520 * scale), area.Width);
-        var height = Math.Min((int)Math.Round(300 * scale), area.Height);
+        var height = Math.Min((int)Math.Round(360 * scale), area.Height);
         AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
         AppWindow.Show();
         Activate();

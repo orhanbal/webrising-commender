@@ -2254,5 +2254,11 @@
  "{0} için sessizlik kaldırıldı.": "{0} não está mais silenciado.",
  "Uç nokta: {0}": "Endpoint: {0}",
  "Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez.": "A verificação continua rodando e seus alertas ainda abrem, mas nenhuma notificação no celular ou e-mail é enviada até o silêncio terminar.",
- "{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.": "Silenciado até {0}: sem notificação no celular nem e-mail."
+ "{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.": "Silenciado até {0}: sem notificação no celular nem e-mail.",
+ "Açık, oturum açılmadı": "Ligado, ninguém conectado",
+ "Bu bilgisayar açık ama oturum açılmadı. Dosya, komut ve hizmet işlemleri oturum açılınca kullanılabilir.": "Este computador está ligado, mas ninguém entrou na sessão. Arquivos, comandos e serviços ficam disponíveis quando alguém entrar.",
+ "Açılış: {0}": "Ligado: {0}",
+ "Bellek {0}": "Memória {0}",
+ "Disk {0}": "Disco {0}",
+ "Ayrıca bilgisayar açılır açılmaz, oturum açılmadan önce de cihazın WECOMMANDER'da görünmesini sağlar.": "Ele também faz o dispositivo aparecer no WECOMMANDER logo que o PC liga, antes de alguém entrar."
 }

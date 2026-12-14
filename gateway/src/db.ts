@@ -1270,6 +1270,14 @@ export async function migrate() {
       on devices(organization_id,machine_key)
       where machine_key is not null and revoked_at is null;
 
+    -- Pre-sign-in presence (device-presence.ts, docs/DEVICE_PRESENCE.md): the
+    -- Windows helper service reports "on, no one signed in" with a separate
+    -- key (only its SHA-256 is stored) that can do nothing else.
+    alter table devices add column if not exists presence_key_hash text;
+    alter table devices add column if not exists presence_at timestamptz;
+    alter table devices add column if not exists presence_booted_at timestamptz;
+    alter table devices add column if not exists presence_metrics jsonb;
+
     -- An AI's proposal to remove an offline device record (device-removal.ts).
     -- Nothing is removed until an admin approves it in an app; one open
     -- proposal per device.

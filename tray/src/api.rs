@@ -68,6 +68,13 @@ pub struct Device {
     /// `update_available` follows the Store, so "Güncel" reads "Store'da güncel".
     #[serde(default, alias = "appStore")]
     pub app_store: bool,
+    /// "online", "booted" (on, no one signed in; docs/DEVICE_PRESENCE.md) or
+    /// "offline"; None from older gateways.
+    #[serde(default)]
+    pub state: Option<String>,
+    /// The helper's last presence report; only while booted.
+    #[serde(default)]
+    pub presence: Option<crate::fleet::Presence>,
 }
 
 /// How a remote agent update is going, as the gateway reports it under each
@@ -661,6 +668,26 @@ pub fn summary(action: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_parses_state_and_presence() {
+        let d: Device = serde_json::from_value(serde_json::json!({
+            "id": "a", "name": "ofis", "online": false, "state": "booted",
+            "presence": {"at": "2026-12-14T10:29:30Z", "bootedAt": null,
+                "metrics": {"cpuPercent": 3, "memUsedBytes": 1, "memTotalBytes": 2, "disks": []}}
+        }))
+        .unwrap();
+        assert_eq!(d.state.as_deref(), Some("booted"));
+        let p = d.presence.as_ref().unwrap();
+        assert_eq!(p.metrics.as_ref().unwrap().cpu_percent, Some(3.0));
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v["state"], "booted");
+        assert_eq!(v["presence"]["metrics"]["memTotalBytes"], 2.0);
+        let old: Device =
+            serde_json::from_value(serde_json::json!({"id": "a", "name": "x"})).unwrap();
+        assert_eq!(old.state, None);
+        assert_eq!(old.presence, None);
+    }
 
     #[test]
     fn terminal_input_and_decided_elsewhere() {

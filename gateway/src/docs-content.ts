@@ -191,7 +191,7 @@ const webDashboard = doc({
     { p: "The workspace at a glance, and the starting point to the other pages." },
     { h2: "Devices" },
     { ul: [
-      "My devices: every enrolled agent device with its system, host name, agent version and online state. Rename, reconnect or revoke a device here, and open its AI permissions (trust level, run as, safety net, allowed commands).",
+      "My devices: every enrolled agent device with its system, host name, agent version and state: online, offline, or on with no one signed in (a Windows PC whose WECOMMANDER Helper service reports before sign-in). Rename, reconnect or revoke a device here, and open its AI permissions (trust level, run as, safety net, allowed commands).",
       "SSH servers: saved SSH servers that someone shared with remote AI through their own computer (Hybrid Access), grouped by that computer, each with the same AI permissions as a device.",
       "Download the app: the installer or install command for Windows, macOS and Linux.",
     ] },
@@ -634,7 +634,7 @@ const androidApp = doc({
     { ul: [
       "Approvals: pending AI requests with what they would do, on which device, and how long they wait. Approve asks for your fingerprint, face or screen lock first; Deny does not.",
       "Autonomous: turn off approvals for all or selected devices for 15 minutes, an hour, until morning and more (needs your account password), or stop it.",
-      "Devices: the workspace's devices, whether each is online, and its AI permissions: tap a device to change its approval level (strict, standard, or autonomous for a time), commands as root and the safety net. Widening asks for your account password.",
+      "Devices: the workspace's devices, whether each is online (or on with no one signed in yet), and its AI permissions: tap a device to change its approval level (strict, standard, or autonomous for a time), commands as root and the safety net. Widening asks for your account password.",
       "Settings: the server, confirming approvals with biometrics, notifications and signing out.",
     ] },
     { h2: "Notifications" },
@@ -864,7 +864,7 @@ const alerts = doc({
         ["disk_full", "System disk at 90 % or more in 2 samples in a row (about 2 minutes)", "Below 85 %", "Critical"],
         ["cpu_high", "CPU at 90 % or more in 5 samples in a row", "Below 85 %", "Warning"],
         ["memory_high", "Memory at 90 % or more in 5 samples in a row", "Below 85 %", "Warning"],
-        ["offline", "An agent device that was online misses 2 samples (not used for SSH servers: there it is the person's computer that is off)", "When it is back (a recovery notification)", "Critical"],
+        ["offline", "An agent device that was online misses 2 samples (not used for SSH servers: there it is the person's computer that is off). A Windows PC that is on with no one signed in, reported by the WECOMMANDER Helper service, is not offline; its CPU, memory and disk rules use the helper's numbers", "When it is back, or the helper reports it on (a recovery notification)", "Critical"],
         ["service_failed", "A service that newly enters the failed state (one alert per service), checked every 5 minutes", "When it is no longer failed", "Warning"],
         ["container_down", "A running container that becomes unhealthy, restarts, or exits with a non-zero code, checked every 5 minutes", "When it runs healthy again, is stopped cleanly or is removed", "Warning"],
         ["zombies", "20 or more zombie processes, or 10 more than at the previous 5-minute check (Linux)", "Below 10", "Warning"],
@@ -1251,6 +1251,8 @@ const agent = doc({
       ],
     } },
     { p: "Pairing uses a one-time request approved in your browser; the device credential is stored on the device and never printed. Re-running an installer keeps the existing device identity." },
+    { h2: "Before anyone signs in (Windows)" },
+    { p: "On a Windows desktop the agent runs inside the signed-in user's app, so it starts only after someone signs in to Windows. With the optional WECOMMANDER Helper service installed (the app offers it), the device appears right after the PC turns on as \u201cOn, no one signed in\u201d, with its boot time, CPU, memory and disks. Nothing else is possible in that state: files, commands, services and terminals wait for the signed-in agent. The helper reports with its own key, which can only report that the machine is on; the agent fetches it and rotates it, and it is kept in a folder only SYSTEM and administrators can read. Machines without the helper, and macOS and Linux, show online or offline as before." },
     { h2: "Change the allowed folders" },
     { p: "On Windows, macOS and the Linux Management Center, change them in the app: Management Center \u2192 Devices \u2192 Folders the AI can use. Add folder\u2026 opens the system folder picker, Remove takes one off the list, and the agent restarts by itself so the change applies at once. Nothing is edited by hand." },
     { ul: [
@@ -1374,8 +1376,8 @@ const SERVICES = "Linux, Windows and macOS agent devices and SSH servers";
 
 const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
   { title: "Discovery and workspace", intro: "Start here: what the AI can reach and with which permissions.", rows: [
-    ["devices_list", "Enrolled agent devices with online state, last_seen_at and each device's trust level, run as, root capability and safety net; supersededBy marks an old record of a re-enrolled machine and updateOffline an update that waits for an offline device.", READ, "Workspace", "none"],
-    ["targets_list", "Every place the AI can act on: agent devices and shared SSH servers, with target_id, kind, online, capabilities, preset, sudo, trust, run as and safety net. Pass target_id as target to other tools.", READ, "Workspace", "none"],
+    ["devices_list", "Enrolled agent devices with online state and state (online, booted: on but no one signed in, other tools fail until sign-in, or offline), last_seen_at and each device's trust level, run as, root capability and safety net; supersededBy marks an old record of a re-enrolled machine and updateOffline an update that waits for an offline device.", READ, "Workspace", "none"],
+    ["targets_list", "Every place the AI can act on: agent devices and shared SSH servers, with target_id, kind, online, state (agents: online, booted or offline), capabilities, preset, sudo, trust, run as and safety net. Pass target_id as target to other tools.", READ, "Workspace", "none"],
     ["app_errors", "Recent errors reported by the WECOMMANDER apps of this workspace, newest first, with platform, build, message and stack; user folder names removed.", READ, "Workspace", "limit (1\u2013100)"],
     ["alerts_list", "The workspace's server-side alerts (disk, CPU, memory, offline, failed services, stopped containers, zombies, GPU and CPU temperature, restarts that did not come back, endpoint checks down or slow, certificates expiring) with target, rule, severity, state and times. Information only: an alert never runs anything.", READ, "Workspace", "state (open|all), since, limit (1\u2013500)"],
     ["endpoint_checks_list", "The workspace's endpoint checks (HTTP, TCP, TLS) with target, schedule, the last result (latency, status, error, certificate expiry), state, 24-hour uptime and open alert. Checks are managed in the apps only.", READ, "Workspace", "none"],

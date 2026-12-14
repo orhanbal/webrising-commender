@@ -22,6 +22,7 @@
 import type { AgentAction } from "./protocol.js";
 import { offlineTooLong, updateProgress, updateWaitsForDevice, type UpdateProgress, type UpdateRow } from "./device-update.js";
 import { supersededBy } from "./device-identity.js";
+import { presenceFields, type DeviceState, type PresenceRow, type PresenceView } from "./device-presence.js";
 import type { PowerView } from "./machine-power.js";
 
 export type FleetDeviceRow = {
@@ -38,7 +39,7 @@ export type FleetDeviceRow = {
   hostname?: string | null;
   created_at?: Date | string | null;
   machine_key?: string | null;
-} & Partial<UpdateRow>;
+} & Partial<UpdateRow> & PresenceRow;
 
 export type FleetHealth = {
   cpuPercent: number | null;
@@ -140,6 +141,14 @@ export type FleetItem = {
   supersededBy?: string | null;
   /** ssh only: the computer (WECOMMANDER app) that reaches this server. */
   via?: string | null;
+  /**
+   * Agent only (device-presence.ts): "online" (connected), "booted" (on, no
+   * one signed in: a fresh report from the Windows helper) or "offline".
+   * `status` keeps its meaning for older apps.
+   */
+  state?: DeviceState;
+  /** Agent only: the helper's report while "booted", else null. */
+  presence?: PresenceView | null;
 };
 
 export type UpdateVia = "installer" | "app" | "needs_root";
@@ -339,6 +348,7 @@ export async function collectFleet(organizationId: string, deps: FleetDeps): Pro
       update: updateProgress(stored, now, offlineLong),
       updateOffline: updateWaitsForDevice(stored, offlineLong, now),
       supersededBy: superseded.get(row.id) ?? null,
+      ...presenceFields(online.has(row.id), row, now),
     };
     if (!base.online) return { ...base, status: "offline", health: null, error: null };
     const ask = async (): Promise<FleetItem> => {

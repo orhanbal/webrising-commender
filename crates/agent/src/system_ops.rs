@@ -40,6 +40,48 @@ pub fn rfc3339(secs: u64) -> String {
     )
 }
 
+/// The basic health of a pre-sign-in presence report (windows_helper.rs):
+/// one CPU sample of about a quarter second, memory in use, and each fixed
+/// disk once. Blocking. Used by the Windows helper service only.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn presence_metrics() -> crate::windows_helper::PresenceMetrics {
+    use crate::windows_helper::{PresenceDisk, PresenceMetrics, PRESENCE_MAX_DISKS};
+    let mut system = System::new();
+    system.refresh_cpu_usage();
+    system.refresh_memory();
+    std::thread::sleep(
+        sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.max(std::time::Duration::from_millis(250)),
+    );
+    system.refresh_cpu_usage();
+    let total = system.total_memory();
+    let mut available = system.available_memory();
+    if available == 0 && total > 0 {
+        available = total.saturating_sub(system.used_memory());
+    }
+    let mut disks: Vec<PresenceDisk> = Vec::new();
+    for disk in sysinfo::Disks::new_with_refreshed_list().list() {
+        let total_bytes = disk.total_space();
+        let mount = disk.mount_point().to_string_lossy().into_owned();
+        if total_bytes == 0 || disk.is_removable() || disks.iter().any(|d| d.mount == mount) {
+            continue;
+        }
+        disks.push(PresenceDisk {
+            mount,
+            used_bytes: total_bytes.saturating_sub(disk.available_space()),
+            total_bytes,
+        });
+        if disks.len() >= PRESENCE_MAX_DISKS {
+            break;
+        }
+    }
+    PresenceMetrics {
+        cpu_percent: Some(f64::from(system.global_cpu_usage())),
+        mem_used_bytes: (total > 0).then(|| total.saturating_sub(available)),
+        mem_total_bytes: (total > 0).then_some(total),
+        disks,
+    }
+}
+
 fn percent(used: u64, total: u64) -> Value {
     if total == 0 {
         Value::Null
@@ -357,6 +399,21 @@ fn top_process_groups(rows: Vec<ProcessRow>, top: usize) -> (Vec<Value>, Vec<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presence_metrics_read_this_machine_within_bounds() {
+        let m = presence_metrics();
+        let cpu = m.cpu_percent.unwrap();
+        assert!((0.0..=100.0).contains(&cpu), "{cpu}");
+        assert!(m.mem_total_bytes.unwrap() > 0);
+        assert!(m.mem_used_bytes.unwrap() <= m.mem_total_bytes.unwrap());
+        assert!(m.disks.len() <= crate::windows_helper::PRESENCE_MAX_DISKS);
+        for d in &m.disks {
+            assert!(d.used_bytes <= d.total_bytes);
+        }
+        let body = crate::windows_helper::presence_body(System::boot_time(), &m);
+        assert!(body["bootedAt"].as_str().is_some_and(|t| t.ends_with('Z')));
+    }
 
     #[test]
     fn bind_mounts_of_one_disk_are_listed_once() {

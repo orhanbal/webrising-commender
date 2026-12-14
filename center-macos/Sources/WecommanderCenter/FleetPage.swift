@@ -290,8 +290,9 @@ struct FleetCardView: View {
                 }
                 Spacer(minLength: 4)
                 Text(item.statusText(now: app.now))
-                    .font(.caption).foregroundStyle(item.status == .unresponsive ? Color.orange : Color.secondary)
+                    .font(.caption).foregroundStyle(item.status == .unresponsive || item.isBooted ? Color.orange : Color.secondary)
                     .lineLimit(1)
+                    .help(item.isBooted ? DevicePresence.banner : "")
             }
             if let viaText = item.viaText {
                 Text(viaText).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
@@ -543,7 +544,8 @@ struct FleetCardView: View {
         switch item.status {
         case .online: return .green
         case .unresponsive: return .orange
-        case .offline: return .gray
+        // On, no one signed in (DevicePresence.swift): amber, not the grey of offline.
+        case .offline: return item.isBooted ? .orange : .gray
         }
     }
 

@@ -96,9 +96,16 @@ public struct Device: Decodable, Identifiable, Equatable {
     public let updateOffline: Bool
     /// The app came from a store (App Store / Microsoft Store): the store updates it ("Store'da güncel").
     public let appStore: Bool
+    /// "online", "booted" (on, no one signed in: DevicePresence.swift) or "offline"; derived for older gateways.
+    public let state: String
+    /// The Windows helper's report while "booted" (nil otherwise).
+    public let presence: PresenceInfo?
+
+    /// On, no one signed in (DevicePresence.swift).
+    public var isBooted: Bool { state == DevicePresence.booted }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, platform, online, hostname, operationJournal, supersededBy, updateOffline
+        case id, name, platform, online, hostname, operationJournal, supersededBy, updateOffline, state, presence
         case appStore = "app_store"
         case lastSeenAt = "last_seen_at"
         case agentVersion = "agent_version"
@@ -141,6 +148,8 @@ public struct Device: Decodable, Identifiable, Equatable {
         supersededBy = (try? c.decodeIfPresent(String.self, forKey: .supersededBy)).flatMap { $0.isEmpty ? nil : $0 }
         updateOffline = (try? c.decodeIfPresent(Bool.self, forKey: .updateOffline)) ?? false
         appStore = (try? c.decodeIfPresent(Bool.self, forKey: .appStore)) ?? false
+        state = DevicePresence.state(online: online, raw: try? c.decodeIfPresent(String.self, forKey: .state))
+        presence = try? c.decodeIfPresent(PresenceInfo.self, forKey: .presence)
     }
 }
 

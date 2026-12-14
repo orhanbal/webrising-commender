@@ -156,6 +156,7 @@ public static class AdminHelperSettings
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(new TextBlock { Text = AdminHelper.Title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
         panel.Children.Add(new TextBlock { Text = AdminHelper.Explanation, TextWrapping = TextWrapping.Wrap, Foreground = secondary });
+        panel.Children.Add(new TextBlock { Text = AdminHelper.PresenceExplanation, TextWrapping = TextWrapping.Wrap, Foreground = secondary });
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var state = new TextBlock { VerticalAlignment = VerticalAlignment.Center, MinWidth = 110 };
         var busy = new ProgressRing { Width = 16, Height = 16, IsActive = false };

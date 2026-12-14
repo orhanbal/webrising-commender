@@ -374,7 +374,7 @@ struct DeviceListRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Circle().fill(device.online ? Brand.success : Color.secondary).frame(width: 10, height: 10)
+                Circle().fill(device.online ? Brand.success : device.isBooted ? Brand.warning : Color.secondary).frame(width: 10, height: 10)
                 VStack(alignment: .leading) {
                     Text(device.name)
                     if let host = device.hostname, !host.isEmpty, host != device.name {
@@ -383,11 +383,18 @@ struct DeviceListRow: View {
                 }
                 Spacer()
                 VStack(alignment: .trailing) {
-                    Text(device.online ? L.t("çevrimiçi") : L.t("çevrimdışı")).font(.caption).foregroundStyle(.secondary)
+                    Text(device.online ? L.t("çevrimiçi") : device.isBooted ? DevicePresence.label : L.t("çevrimdışı"))
+                        .font(.caption).foregroundStyle(device.isBooted ? Brand.warning : Color.secondary)
                     Text(trustLabel(device)).font(.caption).foregroundStyle(device.trustLevel == "full" ? Brand.warning : Color.secondary)
                     if shown != .superseded { updateState }
                 }
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+            // On, no one signed in (docs/DEVICE_PRESENCE.md): its health, and why nothing can be done yet.
+            if device.isBooted {
+                let summary = DevicePresence.summary(device.presence, now: model.now)
+                if !summary.isEmpty { Text(summary).font(.caption).foregroundStyle(.secondary) }
+                Text(DevicePresence.banner).font(.caption).foregroundStyle(Brand.warning)
             }
             // An old record or a device offline for more than 10 minutes: no "waiting" bar
             // ("Eski kaydı kaldır" is on its İzleme card).

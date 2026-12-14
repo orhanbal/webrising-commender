@@ -137,18 +137,31 @@ function platformName(p) {
   return { windows: "Windows", macos: "macOS", linux: "Linux" }[p] || p || "";
 }
 
+// On, but no one signed in: the WECOMMANDER helper reports the computer
+// before sign-in (docs/DEVICE_PRESENCE.md). Shown amber; nothing can run.
+const BOOTED_TEXT = "Açık, oturum açılmadı";
+const BOOTED_BANNER = "Bu bilgisayar açık ama oturum açılmadı. Dosya, komut ve hizmet işlemleri oturum açılınca kullanılabilir.";
+function isBootedDevice(d) {
+  return !d.online && d.state === "booted";
+}
+function bootedBanner() {
+  return el("div", { class: "small warntext" }, BOOTED_BANNER);
+}
+
 function renderDevices() {
   const list = $("deviceList");
   $("devicesEmpty").hidden = state.devices.length > 0;
   list.replaceChildren(...state.devices.map((d) => el("li", { class: "item device" },
-    el("span", { class: d.online ? "dot on" : "dot", title: d.online ? "Çevrimiçi" : "Çevrimdışı" }),
+    el("span", isBootedDevice(d) ? { class: "dot warn", title: BOOTED_TEXT }
+      : { class: d.online ? "dot on" : "dot", title: d.online ? "Çevrimiçi" : "Çevrimdışı" }),
     el("div", { class: "grow" },
       el("strong", {}, d.name),
       el("div", { class: "small muted" },
-        [platformName(d.platform), d.online ? "çevrimiçi" : "çevrimdışı",
+        [platformName(d.platform), d.online ? "çevrimiçi" : isBootedDevice(d) ? "açık, oturum açılmadı" : "çevrimdışı",
          d.agentVersion ? "sürüm " + d.agentVersion : null,
          d.trustLevel === "full" ? `otonom (${until(d.trustFullUntil)})` : d.trustLevel === "strict" ? "sıkı" : "standart"]
           .filter(Boolean).join(" · ")),
+      isBootedDevice(d) ? bootedBanner() : null,
       actionRow([...(d.online ? deviceButtons(d) : []), permsButton({ kind: "device", id: d.id, name: d.name })]),
       journalNode(d),
       d.supersededBy ? supersededNode(d) : updateControls(d, progressFor(d.id))))));
@@ -382,14 +395,16 @@ function monitorCard(c) {
   const h = c.health;
   const mine = state.ownDeviceId && state.ownDeviceId === c.id;
   const stateName = c.state || (c.online ? "online" : "offline");
-  const dot = { online: ["dot on", "Çevrimiçi"], unresponsive: ["dot warn", "Yanıt vermiyor"], offline: ["dot", "Çevrimdışı"] }[stateName] || ["dot", ""];
+  const dot = c.booted ? ["dot warn", BOOTED_TEXT]
+    : { online: ["dot on", "Çevrimiçi"], unresponsive: ["dot warn", "Yanıt vermiyor"], offline: ["dot", "Çevrimdışı"] }[stateName] || ["dot", ""];
   const head = el("div", { class: "meta" },
     el("span", { class: dot[0], title: dot[1] }),
     el("strong", {}, c.name + (mine ? " (bu bilgisayar)" : "")),
     c.ssh ? el("span", { class: "rbadge", title: "SSH ile bağlanılan sunucu" }, "SSH") : null,
     el("span", { class: "badge" }, [platformName(c.platform), c.ssh ? null : c.agentVersion].filter(Boolean).join(" · ")),
-    c.statusText ? el("span", { class: stateName === "unresponsive" ? "time warntext" : "time", title: c.error || null }, c.statusText) : null);
+    c.statusText ? el("span", { class: stateName === "unresponsive" || c.booted ? "time warntext" : "time", title: c.error || null }, c.statusText) : null);
   const body = [];
+  if (c.booted) body.push(bootedBanner());
   if (c.viaText) body.push(el("div", { class: "small muted" }, c.viaText));
   // "Yeniden başlatılıyor…", "Geri geldi (açılış 12:03)", "15 dk içinde dönmedi" (red), "Kapatıldı".
   if (c.powerText) body.push(el("div", { class: "small power " + (c.powerTone || "warn") }, c.powerText));

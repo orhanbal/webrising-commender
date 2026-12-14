@@ -436,7 +436,12 @@ fun DevicesScreen(
                     ) {
                         Box(
                             Modifier.size(10.dp).background(
-                                if (device.online) Brand.Success else MaterialTheme.colorScheme.outline, CircleShape,
+                                when {
+                                    device.online -> Brand.Success
+                                    device.isBooted -> Brand.Warning
+                                    else -> MaterialTheme.colorScheme.outline
+                                },
+                                CircleShape,
                             ),
                         )
                         Spacer(Modifier.size(12.dp))
@@ -445,7 +450,13 @@ fun DevicesScreen(
                             Text(
                                 listOfNotNull(
                                     platformName(device.platform),
-                                    stringResource(if (device.online) R.string.online else R.string.offline),
+                                    stringResource(
+                                        when {
+                                            device.online -> R.string.online
+                                            device.isBooted -> R.string.device_booted
+                                            else -> R.string.offline
+                                        },
+                                    ),
                                     when (device.trustLevel) {
                                         "full" -> stringResource(R.string.trust_full, until(device.trustFullUntil, forever))
                                         "strict" -> stringResource(R.string.trust_strict)
@@ -454,6 +465,14 @@ fun DevicesScreen(
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            // On, no one signed in (docs/DEVICE_PRESENCE.md): its health, and why nothing can be done yet.
+                            if (device.isBooted) {
+                                val summary = presenceSummary(device.presence, System.currentTimeMillis(), presenceTexts(), agoTexts())
+                                if (summary.isNotEmpty()) {
+                                    Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(stringResource(R.string.device_booted_banner), style = MaterialTheme.typography.bodySmall, color = Brand.Warning)
+                            }
                             // An old record or a device offline for more than 10 minutes: no "waiting" bar.
                             when (val shown = cardUpdate(
                                 device.supersededBy, device.updateOffline, device.update, device.online, device.lastSeenAt,

@@ -2254,5 +2254,11 @@
  "{0} için sessizlik kaldırıldı.": "{0} unmuted.",
  "Uç nokta: {0}": "Endpoint: {0}",
  "Kontrol çalışmaya devam eder ve alarmları yine açılır; ama süre bitene kadar telefon bildirimi ve e-posta gönderilmez.": "The check keeps running and its alerts still open, but no phone notification or e-mail is sent until the mute ends.",
- "{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.": "Muted until {0}: no phone notification or e-mail."
+ "{0} tarihine kadar sessizde: telefon bildirimi ve e-posta gitmez.": "Muted until {0}: no phone notification or e-mail.",
+ "Açık, oturum açılmadı": "On, no one signed in",
+ "Bu bilgisayar açık ama oturum açılmadı. Dosya, komut ve hizmet işlemleri oturum açılınca kullanılabilir.": "This computer is on, but no one has signed in. Files, commands and services become available once someone signs in.",
+ "Açılış: {0}": "Booted: {0}",
+ "Bellek {0}": "Memory {0}",
+ "Disk {0}": "Disk {0}",
+ "Ayrıca bilgisayar açılır açılmaz, oturum açılmadan önce de cihazın WECOMMANDER'da görünmesini sağlar.": "It also lets the device appear in WECOMMANDER right after the PC turns on, before anyone signs in."
 }

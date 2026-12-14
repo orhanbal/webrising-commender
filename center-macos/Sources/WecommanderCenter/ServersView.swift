@@ -592,12 +592,13 @@ struct AgentDeviceCard: View {
     @ObservedObject var app: AppModel
     var body: some View {
         let platform = AgentDevices.platformName(device.platform)
-        let state = device.online ? L.t("çevrimiçi") : L.t("çevrimdışı")
+        let state = device.online ? L.t("çevrimiçi") : device.isBooted ? DevicePresence.label : L.t("çevrimdışı")
         HStack(spacing: 12) {
             WCIcon(.monitor, size: 20)
                 .foregroundStyle(.white)
                 .frame(width: 38, height: 38)
-                .background(device.online ? Color.accentColor : Color.secondary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                .background(device.online ? Color.accentColor : device.isBooted ? Color.orange : Color.secondary.opacity(0.5),
+                            in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.name).font(.body.weight(.semibold)).lineLimit(1)
                 Text(platform.isEmpty ? state : "\(platform) · \(state)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -613,7 +614,7 @@ struct AgentDeviceCard: View {
         .padding(12)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
         .contentShape(RoundedRectangle(cornerRadius: 10))
-        .help(device.online ? L.t("Bu cihazda bir terminal aç.") : L.t("Cihaz çevrimdışı."))
+        .help(device.online ? L.t("Bu cihazda bir terminal aç.") : device.isBooted ? DevicePresence.banner : L.t("Cihaz çevrimdışı."))
     }
 }
 

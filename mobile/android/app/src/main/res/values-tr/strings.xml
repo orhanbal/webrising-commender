@@ -1096,4 +1096,11 @@
     <string name="superseded_removed">%1$s eski kaydı kaldırıldı.</string>
     <string name="superseded_remove_online">Bu cihaz yeniden bağlandı; kaldırılmadı.</string>
     <string name="update_offline_waiting">Çevrimdışı — güncelleme bağlanınca yapılacak</string>
+    <!-- Pre-sign-in presence (docs/DEVICE_PRESENCE.md) -->
+    <string name="device_booted">Açık, oturum açılmadı</string>
+    <string name="device_booted_banner">Bu bilgisayar açık ama oturum açılmadı. Dosya, komut ve hizmet işlemleri oturum açılınca kullanılabilir.</string>
+    <string name="presence_booted_at">Açılış: %1$s</string>
+    <string name="presence_cpu">CPU %%%1$s</string>
+    <string name="presence_memory">Bellek %%%1$s</string>
+    <string name="presence_disk">Disk %%%1$s</string>
 </resources>

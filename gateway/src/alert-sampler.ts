@@ -22,6 +22,7 @@ import { db } from "./db.js";
 import { collectFleet, collectSshFleet, hardwareMetrics, type FleetDeviceRow, type FleetItem } from "./fleet.js";
 import { healthFromStatus } from "./device-containers.js";
 import { servicePlatform } from "./device-services.js";
+import { presencePercentages } from "./device-presence.js";
 import type { AgentAction } from "./protocol.js";
 import {
   AlertEvaluator, effectiveRules, exitCodeFromStatus, openKey, type AlertEventRule, type AlertRule, type AlertSeverity, type ContainerState,
@@ -217,6 +218,16 @@ function targetKey(kind: "agent" | "ssh", id: string) {
 
 function sampleFrom(item: FleetItem, organizationId: string): SampleRow {
   const h = item.health;
+  if (item.kind === "agent" && item.state === "booted") {
+    // On, no one signed in (device-presence.ts): the Windows helper's numbers.
+    // `online` stays "agent connected", as everywhere else.
+    const p = presencePercentages(item.presence?.metrics ?? null);
+    return {
+      organizationId, deviceId: item.id, sshTargetId: null, online: false,
+      cpu: p.cpu, mem: p.mem, disk: p.disk, diskMount: p.diskMount, load1: null, swap: null,
+      ...hardwareMetrics(null),
+    };
+  }
   return {
     organizationId,
     deviceId: item.kind === "agent" ? item.id : null,
@@ -403,8 +414,12 @@ export async function sampleRound(deps: SamplerDeps, state: SamplerState, option
       const key = targetKey(kind, item.id);
       keys.add(key);
       const rules = effectiveRules(layers.org.get(org) ?? {}, layers.target.get(key));
+      // A device that is on but where no one has signed in ("booted") is not
+      // offline: no offline alert opens, and an open one resolves as on a
+      // reconnect. Its CPU, memory and disk rules read the helper's report.
+      const booted = kind === "agent" && item.state === "booted";
       const transitions = state.evaluator.observe(key, {
-        online: sample.online,
+        online: sample.online || booted,
         cpu: sample.cpu, mem: sample.mem, disk: sample.disk, diskMount: sample.diskMount,
         gpuTemp: sample.gpuTempMax, cpuTemp: sample.cpuTemp,
       }, rules, openByKey.get(key) ?? new Set(), {

@@ -800,6 +800,8 @@ public sealed partial class ServersWindow
             {
                 FleetStatus.Online => new SolidColorBrush(FleetSuccess),
                 FleetStatus.Unresponsive => new SolidColorBrush(FleetWarning),
+                // On, no one signed in: amber, not the grey of offline.
+                _ when DevicePresence.IsBooted(item) => new SolidColorBrush(FleetWarning),
                 _ => (Brush)Application.Current.Resources["ControlStrongFillColorDisabledBrush"],
             };
             var platform = AgentDevices.PlatformName(item.Platform);

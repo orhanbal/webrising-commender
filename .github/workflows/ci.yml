@@ -313,6 +313,8 @@ jobs:
         run: node test/agent-liveness.mjs
       - name: Device identity (re-enroll reuses the record, supersededBy, no stuck update progress)
         run: node test/device-identity-e2e.mjs
+      - name: Pre-sign-in presence (presence key, booted state, 3-minute expiry, rate limit, offline alert, revoke)
+        run: node test/device-presence-e2e.mjs
       - name: RBAC matrix over MCP (viewer vs operator, audited denials)
         run: node test/rbac-matrix-e2e.mjs
       - name: Scheduled tasks (REST contract, scheduler claim, agent runs, app claim/result)

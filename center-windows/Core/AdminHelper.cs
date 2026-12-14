@@ -296,6 +296,8 @@ public static class AdminHelper
 
     public static string Title => L.T("Yönetici yardımcısı");
     public static string Explanation => L.T("Hizmet başlatma, zamanlanmış görevler ve yeniden başlatma için her seferinde yönetici onayı istemez. AI komutları yine yönetici olmadan çalışır.");
+    /// <summary>Pre-sign-in presence (docs/DEVICE_PRESENCE.md).</summary>
+    public static string PresenceExplanation => L.T("Ayrıca bilgisayar açılır açılmaz, oturum açılmadan önce de cihazın WECOMMANDER'da görünmesini sağlar.");
     public static string InstallLabel => L.T("Kur");
     public static string UninstallLabel => L.T("Kaldır");
     public static string OfferTitle => L.T("Yönetici yardımcısı");

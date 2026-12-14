@@ -425,13 +425,21 @@ private struct DevicesView: View {
             ForEach(model.devices) { d in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 10) {
-                        Circle().fill(d.online ? Color.green : Color.secondary.opacity(0.4)).frame(width: 8, height: 8)
+                        Circle().fill(d.online ? Color.green : d.isBooted ? Color.orange : Color.secondary.opacity(0.4)).frame(width: 8, height: 8)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(d.name).font(.callout.weight(.medium))
-                            Text([d.platform ?? "", d.online ? L.t("çevrimiçi") : L.t("çevrimdışı"), Texts.trustLabel(d.trustLevel),
+                            Text([d.platform ?? "", d.online ? L.t("çevrimiçi") : d.isBooted ? DevicePresence.label : L.t("çevrimdışı"),
+                                  Texts.trustLabel(d.trustLevel),
                                   d.runAs == "root" ? "root" : "", d.safetyNet == false ? L.t("güvenlik ağı kapalı") : ""]
                                     .filter { !$0.isEmpty }.joined(separator: " · "))
                                 .font(.caption).foregroundStyle(.secondary)
+                            // On, no one signed in (docs/DEVICE_PRESENCE.md): its health, and why nothing can be done yet.
+                            if d.isBooted {
+                                let summary = DevicePresence.summary(d.presence, now: Date())
+                                if !summary.isEmpty { Text(summary).font(.caption).foregroundStyle(.secondary) }
+                                Text(DevicePresence.banner).font(.caption).foregroundStyle(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Spacer()
                         // AI permissions (trust, run as, safety net, allowed commands) in their own window; widening asks for the password.

@@ -139,8 +139,13 @@ data class FleetItem(
     val supersededBy: String? = null,
     /** An update request waits for this device, offline for more than 10 minutes. */
     val updateOffline: Boolean = false,
+    /** Agents: "online", "booted" (on, no one signed in: DevicePresence.kt) or "offline"; [status] stays Offline while booted. */
+    val state: String = deviceState(online, null),
+    /** The Windows helper's report while "booted" (null otherwise). */
+    val presence: DevicePresence? = null,
 ) {
     val isSsh: Boolean get() = kind == FleetKind.Ssh
+    val isBooted: Boolean get() = !isSsh && state == DEVICE_BOOTED
 
     companion object {
         fun from(json: JSONObject): FleetItem {
@@ -166,6 +171,8 @@ data class FleetItem(
                 operationJournal = json.optNullable("operationJournal"),
                 supersededBy = json.optNullable("supersededBy"),
                 updateOffline = json.optBooleanOrNull("updateOffline") ?: false,
+                state = deviceState(online, json.optNullable("state")),
+                presence = json.optJSONObject("presence")?.let(::parsePresence),
             )
         }
     }

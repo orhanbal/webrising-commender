@@ -855,14 +855,16 @@ public sealed partial class ServersWindow : Window
             Width = 40, Height = 40, CornerRadius = new CornerRadius(8),
             Background = device.Online
                 ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]
-                : (Brush)Application.Current.Resources["ControlStrongFillColorDisabledBrush"],
+                : DevicePresence.IsBooted(device)
+                    ? (Brush)Application.Current.Resources["SystemFillColorCautionBrush"]
+                    : (Brush)Application.Current.Resources["ControlStrongFillColorDisabledBrush"],
             Child = Icons.Make(IconName.Monitor, size: 18, foreground: new SolidColorBrush(Microsoft.UI.Colors.White)),
         };
         grid.Children.Add(badge);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         text.Children.Add(new TextBlock { Text = device.Name, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
         var platform = AgentDevices.PlatformName(device.Platform);
-        var state = device.Online ? L.T("çevrimiçi") : L.T("çevrimdışı");
+        var state = device.Online ? L.T("çevrimiçi") : DevicePresence.IsBooted(device) ? DevicePresence.Label : L.T("çevrimdışı");
         text.Children.Add(new TextBlock { Text = platform.Length == 0 ? state : $"{platform} · {state}", Foreground = Secondary, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
         text.Children.Add(new TextBlock { Text = saved ? L.T("SSH sunucusu olarak da kayıtlı") : (device.Hostname ?? ""), Foreground = Secondary, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
         // The agent's version (and "Güncelleme bekleniyor…"); the one button "Güncelleme var" / "Güncel" below it, as on İzleme.
@@ -905,7 +907,8 @@ public sealed partial class ServersWindow : Window
             flyout.Items.Add(Item(L.T("Servisler"), () => OpenDeviceWindow(() => DeviceServicesWindow.OpenFor(device.Id, device.Name, device.Platform))));
             flyout.Items.Add(Item(DeviceNetwork.MenuText, () => OpenDeviceWindow(() => DeviceNetworkWindow.OpenFor(DeviceSubject.Device(device.Id, device.Name, device.Platform)))));
         }
-        else ToolTipService.SetToolTip(card, L.T("Cihaz çevrimdışı."));
+        // On, no one signed in: the same banner as the device's detail.
+        else ToolTipService.SetToolTip(card, DevicePresence.IsBooted(device) ? DevicePresence.Banner : L.T("Cihaz çevrimdışı."));
         flyout.Items.Add(Item(L.T("Yapay zekâ yetkileri…"), () => OpenDeviceWindow(() => AiPermissionsWindow.OpenForDevice(device.Id, device.Name))));
         flyout.Items.Add(Item(L.T("İzleme'de göster"), () => Navigate("monitor")));
         if (FleetUpdateUi.Button(device) is var button && UpdateProgress.Clickable(button))
