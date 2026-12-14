@@ -2,8 +2,9 @@ import AppKit
 import CenterCore
 import SwiftUI
 
-/// The menu bar item: a click opens the panel (a native popover), a right
-/// click or Control-click shows the menu, like the Windows tray icon.
+/// The menu bar item: a click opens a small popover (the waiting approvals
+/// and how things are), a right click or Control-click shows the menu, like
+/// the Windows tray icon. Everything else is in the main window.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     nonisolated static let showPanelNotification = Notification.Name("app.wecommander.center.showPanel")
@@ -42,14 +43,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         popover.behavior = .transient
         popover.animates = true
-        popover.contentSize = NSSize(width: 380, height: 560)
-        popover.contentViewController = NSHostingController(rootView: PanelView(model: model))
+        popover.contentViewController = popoverController()
 
         menu.delegate = self
 
         model.onChange = { [weak self] in self?.updateStatusItem() }
         model.onLanguageChange = { [weak self] in DispatchQueue.main.async { self?.languageChanged() } }
-        model.showPanel = { [weak self] in self?.showPanel() }
+        // Everything that opened the old panel: Onaylar in the main window (signed out: the sign-in page).
+        model.showPanel = { [weak self] in self?.openApprovals() }
         // A clicked alert notification: Alarmlar.
         model.showAlerts = { [weak self] in self?.openPage(ServersView.alertsPage) }
         // İzleme polls every 5 seconds only while the main window is on screen.
@@ -85,23 +86,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         DistributedNotificationCenter.default().addObserver(
             forName: Self.showPanelNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.showPanel() }
+            MainActor.assumeIsolated { self?.showMain() }
         }
 
         updateStatusItem()
-        // Opened by the person: the main window (hosts and terminals); not
-        // signed in yet: the sign-in panel. Started at login: menu bar only.
+        // Opened by the person: the main window; not signed in yet: its
+        // sign-in page. Started at login: menu bar only.
         if Snapshots.requested {
             let servers = self.servers
             Snapshots.run(servers: servers,
                           showServers: { [weak self] in self?.showServers(); return self?.serversWindow },
-                          panel: { [weak self] in self?.showPanel(); return self?.popover.contentViewController?.view },
+                          panel: { [weak self] in self?.showPopover(); return self?.popover.contentViewController?.view },
                           quick: { [weak self] in self?.showQuickPanel(); return self?.monitorPopover.contentViewController?.view },
                           windows: [
                               ("taskmanager", { TaskManagerWindows.show() }),
                               ("server-timers", { ServerWindows.show(servers, sessionId: "snapshot", label: "WECOMMANDER", page: .timers) }),
                           ])
-        } else if model.phase != .signedIn { showPanel() }
+        } else if model.phase != .signedIn { openPage(ServersView.signInPage) }
         else if !CommandLine.arguments.contains("--hidden") && !Self.launchedAtLogin { showServers() }
         // "Yenilikler" once after an update (WhatsNew.swift); at login it waits for the main window.
         if !Snapshots.requested && !CommandLine.arguments.contains("--hidden") && !Self.launchedAtLogin {
@@ -118,8 +119,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     /// Opened again from Finder, Launchpad or the Dock: the main window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if model.phase != .signedIn { showPanel() } else { showServers() }
+        showMain()
         return false
+    }
+
+    /// The main window; signed out, on its sign-in page.
+    func showMain() {
+        if model.phase != .signedIn { openPage(ServersView.signInPage) } else { showServers() }
+    }
+
+    /// Onaylar in the main window (signed out: the sign-in page).
+    func openApprovals() {
+        openPage(model.phase == .signedIn ? ServersView.approvalsPage : ServersView.signInPage)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -142,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             serversStale = false
         }
         if serversWindow == nil {
-            let hosting = NSHostingController(rootView: ServersView(model: servers, app: model, showPanel: { [weak self] in self?.showPanel() })
+            let hosting = NSHostingController(rootView: ServersView(model: servers, app: model)
                 .overlay(alignment: .bottomLeading) { MessageCard(center: self.messages) })
             let window = NSWindow(contentViewController: hosting)
             window.title = "WECOMMANDER"
@@ -163,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     /// The interface language changed: rebuild what is on screen in it.
     private func languageChanged() {
         statusItem.button?.setAccessibilityLabel(L.t("WECOMMANDER Yönetim Merkezi"))
-        popover.contentViewController = NSHostingController(rootView: PanelView(model: model))
+        popover.contentViewController = popoverController()
         monitorPopover.contentViewController = monitorController()
         updateMonitorItem()
         guard let window = serversWindow else { return }
@@ -198,15 +209,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             statusItem.button?.performClick(nil)
             statusItem.menu = nil
         } else {
-            togglePanel()
+            togglePopover()
         }
     }
 
-    func togglePanel() {
-        if popover.isShown { popover.performClose(nil) } else { showPanel() }
+    /// The popover's content: it sizes itself (380 pt wide, as tall as what it shows).
+    private func popoverController() -> NSViewController {
+        let controller = NSHostingController(rootView: MenuBarPopover(app: model, alerts: model.alerts, go: { [weak self] page in
+            guard let self else { return }
+            self.popover.performClose(nil)
+            if let page { self.openPage(page) } else { self.showMain() }
+        }))
+        controller.sizingOptions = [.preferredContentSize]
+        return controller
     }
 
-    func showPanel() {
+    func togglePopover() {
+        if popover.isShown { popover.performClose(nil) } else { showPopover() }
+    }
+
+    func showPopover() {
         guard let button = statusItem.button else { return }
         model.requestSync()
         if !popover.isShown {
@@ -245,7 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     // MARK: quick panel (the menu bar is the Mac's Dock)
 
-    /// What the quick tiles open; each closes the panel first.
+    /// What the quick tiles open; each closes the quick panel first.
     private func quickActions() -> QuickActions {
         var a = QuickActions()
         a.servers = { [weak self] in self?.quick { $0.openPage(ServersView.hostsPage) } }
@@ -255,7 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         a.scheduled = { [weak self] in self?.quick { $0.openPage(ServersView.scheduledPage) } }
         a.timers = { [weak self] in self?.quick { $0.openServerSection(.timers) } }
         a.disk = { [weak self] in self?.quick { $0.openServerSection(.disk) } }
-        a.approvals = { [weak self] in self?.quick { $0.showPanel() } }
+        a.approvals = { [weak self] in self?.quick { $0.openApprovals() } }
         a.settings = { [weak self] in self?.quick { $0.openPage(ServersView.settingsPage) } }
         a.openMain = { [weak self] in self?.quick { $0.showServers() } }
         return a
@@ -363,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(item(L.t("Zamanlanmış görevler"), #selector(menuScheduled)))
         menu.addItem(item(L.t("Sunucu zamanlayıcıları"), #selector(menuServerTimers)))
         menu.addItem(item(L.t("Disk ve temizlik"), #selector(menuDisk)))
-        menu.addItem(item(L.t("Onaylar"), #selector(menuOpen)))
+        menu.addItem(item(L.t("Onaylar"), #selector(menuApprovals)))
         menu.addItem(item(L.t("Ayarlar"), #selector(menuSettings)))
         menu.addItem(item(L.t("Yenilikler"), #selector(menuWhatsNew)))
         menu.addItem(.separator())
@@ -390,12 +412,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(tunnelItem)
         menu.addItem(.separator())
         let pending = model.pending.count
-        menu.addItem(item(!signedIn ? L.t("Oturum açılmadı") : pending == 0 ? L.t("Bekleyen onay yok") : L.f("Bekleyen onaylar: {0}", pending), #selector(menuOpen)))
+        menu.addItem(item(!signedIn ? L.t("Oturum açılmadı") : pending == 0 ? L.t("Bekleyen onay yok") : L.f("Bekleyen onaylar: {0}", pending), #selector(menuApprovals)))
         let openAlerts = model.alerts.openCount
         let alertsItem = item(openAlerts == 0 ? L.t("Alarmlar") : L.f("{0} açık alarm", openAlerts), #selector(menuAlerts))
         alertsItem.isEnabled = signedIn
         menu.addItem(alertsItem)
-        menu.addItem(item(model.autonomy.isEmpty ? L.t("Otonom mod kapalı") : L.f("Otonom mod açık: {0} cihaz", model.autonomy.count), #selector(menuOpen)))
+        menu.addItem(item(model.autonomy.isEmpty ? L.t("Otonom mod kapalı") : L.f("Otonom mod açık: {0} cihaz", model.autonomy.count), #selector(menuApprovals)))
         let stop = item(L.t("Otonom modu durdur (tüm cihazlar)"), #selector(menuStopAutonomy))
         stop.isEnabled = signedIn && !model.autonomy.isEmpty
         menu.addItem(stop)
@@ -430,7 +452,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return item
     }
 
-    @objc private func menuOpen() { showPanel() }
+    /// "Yönetim Merkezini aç": the app (its main window).
+    @objc private func menuOpen() { showMain() }
+    @objc private func menuApprovals() { openApprovals() }
     @objc private func menuServers() { showServers() }
     @objc private func menuQuickPanel() { showQuickPanel() }
     @objc private func menuTerminals() { openTerminals() }
@@ -460,15 +484,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func showAppDownloads() {
         AppDownloadsWindow.show(server: model.settings.server, installedVersion: model.appBuild.map(AppVersion.of))
     }
-    @objc private func menuCheckUpdates() { showPanel(); model.updateAgent() }
+    @objc private func menuCheckUpdates() { openPage(ServersView.settingsPage); model.updateAgent() }
     @objc private func menuAllowNotifications() { Notifier.openSettings() }
     @objc private func menuToggleNotifications() { model.update { $0.notifications.toggle() } }
     @objc private func menuQuit() { NSApp.terminate(nil) }
 
     @objc private func menuToggleAgent() {
         if model.agent?.running == true {
-            // Same confirmation as in the panel.
-            showPanel()
+            // Same confirmation as before: the switch in Ayarlar → Bu bilgisayar.
+            openPage(ServersView.settingsPage)
             return
         }
         Task { await model.setAgentEnabled(true) }
@@ -486,7 +510,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func menuAccount() {
-        if model.phase != .signedIn { showPanel(); return }
+        if model.phase != .signedIn { openPage(ServersView.signInPage); return }
         Task {
             await model.signOut()
             model.notifier.showPlain("WECOMMANDER", L.t("Oturum kapatıldı. Yeniden açmak için menü çubuğundaki simgeye tıkla."))

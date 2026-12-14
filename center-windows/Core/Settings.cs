@@ -98,6 +98,13 @@ public sealed class Settings
     /// (no separate windows); "classic": they open the windows as before.
     /// </summary>
     [JsonPropertyName("appMode")] public string AppMode { get; set; } = AppModes.Dock;
+    /// <summary>
+    /// The main window's view: "simple" (Basit: a short menu in plain words) or
+    /// "expert" (Uzman: every tool). Null until it is decided on the first start
+    /// (<see cref="ViewModes.Initial"/>): Basit for a new install, Uzman for one
+    /// that already had settings or a sign-in.
+    /// </summary>
+    [JsonPropertyName("viewMode")] public string? ViewMode { get; set; }
     /// <summary>The newest "Yenilikler" entry already shown (ReleaseNotes); null: none yet.</summary>
     [JsonPropertyName("lastSeenNotes")] public string? LastSeenNotes { get; set; }
     /// <summary>The getting-started tutorial: its step (0 not started yet, see <see cref="Tutorial"/>) and whether it is turned off.</summary>

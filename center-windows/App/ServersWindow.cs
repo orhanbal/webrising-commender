@@ -15,9 +15,9 @@ namespace Wecommander.Center;
 /// The main window of the WECOMMANDER app (Termius-class): a left menu with
 /// Sunucular (host cards in groups, search, quick connect), Terminaller
 /// (tabs with xterm.js in WebView2, SFTP files, tunnels), Parçacıklar (saved
-/// commands), Tüneller, Bilinen sunucular and Geçmiş; Onaylar and this
-/// computer's agent open the Management Center panel. SSH itself runs in
-/// wecommander-core (Rust).
+/// commands), Tüneller, Bilinen sunucular and Geçmiş; Ana sayfa, Onaylar,
+/// Ayarlar and the sign-in page took over the old Management Center panel
+/// (ServersWindow.Center.cs). SSH itself runs in wecommander-core (Rust).
 /// </summary>
 public sealed partial class ServersWindow : Window
 {
@@ -85,26 +85,14 @@ public sealed partial class ServersWindow : Window
         _nav.PaneTitle = ""; // the title bar already says WECOMMANDER
         _nav.OpenPaneLength = 240;
         _terminalsItem.InfoBadge = _terminalsBadge;
-        _nav.MenuItems.Add(_hostsItem);
-        _nav.MenuItems.Add(_terminalsItem);
-        _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("İzleme"), Tag = "monitor", Icon = Icons.Make(IconName.Activity) });
         InitAlerts();
-        _nav.MenuItems.Add(_alertsItem);
-        _nav.MenuItems.Add(_endpointsItem);
-        _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Anahtarlar"), Tag = "keys", Icon = Icons.Make(IconName.Key) });
-        _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Kimlikler"), Tag = "identities", Icon = Icons.Make(IconName.Identity) });
-        _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Parçacıklar"), Tag = "snippets", Icon = Icons.Make(IconName.Snippet) });
-        _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Tüneller"), Tag = "tunnels", Icon = Icons.Make(IconName.Tunnel) });
-        _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Bilinen sunucular"), Tag = "known", Icon = Icons.Make(IconName.KnownHosts) });
-        _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Geçmiş"), Tag = "history", Icon = Icons.Make(IconName.History) });
-        _nav.MenuItems.Add(new NavigationViewItem { Content = L.T("Zamanlanmış görevler"), Tag = "scheduled", Icon = Icons.Make(IconName.Calendar) });
-        _nav.MenuItems.Add(new NavigationViewItem { Content = AiAccessText.PageTitle, Tag = "ai", Icon = Icons.Make(IconName.Ai) });
-        // Approvals, autonomous mode and this computer are the panel on the
-        // right; settings, the account and quitting are in the bottom bar.
+        // The menu in the chosen view (Basit / Uzman, ServersWindow.Center.cs);
+        // Ayarlar and the view switch are at the bottom of the menu, the account,
+        // the monitor and quitting in the bottom bar.
+        BuildNav();
         _nav.ItemInvoked += (_, e) => OnNavInvoked(e.InvokedItemContainer?.Tag);
-        // The selected page's icon is Bold; the settings button's while settings are shown.
+        // The selected page's icon is Bold.
         Icons.FollowSelection(_nav);
-        _nav.SelectionChanged += (_, e) => { if (e.SelectedItem is not null) Icons.SetActive(_settingsIcon, false); };
         Icons.FollowChecked(_filesButton);
         Icons.FollowChecked(_broadcastButton);
 
@@ -191,7 +179,8 @@ public sealed partial class ServersWindow : Window
         _info.Margin = new Thickness(28, 12, 28, 0);
         _pageHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _pageHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        _pageHost.Children.Add(_info);
+        // The problem banners (agent stopped, notifications off, autonomous mode, alarms, an error, an update) above the message bar.
+        _pageHost.Children.Add(BuildTopBars());
         _nav.Content = _pageHost;
         // Marketing messages and surveys sit bottom left, over the pages.
         var app = new Grid();
@@ -206,7 +195,7 @@ public sealed partial class ServersWindow : Window
             await MessageCard.ShowNextAsync(_messageHost);
         });
         RenderHosts();
-        Navigate("hosts");
+        Navigate(ViewModes.StartPage(App.Current.ViewMode));
         SyncCommands();
         // CI only: a terminal tab without a server, to check that it is laid out.
         if (Environment.GetEnvironmentVariable("WECOMMANDER_DEBUG_TAB") == "1")
@@ -216,16 +205,13 @@ public sealed partial class ServersWindow : Window
 
     private static Brush Secondary => (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
 
-    // ---- shell: the app on the left, the Management Center panel on the right ----
+    // ---- shell: the menu on the left, the page on the right, the bottom bar ----
 
-    /// <summary>The tray panel opens as its own window next to this one (like the two halves of the Start menu); this button hides or shows it.</summary>
-    private bool _panelWanted = true;
     private readonly PersonPicture _avatar = new() { Width = 32, Height = 32 };
     private readonly TextBlock _accountName = new() { TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _accountDetail = new() { TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12 };
     private readonly MenuFlyoutItem _signOutItem = new() { Text = L.T("Oturumu kapat"), Icon = Icons.Make(IconName.SignOut) };
-    private readonly Button _panelButton = new();
-    private IconElement? _settingsIcon;
+    private readonly MenuFlyoutItem _signInItem = new() { Text = L.T("Oturum aç…"), Icon = Icons.Make(IconName.SignIn) };
     private readonly Button _updateButton = new()
     {
         Visibility = Visibility.Collapsed,
@@ -266,7 +252,7 @@ public sealed partial class ServersWindow : Window
         title.Children.Add(titleRow);
         _titleBar = title;
 
-        // Bottom bar, like the Start menu's: who is signed in on the left; the panel, settings and power on the right.
+        // Bottom bar, like the Start menu's: who is signed in on the left; the monitor and power on the right.
         var bar = new Grid { Padding = new Thickness(16, 8, 8, 8), ColumnSpacing = 12, BorderThickness = new Thickness(0, 1, 0, 0),
             BorderBrush = Res("CardStrokeColorDefaultBrush"), Background = Res("LayerOnAcrylicFillColorDefaultBrush") };
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -290,7 +276,12 @@ public sealed partial class ServersWindow : Window
         var web = new MenuFlyoutItem { Text = L.T("Hesabı tarayıcıda aç"), Icon = Icons.Make(IconName.Globe) };
         web.Click += (_, _) => App.Current.OpenDashboard();
         _signOutItem.Click += async (_, _) => await SignOutAsync();
+        _signInItem.Click += (_, _) => Navigate("signin");
+        var accountSettings = new MenuFlyoutItem { Text = L.T("Ayarlar"), Icon = Icons.Make(IconName.Settings) };
+        accountSettings.Click += (_, _) => Navigate("settings");
+        accountMenu.Items.Add(_signInItem);
         accountMenu.Items.Add(web);
+        accountMenu.Items.Add(accountSettings);
         accountMenu.Items.Add(_signOutItem);
         account.Flyout = accountMenu;
         Grid.SetColumnSpan(account, 2);
@@ -300,20 +291,6 @@ public sealed partial class ServersWindow : Window
         // A new version: an accent button in the bar, so it is seen without opening a tab.
         _updateButton.Click += (_, _) => App.Current.UpdateAgent();
         actions.Children.Add(_updateButton);
-        _panelButton.Content = Icons.Make(IconName.SidePanel, active: _panelWanted);
-        _panelButton.Width = 40; _panelButton.Height = 40; _panelButton.Padding = new Thickness(0);
-        _panelButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        _panelButton.BorderThickness = new Thickness(0);
-        _panelButton.Click += (_, _) =>
-        {
-            _panelWanted = !_panelWanted;
-            // Maximized there is no room beside it: back to the normal size, then the panel.
-            if (_panelWanted && AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Maximized } p) p.Restore();
-            SyncPanel();
-        };
-        var settings = BarButton(IconName.Settings, L.T("Ayarlar"));
-        _settingsIcon = settings.Content as IconElement;
-        settings.Click += (_, _) => { _nav.SelectedItem = null; ShowSettings(); };
         var power = BarButton(IconName.Power, L.T("Kapat"));
         var powerMenu = new MenuFlyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight };
         var hide = new MenuFlyoutItem { Text = L.T("Pencereyi kapat (tepside çalışmaya devam eder)"), Icon = Icons.Make(IconName.Minimize) };
@@ -326,8 +303,6 @@ public sealed partial class ServersWindow : Window
         var monitor = BarButton(IconName.Activity, L.T("Sunucularım (görev çubuğu izleyicisi)"));
         monitor.Click += (_, _) => App.Current.ToggleMonitorPanel();
         actions.Children.Add(monitor);
-        actions.Children.Add(_panelButton);
-        actions.Children.Add(settings);
         actions.Children.Add(power);
         Grid.SetColumn(actions, 2);
         bar.Children.Add(actions);
@@ -360,22 +335,10 @@ public sealed partial class ServersWindow : Window
             }
             catch (Exception e) { App.LogCrash(e); }
         };
-        // The panel window follows this one: moved, resized, minimized, hidden.
-        // Guarded: an exception that leaves a Microsoft.UI.Windowing callback ends the
-        // process (fail-fast in Microsoft.UI.Windowing.dll), e.g. while this window or
-        // the panel window is being closed.
-        AppWindow.Changed += (_, e) =>
-        {
-            try
-            {
-                if (e.DidPositionChange || e.DidSizeChange || e.DidPresenterChange || e.DidVisibilityChange) SyncPanel();
-            }
-            catch (Exception ex) { App.LogCrash(ex); }
-        };
         return root;
     }
 
-    /// <summary>First size: room for this window and the panel window beside it, the pair centred on the screen.</summary>
+    /// <summary>First size: about 1240 × 860, centred on the screen (the whole screen when it is smaller).</summary>
     private void SizeToScreen()
     {
         try
@@ -383,55 +346,12 @@ public sealed partial class ServersWindow : Window
             var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             var scale = GetDpiForWindow(hwnd) / 96.0;
-            var side = (int)Math.Round((MainWindow.DockedWidth + MainWindow.DockGap) * scale);
-            var width = Math.Min((int)Math.Round(1240 * scale), area.Width - side - (int)Math.Round(48 * scale));
-            // A small screen: the app gets the room (its pages need about 960 px); the panel opens from the bar button.
-            if (width < (int)Math.Round(960 * scale) && Environment.GetEnvironmentVariable("WECOMMANDER_DEBUG_DOCK") != "1")
-            {
-                width = area.Width - (int)Math.Round(48 * scale);
-                side = 0;
-                _panelWanted = false;
-                _narrow = true;
-            }
+            var width = Math.Min((int)Math.Round(1240 * scale), area.Width - (int)Math.Round(48 * scale));
             var height = Math.Min((int)Math.Round(860 * scale), area.Height - (int)Math.Round(48 * scale));
-            var x = area.X + (area.Width - width - side) / 2;
+            var x = area.X + (area.Width - width) / 2;
             AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(Math.Max(area.X, x), area.Y + (area.Height - height) / 2, width, height));
         }
         catch (Exception) { AppWindow.Resize(new Windows.Graphics.SizeInt32(1240, 800)); }
-    }
-
-    /// <summary>Shows the panel window beside this one, or hides it (this one minimized, maximized, hidden, or the owner turned it off).</summary>
-    private void SyncPanel()
-    {
-        if (App.Current.PanelWindow is not { } panel) return;
-        var state = (AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter)?.State;
-        var show = _panelWanted && AppWindow.IsVisible
-            && state is not Microsoft.UI.Windowing.OverlappedPresenterState.Minimized
-            && state is not Microsoft.UI.Windowing.OverlappedPresenterState.Maximized;
-        App.DebugLayout($"sync: wanted={_panelWanted} mainVisible={AppWindow.IsVisible} state={state} -> show={show}");
-        if (show) panel.ShowDocked(this);
-        else panel.HideDocked();
-        var tip = _panelWanted ? L.T("Onay panelini gizle") : L.T("Onay panelini göster");
-        ToolTipService.SetToolTip(_panelButton, tip);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_panelButton, tip);
-        Icons.SetActive(_panelButton.Content as IconElement, _panelWanted);
-    }
-
-    private bool _narrow;
-
-    public void ShowPanelBeside()
-    {
-        _panelWanted = true;
-        RenderAccount();
-        SyncPanel();
-    }
-
-    /// <summary>The panel window's own close button: it stays closed until the button in the bar opens it.</summary>
-    public void PanelDismissed()
-    {
-        _panelWanted = false;
-        RenderAccount();
-        SyncPanel();
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -448,20 +368,19 @@ public sealed partial class ServersWindow : Window
             _accountDetail.Text = me.OrganizationName ?? L.T("Oturum açık");
             _avatar.DisplayName = name;
             _signOutItem.Visibility = Visibility.Visible;
+            _signInItem.Visibility = Visibility.Collapsed;
         }
         else
         {
             _accountName.Text = center.Phase == Phase.Linking ? L.T("Tarayıcıda onay bekleniyor") : L.T("Oturum açılmadı");
-            _accountDetail.Text = L.T("Yandaki panelden oturum aç");
+            _accountDetail.Text = L.T("Oturum aç…");
             _avatar.DisplayName = "";
             _signOutItem.Visibility = Visibility.Collapsed;
+            _signInItem.Visibility = Visibility.Visible;
         }
         _updateButton.Visibility = center.ShowUpdateOffer && !center.InstallerRunning ? Visibility.Visible : Visibility.Collapsed;
         _updateButton.Content = L.F("Yeni sürüm: {0} · Güncelle", AppVersion.Of(center.LatestAppBuild));
-        var pending = center.Phase == Phase.SignedIn ? center.Pending.Count : 0;
-        _panelButton.Content = pending > 0 && !_panelWanted
-            ? new InfoBadge { Value = pending }
-            : Icons.Make(IconName.SidePanel, active: _panelWanted);
+        RenderTopBars();
     }
 
     private async Task SignOutAsync()
@@ -480,30 +399,14 @@ public sealed partial class ServersWindow : Window
         catch (Exception e) { Show(e.Message, InfoBarSeverity.Error); }
     }
 
-    /// <summary>A new approval request while this window is open: the panel on the right, on its Approvals tab.</summary>
-    public bool ShowApprovals()
-    {
-        if (!AppWindow.IsVisible) return false;
-        _panelWanted = true;
-        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized or Microsoft.UI.Windowing.OverlappedPresenterState.Maximized } presenter)
-            presenter.Restore();
-        Activate();
-        SyncPanel();
-        App.Current.PanelWindow?.SelectApprovals();
-        return true;
-    }
-
     private TabPage? CurrentPage => (_tabs.SelectedItem as TabViewItem)?.Tag as TabPage;
     private TerminalTab? Current => CurrentPage?.Focused ?? CurrentPage?.Panes.FirstOrDefault();
 
     public void ShowWindow()
     {
         App.Current.CheckForUpdateSoon();
-        // Opening the app always brings the panel back beside it (unless the screen is too small for both).
-        if (!_narrow) _panelWanted = true;
         AppWindow.Show();
         Activate();
-        SyncPanel();
         TutorialSoon();
     }
 
@@ -720,10 +623,15 @@ public sealed partial class ServersWindow : Window
 
     private void NavigateNow(string section)
     {
-        foreach (var item in _nav.MenuItems.OfType<NavigationViewItem>())
-            if (item.Tag as string == section) _nav.SelectedItem = item;
+        _section = section;
+        SelectItem(section);
+        RenderTopBars();
         switch (section)
         {
+            case "home": ShowHomePage(); break;
+            case "approvals": ShowApprovalsPage(); break;
+            case "settings": ShowSettings(); break;
+            case "signin": ShowSignInPage(); break;
             case "terminals":
                 SetPage(_terminals);
                 break;
@@ -748,7 +656,7 @@ public sealed partial class ServersWindow : Window
                 _search.QuerySubmitted += async (_, e) => await QuickConnect(e.QueryText);
                 _hostGroups = new StackPanel { Spacing = 18 };
                 RenderHosts();
-                _hostsPage = (Grid)Page(L.T("Sunucular"), L.T("Bir sunucuya tıkla, terminal yeni sekmede açılsın. Sağ tık: düzenle, sil."),
+                _hostsPage = (Grid)Page(HostsTitle, L.T("Bir sunucuya tıkla, terminal yeni sekmede açılsın. Sağ tık: düzenle, sil."),
                     new ScrollViewer { Content = _hostGroups },
                     _search,
                     ActionButton(L.T("Ortak terminaller"), IconName.Team, () => _ = ShowShares()),
@@ -764,16 +672,8 @@ public sealed partial class ServersWindow : Window
     {
         switch (tag)
         {
-            // After the click ends, so this window does not take the focus back.
-            case "approvals":
-                _panelWanted = true; SyncPanel(); App.Current.PanelWindow?.SelectApprovals();
-                break;
-            case "agent":
-                _panelWanted = true; SyncPanel(); App.Current.PanelWindow?.SelectDevices();
-                break;
-            case "settings":
-                ShowSettings();
-                break;
+            // This computer's agent and the account's devices are on Ayarlar now.
+            case "agent": Navigate("settings"); break;
             case string section: Navigate(section); break;
         }
         await Task.CompletedTask;
@@ -1113,9 +1013,8 @@ public sealed partial class ServersWindow : Window
     /// <summary>After it is shown: the settings page where the person was (the language list in view).</summary>
     public void ReturnAfterLanguage(LanguagePlace place)
     {
-        _nav.SelectedItem = null;
         _settingsAtDock = false;
-        ShowSettings();
+        NavigateNow("settings");
         if (_settingsScroll is not { } scroll) return;
         var offset = place.OnSettings ? place.Offset : 0;
         void Scroll() { try { scroll.ChangeView(null, offset, null, disableAnimation: true); } catch (Exception) { } }
@@ -1134,14 +1033,12 @@ public sealed partial class ServersWindow : Window
     /// <summary>From the Dock: the settings page, scrolled to the Dock section.</summary>
     public void OpenSettings()
     {
-        _nav.SelectedItem = null;
         _settingsAtDock = true;
-        ShowSettings();
+        NavigateNow("settings");
     }
 
     private void ShowSettings()
     {
-        Icons.SetActive(_settingsIcon, true);
         var settings = App.Current.Settings;
         var font = new NumberBox { Header = L.T("Terminal yazı boyutu"), Value = settings.TerminalFontSize, Minimum = 8, Maximum = 32, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
         font.ValueChanged += (_, e) =>
@@ -1161,8 +1058,6 @@ public sealed partial class ServersWindow : Window
             Foreground = Secondary,
             Text = L.T("Terminal kısayolları: Ctrl+F ara · Ctrl+= / Ctrl+- yazı boyutu · Ctrl+0 varsayılan boyut · seçiliyken Ctrl+C kopyala · Ctrl+V yapıştır."),
         };
-        var center = new HyperlinkButton { Content = L.T("Bildirimler, otonom mod ve bu bilgisayarın ajanı: Yönetim Merkezi panelini aç") };
-        center.Click += (_, _) => App.Current.ShowPanel();
         var ai = new HyperlinkButton { Content = L.T("Yapay zekâ: yerel MCP, bağlanan yapay zekâ uygulamaları ve kurulum") };
         ai.Click += (_, _) => Navigate("ai");
         var whatsNew = new HyperlinkButton { Content = L.T("Yenilikler: bu sürümde neler değişti") };
@@ -1185,7 +1080,7 @@ public sealed partial class ServersWindow : Window
         var teamTitle = new TextBlock { Text = L.T("Ekip"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) };
         var teamPanel = new StackPanel { Spacing = 8 };
         RenderTeam(teamPanel);
-        var body = new StackPanel { Spacing = 18, MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left };
+        var body = new StackPanel { Spacing = 18 };
         var logsButton = ActionButton(L.T("Oturum kayıtları klasörünü aç"), IconName.Folder, async () =>
         {
             if (await _c.LogsFolder() is not { } folder) { Show(L.T("Kayıt klasörü bulunamadı."), InfoBarSeverity.Warning); return; }
@@ -1209,12 +1104,13 @@ public sealed partial class ServersWindow : Window
             if (chosen == settings.Language) return;
             DispatcherQueue.TryEnqueue(() => App.Current.SetLanguage(chosen));
         };
-        foreach (var e in new UIElement[] { language, font, theme, keys, logsButton, dock, syncTitle, syncPanel, teamTitle, teamPanel, backupTitle, backupHelp, backupRow, ai, center, whatsNew, appDownloads, AdminHelperSettings.Build() }) body.Children.Add(e);
+        foreach (var e in new UIElement[] { language, font, theme, keys, logsButton, dock, syncTitle, syncPanel, teamTitle, teamPanel, backupTitle, backupHelp, backupRow, ai, whatsNew, appDownloads }) body.Children.Add(e);
         foreach (var e in AuditLogSettings()) body.Children.Add(e);
         foreach (var e in TutorialSettings()) body.Children.Add(e);
-        var scroll = new ScrollViewer { Content = body };
+        // The old Management Center panel's settings and this window's own, on one page (ServersWindow.Center.cs).
+        var scroll = SettingsLayout(body);
         _settingsScroll = scroll;
-        _settingsPage = Page(L.T("Ayarlar"), L.T("Terminal görünümü ve Dock; değişiklikler hemen uygulanır."), scroll);
+        _settingsPage = Page(L.T("Ayarlar"), L.T("Görünüm, bildirimler, bu bilgisayar, hesap ve uygulama; değişiklikler hemen uygulanır."), scroll);
         SetPage(_settingsPage);
         if (_settingsAtDock)
         {

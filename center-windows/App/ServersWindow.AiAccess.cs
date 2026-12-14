@@ -89,8 +89,8 @@ public sealed partial class ServersWindow
         });
         var open = new Button { Content = AiAccessText.MethodAgentOpen, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         open.Click += (_, _) => App.OpenUrl(App.Current.Settings.Server + "/devices");
-        var panel = new Button { Content = L.T("Yönetim Merkezi'nde Cihazlar") };
-        panel.Click += (_, _) => { App.Current.ShowPanel(); App.Current.PanelWindow?.SelectDevices(); };
+        var panel = new Button { Content = L.T("Ayarlar'da cihazlar") };
+        panel.Click += (_, _) => App.Current.ShowCenterSettings();
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { open, panel } };
         agentPanel.Children.Add(row);
         return new MethodChooser { Ssh = ssh, Agent = agent, Other = other, View = view, AgentPanel = agentPanel };

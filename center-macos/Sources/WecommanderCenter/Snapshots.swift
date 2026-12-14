@@ -1,7 +1,7 @@
 import AppKit
 import CenterCore
 
-/// `--snapshot`: opens every page of the main window, the panel, the quick
+/// `--snapshot`: opens every page of the main window, the menu bar popover, the quick
 /// panel (the server monitor's panel with its tiles), the Task Manager and the
 /// server timers page, saves a PNG of each and a text list of what each shows,
 /// then keeps running.
@@ -19,7 +19,7 @@ enum Snapshots {
             .appendingPathComponent("Documents/WECOMMANDER/snapshots", isDirectory: true)
     }
 
-    static let pages = ["page:hosts", "page:terminals", "page:keys", "page:identities", "page:snippets", "page:tunnels",
+    static let pages = ["page:home", "page:approvals", "page:hosts", "page:terminals", "page:keys", "page:identities", "page:snippets", "page:tunnels",
                         "page:known", "page:history", "page:scheduled", "page:ai", "page:settings"]
 
     static func run(servers: ServersModel, showServers: @escaping () -> NSWindow?, panel: @escaping () -> NSView?,

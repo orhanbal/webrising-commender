@@ -5,6 +5,15 @@ import Foundation
 
 enum Phase { case signedOut, linking, signedIn }
 
+/// A decision made in this app (Onaylar → "Son kararların"); kept in memory for this run only.
+struct RecentDecision: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let place: String
+    let approved: Bool
+    let date: Date
+}
+
 /// The Management Center state: signs in through the browser, keeps pending
 /// approvals, devices and autonomous mode in sync every few seconds, posts a
 /// notification with Onayla / Reddet for each new request. Same behaviour as
@@ -40,6 +49,8 @@ final class AppModel: ObservableObject {
     /// The removal proposals already seen pending; nil before the first read after sign-in.
     private var removalsKnown: Set<String>?
     @Published var error: String?
+    /// Onaylar → "Son kararların": the requests decided in this app since it started, newest first.
+    @Published private(set) var recentDecisions: [RecentDecision] = []
     @Published private(set) var lastSync: Date?
     @Published private(set) var link: (id: String, secret: String, url: String, deadline: Date)?
     @Published private(set) var notificationState = "authorized"
@@ -104,6 +115,8 @@ final class AppModel: ObservableObject {
     private var lastRemoteReleaseCheck = Date.distantPast
     private var remoteReleaseChecking = false
     var onChange: (() -> Void)?
+    /// Opens Onaylar in the main window, or its sign-in page when signed out (set by AppDelegate;
+    /// the name is from the old menu bar panel).
     var showPanel: (() -> Void)?
 
     private let store = SettingsStore(directory: SettingsStore.defaultDirectory)
@@ -126,10 +139,26 @@ final class AppModel: ObservableObject {
         // WECOMMANDER_LANGUAGE overrides the setting (CI screenshots per language).
         L.use(L.resolve(ProcessInfo.processInfo.environment["WECOMMANDER_LANGUAGE"] ?? loaded.language))
         token = Keychain.load(server: loaded.server)
+        // Basit for a new install, Uzman for one that was already in use (PlainLanguage.swift).
+        if settings.viewMode == nil {
+            settings.viewMode = ViewMode.initial(settingsExisted: existed, signedIn: token != nil).rawValue
+        }
+        if !existed || loaded.viewMode == nil {
+            try? store.save(settings)
+        }
         if !existed {
-            try? store.save(loaded)
             LoginItem.set(true) // first start: come back after each sign-in
         }
+    }
+
+    /// Basit or Uzman (the sidebar's switch and Ayarlar → Görünüm).
+    var viewMode: ViewMode { ViewMode.of(settings.viewMode) }
+
+    func setViewMode(_ mode: ViewMode) {
+        guard mode != viewMode else { return }
+        settings.viewMode = mode.rawValue
+        saveSettings()
+        publish()
     }
 
     func start() {
@@ -298,8 +327,8 @@ final class AppModel: ObservableObject {
                         notifier.showApproval(item, device: item.placeName(names))
                     }
                 }
-                // Only the notification by default; the panel opens when asked
-                // for, or when no notification can be shown.
+                // Only the notification by default; Onaylar opens in the main window
+                // when asked for, or when no notification can be shown.
                 if settings.openPanelOnRequest || notificationsBlocked || !settings.notifications {
                     showPanel?()
                 }
@@ -436,6 +465,7 @@ final class AppModel: ObservableObject {
         remediationStates = nil
         seen.removeAll()
         decidedHere.removeAll()
+        recentDecisions = []
         updateConfirm = nil
         fleet.reset()
         live.reset()
@@ -450,9 +480,15 @@ final class AppModel: ObservableObject {
     func decide(id: String, approve: Bool) async throws {
         guard let token else { throw GatewayError(.unauthorized, 401, "", L.t("Önce oturum aç.")) }
         decidedHere.insert(id)
+        let item = pending.first { $0.id == id }
         do {
             try await gateway.decide(token: token, id: id, approve: approve)
             notifier.remove([id])
+            if let item {
+                let decision = RecentDecision(id: id, title: PlainApprovals.explain(item).title, place: placeName(item),
+                                              approved: approve, date: Date())
+                recentDecisions = Array(([decision] + recentDecisions.filter { $0.id != id }).prefix(10))
+            }
         } catch {
             decidedHere.remove(id)
             requestSync()
@@ -479,9 +515,10 @@ final class AppModel: ObservableObject {
         requestSync()
     }
 
-    func stopAutonomy() async throws {
+    /// Ends the autonomous mode on every device, or only on `deviceIds` (the same call; the gateway takes the list).
+    func stopAutonomy(deviceIds: [String]? = nil) async throws {
         guard let token else { return }
-        try await gateway.setAutonomy(token: token, enable: false, minutes: nil, deviceIds: nil, password: nil)
+        try await gateway.setAutonomy(token: token, enable: false, minutes: nil, deviceIds: deviceIds, password: nil)
         requestSync()
     }
 
@@ -515,7 +552,7 @@ final class AppModel: ObservableObject {
             }
             if agentUpdateAvailable, announcedBuild != latestAgentBuild, let latest = latestAgentBuild {
                 announcedBuild = latest
-                notifier.showPlain("WECOMMANDER", L.f("Ajan için yeni sürüm var ({0}). Yönetim Merkezinde \"Ajanı güncelle\" ile kurabilirsin.", AppVersion.of(latest)))
+                notifier.showPlain("WECOMMANDER", L.f("Ajan için yeni sürüm var ({0}). Ayarlar → Bu bilgisayar'da \"Ajanı güncelle\" ile kurabilirsin.", AppVersion.of(latest)))
             }
         }
         switch watchdog.next(keepRunning: settings.agentKeepRunning && status.enabled, status: status, now: Date()) {
@@ -610,7 +647,7 @@ final class AppModel: ObservableObject {
         agent = embedded.status(keepRunning: settings.agentKeepRunning)
     }
 
-    /// "Ajan çalışsın" in the panel and the menu.
+    /// "Ajan çalışsın" in Ayarlar and the menu.
     func setAgentEnabled(_ on: Bool) async {
         if isEmbedded { setEmbedded(on); return }
         guard !agentBusy else { return }
@@ -780,7 +817,7 @@ extension AppModel {
             }
             if agentUpdateAvailable, let latest = latestApp, announcedApp != latest.build {
                 announcedApp = latest.build
-                notifier.showPlain("WECOMMANDER", L.f("WECOMMANDER için yeni sürüm var ({0}). Panelde \"Uygulamayı güncelle\"ye bas.", AppVersion.of(latest.build)))
+                notifier.showPlain("WECOMMANDER", L.f("WECOMMANDER için yeni sürüm var ({0}). Ayarlar → Bu bilgisayar'da \"Uygulamayı güncelle\"ye bas.", AppVersion.of(latest.build)))
             }
         }
         if before != agent { publish() }
@@ -954,7 +991,7 @@ extension AppModel {
             updateMessage = error.localizedDescription
             reporter?.send("failed", message: error.localizedDescription)
             ErrorReporter.record(error, "AppModel.updateApp")
-            notifier.showPlain("WECOMMANDER", L.t("Güncelleme tamamlanamadı; ayrıntı panelde."))
+            notifier.showPlain("WECOMMANDER", L.t("Güncelleme tamamlanamadı; ayrıntı Ayarlar → Bu bilgisayar'da."))
             publish()
         }
     }

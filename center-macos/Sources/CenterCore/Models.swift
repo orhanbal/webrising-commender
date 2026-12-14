@@ -30,20 +30,24 @@ public struct ApprovalRequest: Decodable, Identifiable, Equatable {
     public let action: JSONValue?
     public let expiresAt: Date
     public let createdAt: Date
+    /// Who asked (the API key or connection the AI used), as the gateway sent it; nil from an older gateway.
+    public let requestedBy: String?
 
     enum CodingKeys: String, CodingKey {
         case id, action
         case deviceId = "device_id"
+        case requestedBy = "requested_by"
         case targetLabel = "target_label"
         case actionKind = "action_kind"
         case expiresAt = "expires_at"
         case createdAt = "created_at"
     }
 
-    public init(id: String, deviceId: String, actionKind: String, action: JSONValue?, expiresAt: Date, createdAt: Date, targetLabel: String? = nil) {
+    public init(id: String, deviceId: String, actionKind: String, action: JSONValue?, expiresAt: Date, createdAt: Date, targetLabel: String? = nil,
+                requestedBy: String? = nil) {
         self.id = id; self.deviceId = deviceId; self.actionKind = actionKind
         self.action = action; self.expiresAt = expiresAt; self.createdAt = createdAt
-        self.targetLabel = targetLabel
+        self.targetLabel = targetLabel; self.requestedBy = requestedBy
     }
 
     /// The exact thing the approval allows: command, path or name.

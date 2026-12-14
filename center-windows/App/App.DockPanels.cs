@@ -16,7 +16,7 @@ public partial class App
     private Func<WatchedServer?> _dockSelected = () => null;
     private TaskManagerView? _taskManagerView;
     private DockTerminalView? _terminalView;
-    private CenterPanel? _approvalsView;
+    private TrayView? _approvalsView;
     private TasksPanelView? _tasksView;
     private ServerManagementView? _serverView;
     private string _serverSection = "processes";
@@ -87,7 +87,7 @@ public partial class App
         ToggleDockPanel(kind, anchor, side, _dock.SelectedServer, arg, toggle: false);
     }
 
-    /// <summary>Tray left click in dock mode: the quick panel at the Dock's icon (signed out: the sign-in panel).</summary>
+    /// <summary>Tray left click: in dock mode the quick panel at the Dock's icon; otherwise (or signed out) the small flyout over the tray.</summary>
     private void TrayClicked()
     {
         try
@@ -97,7 +97,7 @@ public partial class App
                 dock.OpenQuickPanelFromTray();
                 return;
             }
-            _window?.TogglePanel();
+            ToggleTrayFlyout();
         }
         catch (Exception e) { LogCrash(e); ReportError(e); }
     }
@@ -198,8 +198,8 @@ public partial class App
                 var panel = Panel(kind, L.T("Bildirimler"), Fixed(420, 640));
                 if (_approvalsView is null)
                 {
-                    // The same approvals UI as the tray panel and the main window's right side.
-                    _approvalsView = new CenterPanel { ShowClose = false, Docked = true };
+                    // The same approvals view as the tray flyout; the main window's Onaylar page has the rest.
+                    _approvalsView = new TrayView();
                     var view = _approvalsView;
                     view.CloseRequested += () => panel.Hide();
                     panel.Body = view;
@@ -207,7 +207,7 @@ public partial class App
                     panel.OpenInWindow = ShowApprovals;
                 }
                 var approvals = _approvalsView;
-                panel.Shown = () => { approvals.SelectApprovals(); approvals.Refresh(); };
+                panel.Shown = approvals.Refresh;
                 return panel;
             }
             case "settings":
