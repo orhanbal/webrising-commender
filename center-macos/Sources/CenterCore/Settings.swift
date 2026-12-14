@@ -46,10 +46,13 @@ public struct CenterSettings: Codable, Equatable {
     public var remoteUpdateHandled: String?
     /// İzleme's chosen chip (FleetFilter's raw value); nil: "Tümü".
     public var fleetFilter: String?
+    /// The main window's menu: "simple" (Basit) or "expert" (Uzman); nil:
+    /// settings from before the switch existed, which is Uzman (ViewMode.of).
+    public var viewMode: String?
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case server, notifications, notificationIntroShown, openPanelOnRequest, agentKeepRunning, language, watchedHosts, watchChosen, lastSeenNotes, tutorialStep, tutorialOff, aiLogEnabled, aiLogFolder, aiLogRetentionDays, monitorAlerts, monitorHistoryEnabled, remoteUpdateHandled, fleetFilter }
+    enum CodingKeys: String, CodingKey { case server, notifications, notificationIntroShown, openPanelOnRequest, agentKeepRunning, language, watchedHosts, watchChosen, lastSeenNotes, tutorialStep, tutorialOff, aiLogEnabled, aiLogFolder, aiLogRetentionDays, monitorAlerts, monitorHistoryEnabled, remoteUpdateHandled, fleetFilter, viewMode }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -71,6 +74,7 @@ public struct CenterSettings: Codable, Equatable {
         monitorHistoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .monitorHistoryEnabled) ?? false
         remoteUpdateHandled = try c.decodeIfPresent(String.self, forKey: .remoteUpdateHandled)
         fleetFilter = try c.decodeIfPresent(String.self, forKey: .fleetFilter)
+        viewMode = try c.decodeIfPresent(String.self, forKey: .viewMode)
     }
 }
 

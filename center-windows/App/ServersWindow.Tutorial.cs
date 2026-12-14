@@ -136,14 +136,7 @@ public sealed partial class ServersWindow
             if (!show.IsOn) { _coach?.Hide(); App.Current.DockTutorialRing(false); }
         };
         var again = new Button { Content = L.T("Baştan başlat") };
-        again.Click += (_, _) =>
-        {
-            settings.TutorialOff = false;
-            TutorialStep = Tutorial.Restart(_c.Hosts.Count);
-            App.Current.SaveSettings();
-            _shownStep = -1;
-            Navigate("hosts");
-        };
+        again.Click += (_, _) => RestartTutorial();
         return [title, show, again];
     }
 }

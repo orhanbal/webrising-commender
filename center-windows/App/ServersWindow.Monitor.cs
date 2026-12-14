@@ -95,7 +95,7 @@ public sealed partial class ServersWindow
             _monitorGrid = null;
             _monitorStatus = null;
             var signedOut = new TextBlock { Text = L.T("Cihazlarını izlemek için oturum aç."), TextWrapping = TextWrapping.Wrap, Foreground = Secondary };
-            SetPage(Page(title, subtitle, signedOut, ActionButton(L.T("Oturum aç…"), IconName.SignIn, () => App.Current.ShowPanel(), accent: true)));
+            SetPage(Page(title, subtitle, signedOut, ActionButton(L.T("Oturum aç…"), IconName.SignIn, () => Navigate("signin"), accent: true)));
             return;
         }
         _monitorStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Secondary, Text = L.T("Yükleniyor…") };

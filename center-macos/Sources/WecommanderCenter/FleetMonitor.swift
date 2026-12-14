@@ -36,6 +36,7 @@ final class FleetMonitor: ObservableObject {
     /// The main window is on screen (set by AppDelegate); the page alone is not enough.
     var windowVisible: @MainActor () -> Bool = { false }
     private var pageShown = false
+    private var homeShown = false
     private var running = false
     private var lastFetch = Date.distantPast
     private var lastHistory = Date.distantPast
@@ -53,12 +54,19 @@ final class FleetMonitor: ObservableObject {
     }
 
     /// The page is on screen in a visible window: poll every 5 seconds.
-    var live: Bool { pageShown && windowVisible() }
+    var live: Bool { (pageShown || homeShown) && windowVisible() }
 
     /// The İzleme page appeared or went away.
     func setShown(_ shown: Bool) {
-        if shown && !pageShown { lastFetch = .distantPast }
+        if shown && !pageShown && !homeShown { lastFetch = .distantPast }
         pageShown = shown
+    }
+
+    /// Ana sayfa (its device cards) appeared or went away; kept apart from İzleme's flag,
+    /// so switching between the two pages never turns the polling off.
+    func setHomeShown(_ shown: Bool) {
+        if shown && !pageShown && !homeShown { lastFetch = .distantPast }
+        homeShown = shown
     }
 
     /// Switched on, or the folder changed: write on the next read.

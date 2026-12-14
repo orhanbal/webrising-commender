@@ -81,7 +81,7 @@ public sealed partial class ServersWindow
         if (App.Current.Credentials() is null)
         {
             var signedOut = new TextBlock { Text = L.T("Alarmları görmek için oturum aç."), TextWrapping = TextWrapping.Wrap, Foreground = Secondary };
-            SetPage(Page(title, subtitle, signedOut, ActionButton(L.T("Oturum aç…"), IconName.SignIn, () => App.Current.ShowPanel(), accent: true)));
+            SetPage(Page(title, subtitle, signedOut, ActionButton(L.T("Oturum aç…"), IconName.SignIn, () => Navigate("signin"), accent: true)));
             return;
         }
         _alertsStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Secondary, Text = L.T("Yükleniyor…") };

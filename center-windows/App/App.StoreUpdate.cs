@@ -25,15 +25,15 @@ public partial class App
     private bool _storeCheckBusy;
     private readonly AppInfoSchedule _appInfoSchedule = new();
 
-    /// <summary>The Store context, tied to the panel window so the Store's own dialogs have an owner.</summary>
+    /// <summary>The Store context, tied to the main window (else the tray flyout) so the Store's own dialogs have an owner.</summary>
     private StoreContext Store()
     {
         if (_storeContext is not null) return _storeContext;
         var context = StoreContext.GetDefault();
         try
         {
-            if (_window is not null)
-                WinRT.Interop.InitializeWithWindow.Initialize(context, WinRT.Interop.WindowNative.GetWindowHandle(_window));
+            if (OwnerWindow is { } owner)
+                WinRT.Interop.InitializeWithWindow.Initialize(context, WinRT.Interop.WindowNative.GetWindowHandle(owner));
         }
         catch (Exception e) { LogNote("store window: " + e.Message); }
         return _storeContext = context;

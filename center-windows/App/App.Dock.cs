@@ -132,15 +132,8 @@ public partial class App
         try { _quickPanel?.Retire(); } catch (Exception) { }
         _quickPanel = null;
         try { ForgetDockPanels(); } catch (Exception e) { LogCrash(e); }
-        try
-        {
-            var oldPanel = _window;
-            var wasVisible = oldPanel?.AppWindow.IsVisible == true;
-            _window = new MainWindow();
-            oldPanel?.Quit();
-            if (wasVisible && _servers is null) _window.ShowPanel();
-        }
-        catch (Exception e) { LogCrash(e); }
+        // The tray flyout is built again in the new language the next time it opens.
+        RetireTrayFlyout();
         ReopenServersInLanguage(force: false);
     }
 

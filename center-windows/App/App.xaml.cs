@@ -27,7 +27,6 @@ public partial class App : Application
 
     private readonly SettingsStore _settingsStore = new(LocalStore.Directory);
     private DispatcherQueue _ui = null!;
-    private MainWindow? _window;
     /// <summary>SSH, SFTP and tunnels (wecommander-core), for the app's lifetime.</summary>
     public ServersController Servers { get; } = new();
     private ServersWindow? _servers;
@@ -124,7 +123,7 @@ public partial class App : Application
             await process.WaitForExitAsync();
             InstallerSucceeded = process.ExitCode == 0;
             AddInstallerLine(InstallerSucceeded == true ? L.T("Tamamlandı.") : L.F("Kurulum bitmedi (çıkış kodu {0}).", process.ExitCode));
-            Toast(InstallerSucceeded == true ? L.T("Ajan kurulumu/güncellemesi tamamlandı.") : L.T("Ajan kurulumu tamamlanamadı; ayrıntı Cihazlar sekmesinde."));
+            Toast(InstallerSucceeded == true ? L.T("Ajan kurulumu/güncellemesi tamamlandı.") : L.T("Ajan kurulumu tamamlanamadı; ayrıntısı Ayarlar'da, Bu bilgisayar bölümünde."));
         }
         catch (Exception e)
         {
@@ -280,6 +279,7 @@ public partial class App : Application
         }
         LocalStore.RemoveStaleAutostartEntry(); // a deleted or moved copy's sign-in entry
         Token = LocalStore.LoadToken(Settings.Server);
+        DecideViewMode(signedIn: Token is not null); // Basit for a new install, Uzman for an existing one
         StartCrashGuard();
 
         RegisterNotificationIdentity();
@@ -293,7 +293,6 @@ public partial class App : Application
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER",
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WECOMMANDER", "WebView2"));
         GatewayClient.AppVersion = AppUpdate.CurrentBuild() is { } build ? AppVersion.Of(build) : "dev";
-        _window = new MainWindow();
         BuildTray();
         Servers.Changed += () => _ui.TryEnqueue(() => { UpdateServersMenu(); RequestLibrarySync(); });
         StartLocalMcpPrompts();
@@ -306,12 +305,12 @@ public partial class App : Application
         var activation = AppInstance.GetCurrent().GetActivatedEventArgs();
         var hidden = Environment.GetCommandLineArgs().Contains("--hidden")
             || activation.Kind == ExtendedActivationKind.StartupTask; // Store copy at sign-in
-        // Opened by the person: the main window (hosts and terminals); not
-        // signed in yet: the sign-in panel. At login (--hidden) only the tray.
+        // Opened by the person: the main window (its start page shows how to
+        // sign in when needed). At login (--hidden) only the tray, unless not
+        // signed in yet: then the main window, as the sign-in panel did before.
         if (Environment.GetCommandLineArgs().Contains("--open-main")) ShowServers(); // CI smoke test
         if (Environment.GetCommandLineArgs().Contains("--open-task-manager")) TaskManagerWindow.Open(); // CI smoke test
-        else if (Token is null) _window.ShowPanel();
-        else if (!hidden) ShowServers();
+        else if (Token is null || !hidden) ShowServers();
         if (!hidden) MaybeShowWhatsNew(); // once after an update (App.WhatsNew.cs)
         if (!hidden) MaybeOfferAdminHelper(); // once: the Yönetici yardımcısı (App.AdminHelper.cs)
 
@@ -323,7 +322,7 @@ public partial class App : Application
         Publish();
     }
 
-    /// <summary>Started again (Start menu, shortcut): the main window; signed out: the sign-in panel.</summary>
+    /// <summary>Started again (Start menu, shortcut): the main window.</summary>
     private void HandleActivation(AppActivationArguments e)
     {
         var args = (e.Data as Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs)?.Arguments ?? "";
@@ -331,23 +330,7 @@ public partial class App : Application
         if (args.Contains("--open-main")) { ShowServers(); return; }
         // "WecommanderCenter.exe --quit": closes the running app properly (the Dock gives its strip back).
         if (args.Contains("--quit")) { Quit(); return; }
-        if (Token is null) _window?.ShowPanel();
-        else ShowServers();
-    }
-
-    /// <summary>The Management Center panel (approvals, autonomous mode, this computer, settings).</summary>
-    public void ShowPanel() => _window?.ShowPanel();
-    /// <summary>The panel window (it also opens beside the main window).</summary>
-    public MainWindow? PanelWindow => _window;
-    /// <summary>The panel beside the main window was closed with its own button.</summary>
-    public void PanelDismissed() => _servers?.PanelDismissed();
-    /// <summary>The tray asked for the panel while the main window is open: beside it.</summary>
-    public void ShowPanelBesideMain() => _servers?.ShowPanelBeside();
-    /// <summary>The main window, when open, shows approvals in its own panel on the right; otherwise the tray panel opens.</summary>
-    public void ShowApprovals()
-    {
-        if (_servers?.ShowApprovals() == true) return;
-        _window?.ShowApprovals();
+        ShowServers();
     }
 
     /// <summary>"WECOMMANDER'dan çık" in the main window's power menu.</summary>
@@ -432,10 +415,8 @@ public partial class App : Application
             ShowServers();
             _servers?.OpenAlerts();
         }
-        else
-        {
-            _window?.ShowPanel();
-        }
+        else if (Token is null) ShowSignIn();
+        else ShowApprovals();
     }
 
     public void Toast(string text) => ShowToast(ToastContent.Simple("WECOMMANDER", text));
@@ -768,7 +749,7 @@ public partial class App : Application
                 // here), since otherwise the request would go unseen.
                 if (Settings.OpenOnRequest || NotificationsBlocked || !Settings.Notifications)
                 {
-                    ShowApprovals();
+                    AnnounceApprovals();
                 }
             }
         }
@@ -824,7 +805,7 @@ public partial class App : Application
                     Token = token;
                     LocalStore.SaveToken(Settings.Server, token);
                     Toast(L.T("Yönetim Merkezi hesabına bağlandı."));
-                    _window?.ShowPanel();
+                    _servers?.SignedIn();
                     await SyncAsync();
                     await EnsurePairedAsync();
                     break;
@@ -873,9 +854,11 @@ public partial class App : Application
     {
         if (Token is not { } token) throw new GatewayException(GatewayErrorKind.Unauthorized, 401, "", L.T("Önce oturum aç."));
         _decidedHere.Add(id);
+        var item = Pending.FirstOrDefault(p => p.Id == id);
         try
         {
             await Gateway.DecideAsync(token, id, approve);
+            RememberDecision(item, approve);
             _shown.Remove(id);
             RemoveToast(id);
         }
@@ -975,8 +958,8 @@ public partial class App : Application
 
     private void BuildTray()
     {
-        _pendingItem = new MenuFlyoutItem { Text = L.T("Oturum açılmadı"), Command = new RelayCommand(() => _window?.ShowPanel()) };
-        _autonomyItem = new MenuFlyoutItem { Text = L.T("Otonom mod kapalı"), Command = new RelayCommand(() => _window?.ShowPanel()) };
+        _pendingItem = new MenuFlyoutItem { Text = L.T("Oturum açılmadı"), Command = new RelayCommand(() => { if (Token is null) ShowSignIn(); else ShowApprovals(); }) };
+        _autonomyItem = new MenuFlyoutItem { Text = L.T("Otonom mod kapalı"), Command = new RelayCommand(() => { if (Token is null) ShowSignIn(); else ShowApprovals(); }) };
         _stopAutonomyItem = new MenuFlyoutItem
         {
             Text = L.T("Otonom modu durdur (tüm cihazlar)"),
@@ -1019,14 +1002,15 @@ public partial class App : Application
             Text = L.T("Oturum aç…"),
             Command = new RelayCommand(async () =>
             {
-                if (Token is null) { _window?.ShowPanel(); return; }
+                if (Token is null) { ShowSignIn(); return; }
                 await SignOutAsync();
                 Toast(L.T("Oturum kapatıldı. Yeniden açmak için tepsi simgesine tıkla."));
             }),
         };
         var menu = new MenuFlyout();
         menu.Items.Add(new MenuFlyoutItem { Text = L.T("WECOMMANDER'ı aç"), Command = new RelayCommand(ShowServers) });
-        menu.Items.Add(new MenuFlyoutItem { Text = L.T("Onaylar ve otonom mod"), Command = new RelayCommand(() => _window?.ShowPanel()) });
+        menu.Items.Add(new MenuFlyoutItem { Text = L.T("Onaylar ve otonom mod"), Command = new RelayCommand(() => { if (Token is null) ShowSignIn(); else ShowApprovals(); }) });
+        menu.Items.Add(new MenuFlyoutItem { Text = L.T("Ayarlar"), Command = new RelayCommand(ShowCenterSettings) });
         _connectMenu = new MenuFlyoutSubItem { Text = L.T("Bağlan"), IsEnabled = false };
         _tunnelMenu = new MenuFlyoutSubItem { Text = L.T("Tüneller"), IsEnabled = false };
         menu.Items.Add(_connectMenu);
@@ -1202,7 +1186,7 @@ public partial class App : Application
         _tray?.Dispose();
         StopMonitor();
         DebugLayout("quit: windows");
-        _window?.Quit();
+        RetireTrayFlyout();
         DebugLayout("quit: exit");
         Exit();
     }

@@ -62,7 +62,7 @@ public sealed partial class ServersWindow
         if (App.Current.Credentials() is not { } creds)
         {
             var signedOut = new TextBlock { Text = L.T("Zamanlanmış görevleri görmek için oturum aç."), TextWrapping = TextWrapping.Wrap, Foreground = Secondary };
-            SetPage(Page(title, subtitle, signedOut, ActionButton(L.T("Oturum aç…"), IconName.SignIn, () => App.Current.ShowPanel(), accent: true)));
+            SetPage(Page(title, subtitle, signedOut, ActionButton(L.T("Oturum aç…"), IconName.SignIn, () => Navigate("signin"), accent: true)));
             return;
         }
         SetPage(Page(title, subtitle, new ProgressRing { IsActive = true, Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top }));

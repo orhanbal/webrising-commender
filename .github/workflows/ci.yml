@@ -1098,6 +1098,9 @@ jobs:
       # The window checks look controls up by their Turkish names; the
       # "languages" step below runs the app in other languages.
       WECOMMANDER_LANGUAGE: tr
+      # A fresh profile opens in the Basit (simple) view; the checks walk the
+      # Uzman (expert) menu (Sunucular, Terminaller, Anahtarlar, ...).
+      WECOMMANDER_VIEW: expert
       # The tutorial's tip covers the window for UI Automation: checked once on the first launch,
       # off for the rest (the smoke step turns it on for that launch only).
       WECOMMANDER_NO_TUTORIAL: '1'
@@ -1283,7 +1286,7 @@ jobs:
           Get-Process -Name 'wecommander-core','webrising-commender' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (-not $sized) { throw "a terminal tab opened with a zero-size terminal" }
           Write-Host "A terminal tab gets its full size"
-      - name: Window check (panel beside the main window, reopen, server box, server management)
+      - name: Window check (main window, reopen, no panel window, server box, server management)
         shell: powershell
         run: |
           # The owner's reports: the panel window must open beside the main
@@ -1348,14 +1351,9 @@ jobs:
           Start-Sleep -Seconds 2
           Report 'after start'
           $main = Top $mainName -exact
-          $panelLine = Visible $panelName; $mainLine = Visible ($mainName + '|')
-          if (-not $panelLine) { $fail += 'panel window not beside the main window at start' }
-          elseif ($mainLine) {
-            $m = ($mainLine -split '\|')[1] -split ','; $p = ($panelLine -split '\|')[1] -split ','
-            $gap = [int]$p[0] - [int]$m[2]
-            Write-Host "gap between the drawn windows: $gap px; tops $($m[1]) / $($p[1]); bottoms $($m[3]) / $($p[3])"
-            if ([math]::Abs([int]$p[1] - [int]$m[1]) -gt 2 -or [math]::Abs([int]$p[3] - [int]$m[3]) -gt 2) { $fail += 'panel not aligned with the main window' }
-          }
+          # The Management Center panel is gone: its pages are in the main window
+          # (Onaylar, Ayarlar), the tray opens a small flyout only when clicked.
+          if (Visible $panelName) { $fail += 'an old panel window opened beside the main window' }
           # The live servers live in the Dock: no server box on the desktop and no
           # second icon next to the clock; the tray keeps only the Management Center.
           Start-Sleep -Seconds 3
@@ -1367,14 +1365,12 @@ jobs:
             if (-not (WaitFor { -not (Top $mainName -exact) })) { $fail += 'main window did not close' }
             Start-Sleep -Seconds 1
             Report 'after closing the main window'
-            if (Visible $panelName) { $fail += 'panel stayed on screen after the main window closed' }
           }
           # Open the app again (a second start is handed to the running one).
           Start-Process -FilePath $exe -ArgumentList '--open-main' | Out-Null
           if (-not (WaitFor { Top $mainName -exact })) { $fail += 'main window did not come back' }
           Start-Sleep -Seconds 2
           Report 'after opening again'
-          if (-not (Visible $panelName)) { $fail += 'panel window did not come back beside the main window' }
           # Server management on the open terminal tab.
           $main = Top $mainName -exact
           if ($main) {
@@ -1401,7 +1397,7 @@ jobs:
           if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
           Get-Process -Name 'WecommanderCenter','wecommander-core','webrising-commender' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if ($fail.Count -gt 0) { throw ("window check failed: " + ($fail -join '; ')) }
-          Write-Host 'Panel beside the main window, back after reopening; server box bottom left; server management opens'
+          Write-Host 'Main window opens alone, back after reopening; no server box; server management opens'
       - name: Languages (the app in English, German and French, screenshots)
         shell: powershell
         run: |

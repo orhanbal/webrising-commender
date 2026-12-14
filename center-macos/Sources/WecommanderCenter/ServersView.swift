@@ -4,26 +4,35 @@ import SwiftTerm
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The main window (Termius-class): a sidebar with Sunucular (host cards
-/// in groups, search, quick connect), Parçacıklar, Tüneller, Bilinen
-/// sunucular and Geçmiş, then the open terminals (SwiftTerm), with Files and
-/// Tunnels for the selected terminal. Onaylar opens the menu bar panel.
+/// The main window (Termius-class): a sidebar in two views, Basit (Ana
+/// sayfa, Cihazlarım, Alarmlar, Onaylar, Yapay zekâ and the rest under
+/// "Gelişmiş araçlar") or Uzman (every tool), then the page or the open
+/// terminals (SwiftTerm), with Files and Tunnels for the selected terminal.
+/// Onaylar, the account and this Mac's settings live here too (the separate
+/// "Yönetim Merkezi" panel is gone); the menu bar keeps a small popover.
 struct ServersView: View {
     @ObservedObject var model: ServersModel
     /// The account (gateway): its agent devices are listed under the saved hosts.
     @ObservedObject var app: AppModel
     @State private var editing: EditRequest?
     @State private var showTunnels = false
-    var showPanel: () -> Void = {}
+    /// Basit: "Gelişmiş araçlar" opened by hand.
+    @State private var advancedOpen = false
 
+    static let homePage = "page:home"
     static let hostsPage = "page:hosts"
     static let terminalsPage = "page:terminals"
     static let scheduledPage = "page:scheduled"
     static let aiPage = "page:ai"
     static let fleetPage = "page:fleet"
     static let alertsPage = "page:alerts"
+    static let approvalsPage = "page:approvals"
     static let endpointsPage = "page:endpoints"
     static let settingsPage = "page:settings"
+    static let signInPage = "page:signin"
+    /// Basit: the pages under "Gelişmiş araçlar".
+    static let advancedPages: [String] = [terminalsPage, fleetPage, endpointsPage, "page:keys", "page:identities", "page:known",
+                                          "page:snippets", "page:tunnels", scheduledPage, "page:history"]
 
     var body: some View {
         NavigationSplitView {
@@ -33,7 +42,7 @@ struct ServersView: View {
             detail
                 .overlay(alignment: .topTrailing) {
                     if tutorialShown {
-                        TutorialCard(model: model, step: model.tutorial, showPanel: showPanel)
+                        TutorialCard(model: model, step: model.tutorial, showPanel: { model.selection = Self.approvalsPage })
                     }
                 }
         }
@@ -62,30 +71,104 @@ struct ServersView: View {
         }
         .modifier(FleetUpdateDialogs(app: app))
         .frame(minWidth: 900, minHeight: 540)
-        .onAppear { if model.selection == nil { model.selection = Self.hostsPage } }
+        .onAppear { if model.selection == nil { model.selection = Self.startPage(app) } }
+        .onChange(of: app.phase == .signedIn) { signedIn in
+            // Signed in from the sign-in page: on to the first page.
+            if signedIn && model.selection == Self.signInPage { model.selection = Self.startPage(app) }
+        }
+    }
+
+    /// Where the window opens: signed out, the sign-in page; else Ana sayfa (Basit) or Sunucular (Uzman).
+    static func startPage(_ app: AppModel) -> String {
+        if app.phase != .signedIn { return signInPage }
+        return app.viewMode == .simple ? homePage : hostsPage
+    }
+
+    private func go(_ page: String) { model.selection = page }
+
+    private func row(_ title: String, _ icon: WCIconName, _ page: String) -> some View {
+        Label(title, icon: icon, active: model.selection == page).tag(page)
+    }
+
+    private var approvalsRow: some View {
+        Label(L.t("Onaylar"), icon: .approvals, active: model.selection == Self.approvalsPage)
+            .badge(app.phase == .signedIn ? app.pending.count : 0)
+            .tutorialRing(model.tutorial == Tutorial.ai)
+            .tag(Self.approvalsPage)
+    }
+
+    private var terminalsRow: some View {
+        Label(L.t("Terminaller"), icon: .terminal, active: model.selection == Self.terminalsPage)
+            .badge(model.sessions.filter { !$0.closed }.count)
+            .tag(Self.terminalsPage)
+    }
+
+    /// Uzman: the everyday pages, then the infrastructure tools in a smaller section.
+    @ViewBuilder private var expertRows: some View {
+        Section {
+            row(L.t("Sunucular"), .server, Self.hostsPage)
+            terminalsRow
+            row(L.t("İzleme"), .activity, Self.fleetPage)
+            AlertsSidebarRow(alerts: app.alerts, active: model.selection == Self.alertsPage).tag(Self.alertsPage)
+            approvalsRow
+        }
+        Section {
+            Group {
+                row(L.t("Uç noktalar"), .globe, Self.endpointsPage)
+                row(L.t("Anahtarlar"), .key, "page:keys")
+                row(L.t("Kimlikler"), .identity, "page:identities")
+                row(L.t("Bilinen sunucular"), .knownHosts, "page:known")
+                row(L.t("Parçacıklar"), .snippet, "page:snippets")
+                row(L.t("Tüneller"), .tunnel, "page:tunnels")
+                row(L.t("Zamanlanmış görevler"), .calendar, Self.scheduledPage)
+                row(L.t("Geçmiş"), .history, "page:history")
+                row(AiAccessText.sectionTitle, .ai, Self.aiPage)
+            }
+            .font(.callout)
+        } header: {
+            Text(L.t("Altyapı ve araçlar")).textCase(.uppercase)
+        }
+    }
+
+    /// Basit: five pages and the rest folded away.
+    @ViewBuilder private var simpleRows: some View {
+        Section {
+            row(L.t("Ana sayfa"), .app, Self.homePage)
+            row(L.t("Cihazlarım"), .server, Self.hostsPage)
+            AlertsSidebarRow(alerts: app.alerts, active: model.selection == Self.alertsPage).tag(Self.alertsPage)
+            approvalsRow
+            row(L.t("Yapay zekâ"), .ai, Self.aiPage)
+        }
+        Section {
+            DisclosureGroup(isExpanded: Binding(
+                get: { advancedOpen || Self.advancedPages.contains(model.selection ?? "") },
+                set: { expanded in
+                    advancedOpen = expanded
+                    // Folding the group away from one of its pages goes back to Ana sayfa.
+                    if !expanded && Self.advancedPages.contains(model.selection ?? "") { model.selection = Self.homePage }
+                })) {
+                Group {
+                    terminalsRow
+                    row(L.t("İzleme"), .activity, Self.fleetPage)
+                    row(L.t("Uç noktalar"), .globe, Self.endpointsPage)
+                    row(L.t("Anahtarlar"), .key, "page:keys")
+                    row(L.t("Kimlikler"), .identity, "page:identities")
+                    row(L.t("Bilinen sunucular"), .knownHosts, "page:known")
+                    row(L.t("Parçacıklar"), .snippet, "page:snippets")
+                    row(L.t("Tüneller"), .tunnel, "page:tunnels")
+                    row(L.t("Zamanlanmış görevler"), .calendar, Self.scheduledPage)
+                    row(L.t("Geçmiş"), .history, "page:history")
+                }
+                .font(.callout)
+            } label: {
+                Label(L.t("Gelişmiş araçlar"), icon: .moreCircle)
+            }
+        }
     }
 
     private var sidebar: some View {
         List(selection: Binding(get: { model.selection }, set: { model.selection = $0 })) {
-            // The Windows main window's order; settings last, as in its bottom bar.
-            Section {
-                Label(L.t("Sunucular"), icon: .server, active: model.selection == Self.hostsPage).tag(Self.hostsPage)
-                Label(L.t("Terminaller"), icon: .terminal, active: model.selection == Self.terminalsPage).tag(Self.terminalsPage)
-                Label(L.t("İzleme"), icon: .activity, active: model.selection == Self.fleetPage).tag(Self.fleetPage)
-                AlertsSidebarRow(alerts: app.alerts, active: model.selection == Self.alertsPage).tag(Self.alertsPage)
-                Label(L.t("Uç noktalar"), icon: .globe, active: model.selection == Self.endpointsPage).tag(Self.endpointsPage)
-                Label(L.t("Anahtarlar"), icon: .key, active: model.selection == "page:keys").tag("page:keys")
-                Label(L.t("Kimlikler"), icon: .identity, active: model.selection == "page:identities").tag("page:identities")
-                Label(L.t("Parçacıklar"), icon: .snippet, active: model.selection == "page:snippets").tag("page:snippets")
-                Label(L.t("Tüneller"), icon: .tunnel, active: model.selection == "page:tunnels").tag("page:tunnels")
-                Label(L.t("Bilinen sunucular"), icon: .knownHosts, active: model.selection == "page:known").tag("page:known")
-                Label(L.t("Geçmiş"), icon: .history, active: model.selection == "page:history").tag("page:history")
-                Label(L.t("Zamanlanmış görevler"), icon: .calendar, active: model.selection == Self.scheduledPage).tag(Self.scheduledPage)
-                Label(AiAccessText.sectionTitle, icon: .ai, active: model.selection == Self.aiPage).tag(Self.aiPage)
-            }
-            Section {
-                Label(L.t("Ayarlar"), icon: .settings, active: model.selection == Self.settingsPage).tag(Self.settingsPage)
-            }
+            if app.viewMode == .simple { simpleRows } else { expertRows }
             if !model.sessions.isEmpty {
                 Section(L.t("Açık terminaller")) {
                     ForEach(model.sessions) { session in
@@ -99,19 +182,50 @@ struct ServersView: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            VStack(alignment: .leading, spacing: 6) {
-                Button { showPanel() } label: { Label(L.t("Onaylar ve bu Mac"), icon: .approvals) }
-                    .buttonStyle(.borderless)
-                    .tutorialRing(model.tutorial == Tutorial.ai)
-                if !model.vaultLabel.isEmpty {
-                    Label(L.f("Giriş bilgileri: {0}", model.vaultLabel), icon: .key)
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+        .safeAreaInset(edge: .bottom) { sidebarFooter }
+    }
+
+    /// Basit / Uzman, Ayarlar and the account.
+    private var sidebarFooter: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            Picker(L.t("Görünüm"), selection: Binding(get: { app.viewMode }, set: { mode in
+                app.setViewMode(mode)
+                // Ana sayfa is Basit's; Uzman starts on Sunucular.
+                if mode == .expert && model.selection == Self.homePage { model.selection = Self.hostsPage }
+            })) {
+                ForEach(ViewMode.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel(L.t("Görünüm"))
+            Button { go(Self.settingsPage) } label: {
+                Label(L.t("Ayarlar"), icon: .settings, active: model.selection == Self.settingsPage)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(model.selection == Self.settingsPage ? Color.accentColor : Color.primary)
+            Button { go(app.phase == .signedIn ? Self.settingsPage : Self.signInPage) } label: {
+                Label(accountTitle, icon: app.phase == .signedIn ? .user : .signIn)
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help(app.phase == .signedIn ? L.t("Hesap ve bu bilgisayar: Ayarlar") : L.t("Oturum aç"))
+            if !model.vaultLabel.isEmpty {
+                Label(L.f("Giriş bilgileri: {0}", model.vaultLabel), icon: .key)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var accountTitle: String {
+        guard app.phase == .signedIn else { return L.t("Oturum aç") }
+        return app.me?.email ?? app.me?.name ?? L.t("Hesap")
     }
 
     /// The tutorial card: adding and connecting a server are shown on the
@@ -127,8 +241,23 @@ struct ServersView: View {
         }
     }
 
-    @ViewBuilder
+    /// The page under the problem banners (ProblemBanners: all in Uzman; in Basit
+    /// only an active autonomous mode and errors, the rest is on Ana sayfa).
     private var detail: some View {
+        VStack(spacing: 0) {
+            ProblemBanners(app: app, alerts: app.alerts, current: model.selection, go: go)
+            page
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// Pages that need the account show the sign-in page while signed out.
+    private var needsAccount: Bool {
+        [Self.homePage, Self.approvalsPage, Self.signInPage].contains(model.selection ?? "")
+    }
+
+    @ViewBuilder
+    private var page: some View {
         if let error = model.coreError {
             ContentUnavailableCompat(title: L.t("Uygulama çekirdeği çalışmıyor"), icon: .warning, text: error)
         } else if let session = model.selectedSession {
@@ -205,12 +334,22 @@ struct ServersView: View {
                     Button { model.close(session) } label: { Label(L.t("Terminali kapat"), icon: .close) }
                 }
             }
+        } else if app.phase != .signedIn && needsAccount {
+            SignInPage(app: app)
         } else {
             switch model.selection ?? "" {
+            case "page:home":
+                HomePage(app: app, alerts: app.alerts, fleet: app.fleet, go: go,
+                         addServer: { model.selection = Self.hostsPage; editing = EditRequest(host: nil) },
+                         tutorial: { model.restartTutorial() })
+            case "page:approvals": ApprovalsPage(app: app, go: go)
+            case "page:signin":
+                // Signed in meanwhile (the onChange above moves on).
+                ApprovalsPage(app: app, go: go)
             case "page:snippets": SnippetsPage(model: model)
             case "page:keys": KeysPage(model: model)
             case "page:identities": IdentitiesPage(model: model)
-            case "page:settings": SettingsPage(model: model)
+            case "page:settings": SettingsPage(model: model, app: app, go: go)
             case "page:tunnels": TunnelsPage(model: model)
             case "page:known": KnownHostsPage(model: model)
             case "page:history": HistoryPage(model: model)
@@ -482,7 +621,7 @@ struct HostsPage: View {
             }
             .padding(24)
         }
-        .navigationTitle(L.t("Sunucular"))
+        .navigationTitle(app.viewMode == .simple ? L.t("Cihazlarım") : L.t("Sunucular"))
         .sheet(isPresented: $showShares) { SharesSheet(model: model) }
         .sheet(item: $rootSetup) { request in RootSetupSheet(model: model, request: request) }
         .searchable(text: $query, prompt: L.t("Sunucu ara ya da kullanıcı@adres"))
@@ -1041,14 +1180,18 @@ struct IdentitySheet: View {
 
 struct SettingsPage: View {
     @ObservedObject var model: ServersModel
+    /// The account and this Mac (the old panel's settings: AppSettingsSections).
+    @ObservedObject var app: AppModel
+    /// Opens a page of the main window.
+    let go: (String) -> Void
     @AppStorage("terminalFontSize") private var fontSize = 13.0
     @AppStorage("terminalTheme") private var terminalTheme = "dark"
     @State private var status: String?
 
     var body: some View {
         Form {
-            if let app = (NSApp.delegate as? AppDelegate)?.model {
-                Section(L.t("Dil")) { LanguagePicker(model: app) }
+            AppSettingsSections(app: app, go: go)
+            Group {
                 Section(L.t("Yenilikler")) {
                     Button(L.t("Yenilikler: bu sürümde neler değişti")) { WhatsNew.showAll(model: app) }
                 }
