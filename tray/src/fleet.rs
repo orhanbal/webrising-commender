@@ -248,33 +248,7 @@ pub fn is_booted(kind: Option<&str>, online: bool, state: Option<&str>) -> bool 
     kind != Some("ssh") && !online && state == Some("booted")
 }
 
-/// A pre-sign-in presence report from the WECOMMANDER helper (Windows).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Presence {
-    /// When the gateway received the report (RFC 3339).
-    pub at: Option<String>,
-    /// When the computer started (RFC 3339).
-    pub booted_at: Option<String>,
-    pub metrics: Option<PresenceMetrics>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct PresenceMetrics {
-    pub cpu_percent: Option<f64>,
-    pub mem_used_bytes: Option<f64>,
-    pub mem_total_bytes: Option<f64>,
-    pub disks: Vec<PresenceDisk>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct PresenceDisk {
-    pub mount: String,
-    pub used_bytes: f64,
-    pub total_bytes: f64,
-}
+pub use crate::api::Presence;
 
 /// The status while booted (the window adds its banner, ui/app.js).
 pub const BOOTED_TEXT: &str = "Açık, oturum açılmadı";
