@@ -306,11 +306,13 @@ public partial class App : Application
         var hidden = Environment.GetCommandLineArgs().Contains("--hidden")
             || activation.Kind == ExtendedActivationKind.StartupTask; // Store copy at sign-in
         // Opened by the person: the main window (its start page shows how to
-        // sign in when needed). At login (--hidden) only the tray, unless not
-        // signed in yet: then the main window, as the sign-in panel did before.
+        // sign in when needed). At login (--hidden) only the tray; not signed in
+        // yet: the small tray flyout with its sign-in prompt, not a big window
+        // that would cover the desktop (and the Dock) at every Windows sign-in.
         if (Environment.GetCommandLineArgs().Contains("--open-main")) ShowServers(); // CI smoke test
         if (Environment.GetCommandLineArgs().Contains("--open-task-manager")) TaskManagerWindow.Open(); // CI smoke test
-        else if (Token is null || !hidden) ShowServers();
+        else if (!hidden) ShowServers();
+        else if (Token is null) ShowTrayFlyout();
         if (!hidden) MaybeShowWhatsNew(); // once after an update (App.WhatsNew.cs)
         if (!hidden) MaybeOfferAdminHelper(); // once: the Yönetici yardımcısı (App.AdminHelper.cs)
 
