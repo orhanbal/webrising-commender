@@ -79,6 +79,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var latestApp: AppUpdate.Release?
     @Published private(set) var pairing = false
     @Published private(set) var updating = false
+    /// Terminals open in this app (set by the app delegate): an automatic update waits while any is.
+    var openTerminals: @MainActor () -> Int = { 0 }
     @Published private(set) var updateMessage: String?
     /// How far the app update is (0–1) while it runs; nil before anything is measured.
     @Published private(set) var updateProgress: Double?
@@ -823,9 +825,6 @@ extension AppModel {
         checkAutoUpdate()
         if before != agent { publish() }
     }
-
-    /// Terminals open in this app (set by the app delegate): an automatic update waits while any is.
-    var openTerminals: @MainActor () -> Int = { 0 }
 
     /// "Otomatik güncelle" (AutoUpdatePolicy): a newer app, with its agent, is
     /// installed by itself once nobody has used the Mac for a while and no
