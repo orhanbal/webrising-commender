@@ -602,6 +602,7 @@ export function pageJsonLd(page: PublicPage, origin: string) {
 export const privatePrefixes = [
   "/api/", "/mcp", "/console", "/dashboard", "/account", "/billing", "/devices", "/terminal", "/files", "/tasks", "/scheduled-tasks",
   "/usage", "/approvals", "/team", "/audit", "/invite", "/checkout", "/connect-device", "/connect-center",
+  "/operations", "/proposals",
   "/login", "/register", "/forgot-password", "/reset-password", "/verify", "/oauth/", "/authorize", "/token",
 ];
 

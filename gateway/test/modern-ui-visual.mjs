@@ -278,7 +278,7 @@ try{
  assert.ok(await evalJs("document.body.textContent.includes('Landing media library')"),"Landing CMS must expose uploaded-media management");
  await evalJs("(()=>{const s=[...document.querySelectorAll('select')].find(el=>[...el.options].some(o=>o.value==='FAQ'));if(!s)throw new Error('FAQ section selector missing');s.value='FAQ';s.dispatchEvent(new Event('change',{bubbles:true}))})()");
  await sleep(100);
- assert.equal(await evalJs("document.querySelectorAll('fieldset').length"),10,"CMS must show ten correctly paired FAQ editor cards");
+ assert.equal(await evalJs("document.querySelectorAll('fieldset').length"),14,"CMS must show fourteen correctly paired FAQ editor cards");
  assert.ok(await evalJs("[...document.querySelectorAll('fieldset')].every(f=>f.querySelectorAll('textarea').length===2)"),"Every FAQ editor card must have a question and answer");
 
  await visit("/console/system","System status","modern-console-system");
@@ -326,13 +326,13 @@ try{
 
 
  await visit("/features","All your server work.","modern-features-scroll");
- assert.equal(await evalJs("document.querySelectorAll('.features-grid .feature-card').length"),9,"Landing content cards must be present");
+ assert.equal(await evalJs("document.querySelectorAll('.features-grid .feature-card').length"),12,"Landing content cards must be present");
  assert.ok(await evalJs("([...document.querySelectorAll('.features-grid .feature-card')].every(el=>{const css=getComputedStyle(el);return css.opacity==='1'&&css.display!=='none'&&css.visibility!=='hidden'}))"),"Landing cards must never be hidden by reveal effects");
  assert.equal(await evalJs("location.hash"),"","Landing section URLs must have no hash");
  // Landing v1.1: one-line install, comparison and FAQ are present and real.
  await visit("/","in one app.","modern-landing-sections");
  assert.ok(await evalJs("document.querySelector('.hero-install code')?.textContent===`curl -fsSL ${location.origin}/install.sh | sh`"),"Hero must show the one-line install command");
- assert.equal(await evalJs("document.querySelectorAll('.compare-table tbody tr').length"),6,"Comparison table must list six rows");
+ assert.equal(await evalJs("document.querySelectorAll('.compare-table tbody tr').length"),9,"Comparison table must list nine rows");
  assert.ok(await evalJs("document.querySelectorAll('#faq details').length>=6"),"FAQ must list the questions");
  assert.ok(await evalJs("!!document.querySelector('.session-preview figcaption')?.textContent.trim()"),"Session illustration needs a text alternative");
  await visit("/how-it-works","Ready in two minutes.","modern-how-it-works");
