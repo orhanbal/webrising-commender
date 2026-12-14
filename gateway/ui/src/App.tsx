@@ -30,6 +30,11 @@ const pages={
  Changelog:()=>import("./pages/Changelog"),
  Partner:()=>import("./pages/Partner"),
  Connections:()=>import("./pages/Connections"),
+ Operations:()=>import("./pages/Operations"),
+ Proposals:()=>import("./pages/Proposals"),
+ Monitoring:()=>import("./pages/Monitoring"),
+ Alerts:()=>import("./pages/Alerts"),
+ Endpoints:()=>import("./pages/Endpoints"),
 };
 const AuthPage=lazy(()=>pages.Auth().then(m=>({default:m.AuthPage})));
 const PlansPage=lazy(()=>pages.Plans().then(m=>({default:m.PlansPage})));
@@ -54,18 +59,27 @@ const ChangelogPage=lazy(()=>pages.Changelog().then(m=>({default:m.ChangelogPage
 const PartnerPage=lazy(()=>pages.Partner().then(m=>({default:m.PartnerPage})));
 const PartnersInfoPage=lazy(()=>pages.Partner().then(m=>({default:m.PartnersInfoPage})));
 const ConnectionsPage=lazy(()=>pages.Connections().then(m=>({default:m.ConnectionsPage})));
+// İşlemler and Öneriler (approved operations, AI remediation and device-removal proposals).
+const OperationsPage=lazy(()=>pages.Operations().then(m=>({default:m.OperationsPage})));
+const ProposalsPage=lazy(()=>pages.Proposals().then(m=>({default:m.ProposalsPage})));
+const opsRoutes=["/operations","/proposals"];
+// İzleme, Alarmlar and Uç nokta kontrolleri (signed-in panel pages).
+const MonitoringPage=lazy(()=>pages.Monitoring().then(m=>({default:m.MonitoringPage})));
+const AlertsPage=lazy(()=>pages.Alerts().then(m=>({default:m.AlertsPage})));
+const EndpointsPage=lazy(()=>pages.Endpoints().then(m=>({default:m.EndpointsPage})));
+const monitoringRoutes=["/monitoring","/alerts","/endpoints"];
 import { LanguageSwitcher,useLocale,t as translate } from "./i18n";
 
 export type Nav=(path:string)=>void;
 export type Theme="light"|"dark";
 /** Public docs and guides (text in gateway/src/site-content.ts). */
 const contentPaths=["/docs","/docs/getting-started","/docs/install","/docs/web-dashboard","/docs/desktop-app","/docs/hosts","/docs/terminals","/docs/sftp","/docs/tunnels","/docs/protocols","/docs/keys-and-identities","/docs/sync-and-backup","/docs/team-library","/docs/windows-dock","/docs/macos-menu-bar","/docs/linux-management-center","/docs/android-app","/docs/server-overview","/docs/disk-cleanup","/docs/processes","/docs/server-timers","/docs/docker","/docs/services","/docs/alerts","/docs/machine-power","/docs/network-security","/docs/scheduled-tasks","/docs/mcp","/docs/connect-claude","/docs/connect-chatgpt","/docs/connect-other-clients","/docs/local-mcp","/docs/agent","/docs/hybrid-access","/docs/mcp-tools","/docs/ai-permissions","/docs/approvals","/docs/audit-log","/docs/secret-masking","/docs/security-model","/docs/teams-and-roles","/docs/plans-and-billing","/docs/troubleshooting","/docs/glossary","/faq","/alternatives","/security","/guides/claude-server-terminal","/guides/remote-mcp-server","/guides/chatgpt-windows-files","/guides/ai-approvals"];
-const routes=new Set(["/download","/console","/console/users","/console/organizations","/console/devices","/console/operations","/console/landing","/console/billing","/console/system","/console/brand","/console/legal","/console/marketing","/console/email","/unsubscribe","/","/features","/how-it-works","/login","/register","/forgot-password","/reset-password","/verify","/pricing","/checkout","/install","/dashboard","/account","/billing","/devices","/terminal","/files","/tasks","/scheduled-tasks","/mcp","/usage","/approvals","/team","/audit","/invite","/privacy","/terms","/refund","/changelog","/console/growth","/console/growth/traffic","/console/growth/crawlers","/console/growth/connections","/console/growth/downloads","/console/growth/usage","/console/growth/feedback","/console/growth/directories","/console/partners","/partner","/partners","/connections",...contentPaths]);
+const routes=new Set(["/download","/console","/console/users","/console/organizations","/console/devices","/console/operations","/console/landing","/console/billing","/console/system","/console/brand","/console/legal","/console/marketing","/console/email","/unsubscribe","/","/features","/how-it-works","/login","/register","/forgot-password","/reset-password","/verify","/pricing","/checkout","/install","/dashboard","/account","/billing","/devices","/terminal","/files","/tasks","/scheduled-tasks","/mcp","/usage","/approvals","/team","/audit","/invite","/privacy","/terms","/refund","/changelog","/console/growth","/console/growth/traffic","/console/growth/crawlers","/console/growth/connections","/console/growth/downloads","/console/growth/usage","/console/growth/feedback","/console/growth/directories","/console/partners","/partner","/partners","/connections",...opsRoutes,...monitoringRoutes,...contentPaths]);
 export function Brand({onClick,subtitle=false}:{onClick?:()=>void;subtitle?:boolean}){return <a href="/" onClick={e=>{if(onClick){e.preventDefault();onClick()}}} aria-label={translate("WECOMMANDER ana sayfa")} className="inline-flex flex-col gap-1 items-start"><img className="logo-light" src="/api/public/brand/logo_light" alt="WECOMMANDER"/><img className="logo-dark" src="/api/public/brand/logo_dark" alt="" aria-hidden="true"/>{subtitle&&<span className="text-[11px] tracking-wide text-[var(--muted)]">SSH · Server management · MCP</span>}</a>}
 export function NavLink({to,nav,children,className}:{to:string;nav:Nav;children:ReactNode;className?:string}){return <a href={to} className={className} onClick={e=>{if(e.button===0&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){e.preventDefault();nav(to)}}}>{children}</a>}
 export function ThemeToggle({theme,onToggle}:{theme:Theme;onToggle:()=>void}){return <button type="button" className="theme-button" onClick={onToggle} aria-label={theme==="dark"?translate("Açık temaya geç"):translate("Koyu temaya geç")} title={theme==="dark"?translate("Windows açık tema"):translate("Windows koyu tema")}>{theme==="dark"?<Sun className="size-[19px]"/>:<Moon className="size-[19px]"/>}</button>}
 /** Pages that need a signed-in account; without one they go to the login page. */
-const accountRoutes=new Set(["/dashboard","/account","/billing","/devices","/terminal","/files","/tasks","/scheduled-tasks","/mcp","/usage","/approvals","/team","/audit","/download","/partner","/connections"]);
+const accountRoutes=new Set(["/dashboard","/account","/billing","/devices","/terminal","/files","/tasks","/scheduled-tasks","/mcp","/usage","/approvals","/team","/audit","/download","/partner","/connections",...opsRoutes,...monitoringRoutes]);
 function getPath(){const p=window.location.pathname;if(/^#(invite|token)=/.test(window.location.hash))return "/invite";if(p==="/app"||p==="/app/")return "/dashboard";return routes.has(p)?p:"/"}
 export default function App(){
  const chosenLocale=useLocale();
@@ -138,14 +152,19 @@ export default function App(){
  {path==="/partner"&&<PartnerPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
  {path==="/partners"&&<PartnersInfoPage nav={navigate} account={account}/>}
  {path==="/usage"&&<UsagePage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
+ {path==="/operations"&&<OperationsPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
+ {path==="/proposals"&&<ProposalsPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
+ {path==="/monitoring"&&<MonitoringPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
+ {path==="/alerts"&&<AlertsPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
+ {path==="/endpoints"&&<EndpointsPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
 
-  {account&&["/dashboard","/account","/billing","/devices","/terminal","/files","/tasks","/scheduled-tasks","/mcp","/usage","/approvals","/team","/audit","/download","/partner","/connections"].includes(path)&&<InAppMessages/>}
+  {account&&["/dashboard","/account","/billing","/devices","/terminal","/files","/tasks","/scheduled-tasks","/mcp","/usage","/approvals","/team","/audit","/download","/partner","/connections",...opsRoutes,...monitoringRoutes].includes(path)&&<InAppMessages/>}
   {contentPaths.includes(path)&&<ContentPage path={path} nav={navigate}/>}
   {path==="/unsubscribe"&&<UnsubscribePage/>}
   {path==="/changelog"&&<ChangelogPage/>}
   {(path==="/privacy"||path==="/terms"||path==="/refund")&&<LegalPage page={path==="/privacy"?"privacy":path==="/refund"?"refund":"terms"}/>}
  </>;
- const globalHeader=!path.startsWith("/console")&&!["/dashboard","/account","/billing","/devices","/terminal","/files","/tasks","/scheduled-tasks","/mcp","/usage","/approvals","/team","/audit","/download","/partner","/connections"].includes(path);
+ const globalHeader=!path.startsWith("/console")&&!["/dashboard","/account","/billing","/devices","/terminal","/files","/tasks","/scheduled-tasks","/mcp","/usage","/approvals","/team","/audit","/download","/partner","/connections",...opsRoutes,...monitoringRoutes].includes(path);
  return <div className="app-shell">
   {globalHeader&&<header className="site-header"><div className="container-w">
   <Brand onClick={()=>navigate("/")}/>

@@ -851,6 +851,8 @@ const modernPages = new Set([
   "/devices", "/terminal", "/files", "/tasks", "/mcp", "/usage", "/approvals", "/team", "/audit", "/invite",
   "/privacy", "/terms", "/refund", "/changelog",
   "/partner", "/partners", "/console/partners", "/connections",
+  "/operations", "/proposals", "/download",
+  "/monitoring", "/alerts", "/endpoints",
   ...contentPagePaths,
 ]);
 /** Last-modified date for the sitemap: the day this gateway build started. */

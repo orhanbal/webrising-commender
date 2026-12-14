@@ -5,6 +5,8 @@ import {api,type Account,type Device} from "../api";
 import {Alert,Badge,Button,Card,CardContent,CardDescription,CardHeader,CardTitle,Dialog,DialogContent,DialogDescription,DialogTitle,EmptyState,Input,PageHeader,Skeleton,Spinner} from "../components/ui";
 import {DashboardShell} from "./Dashboard";
 import type {Nav,Theme} from "../App";
+import {attentionCount,listOperations,listRemediations,listRemovals} from "../api-operations";
+import {fmt} from "../components/OpsParts";
 
 // Approvals inbox and per-device AI policy (v1.1 item 5c). Replaces the
 // approvals, allowlist and trust panes of the legacy /advanced console. Every
@@ -64,6 +66,7 @@ export function ApprovalsPage({nav,account,checking,theme,toggle,logout}:{nav:Na
  return <DashboardShell nav={nav} path="/approvals" account={account} theme={theme} toggle={toggle} logout={logout}>
   <PageHeader kicker={translate("YAPAY ZEKÂ GÜVENLİĞİ")} title={translate("Onaylar")} description={translate("Yapay zekânın istediği yüksek riskli işlemleri burada tam haliyle gör ve karar ver. Cihaz başına güven seviyesini ve izinli komutları da buradan yönet.")} actions={<Button variant="outline" size="sm" onClick={load}>{translate("Yenile")}</Button>}/>
   <div className="grid gap-5 mt-8">
+   <OpsLinks nav={nav} active={!!account}/>
    {notice&&<Alert tone="success" action={<Button size="sm" variant="ghost" onClick={()=>setNotice("")} aria-label={translate("Kapat")}><X className="size-4"/></Button>}>{notice}</Alert>}
    {error&&<Alert tone="danger" title={translate("İşlem tamamlanamadı")}>{error}</Alert>}
    {forbidden&&<Alert tone="info" title={translate("Yönetici yetkisi gerekiyor")}>{translate("Onay kararlarını ve cihaz politikalarını yalnızca çalışma alanı sahipleri ve yöneticileri görebilir.")}</Alert>}
@@ -194,4 +197,27 @@ function CentersCard({onError}:{onError:(m:string)=>void}){
    :<ul className="grid gap-2">{active.map(c=><li key={c.id} className="flex flex-wrap items-center justify-between gap-2 text-sm"><span><span className="font-semibold">{c.name}</span> <span className="muted">· {c.email} · {translate("son görülme")}: {c.last_seen_at?localizedDate(c.last_seen_at,{dateStyle:"short",timeStyle:"short"}):"—"}</span></span>
     <Button size="sm" variant="outline" onClick={()=>revoke(c.id)}><X className="size-4"/>{translate("Bağlantıyı iptal et")}</Button></li>)}</ul>}
   </CardContent></Card>;
+}
+
+/** İşlemler and Öneriler next to the approvals, as the apps' approvals panel lists them, with their counts. */
+function OpsLinks({nav,active}:{nav:Nav;active:boolean}){
+ const [attention,setAttention]=useState(0);
+ const [pending,setPending]=useState(0);
+ useEffect(()=>{
+  if(!active)return;let live=true;
+  const read=()=>{
+   listOperations(null,200).then(r=>{if(live)setAttention(attentionCount(r.items))}).catch(()=>undefined);
+   Promise.all([listRemediations(null,1).then(r=>r.pendingCount).catch(()=>0),listRemovals().then(r=>r.pendingCount).catch(()=>0)]).then(([a,b])=>{if(live)setPending(a+b)});
+  };
+  read();const timer=setInterval(read,30000);return()=>{live=false;clearInterval(timer)};
+ },[active]);
+ const link=(href:string,icon:typeof ListChecks,title:string,text:string,badge:string|null,warn:boolean)=>{const Icon=icon;return <a href={href} onClick={e=>{e.preventDefault();nav(href)}} className="flex items-center gap-3 rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] p-4 hover:bg-[var(--subtle-surface)] min-w-0">
+  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--subtle-surface)] text-[var(--accent)]"><Icon className="size-5" aria-hidden="true"/></span>
+  <span className="min-w-0 flex-1"><span className="font-semibold block">{title}</span><span className="text-xs muted block">{text}</span></span>
+  {badge&&<Badge className={warn?"text-[var(--warning)]":""}>{badge}</Badge>}
+ </a>};
+ return <div className="grid gap-3 sm:grid-cols-2">
+  {link("/operations",ListChecks,translate("İşlemler"),translate("Onaylanan yüksek riskli işlemler ve çalışıp çalışmadıkları"),attention>0?fmt(translate("{0} dikkat gerektiriyor"),attention):null,true)}
+  {link("/proposals",Zap,translate("Öneriler"),translate("Yapay zekânın önerdiği düzeltmeler: siz onaylamadan hiçbiri çalışmaz"),pending>0?fmt(translate("{0} onay bekliyor"),pending):null,false)}
+ </div>;
 }
