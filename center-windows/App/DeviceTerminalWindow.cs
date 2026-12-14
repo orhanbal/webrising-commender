@@ -22,6 +22,8 @@ namespace Wecommander.Center;
 public sealed class DeviceTerminalWindow : Window
 {
     private static readonly Dictionary<string, DeviceTerminalWindow> OpenWindows = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Device terminal windows now open (an automatic update waits while any is).</summary>
+    public static int OpenCount => OpenWindows.Count;
 
     /// <summary>Opens the device's Terminal window (a second call brings it forward).</summary>
     public static void OpenFor(string deviceId, string deviceName) => OpenFor(DeviceSubject.Device(deviceId, deviceName));

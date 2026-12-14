@@ -2404,5 +2404,8 @@
  "{0} üzerindeki bir arka plan işini durdurmak istiyor": "L'IA veut arrêter une tâche en arrière-plan sur {0}",
  "{0} üzerindeki bir terminali kapatmak istiyor": "L'IA veut fermer un terminal sur {0}",
  "{0} üzerindeki terminale bir şey yazmak istiyor": "L'IA veut taper quelque chose dans un terminal sur {0}",
- "{0} şuraya taşınacak: {1}": "{0} sera déplacé vers : {1}"
+ "{0} şuraya taşınacak: {1}": "{0} sera déplacé vers : {1}",
+ "Otomatik güncelle": "Mettre à jour automatiquement",
+ "Yeni sürüm çıkınca uygulama ve içindeki ajan kendiliğinden güncellenir. Bilgisayar 10 dakika boşta kalınca ve açık terminal yokken yapılır; işini bölmez.": "Quand une nouvelle version sort, l'app et l'agent qu'elle contient se mettent à jour d'eux-mêmes. Cela se fait quand l'ordinateur est inactif depuis 10 minutes et qu'aucun terminal n'est ouvert : ton travail n'est jamais interrompu.",
+ "Otomatik güncelleme: WECOMMANDER {0} sürümüne güncelleniyor.": "Mise à jour automatique : WECOMMANDER passe à la version {0}."
 }

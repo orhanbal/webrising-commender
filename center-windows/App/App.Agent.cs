@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using Wecommander.Center.Core;
@@ -211,7 +212,42 @@ public partial class App
                 Toast(L.F("WECOMMANDER için yeni sürüm var ({0}). Uygulamada \"Güncelle\"ye bas; bir dakikadan kısa sürer.", AppVersion.Of(_latestApp.Build)));
             }
         }
+        CheckAutoUpdate();
         if (changed) Publish();
+    }
+
+    /// <summary>
+    /// "Otomatik güncelle" (Core.AutoUpdate): a newer app, with its agent, is
+    /// installed by itself once nobody has used the computer for a while and
+    /// no terminal is open. The build is remembered first, so a failing
+    /// update is not started again for six hours.
+    /// </summary>
+    private void CheckAutoUpdate()
+    {
+        if (_latestApp is not { } latest) return;
+        if (!AutoUpdate.ShouldStart(Settings.AutoUpdate, Embedded && !Packaging.IsPackaged, InstallerRunning,
+                AppBuild, latest.Build, IdleTime(), OpenTerminalCount(),
+                Settings.AutoUpdateTriedBuild, Settings.AutoUpdateTriedAt, DateTime.UtcNow)) return;
+        Settings.AutoUpdateTriedBuild = latest.Build;
+        Settings.AutoUpdateTriedAt = DateTime.UtcNow;
+        SaveSettings();
+        Toast(L.F("Otomatik güncelleme: WECOMMANDER {0} sürümüne güncelleniyor.", AppVersion.Of(latest.Build)));
+        UpdateApp();
+    }
+
+    private int OpenTerminalCount() => (_servers?.OpenTerminalCount ?? 0) + DeviceTerminalWindow.OpenCount;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInputInfo { public uint Size; public uint Time; }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLastInputInfo(ref LastInputInfo info);
+
+    /// <summary>How long since the last keyboard or mouse input (zero when it cannot be read).</summary>
+    private static TimeSpan IdleTime()
+    {
+        var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
+        return GetLastInputInfo(ref info) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - info.Time)) : TimeSpan.Zero;
     }
 
     private static async Task<string> ReleasesJsonAsync()

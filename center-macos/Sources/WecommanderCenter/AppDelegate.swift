@@ -31,6 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private lazy var connector = RemoteConnectorModel(app: model, servers: servers)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        model.openTerminals = { [weak self] in
+            (self?.servers.sessions.filter { !$0.closed }.count ?? 0) + DeviceTerminalWindows.openCount
+        }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
             button.image = Self.menuBarImage()

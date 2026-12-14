@@ -16,6 +16,8 @@ enum DeviceTerminalWindows {
     private static var windows: [String: NSWindow] = [:]
     private static var models: [String: DeviceTerminalModel] = [:]
     private static var delegates: [String: ServerWindowDelegate] = [:]
+    /// Device terminal windows now open (an automatic update waits while any is).
+    static var openCount: Int { windows.count }
 
     @discardableResult
     static func show(app: AppModel, deviceId: String, name: String) -> NSWindow {

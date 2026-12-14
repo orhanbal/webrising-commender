@@ -33,6 +33,8 @@ internal sealed class CenterSettings
     private readonly TextBlock _agentHelp = CenterUi.Caption("");
     private readonly TextBlock _agentVersion = CenterUi.Caption("");
     private readonly Button _agentUpdate = new() { Margin = new Thickness(0, 4, 0, 0) };
+    private readonly ToggleSwitch _autoUpdate = new() { Header = L.T("Otomatik güncelle"), Margin = new Thickness(0, 8, 0, 0) };
+    private readonly TextBlock _autoUpdateHelp = CenterUi.Caption(L.T("Yeni sürüm çıkınca uygulama ve içindeki ajan kendiliğinden güncellenir. Bilgisayar 10 dakika boşta kalınca ve açık terminal yokken yapılır; işini bölmez."));
     private readonly Border _installer = new()
     {
         Visibility = Visibility.Collapsed,
@@ -111,6 +113,8 @@ internal sealed class CenterSettings
         _agentVersion.Margin = new Thickness(0, 4, 0, 0);
         computer.Children.Add(_agentVersion);
         computer.Children.Add(_agentUpdate);
+        computer.Children.Add(_autoUpdate);
+        computer.Children.Add(_autoUpdateHelp);
         _installer.Background = CenterUi.Res("SolidBackgroundFillColorBaseBrush");
         _installer.BorderBrush = CenterUi.Res("CardStrokeColorDefaultBrush");
         _installerScroll.Content = _installerText;
@@ -128,6 +132,13 @@ internal sealed class CenterSettings
         Computer = CenterUi.Card(computer);
         _agentSwitch.Toggled += async (_, _) => await AgentToggledAsync();
         _agentUpdate.Click += (_, _) => Center.UpdateAgent();
+        _autoUpdate.Toggled += (_, _) =>
+        {
+            if (_rendering) return;
+            Center.Settings.AutoUpdate = _autoUpdate.IsOn;
+            Center.SaveSettings();
+            Center.Publish();
+        };
         _installerClose.Click += (_, _) => Center.ClearInstallerLog();
 
         var account = new StackPanel { Spacing = 10 };
@@ -182,6 +193,11 @@ internal sealed class CenterSettings
             _notify.IsOn = Center.Settings.Notifications;
             _open.IsOn = Center.Settings.OpenOnRequest;
             _autostart.IsOn = LocalStore.AutostartEnabled;
+            _autoUpdate.IsOn = Center.Settings.AutoUpdate;
+            // The Store copy is updated by the Store; a build without the agent inside cannot update itself.
+            var auto = Center.Embedded && !Packaging.IsPackaged ? Visibility.Visible : Visibility.Collapsed;
+            _autoUpdate.Visibility = auto;
+            _autoUpdateHelp.Visibility = auto;
             if (signedIn && Center.Me is { } me)
             {
                 var name = string.IsNullOrWhiteSpace(me.Email) ? me.Name : me.Email!;
