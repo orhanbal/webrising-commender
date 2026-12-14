@@ -453,7 +453,8 @@ mod tests {
         // content, not just the file.
         let mut parent = String::new();
         for _ in 0..250 {
-            parent = std::fs::read_to_string(config.with_extension("json.parent")).unwrap_or_default();
+            parent =
+                std::fs::read_to_string(config.with_extension("json.parent")).unwrap_or_default();
             if !parent.trim().is_empty() {
                 break;
             }
