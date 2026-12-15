@@ -245,7 +245,8 @@ public sealed class DockWindow : Window
     public void Apply()
     {
         var s = App.Current.Settings;
-        if (!s.Dock) { TurnOff(); return; }
+        // No Dock without an account (the app shows only its sign-in screen then).
+        if (!s.Dock || !App.Current.Unlocked) { TurnOff(); return; }
         var mode = DockLayout.ParseMode(s.DockModeName);
         var edge = DockLayout.ParseEdge(s.DockEdgeName);
         var key = $"{mode}|{edge}|{s.DockMonitor}|{s.DockCompact}|{s.DockTheme}|{s.DockFloatX},{s.DockFloatY}|{s.DockOnTop}|{string.Join(",", DockLayout.Modules(s.DockModules, s.DockHiddenModules))}";

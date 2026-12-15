@@ -323,6 +323,12 @@ public sealed partial class ServersWindow : Window
         root.Children.Add(title);
         Grid.SetRow(left, 1);
         root.Children.Add(left);
+        // Without an account only the welcome screen shows (no menu, no bar).
+        _shellBody = left;
+        Grid.SetRow(_gate, 1);
+        root.Children.Add(_gate);
+        App.Current.Changed += RenderGate;
+        RenderGate();
 
         App.Current.Changed += RenderAccount;
         RenderAccount();

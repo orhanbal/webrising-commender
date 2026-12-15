@@ -4,6 +4,34 @@ export type ReleaseNote = { id: string; date: string; platforms: ("windows" | "m
 /** Newest first; platforms empty: both apps. */
 export const releaseNotes: ReleaseNote[] = [
  {
+  "id": "2026-12-15-account-gate",
+  "date": "2026-12-15",
+  "platforms": [
+   "windows",
+   "macos"
+  ],
+  "items": {
+   "tr": [
+    "Uygulama artık yalnızca hesapla açılır: oturum açık değilken pencerede menü ya da araç görünmez, yalnız “Oturum aç” ve “Hesap oluştur” düğmeleri olan karşılama ekranı çıkar. “Hesap oluştur” tarayıcıda doğrudan kayıt formunu açar; kayıttan sonra giriş yapınca bilgisayar hesabına bağlanır."
+   ],
+   "en": [
+    "The app now opens only with an account: while signed out the window shows no menu or tools, just a welcome screen with “Sign in” and “Create account”. “Create account” opens the sign-up form in your browser; once you sign in after signing up, this computer is linked to your account."
+   ],
+   "de": [
+    "Die App öffnet sich jetzt nur noch mit einem Konto: Ohne Anmeldung zeigt das Fenster weder Menü noch Werkzeuge, sondern nur einen Willkommensbildschirm mit „Anmelden“ und „Konto erstellen“. „Konto erstellen“ öffnet das Registrierungsformular im Browser; nach der Anmeldung wird dieser Computer mit deinem Konto verbunden."
+   ],
+   "fr": [
+    "L'app ne s'ouvre plus qu'avec un compte : sans connexion, la fenêtre n'affiche ni menu ni outils, seulement un écran d'accueil avec « Se connecter » et « Créer un compte ». « Créer un compte » ouvre le formulaire d'inscription dans ton navigateur ; une fois connecté après l'inscription, cet ordinateur est relié à ton compte."
+   ],
+   "es": [
+    "La app ahora solo se abre con una cuenta: sin sesión, la ventana no muestra menú ni herramientas, solo una pantalla de bienvenida con «Iniciar sesión» y «Crear cuenta». «Crear cuenta» abre el formulario de registro en tu navegador; al iniciar sesión tras registrarte, este equipo queda vinculado a tu cuenta."
+   ],
+   "pt-BR": [
+    "O app agora só abre com uma conta: sem login, a janela não mostra menu nem ferramentas, apenas uma tela de boas-vindas com “Entrar” e “Criar conta”. “Criar conta” abre o formulário de cadastro no navegador; ao entrar depois do cadastro, este computador fica vinculado à sua conta."
+   ]
+  }
+ },
+ {
   "id": "2026-12-15-alert-fix",
   "date": "2026-12-15",
   "platforms": [

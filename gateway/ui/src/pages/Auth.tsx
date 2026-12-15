@@ -84,6 +84,9 @@ export function AuthPage({path,nav,refresh,pricing,signupEnabled}:{path:string;n
   catch(err){setError(err instanceof Error?err.message:translate("Bir hata oluştu."))}
   finally{setLoading(false)}
  }
+ // A desktop app's sign-in (connect-center / connect-device) carries on across
+ // register and login: the "next" link stays on the links between them.
+ const linkNext=(()=>{const next=new URLSearchParams(window.location.search).get("next");return next&&/^\/connect-(center|device)\?requestId=[0-9a-f-]{36}$/i.test(next)?"?next="+encodeURIComponent(next):""})();
  const inbox=mode==="/register"&&sentTo?<div className="text-center py-4">
    <div className="mx-auto mb-6 flex size-16 items-center justify-center rounded-2xl bg-[var(--subtle-surface)] text-[var(--accent)]"><MailCheck size={30}/></div>
    <h1>{translate("E-postanı kontrol et")}</h1>
@@ -99,7 +102,7 @@ export function AuthPage({path,nav,refresh,pricing,signupEnabled}:{path:string;n
     <Button className="w-full" size="lg" type="button" disabled={loading||!password} onClick={()=>void resend()}>{loading?translate("Gönderiliyor…"):translate("E-postayı yeniden gönder")}</Button>
     <Button className="w-full" variant="outline" type="button" onClick={()=>{setSentTo("");setResent(false);setError("")}}>{translate("Farklı bir e-posta kullan")}</Button>
    </div>
-   <p className="text-center text-sm text-[var(--muted)] mt-8">{translate("Zaten doğruladın mı?")} <NavLink to="/login" nav={nav} className="font-bold text-[var(--accent)]">{translate("Giriş yapın")}</NavLink></p>
+   <p className="text-center text-sm text-[var(--muted)] mt-8">{translate("Zaten doğruladın mı?")} <NavLink to={"/login"+linkNext} nav={nav} className="font-bold text-[var(--accent)]">{translate("Giriş yapın")}</NavLink></p>
   </div>:null;
  return <div className="auth-wrap"><aside className="auth-aside">
    <Badge><Sparkles size={14}/> {translate("Windows Fluent Workspace")}</Badge>
@@ -126,8 +129,8 @@ export function AuthPage({path,nav,refresh,pricing,signupEnabled}:{path:string;n
     {success&&<div role="status" className="form-success">{success}</div>}
     <Button className="w-full" size="lg" type="submit" disabled={loading||(mode==="/register"&&(pricing?.mode==="self_hosted"||signupEnabled===false))}>{loading?"İşlem yapılıyor…":mode==="/login"?translate("Giriş Yap"):mode==="/register"?translate("Hesap Oluştur"):mode==="/forgot-password"?translate("Bağlantı Gönder"):mode==="/reset-password"?translate("Şifreyi Güncelle"):translate("Hesabı Doğrula")}<ArrowRight size={18}/></Button>
    </form>
-   {mode==="/login"&&<p className="text-center text-sm text-[var(--muted)] mt-8">{translate("Henüz hesabınız yok mu?")} <NavLink to="/register" nav={nav} className="font-bold text-[var(--accent)]">{translate("Hesap oluşturun")}</NavLink></p>}
-   {mode==="/register"&&<p className="text-center text-sm text-[var(--muted)] mt-8">{translate("Zaten hesabınız var mı?")} <NavLink to="/login" nav={nav} className="font-bold text-[var(--accent)]">{translate("Giriş yapın")}</NavLink></p>}
+   {mode==="/login"&&<p className="text-center text-sm text-[var(--muted)] mt-8">{translate("Henüz hesabınız yok mu?")} <NavLink to={"/register"+linkNext} nav={nav} className="font-bold text-[var(--accent)]">{translate("Hesap oluşturun")}</NavLink></p>}
+   {mode==="/register"&&<p className="text-center text-sm text-[var(--muted)] mt-8">{translate("Zaten hesabınız var mı?")} <NavLink to={"/login"+linkNext} nav={nav} className="font-bold text-[var(--accent)]">{translate("Giriş yapın")}</NavLink></p>}
    {["/forgot-password","/reset-password","/verify"].includes(mode)&&<p className="text-center mt-8 text-sm"><NavLink to="/login" nav={nav} className="font-semibold text-[var(--accent)]">{translate("Giriş sayfasına dön")}</NavLink></p>}
    </>}
    <div className="divider-text">{translate("Güvenli oturum")}</div><p className="text-xs leading-6 text-[var(--muted)] flex gap-2"><Check className="size-4 text-[var(--success)] shrink-0 mt-1"/>{translate("Oturumunuz HttpOnly çerez ile korunur. Şifreniz tarayıcıda saklanmaz.")}</p>

@@ -2441,5 +2441,10 @@
  "Çöken programların döküm dosyaları ve Windows Hata Bildirimi kopyaları.": "Abbilddateien abgestürzter Programme und Kopien der Windows-Fehlerberichterstattung.",
  "Geri Dönüşüm Kutusu": "Papierkorb",
  "Silinip Geri Dönüşüm Kutusu'nda bekleyen dosyalar.": "Gelöschte Dateien, die im Papierkorb liegen.",
- "Kutudaki dosyalar geri getirilemez.": "Dateien im Papierkorb können nicht wiederhergestellt werden."
+ "Kutudaki dosyalar geri getirilemez.": "Dateien im Papierkorb können nicht wiederhergestellt werden.",
+ "Hesap oluştur": "Konto erstellen",
+ "Gelişmiş": "Erweitert",
+ "WECOMMANDER'a hoş geldin": "Willkommen bei WECOMMANDER",
+ "Devam etmek için hesabınla oturum aç ya da yeni bir hesap oluştur. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "Melde dich mit deinem Konto an oder erstelle ein neues, um fortzufahren. Dein Passwort gelangt nie in diese App: Du meldest dich im Browser an.",
+ "Açılan sayfada hesabınla giriş yap ya da yeni hesap oluştur, sonra 'Bu Yönetim Merkezini bağla'ya bas. Onaylayınca burası kendiliğinden açılır.": "Melde dich auf der geöffneten Seite an oder erstelle ein neues Konto und drücke dann „Dieses Verwaltungszentrum verbinden“. Nach der Bestätigung öffnet sich dies von selbst."
 }

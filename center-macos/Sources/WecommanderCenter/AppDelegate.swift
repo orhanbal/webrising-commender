@@ -105,10 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                               ("taskmanager", { TaskManagerWindows.show() }),
                               ("server-timers", { ServerWindows.show(servers, sessionId: "snapshot", label: "WECOMMANDER", page: .timers) }),
                           ])
-        } else if model.phase != .signedIn { openPage(ServersView.signInPage) }
+        } else if !model.unlocked { showServers() }
         else if !CommandLine.arguments.contains("--hidden") && !Self.launchedAtLogin { showServers() }
         // "Yenilikler" once after an update (WhatsNew.swift); at login it waits for the main window.
-        if !Snapshots.requested && !CommandLine.arguments.contains("--hidden") && !Self.launchedAtLogin {
+        if !Snapshots.requested && model.unlocked && !CommandLine.arguments.contains("--hidden") && !Self.launchedAtLogin {
             WhatsNew.showIfUpdated(model: model)
         }
     }
@@ -293,6 +293,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     /// The server monitor's panel with the quick tiles, under its own item (or the main one).
     func showQuickPanel() {
+        // Without an account: only the sign-in screen.
+        guard model.unlocked else { showMain(); return }
         guard let button = monitorItem?.button ?? statusItem.button else { return }
         if popover.isShown { popover.performClose(nil) }
         if !monitorPopover.isShown {
@@ -368,6 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func monitorClicked(_ sender: NSStatusBarButton) {
         if monitorPopover.isShown { monitorPopover.performClose(nil); return }
+        guard model.unlocked else { showMain(); return }
         monitorPopover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         monitorPopover.contentViewController?.view.window?.makeKey()
     }
@@ -377,6 +380,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let signedIn = model.phase == .signedIn
+        // Without an account the menu offers only: open (the sign-in screen), sign in and quit.
+        guard model.unlocked else {
+            menu.addItem(item(L.t("WECOMMANDER'ı aç"), #selector(menuOpen)))
+            menu.addItem(item(L.t("Oturum aç…"), #selector(menuAccount)))
+            menu.addItem(.separator())
+            menu.addItem(item(L.t("Çıkış"), #selector(menuQuit), key: "q"))
+            return
+        }
         menu.addItem(item(L.t("Yönetim Merkezini aç"), #selector(menuOpen)))
         menu.addItem(item(L.t("WECOMMANDER'ı aç"), #selector(menuServers), key: "s"))
         menu.addItem(.separator())

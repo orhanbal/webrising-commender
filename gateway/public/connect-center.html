@@ -9,16 +9,20 @@
 <div id="panel" hidden><p>Bilgisayar: <strong id="centerName"></strong></p><label for="org">Çalışma alanı</label><select id="org"></select>
 <button id="approve">Bu Yönetim Merkezini bağla</button></div>
 <div id="done" hidden><p>Bağlandı. Tepsi uygulamasına dönebilirsin; birkaç saniye içinde hazır olur. Bağlı merkezleri <a href="/approvals">Onaylar</a> sayfasından görebilir ve iptal edebilirsin.</p></div>
-<p><a href="/login" id="login" hidden>Hesabınla giriş yap</a></p>
+<p id="auth" hidden><a href="/login" id="login">Hesabınla giriş yap</a> · <a href="/register" id="register">Hesap oluştur</a></p>
 </main><script>
 (async()=>{
- const state=document.getElementById('state'),panel=document.getElementById('panel'),org=document.getElementById('org'),login=document.getElementById('login');
+ const state=document.getElementById('state'),panel=document.getElementById('panel'),org=document.getElementById('org'),login=document.getElementById('login'),auth=document.getElementById('auth'),register=document.getElementById('register');
  const requestId=new URLSearchParams(location.search).get('requestId');
  if(!requestId||!/^[0-9a-f-]{36}$/i.test(requestId)){state.textContent='Geçersiz bağlantı isteği.';return;}
  let me;
  try{const r=await fetch('/api/auth/me',{credentials:'same-origin'});if(!r.ok)throw Error();me=await r.json();}
- catch{state.textContent='Devam etmek için önce hesabınla oturum aç.';login.hidden=false;login.href='/login?next='+encodeURIComponent(location.pathname+location.search);return;}
- if(me.authKind!=='session'){state.textContent='Hesabınla tarayıcı oturumu açmalısın.';login.hidden=false;return;}
+ catch{
+  // The app's 'Hesap oluştur' opens this page with signup=1: straight to the sign-up form, keeping the way back here.
+  const next=encodeURIComponent(location.pathname+'?requestId='+requestId);
+  if(new URLSearchParams(location.search).get('signup')==='1'){location.replace('/register?next='+next);return;}
+  state.textContent='Devam etmek için hesabınla oturum aç ya da yeni bir hesap oluştur.';auth.hidden=false;login.href='/login?next='+next;register.href='/register?next='+next;return;}
+ if(me.authKind!=='session'){state.textContent='Hesabınla tarayıcı oturumu açmalısın.';auth.hidden=false;return;}
  try{const r=await fetch('/api/center-link/info?requestId='+encodeURIComponent(requestId),{credentials:'same-origin'});if(!r.ok)throw Error();document.getElementById('centerName').textContent=(await r.json()).name;}
  catch{state.textContent='Bu bağlantı isteğinin süresi dolmuş ya da zaten kullanılmış. Tepsi uygulamasından yeniden dene.';return;}
  let organizations=[];
