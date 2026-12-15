@@ -1147,7 +1147,8 @@ jobs:
             Start-Sleep -Milliseconds 750
             foreach ($window in $root.FindAll([System.Windows.Automation.TreeScope]::Children,
                 (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)))) {
-              if ((Has $window 'Hesap oluştur') -and (Has $window 'Oturum aç')) { $gate = $true }
+              # Windows PowerShell reads this script as ANSI: the Turkish letters go in as codes.
+              if ((Has $window "Hesap olu$([char]0x015F)tur") -and (Has $window "Oturum a$([char]0x00E7)")) { $gate = $true }
               if ((Has $window 'Sunucular') -or (Has $window 'Ana sayfa') -or (Has $window 'Yeni sunucu')) { $menu = $true }
             }
           }
