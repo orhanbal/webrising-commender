@@ -54,6 +54,15 @@ public partial class App : Application
 
     public Settings Settings { get; private set; } = new();
     public string? Token { get; private set; }
+
+    /// <summary>
+    /// The app is usable only with a signed-in account: without one the
+    /// window shows just its sign-in screen and the tray, Dock and panels stay
+    /// closed. CI's UI smoke tests (no account) turn the gate off.
+    /// </summary>
+    public bool Unlocked => Token is not null || DebugNoAccountGate;
+
+    public static readonly bool DebugNoAccountGate = Environment.GetEnvironmentVariable("WECOMMANDER_DEBUG_NO_ACCOUNT_GATE") == "1";
     public Phase Phase => Token is not null ? Phase.SignedIn : _link is not null ? Phase.Linking : Phase.SignedOut;
     public string? ApproveUrl => _link?.Url;
     public CenterMe? Me { get; private set; }
@@ -313,8 +322,8 @@ public partial class App : Application
         if (Environment.GetCommandLineArgs().Contains("--open-task-manager")) TaskManagerWindow.Open(); // CI smoke test
         else if (!hidden) ShowServers();
         else if (Token is null) ShowTrayFlyout();
-        if (!hidden) MaybeShowWhatsNew(); // once after an update (App.WhatsNew.cs)
-        if (!hidden) MaybeOfferAdminHelper(); // once: the Yönetici yardımcısı (App.AdminHelper.cs)
+        if (!hidden && Unlocked) MaybeShowWhatsNew(); // once after an update (App.WhatsNew.cs)
+        if (!hidden && Unlocked) MaybeOfferAdminHelper(); // once: the Yönetici yardımcısı (App.AdminHelper.cs)
 
         _timer = _ui.CreateTimer();
         _timer.Interval = TimeSpan.FromSeconds(2);
@@ -767,7 +776,7 @@ public partial class App : Application
         Publish();
     }
 
-    public async Task StartLinkAsync(string server, string name)
+    public async Task StartLinkAsync(string server, string name, bool signup = false)
     {
         var normalized = ServerUrl.Normalize(server);
         name = new string(name.Trim().Where(c => !char.IsControl(c) && c is not '<' and not '>').Take(80).ToArray());
@@ -777,7 +786,8 @@ public partial class App : Application
         var start = await Gateway.LinkStartAsync(name);
         _link = (start.RequestId, start.RequestSecret, start.ApproveUrl, DateTime.UtcNow.AddSeconds(Math.Min(start.ExpiresInSeconds, 600)));
         Error = null;
-        OpenUrl(start.ApproveUrl);
+        // "Hesap oluştur": the same page opens straight on the sign-up form.
+        OpenUrl(signup ? start.ApproveUrl + "&signup=1" : start.ApproveUrl);
         Publish();
     }
 
@@ -950,8 +960,17 @@ public partial class App : Application
         if (_updateWindow is not null && InstallerRunning && _installerLog.Count > 0)
             _updateWindow.Report(_installerLog[^1], UpdatePercent);
         UpdateTray();
+        // Signed in or out: the Dock comes or goes with the account.
+        var signedIn = Unlocked;
+        if (signedIn != _dockSignedIn)
+        {
+            _dockSignedIn = signedIn;
+            ApplyDock();
+        }
         Changed?.Invoke();
     }
+
+    private bool? _dockSignedIn;
 
     // ---- tray icon ----
 
@@ -1010,7 +1029,9 @@ public partial class App : Application
             }),
         };
         var menu = new MenuFlyout();
-        menu.Items.Add(new MenuFlyoutItem { Text = L.T("WECOMMANDER'ı aç"), Command = new RelayCommand(ShowServers) });
+        var openItem = new MenuFlyoutItem { Text = L.T("WECOMMANDER'ı aç"), Command = new RelayCommand(ShowServers) };
+        var quitItem = new MenuFlyoutItem { Text = L.T("Çıkış"), Command = new RelayCommand(Quit) };
+        menu.Items.Add(openItem);
         menu.Items.Add(new MenuFlyoutItem { Text = L.T("Onaylar ve otonom mod"), Command = new RelayCommand(() => { if (Token is null) ShowSignIn(); else ShowApprovals(); }) });
         menu.Items.Add(new MenuFlyoutItem { Text = L.T("Ayarlar"), Command = new RelayCommand(ShowCenterSettings) });
         _connectMenu = new MenuFlyoutSubItem { Text = L.T("Bağlan"), IsEnabled = false };
@@ -1032,7 +1053,16 @@ public partial class App : Application
         }
         dockMode.Click += (_, _) => Mode(AppModes.Dock);
         classicMode.Click += (_, _) => Mode(AppModes.Classic);
-        menu.Opening += (_, _) => { dockMode.IsChecked = Settings.Dock; classicMode.IsChecked = !Settings.Dock; };
+        menu.Opening += (_, _) =>
+        {
+            dockMode.IsChecked = Settings.Dock; classicMode.IsChecked = !Settings.Dock;
+            // Without an account the menu offers only: open (the sign-in screen), sign in and quit.
+            var signedIn = Unlocked;
+            foreach (var item in menu.Items)
+                if (!ReferenceEquals(item, openItem) && !ReferenceEquals(item, _accountItem) && !ReferenceEquals(item, quitItem))
+                    item.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
+            if (signedIn) _allowNotifyItem!.Visibility = NotificationsBlocked ? Visibility.Visible : Visibility.Collapsed;
+        };
         menu.Items.Add(dockMode);
         menu.Items.Add(classicMode);
         menu.Items.Add(new MenuFlyoutSeparator());
@@ -1045,7 +1075,7 @@ public partial class App : Application
         menu.Items.Add(_agentItem);
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(_accountItem);
-        menu.Items.Add(new MenuFlyoutItem { Text = L.T("Çıkış"), Command = new RelayCommand(Quit) });
+        menu.Items.Add(quitItem);
 
         _tray = new TaskbarIcon
         {

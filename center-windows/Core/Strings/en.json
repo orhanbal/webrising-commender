@@ -2441,5 +2441,10 @@
  "Çöken programların döküm dosyaları ve Windows Hata Bildirimi kopyaları.": "Dump files of programs that crashed and Windows Error Reporting copies.",
  "Geri Dönüşüm Kutusu": "Recycle Bin",
  "Silinip Geri Dönüşüm Kutusu'nda bekleyen dosyalar.": "Deleted files waiting in the Recycle Bin.",
- "Kutudaki dosyalar geri getirilemez.": "Files in the bin cannot be restored."
+ "Kutudaki dosyalar geri getirilemez.": "Files in the bin cannot be restored.",
+ "Hesap oluştur": "Create account",
+ "Gelişmiş": "Advanced",
+ "WECOMMANDER'a hoş geldin": "Welcome to WECOMMANDER",
+ "Devam etmek için hesabınla oturum aç ya da yeni bir hesap oluştur. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "Sign in with your account or create a new one to continue. Your password never goes into this app: you sign in in the browser.",
+ "Açılan sayfada hesabınla giriş yap ya da yeni hesap oluştur, sonra 'Bu Yönetim Merkezini bağla'ya bas. Onaylayınca burası kendiliğinden açılır.": "On the page that opened, sign in or create a new account, then press 'Connect this Management Center'. Once you approve, this opens by itself."
 }

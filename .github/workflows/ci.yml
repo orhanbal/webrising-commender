@@ -1104,6 +1104,8 @@ jobs:
       # The tutorial's tip covers the window for UI Automation: checked once on the first launch,
       # off for the rest (the smoke step turns it on for that launch only).
       WECOMMANDER_NO_TUTORIAL: '1'
+      # The UI smoke tests run without an account; the account gate has its own step.
+      WECOMMANDER_DEBUG_NO_ACCOUNT_GATE: '1'
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -1126,6 +1128,44 @@ jobs:
           Copy-Item target\release\webrising-commender.exe center-windows\publish\webrising-commender.exe
           # The app compares this build with the newest release for in-app updates.
           Set-Content -Path center-windows\publish\build.txt -Value "${{ github.run_number }}" -NoNewline -Encoding ascii
+      - name: Account gate (signed out, the window shows only the sign-in screen)
+        shell: powershell
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'gate-localappdata'
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
+          $env:WECOMMANDER_DEBUG_NO_ACCOUNT_GATE = ''
+          $env:WECOMMANDER_DEBUG_LAYOUT = '1'
+          $app = Start-Process -FilePath "center-windows\publish\WecommanderCenter.exe" -ArgumentList '--open-main' -PassThru
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $root = [System.Windows.Automation.AutomationElement]::RootElement
+          function Has($window, $name) {
+            $null -ne $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+              (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $name)))
+          }
+          $gate = $false; $menu = $false
+          for ($i = 0; $i -lt 40 -and -not $gate; $i++) {
+            Start-Sleep -Milliseconds 750
+            foreach ($window in $root.FindAll([System.Windows.Automation.TreeScope]::Children,
+                (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)))) {
+              # Windows PowerShell reads this script as ANSI: the Turkish letters go in as codes.
+              if ((Has $window "Hesap olu$([char]0x015F)tur") -and (Has $window "Oturum a$([char]0x00E7)")) { $gate = $true }
+              if ((Has $window 'Sunucular') -or (Has $window 'Ana sayfa') -or (Has $window 'Yeni sunucu')) { $menu = $true }
+            }
+          }
+          if (-not $gate -or $menu) {
+            foreach ($window in $root.FindAll([System.Windows.Automation.TreeScope]::Children,
+                (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)))) {
+              Write-Host "window: $($window.Current.Name)"
+              $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -First 60 | ForEach-Object { Write-Host "  $_" }
+            }
+            $log = Join-Path $env:LOCALAPPDATA 'WECOMMANDER\errors.log'
+            if (Test-Path $log) { Get-Content $log | Select-Object -First 60 }
+          }
+          if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+          if (-not $gate) { throw "Signed out, the sign-in screen did not show" }
+          if ($menu) { throw "Signed out, the menu or a page showed" }
+          Write-Host "Signed out: only the sign-in screen shows"
       - name: Smoke test (the main window opens; every section and + work)
         shell: powershell
         run: |

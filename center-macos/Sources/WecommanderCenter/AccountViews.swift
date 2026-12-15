@@ -136,6 +136,81 @@ struct ProblemBanners: View {
 
 // MARK: - sign in
 
+/// The account gate: signed out, the main window shows only this (sign in or
+/// create an account in the browser), with no sidebar and no page.
+struct AccountGate: View {
+    @ObservedObject var app: AppModel
+    @State private var server = ""
+    @State private var name = Host.current().localizedName ?? "Mac"
+    @State private var advanced = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
+                    .accessibilityHidden(true)
+                if app.phase == .linking { linking } else { welcome }
+            }
+            .multilineTextAlignment(.center)
+            .padding(32)
+            .frame(maxWidth: 460)
+            .frame(maxWidth: .infinity, minHeight: 480)
+        }
+        .onAppear { if server.isEmpty { server = app.settings.server } }
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 14) {
+            Text(L.t("WECOMMANDER'a hoş geldin")).font(.largeTitle.weight(.semibold))
+            Text(L.t("Devam etmek için hesabınla oturum aç ya da yeni bir hesap oluştur. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let error = app.error, !error.isEmpty {
+                Text(error).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+            Button {
+                Task { await app.connect(server: server, name: name) }
+            } label: {
+                Label(L.t("Oturum aç"), icon: .signIn).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .disabled(app.busy)
+            Button {
+                Task { await app.connect(server: server, name: name, signup: true) }
+            } label: {
+                Label(L.t("Hesap oluştur"), icon: .user).frame(maxWidth: .infinity)
+            }
+            .controlSize(.large)
+            .disabled(app.busy)
+            // The server and this Mac's name only for those who need them (a self-hosted server).
+            Button(L.t("Gelişmiş")) { advanced.toggle() }.buttonStyle(.link)
+            if advanced {
+                Form {
+                    TextField(L.t("Sunucu adresi"), text: $server)
+                    TextField(L.t("Bu bilgisayarın adı"), text: $name)
+                }
+                .formStyle(.grouped)
+                .frame(height: 130)
+                .multilineTextAlignment(.leading)
+            }
+            Button(L.t("WECOMMANDER'dan çık")) { NSApp.terminate(nil) }.buttonStyle(.link).foregroundStyle(.secondary)
+        }
+    }
+
+    private var linking: some View {
+        VStack(spacing: 12) {
+            Text(L.t("Tarayıcıda onayla")).font(.largeTitle.weight(.semibold))
+            Text(L.t("Açılan sayfada hesabınla giriş yap ya da yeni hesap oluştur, sonra 'Bu Yönetim Merkezini bağla'ya bas. Onaylayınca burası kendiliğinden açılır."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ProgressView().controlSize(.small)
+            HStack {
+                Button(L.t("Sayfayı yeniden aç")) { app.reopenLink() }
+                Button(L.t("Vazgeç")) { app.cancelLink() }
+            }
+        }
+    }
+}
+
 /// Signed out: the whole page asks for the server and this Mac's name, then
 /// waits for the browser ("Tarayıcıda onayla").
 struct SignInPage: View {

@@ -35,6 +35,17 @@ struct ServersView: View {
                                           "page:snippets", "page:tunnels", scheduledPage, "page:history"]
 
     var body: some View {
+        // Without an account: only the welcome screen (no sidebar, no pages).
+        if app.unlocked {
+            shell
+        } else {
+            AccountGate(app: app)
+                .frame(minWidth: 900, minHeight: 540)
+                .onDisappear { model.selection = Self.startPage(app) }
+        }
+    }
+
+    private var shell: some View {
         NavigationSplitView {
             sidebar
                 .navigationSplitViewColumnWidth(min: 220, ideal: 240)

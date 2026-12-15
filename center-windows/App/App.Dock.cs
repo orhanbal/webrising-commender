@@ -20,7 +20,7 @@ public partial class App
     /// <summary>Creates the Dock when it is turned on (it is off until the owner turns it on).</summary>
     private void StartDock()
     {
-        if (!Settings.Dock) return;
+        if (!Settings.Dock || !Unlocked) return;
         EnsureDock().Apply();
     }
 
@@ -51,7 +51,7 @@ public partial class App
     {
         try
         {
-            if (Settings.Dock) EnsureDock().Apply();
+            if (Settings.Dock && Unlocked) EnsureDock().Apply();
             else _dock?.Apply();
         }
         catch (Exception e) { LogCrash(e); ReportError(e); }
@@ -60,6 +60,7 @@ public partial class App
     /// <summary>From the Dock: the panel opens next to the clicked button, away from the edge.</summary>
     public void ToggleMonitorPanelFromDock(PixelRect anchor, DockEdge side)
     {
+        if (!Unlocked) { ShowServers(); return; }
         _monitorFlyout ??= new MonitorFlyout(Monitor);
         _monitorFlyout.ToggleFrom(anchor, side);
     }
@@ -70,6 +71,7 @@ public partial class App
     /// <summary>From the Dock's WECOMMANDER icon: the quick panel, next to the icon and away from the Dock's edge.</summary>
     public void ToggleQuickPanelFromDock(PixelRect anchor, DockEdge side, Func<WatchedServer?> selected)
     {
+        if (!Unlocked) { ShowServers(); return; }
         _quickPanel ??= new QuickPanel();
         _quickPanel.ToggleFrom(anchor, side, selected);
     }

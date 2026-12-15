@@ -294,7 +294,8 @@ jobs:
           rm -rf snap && mkdir -p snap && ditto -x -k center-macos/dist/WECOMMANDER-Center-macos.zip snap
           app="snap/WECOMMANDER Center.app/Contents/MacOS/WecommanderCenter"
           for lang in tr en; do
-            WECOMMANDER_LANGUAGE=$lang WECOMMANDER_SNAPSHOT_DIR="$PWD/center-macos/screens" WECOMMANDER_SNAPSHOT_QUIT=1 \
+            # No account in CI: the account gate is turned off so every page can be drawn.
+            WECOMMANDER_DEBUG_NO_ACCOUNT_GATE=1 WECOMMANDER_LANGUAGE=$lang WECOMMANDER_SNAPSHOT_DIR="$PWD/center-macos/screens" WECOMMANDER_SNAPSHOT_QUIT=1 \
               "$app" --snapshot &
             pid=$!
             for i in $(seq 1 90); do [ -f "center-macos/screens/$lang-report.txt" ] && break; sleep 1; done

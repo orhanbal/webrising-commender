@@ -131,6 +131,12 @@ final class AppModel: ObservableObject {
     private var linkStartedName = ""
 
     var phase: Phase { token != nil ? .signedIn : link != nil ? .linking : .signedOut }
+
+    /// The app is usable only with a signed-in account: without one the
+    /// window shows just its welcome screen and the menu bar only sign-in and
+    /// quit. CI's UI checks (no account) turn the gate off.
+    var unlocked: Bool { phase == .signedIn || Self.debugNoAccountGate }
+    static let debugNoAccountGate = ProcessInfo.processInfo.environment["WECOMMANDER_DEBUG_NO_ACCOUNT_GATE"] == "1"
     var notificationsBlocked: Bool { settings.notifications && notifier.blocked }
     var gateway: GatewayClient { GatewayClient(baseURL: settings.server) }
 
@@ -372,7 +378,7 @@ final class AppModel: ObservableObject {
 
     // MARK: sign in / out
 
-    func connect(server: String, name: String) async {
+    func connect(server: String, name: String, signup: Bool = false) async {
         do {
             let origin = try ServerURL.normalize(server)
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -387,7 +393,8 @@ final class AppModel: ObservableObject {
             link = (start.requestId, start.requestSecret, start.approveUrl,
                     Date().addingTimeInterval(TimeInterval(max(60, start.expiresInSeconds))))
             error = nil
-            openURL(start.approveUrl)
+            // "Hesap oluştur": the same page opens straight on the sign-up form.
+            openURL(signup ? start.approveUrl + "&signup=1" : start.approveUrl)
         } catch let e as ServerURL.Invalid {
             error = e.message
         } catch let e as GatewayError {

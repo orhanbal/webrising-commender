@@ -2441,5 +2441,10 @@
  "Çöken programların döküm dosyaları ve Windows Hata Bildirimi kopyaları.": "Arquivos de despejo de programas que travaram e cópias do Relatório de Erros do Windows.",
  "Geri Dönüşüm Kutusu": "Lixeira",
  "Silinip Geri Dönüşüm Kutusu'nda bekleyen dosyalar.": "Arquivos excluídos que estão na Lixeira.",
- "Kutudaki dosyalar geri getirilemez.": "Os arquivos da lixeira não poderão ser restaurados."
+ "Kutudaki dosyalar geri getirilemez.": "Os arquivos da lixeira não poderão ser restaurados.",
+ "Hesap oluştur": "Criar conta",
+ "Gelişmiş": "Avançado",
+ "WECOMMANDER'a hoş geldin": "Boas-vindas ao WECOMMANDER",
+ "Devam etmek için hesabınla oturum aç ya da yeni bir hesap oluştur. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "Entre com sua conta ou crie uma nova para continuar. Sua senha nunca entra neste app: você entra pelo navegador.",
+ "Açılan sayfada hesabınla giriş yap ya da yeni hesap oluştur, sonra 'Bu Yönetim Merkezini bağla'ya bas. Onaylayınca burası kendiliğinden açılır.": "Na página que abriu, entre ou crie uma nova conta e pressione 'Conectar este Centro de Gerenciamento'. Depois de aprovar, isto abre sozinho."
 }

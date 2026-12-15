@@ -24,6 +24,8 @@ public partial class App
 
     public void ToggleMonitorPanel()
     {
+        // Without an account: only the sign-in screen.
+        if (!Unlocked) { ShowServers(); return; }
         _monitorFlyout ??= new MonitorFlyout(Monitor);
         _monitorFlyout.Toggle();
     }

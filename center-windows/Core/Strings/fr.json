@@ -2441,5 +2441,10 @@
  "Çöken programların döküm dosyaları ve Windows Hata Bildirimi kopyaları.": "Fichiers de vidage des programmes plantés et copies du rapport d'erreurs Windows.",
  "Geri Dönüşüm Kutusu": "Corbeille",
  "Silinip Geri Dönüşüm Kutusu'nda bekleyen dosyalar.": "Fichiers supprimés qui attendent dans la Corbeille.",
- "Kutudaki dosyalar geri getirilemez.": "Les fichiers de la corbeille ne pourront pas être restaurés."
+ "Kutudaki dosyalar geri getirilemez.": "Les fichiers de la corbeille ne pourront pas être restaurés.",
+ "Hesap oluştur": "Créer un compte",
+ "Gelişmiş": "Avancé",
+ "WECOMMANDER'a hoş geldin": "Bienvenue dans WECOMMANDER",
+ "Devam etmek için hesabınla oturum aç ya da yeni bir hesap oluştur. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "Connecte-toi avec ton compte ou crée-en un nouveau pour continuer. Ton mot de passe n'entre jamais dans cette app : tu te connectes dans le navigateur.",
+ "Açılan sayfada hesabınla giriş yap ya da yeni hesap oluştur, sonra 'Bu Yönetim Merkezini bağla'ya bas. Onaylayınca burası kendiliğinden açılır.": "Sur la page ouverte, connecte-toi ou crée un compte, puis appuie sur « Connecter ce Centre de gestion ». Une fois approuvé, ceci s'ouvre tout seul."
 }
