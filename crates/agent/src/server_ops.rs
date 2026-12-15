@@ -259,6 +259,20 @@ pub async fn execute(action: AgentAction) -> Result<Value> {
                 Err(error) => Err(anyhow!(error)),
             };
         }
+        AgentAction::ServerCleanupScan => {
+            return json(
+                crate::windows_cleanup::scan()
+                    .await
+                    .map_err(|e| anyhow!(e))?,
+            )
+        }
+        AgentAction::ServerCleanupRun { ids } => {
+            return json(
+                crate::windows_cleanup::cleanup(ids.clone())
+                    .await
+                    .map_err(|e| anyhow!(e))?,
+            )
+        }
         AgentAction::MachinePower {
             action,
             confirm_name,

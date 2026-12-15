@@ -414,6 +414,7 @@ public sealed partial class ServersWindow : Window
 
     private void Show(string text, InfoBarSeverity severity)
     {
+        if (text.Length == 0) { _info.IsOpen = false; return; }
         _info.ActionButton = null;
         _info.Message = text;
         _info.Severity = severity;

@@ -34,14 +34,19 @@ public static class HomeStatus
         return char.ToUpper(first[0], CultureInfo.CurrentCulture) + first[1..].ToLower(CultureInfo.CurrentCulture);
     }
 
+    /// <summary>The open alert behind an online device's state line (critical first), or null: a click on the line opens it.</summary>
+    public static AlertItem? DeviceAlert(Device device, IEnumerable<AlertItem> alerts) =>
+        device.Online
+            ? alerts.Where(a => a.IsOpen && string.Equals(a.DeviceId, device.Id, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(a => a.IsCritical).FirstOrDefault()
+            : null;
+
     /// <summary>The device's state in plain words, from its presence and its open alerts.</summary>
     public static (string Text, StatusTone Tone) DeviceState(Device device, IEnumerable<AlertItem> alerts, DateTimeOffset now)
     {
         if (device.Online)
         {
-            var open = alerts.Where(a => a.IsOpen && string.Equals(a.DeviceId, device.Id, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(a => a.IsCritical).ToList();
-            if (open.FirstOrDefault() is not { } alert) return (L.T("Açık ve sağlıklı"), StatusTone.Ok);
+            if (DeviceAlert(device, alerts) is not { } alert) return (L.T("Açık ve sağlıklı"), StatusTone.Ok);
             var tone = alert.IsCritical ? StatusTone.Error : StatusTone.Warning;
             return (alert.Rule switch
             {

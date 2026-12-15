@@ -77,6 +77,7 @@ import { authenticateOAuthAccessToken } from "./oauth-tokens.js";
 import { actionRisk, parseAgentAction, type AgentAction } from "./protocol.js";
 import { containerRole, containerStep, matchContainerRoute, withContainerHealth } from "./device-containers.js";
 import { maskJournal, matchServiceRoute, serviceRole, serviceStep } from "./device-services.js";
+import { cleanupRole, cleanupStep, cleanupSupported, matchCleanupRoute } from "./device-cleanup.js";
 import { deviceNetworkSecurity, loadTlsRows, matchNetworkSecurityRoute, sshNetworkSecurity } from "./network-security.js";
 import { matchSshAppRoute, matchSshWorkspaceRoute, sshAppRole, sshAppStep, sshRoots, sshWorkspaceError, sshWorkspaceStep, withSshListing } from "./ssh-app-routes.js";
 import { matchWorkspaceRoute, plainRoot, withContentSha256, withPlainPaths, workspaceHasBody, workspaceRisk, workspaceRole, workspaceStep } from "./device-workspace.js";
@@ -5224,6 +5225,40 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return void json(res, 200, { ...(data as object), observedAt: new Date().toISOString() });
         }
         return void json(res, 200, route.op === "services_logs" ? maskJournal(data, redactSecrets) : { ok: true, data });
+      } catch (error) {
+        const detail = redact(error instanceof Error ? error.message : error);
+        if (step.audit) await auditControl(principal!, deviceId, step.audit, "high", "error", `${step.label}: ${detail}`);
+        return void json(res, 422, { ok: false, error: detail, ...operationFields(error) });
+      }
+    }
+
+    // Disk cleanup in the apps (device-cleanup.ts): the "Çöz" of a full-disk
+    // alert scans the device and cleans the chosen categories; the admin's
+    // click is the approval of that one exact cleanup.
+    const cleanup = matchCleanupRoute(req.method ?? "", url.pathname);
+    if (cleanup) {
+      if (!requireRole(principal!, cleanupRole(cleanup.route), res)) return;
+      const { deviceId, route } = cleanup;
+      const found = await db.query<{ platform: string | null }>(
+        "select platform from devices where id=$1 and organization_id=$2 and revoked_at is null",
+        [deviceId, principal!.organizationId]);
+      if (!found.rowCount) return void json(res, 404, { error: "device_not_found" });
+      if (!cleanupSupported(found.rows[0]!.platform)) return void json(res, 422, { ok: false, error: "cleanup_unsupported" });
+      let step;
+      try {
+        step = cleanupStep(route, route.op === "cleanup_run" ? await readJson(req) : undefined);
+      } catch (error) {
+        if (error instanceof z.ZodError || error instanceof SyntaxError) return void json(res, 400, { error: "invalid_request" });
+        throw error;
+      }
+      if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline" });
+      const context = { organizationId: principal!.organizationId, actor: principal!.actor };
+      try {
+        const data = await deviceRouter.request(deviceId, step.action,
+          step.approve ? issueApproval(deviceId, step.action, 60).token : undefined,
+          undefined, undefined, undefined, undefined, context);
+        if (step.audit) await auditControl(principal!, deviceId, step.audit, "high", "success", step.label);
+        return void json(res, 200, route.op === "cleanup_scan" ? data : { ok: true, data });
       } catch (error) {
         const detail = redact(error instanceof Error ? error.message : error);
         if (step.audit) await auditControl(principal!, deviceId, step.audit, "high", "error", `${step.label}: ${detail}`);
