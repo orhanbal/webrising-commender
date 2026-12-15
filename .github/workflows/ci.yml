@@ -1134,6 +1134,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'gate-localappdata'
           New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
           $env:WECOMMANDER_DEBUG_NO_ACCOUNT_GATE = ''
+          $env:WECOMMANDER_DEBUG_LAYOUT = '1'
           $app = Start-Process -FilePath "center-windows\publish\WecommanderCenter.exe" -ArgumentList '--open-main' -PassThru
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
           $root = [System.Windows.Automation.AutomationElement]::RootElement
@@ -1149,6 +1150,16 @@ jobs:
               if ((Has $window 'Hesap oluştur') -and (Has $window 'Oturum aç')) { $gate = $true }
               if ((Has $window 'Sunucular') -or (Has $window 'Ana sayfa') -or (Has $window 'Yeni sunucu')) { $menu = $true }
             }
+          }
+          if (-not $gate -or $menu) {
+            foreach ($window in $root.FindAll([System.Windows.Automation.TreeScope]::Children,
+                (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)))) {
+              Write-Host "window: $($window.Current.Name)"
+              $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -First 60 | ForEach-Object { Write-Host "  $_" }
+            }
+            $log = Join-Path $env:LOCALAPPDATA 'WECOMMANDER\errors.log'
+            if (Test-Path $log) { Get-Content $log | Select-Object -First 60 }
           }
           if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
           if (-not $gate) { throw "Signed out, the sign-in screen did not show" }
