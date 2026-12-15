@@ -5,6 +5,34 @@ enum ReleaseNotesData {
 {
  "releases": [
   {
+   "id": "2026-12-15-alert-fix",
+   "date": "2026-12-15",
+   "platforms": [
+    "windows",
+    "macos"
+   ],
+   "items": {
+    "tr": [
+     "Uyarıdan çözüme tek tık: Ana sayfada bir cihazın uyarısına tıklayınca alarm ayrıntıları açılır. “Çöz” dolu diski güvenle temizler (Windows'ta geçici dosyalar, çökme dökümleri ve Geri Dönüşüm Kutusu), duran bir hizmeti ya da konteyneri yeniden başlatır; gerisini yapay zekâna sorar. Sen onaylamadan hiçbir şey değişmez."
+    ],
+    "en": [
+     "From warning to fix in one click: click a device's warning on Home to open the alert's details. “Fix” safely cleans up a full disk (on Windows: temporary files, crash dumps and the Recycle Bin), restarts a stopped service or container, and asks your AI about the rest. Nothing changes until you approve it."
+    ],
+    "de": [
+     "Vom Hinweis zur Lösung mit einem Klick: Ein Klick auf die Warnung eines Geräts auf der Startseite öffnet die Alarmdetails. „Beheben“ räumt eine volle Festplatte sicher auf (unter Windows: temporäre Dateien, Absturzabbilder und Papierkorb), startet einen gestoppten Dienst oder Container neu und fragt für den Rest deine KI. Nichts ändert sich ohne deine Zustimmung."
+    ],
+    "fr": [
+     "De l'alerte à la solution en un clic : clique sur l'avertissement d'un appareil dans l'Accueil pour ouvrir les détails de l'alerte. « Résoudre » nettoie sans risque un disque plein (sous Windows : fichiers temporaires, vidages sur incident et Corbeille), redémarre un service ou un conteneur arrêté et demande le reste à ton IA. Rien ne change sans ton approbation."
+    ],
+    "es": [
+     "Del aviso a la solución con un clic: haz clic en el aviso de un dispositivo en Inicio para abrir los detalles de la alerta. «Resolver» limpia con seguridad un disco lleno (en Windows: archivos temporales, volcados de bloqueo y la Papelera), reinicia un servicio o contenedor detenido y pregunta el resto a tu IA. Nada cambia sin tu aprobación."
+    ],
+    "pt-BR": [
+     "Do aviso à solução com um clique: clique no aviso de um dispositivo no Início para abrir os detalhes do alerta. “Resolver” limpa com segurança um disco cheio (no Windows: arquivos temporários, despejos de falha e a Lixeira), reinicia um serviço ou contêiner parado e pergunta o resto à sua IA. Nada muda sem a sua aprovação."
+    ]
+   }
+  },
+  {
    "id": "2026-12-14-single-window-auto-update",
    "date": "2026-12-14",
    "platforms": [

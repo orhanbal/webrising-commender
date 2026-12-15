@@ -5,6 +5,7 @@ import { matchMetricsRoute } from "./metric-history.js";
 import { matchSshAppRoute, matchSshWorkspaceRoute } from "./ssh-app-routes.js";
 import { matchContainerRoute } from "./device-containers.js";
 import { matchServiceRoute } from "./device-services.js";
+import { matchCleanupRoute } from "./device-cleanup.js";
 import { matchNetworkSecurityRoute } from "./network-security.js";
 import { matchWorkspaceRoute } from "./device-workspace.js";
 import crypto from "node:crypto";
@@ -190,6 +191,8 @@ export function centerMayAccess(method: string, pathname: string) {
   if (matchSshWorkspaceRoute(method, pathname)) return true;
   // Servisler screen (device-services.ts; viewer reads, admin actions).
   if (matchServiceRoute(method, pathname)) return true;
+  // Disk cleanup, the "Çöz" of a full-disk alert (device-cleanup.ts; viewer scans, admin cleans).
+  if (matchCleanupRoute(method, pathname)) return true;
   // Ağ ve güvenlik: listening ports, firewall and security summary (network-security.ts; viewer, read-only).
   if (matchNetworkSecurityRoute(method, pathname)) return true;
   // Yeniden başlat / Kapat (machine-power.ts; viewer reads the state, admin acts).

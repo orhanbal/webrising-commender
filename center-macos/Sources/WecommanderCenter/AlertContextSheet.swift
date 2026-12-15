@@ -5,7 +5,7 @@ import SwiftUI
 /// Alarmlar → "Ayrıntılar": the evidence the server gathered around one alert
 /// (GET /api/alerts/:id/context). Read-only: the target, the last samples, the
 /// timeline, failed services, unhealthy containers and the error/warning log
-/// lines. "Kopyala" copies the whole JSON (for pasting into an AI chat). Every
+/// lines, under "Çöz" (AlertFixBar) for an open alert. "Kopyala" copies the whole JSON (for pasting into an AI chat). Every
 /// text that came from the machine is shown only as plain text.
 struct AlertContextSheet: View {
     @ObservedObject var app: AppModel
@@ -33,6 +33,12 @@ struct AlertContextSheet: View {
                     .help(L.t("Tüm ayrıntıları JSON olarak kopyalar; bir yapay zekâ sohbetine yapıştırabilirsin."))
             }
             header
+            if item.isOpen {
+                AlertFixBar(app: app, alert: item)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background((item.isCritical ? Color.red : Color.orange).opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            }
             if let loadError {
                 ServerNotice(title: nil, text: loadError, kind: .error, actionTitle: L.t("Yenile"), action: { Task { await load() } })
             }

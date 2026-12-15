@@ -295,6 +295,17 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
         DeviceNetwork.ParseSecurity(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/security", token, null, ct).ConfigureAwait(false))
         ?? throw BadReply();
 
+    /// <summary>"Çöz" for a full disk: what can be safely freed on an agent device (Linux or Windows; viewer and up).</summary>
+    public async Task<CleanupScan> CleanupScanAsync(string token, string deviceId, CancellationToken ct = default) =>
+        Read<CleanupScan>(await SendAsync(HttpMethod.Get, $"/api/devices/{Uri.EscapeDataString(deviceId)}/cleanup", token, null, ct).ConfigureAwait(false));
+
+    /// <summary>Cleans the chosen categories (admin or owner; the click is the approval of this one cleanup).</summary>
+    public async Task<List<CleanupResult>> CleanupRunAsync(string token, string deviceId, IEnumerable<string> ids, CancellationToken ct = default)
+    {
+        var reply = await SendAsync(HttpMethod.Post, $"/api/devices/{Uri.EscapeDataString(deviceId)}/cleanup", token, new { ids = ids.ToList() }, ct).ConfigureAwait(false);
+        return reply?["data"].Deserialize<List<CleanupResult>>(Web) ?? [];
+    }
+
     // The agent-device forms (a device id).
 
     public Task<DeviceContainerList> DeviceContainersAsync(string token, string deviceId, CancellationToken ct = default) =>

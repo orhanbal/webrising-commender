@@ -138,8 +138,8 @@ struct HomePage: View {
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 8) {
+                    AlertFixBar(app: app, alert: alert, compact: true)
                     Button(L.t("Ayrıntılar")) { detailsFor = alert }
-                        .controlSize(.large)
                     if alerts.openCount > 1 {
                         Button(L.t("Tüm alarmlar")) { go(ServersView.alertsPage) }
                             .buttonStyle(.link)
@@ -211,6 +211,14 @@ struct HomePage: View {
         }
     }
 
+    /// The device's or SSH server's open alert, critical first.
+    private func openAlert(for id: String) -> ServerAlert? {
+        let key = id.lowercased()
+        return ServerAlerts.order(alerts.items, now: app.now).first {
+            $0.isOpen && !$0.isEndpoint && ($0.deviceId?.lowercased() == key || $0.sshTargetId?.lowercased() == key)
+        }
+    }
+
     private var devices: some View {
         let all = tiles
         return VStack(alignment: .leading, spacing: 10) {
@@ -227,8 +235,13 @@ struct HomePage: View {
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 12)], spacing: 12) {
                 ForEach(all.prefix(9)) { tile in
-                    Button { go(ServersView.hostsPage) } label: { DeviceTileView(name: tile.name, note: tile.note, icon: tile.icon, state: tile.state) }
-                        .buttonStyle(.plain)
+                    // A device with an open alert opens it (what is wrong, the evidence and "Çöz").
+                    let alert = openAlert(for: tile.id)
+                    Button { if let alert { detailsFor = alert } else { go(ServersView.hostsPage) } } label: {
+                        DeviceTileView(name: tile.name, note: tile.note, icon: tile.icon, state: tile.state)
+                    }
+                    .buttonStyle(.plain)
+                    .help(alert == nil ? "" : L.t("Ayrıntılar ve çözüm"))
                 }
             }
         }

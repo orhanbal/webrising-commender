@@ -28,6 +28,7 @@ mod system_ops;
 mod task_manager;
 mod terminal;
 mod terminal_history;
+mod windows_cleanup;
 mod windows_helper;
 #[cfg(windows)]
 mod windows_helper_host;

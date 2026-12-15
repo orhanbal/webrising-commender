@@ -334,7 +334,7 @@ public sealed partial class ServersWindow
             var alert = signedIn ? HomeStatus.MostImportant(center.KnownAlerts, now) : null;
             var signature = string.Join("|", center.Phase, L.Current, center.AgentDown, center.Agent?.Running, center.NotificationsBlocked,
                 center.Settings.Notifications, center.ShowUpdateOffer, center.InstallerRunning, center.UpdatePercent, alert?.Id, alert?.Value,
-                center.OpenAlertCount, string.Join(";", devices.Select(d => d.Device.Id + d.Device.Name + d.State.Text + d.State.Tone + d.Here)));
+                center.OpenAlertCount, string.Join(";", devices.Select(d => d.Device.Id + d.Device.Name + d.State.Text + d.State.Tone + d.Here + d.Alert?.Id)));
             approvals.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
             allApprovals.Visibility = center.Pending.Count > 2 ? Visibility.Visible : Visibility.Collapsed;
             if (!force && signature == _homeSignature) return;
@@ -372,7 +372,7 @@ public sealed partial class ServersWindow
         SetPage(page);
     }
 
-    private sealed record HomeDevice(Device Device, (string Text, StatusTone Tone) State, bool Here);
+    private sealed record HomeDevice(Device Device, (string Text, StatusTone Tone) State, bool Here, AlertItem? Alert);
 
     /// <summary>The account's devices for Ana sayfa: this computer first, then those that are on, at most six.</summary>
     private static List<HomeDevice> HomeDevices(DateTimeOffset now)
@@ -382,7 +382,8 @@ public sealed partial class ServersWindow
         var machine = Environment.MachineName;
         return center.Devices.Where(d => d.RevokedAt is null)
             .Select(d => new HomeDevice(d, HomeStatus.DeviceState(d, alerts, now),
-                string.Equals(d.Hostname, machine, StringComparison.OrdinalIgnoreCase) || string.Equals(d.Name, machine, StringComparison.OrdinalIgnoreCase)))
+                string.Equals(d.Hostname, machine, StringComparison.OrdinalIgnoreCase) || string.Equals(d.Name, machine, StringComparison.OrdinalIgnoreCase),
+                HomeStatus.DeviceAlert(d, alerts)))
             .OrderByDescending(d => d.Here).ThenByDescending(d => d.Device.Online).ThenBy(d => d.Device.Name, StringComparer.CurrentCultureIgnoreCase)
             .Take(6).ToList();
     }
@@ -427,7 +428,7 @@ public sealed partial class ServersWindow
         return pills;
     }
 
-    /// <summary>The most important open alert, in plain words, with "Ayrıntılar" (the alert's context window).</summary>
+    /// <summary>The most important open alert, in plain words, with "Çöz" (AlertFixUi) and "Ayrıntılar" (the alert's context window).</summary>
     private UIElement AttentionCard(AlertItem alert, int open)
     {
         var tone = alert.IsCritical ? StatusTone.Error : StatusTone.Warning;
@@ -439,7 +440,8 @@ public sealed partial class ServersWindow
         panel.Children.Add(CenterUi.Body(HomeStatus.AlertSentence(alert)));
         if (open > 1) panel.Children.Add(CenterUi.Caption(L.F("Toplam {0} açık alarm var.", open)));
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0) };
-        row.Children.Add(CenterUi.IconButton(L.T("Ayrıntılar"), IconName.Info, () => AlertContextWindow.OpenFor(alert), accent: true));
+        if (alert.IsOpen) row.Children.Add(AlertFixUi.Button(alert, () => Content?.XamlRoot, Show));
+        row.Children.Add(CenterUi.IconButton(L.T("Ayrıntılar"), IconName.Info, () => AlertContextWindow.OpenFor(alert)));
         row.Children.Add(CenterUi.IconButton(L.T("Alarmlar"), IconName.Notification, () => Navigate("alerts")));
         panel.Children.Add(row);
         var card = CenterUi.Card(panel);
@@ -483,8 +485,19 @@ public sealed partial class ServersWindow
             var platform = AgentDevices.PlatformName(d.Device.Platform);
             text.Children.Add(CenterUi.Caption(d.Here ? L.T("Bu bilgisayar") + " · " + platform : platform));
             var state = CenterUi.ToneLine(d.State.Tone, d.State.Text);
-            state.Margin = new Thickness(0, 4, 0, 0);
-            text.Children.Add(state);
+            if (d.Alert is { } alert)
+            {
+                // The warning opens its alert: what is wrong, the evidence and "Çöz".
+                var open = new HyperlinkButton { Content = state, Padding = new Thickness(0), Margin = new Thickness(0, 4, 0, 0) };
+                ToolTipService.SetToolTip(open, L.T("Ayrıntılar ve çözüm"));
+                open.Click += (_, _) => AlertContextWindow.OpenFor(alert);
+                text.Children.Add(open);
+            }
+            else
+            {
+                state.Margin = new Thickness(0, 4, 0, 0);
+                text.Children.Add(state);
+            }
             Grid.SetColumn(text, 1);
             card.Children.Add(text);
             var border = CenterUi.Card(card, new Thickness(14));

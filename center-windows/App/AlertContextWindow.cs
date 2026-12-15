@@ -12,8 +12,9 @@ namespace Wecommander.Center;
 /// GET /api/alerts/{id}/context — the alert, the last samples, the timeline,
 /// failed services, unhealthy containers and the error/warning log lines (the
 /// text programs on that machine wrote, marked so), with Yenile and Kopyala
-/// (the whole JSON, for pasting into an AI chat). Nothing here changes
-/// anything. One window per alert. Reading and texts: Core/IncidentContext.cs.
+/// (the whole JSON, for pasting into an AI chat). At the top, "Çöz"
+/// (AlertFixUi): the app's own fix after the person's confirmation, or a
+/// request for their AI. One window per alert. Reading and texts: Core/IncidentContext.cs.
 /// </summary>
 public sealed class AlertContextWindow : Window
 {
@@ -56,10 +57,29 @@ public sealed class AlertContextWindow : Window
         try { AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico")); } catch (Exception) { }
 
         var root = new Grid { Padding = new Thickness(24, 16, 24, 16), RowSpacing = 10 };
-        for (var i = 0; i < 4; i++) root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (var i = 0; i < 5; i++) root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         root.Children.Add(new TextBlock { Text = IncidentContexts.Title(item.Name), Style = (Style)Application.Current.Resources["TitleTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+
+        // Çöz: what is wrong in one sentence, and the fix (the app's own, or the person's AI).
+        if (item.IsOpen)
+        {
+            var fix = new StackPanel { Spacing = 8 };
+            fix.Children.Add(CenterUi.Body(HomeStatus.AlertSentence(item)));
+            var kind = AlertFixUi.KindFor(item);
+            fix.Children.Add(CenterUi.Caption(AlertFix.Explain(kind, item)));
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            buttons.Children.Add(AlertFixUi.Button(item, () => Content?.XamlRoot, ShowInfo));
+            if (kind != AlertFixKind.Ai) buttons.Children.Add(AlertFixUi.AskAiButton(item, () => Content?.XamlRoot));
+            fix.Children.Add(buttons);
+            var tone = item.IsCritical ? StatusTone.Error : StatusTone.Warning;
+            var card = CenterUi.Card(fix);
+            card.BorderBrush = CenterUi.ToneBrush(tone);
+            card.Background = CenterUi.ToneBackground(tone);
+            Grid.SetRow(card, 1);
+            root.Children.Add(card);
+        }
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         _refresh.Content = IconText(IconName.Refresh, L.T("Yenile"));
@@ -84,19 +104,19 @@ public sealed class AlertContextWindow : Window
             history.Click += (_, _) => Guard(() => MetricHistoryWindow.OpenFor(subject));
             tools.Children.Add(history);
         }
-        Grid.SetRow(tools, 1);
+        Grid.SetRow(tools, 2);
         root.Children.Add(tools);
 
-        Grid.SetRow(_info, 2);
+        Grid.SetRow(_info, 3);
         root.Children.Add(_info);
 
         _status.Foreground = Secondary;
         _status.Text = L.T("Yükleniyor…");
-        Grid.SetRow(_status, 3);
+        Grid.SetRow(_status, 4);
         root.Children.Add(_status);
 
         var scroll = new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        Grid.SetRow(scroll, 4);
+        Grid.SetRow(scroll, 5);
         root.Children.Add(scroll);
         Content = root;
 
@@ -123,6 +143,8 @@ public sealed class AlertContextWindow : Window
 
     private void ShowInfo(string text, InfoBarSeverity severity)
     {
+        if (_closed) return;
+        if (text.Length == 0) { _info.IsOpen = false; return; }
         _info.Message = text;
         _info.Severity = severity;
         _info.IsOpen = true;
