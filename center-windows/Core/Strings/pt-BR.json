@@ -2446,5 +2446,9 @@
  "Gelişmiş": "Avançado",
  "WECOMMANDER'a hoş geldin": "Boas-vindas ao WECOMMANDER",
  "Devam etmek için hesabınla oturum aç ya da yeni bir hesap oluştur. Şifren bu uygulamaya girmez: oturumu tarayıcıda açarsın.": "Entre com sua conta ou crie uma nova para continuar. Sua senha nunca entra neste app: você entra pelo navegador.",
- "Açılan sayfada hesabınla giriş yap ya da yeni hesap oluştur, sonra 'Bu Yönetim Merkezini bağla'ya bas. Onaylayınca burası kendiliğinden açılır.": "Na página que abriu, entre ou crie uma nova conta e pressione 'Conectar este Centro de Gerenciamento'. Depois de aprovar, isto abre sozinho."
+ "Açılan sayfada hesabınla giriş yap ya da yeni hesap oluştur, sonra 'Bu Yönetim Merkezini bağla'ya bas. Onaylayınca burası kendiliğinden açılır.": "Na página que abriu, entre ou crie uma nova conta e pressione 'Conectar este Centro de Gerenciamento'. Depois de aprovar, isto abre sozinho.",
+ "Sunucuya bağlı": "Conectado ao servidor",
+ "Ajan çalışıyor ama sunucuya bağlanamıyor. Birkaç dakika sürerse uygulama onu kendiliğinden yeniden başlatır; beklemeden \"Ajanı yeniden başlat\"a basabilirsin.": "O agente está em execução, mas não alcança o servidor. Se isso durar alguns minutos, o app o reinicia sozinho; você pode pressionar \"Reiniciar agente\" sem esperar.",
+ "Ajanı yeniden başlat": "Reiniciar agente",
+ "Ajan sunucuya bağlanamıyordu; yeniden başlatıldı.": "O agente não alcançava o servidor; foi reiniciado."
 }

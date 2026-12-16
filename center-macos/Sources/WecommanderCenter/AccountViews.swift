@@ -430,7 +430,29 @@ struct AgentCard: View {
                     .accessibilityLabel(L.t("Ajan çalışsın"))
                     .disabled(model.agentBusy || model.agent == nil || model.agent?.state == .notInstalled)
             }
+            // Running is not connected: the server's view of this Mac, and one button to start it again.
+            if model.agent?.running == true {
+                switch model.agentLink {
+                case .connected:
+                    Text(L.t("Sunucuya bağlı")).font(.caption).foregroundStyle(.secondary)
+                case .disconnected:
+                    Text(L.t("Ajan çalışıyor ama sunucuya bağlanamıyor. Birkaç dakika sürerse uygulama onu kendiliğinden yeniden başlatır; beklemeden \"Ajanı yeniden başlat\"a basabilirsin."))
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                case .unknown:
+                    EmptyView()
+                }
+            }
             Text(help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if model.agent != nil && model.agent?.state != .notInstalled {
+                let label = model.agent?.running == true ? L.t("Ajanı yeniden başlat") : L.t("Ajanı başlat")
+                if model.agentLink == .disconnected {
+                    Button(label) { Task { await model.restartAgent() } }
+                        .buttonStyle(.borderedProminent).disabled(model.agentBusy)
+                } else {
+                    Button(label) { Task { await model.restartAgent() } }
+                        .disabled(model.agentBusy)
+                }
+            }
             if model.isEmbedded {
                 // The agent ships with the app: one version, one update button.
                 HStack(spacing: 8) {

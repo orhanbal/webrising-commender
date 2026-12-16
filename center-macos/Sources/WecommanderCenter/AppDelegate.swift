@@ -454,6 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         agentItem.state = model.agent?.running == true ? .on : .off
         agentItem.isEnabled = !model.agentBusy && model.agent != nil && model.agent?.state != .notInstalled
         menu.addItem(agentItem)
+        menu.addItem(item(L.t("Ajanı yeniden başlat"), #selector(menuRestartAgent)))
         menu.addItem(.separator())
         let account = !signedIn ? L.t("Oturum aç…") : model.me?.email.map { L.f("Oturumu kapat ({0})", $0) } ?? L.t("Oturumu kapat")
         menu.addItem(item(account, #selector(menuAccount)))
@@ -502,6 +503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc private func menuAllowNotifications() { Notifier.openSettings() }
     @objc private func menuToggleNotifications() { model.update { $0.notifications.toggle() } }
     @objc private func menuQuit() { NSApp.terminate(nil) }
+    @objc private func menuRestartAgent() { Task { await model.restartAgent() } }
 
     @objc private func menuToggleAgent() {
         if model.agent?.running == true {

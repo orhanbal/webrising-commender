@@ -5,6 +5,34 @@ enum ReleaseNotesData {
 {
  "releases": [
   {
+   "id": "2026-12-16-agent-restart",
+   "date": "2026-12-16",
+   "platforms": [
+    "windows",
+    "macos"
+   ],
+   "items": {
+    "tr": [
+     "Ajanı yeniden başlat: Ayarlar › Bu bilgisayar artık ajanın yalnızca çalışıp çalışmadığını değil, sunucuya bağlı olup olmadığını da gösteriyor; “Ajanı yeniden başlat” / “Ajanı başlat” düğmesi ve menü çubuğu / tepsi menüsünde aynı seçenek var. Ajan çalıştığı hâlde birkaç dakika sunucuya bağlanamazsa (örneğin uykudan sonra) uygulama onu kendiliğinden yeniden başlatır."
+    ],
+    "en": [
+     "Restart the agent: Settings › This computer now shows not only whether the agent runs but whether it is connected to the server, with a “Restart agent” / “Start agent” button and the same option in the menu bar / tray menu. If the agent runs but cannot reach the server for a few minutes (after sleep, for example), the app restarts it by itself."
+    ],
+    "de": [
+     "Agent neu starten: Einstellungen › Dieser Computer zeigt jetzt nicht nur, ob der Agent läuft, sondern auch, ob er mit dem Server verbunden ist – mit der Schaltfläche „Agent neu starten“ / „Agent starten“ und derselben Option im Menüleisten- bzw. Infobereichsmenü. Erreicht der laufende Agent den Server einige Minuten lang nicht (etwa nach dem Ruhezustand), startet die App ihn selbst neu."
+    ],
+    "fr": [
+     "Redémarrer l'agent : Réglages › Cet ordinateur indique désormais non seulement si l'agent tourne, mais aussi s'il est connecté au serveur, avec un bouton « Redémarrer l'agent » / « Démarrer l'agent » et la même option dans le menu de la barre des menus / de la zone de notification. Si l'agent tourne mais n'atteint pas le serveur pendant quelques minutes (après une mise en veille, par exemple), l'app le redémarre d'elle-même."
+    ],
+    "es": [
+     "Reiniciar el agente: Ajustes › Este equipo ahora muestra no solo si el agente se ejecuta, sino si está conectado al servidor, con un botón «Reiniciar agente» / «Iniciar agente» y la misma opción en el menú de la barra de menús / bandeja. Si el agente se ejecuta pero no llega al servidor durante unos minutos (tras la suspensión, por ejemplo), la app lo reinicia sola."
+    ],
+    "pt-BR": [
+     "Reiniciar o agente: Configurações › Este computador agora mostra não só se o agente está em execução, mas se está conectado ao servidor, com um botão “Reiniciar agente” / “Iniciar agente” e a mesma opção no menu da barra de menus / bandeja. Se o agente estiver em execução mas não alcançar o servidor por alguns minutos (depois do repouso, por exemplo), o app o reinicia sozinho."
+    ]
+   }
+  },
+  {
    "id": "2026-12-15-account-gate",
    "date": "2026-12-15",
    "platforms": [

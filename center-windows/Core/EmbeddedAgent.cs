@@ -25,7 +25,7 @@ public sealed class HiddenProcessLauncher : IAgentLauncher
     {
         public bool HasExited { get { try { return process.HasExited; } catch (Exception) { return true; } } }
         public int? ExitCode { get { try { return process.HasExited ? process.ExitCode : null; } catch (Exception) { return null; } } }
-        public void Kill() { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (Exception) { } }
+        public void Kill() { try { if (!process.HasExited) { process.Kill(entireProcessTree: true); process.WaitForExit(3000); } } catch (Exception) { } }
         public void Dispose() => process.Dispose();
     }
 
