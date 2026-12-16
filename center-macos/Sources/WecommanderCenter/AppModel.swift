@@ -114,6 +114,9 @@ final class AppModel: ObservableObject {
     @Published var updatesInFlight = Set<String>()
     /// This Mac's own device id (the embedded agent's agent.json), read once per pairing.
     private var ownDeviceId: String?
+    private var linkWatch = AgentLinkWatch()
+    /// Whether the server sees this Mac's agent connected (not only running).
+    @Published private(set) var agentLink: AgentLinkState = .unknown
     private var lastRemoteReleaseCheck = Date.distantPast
     private var remoteReleaseChecking = false
     var onChange: (() -> Void)?
@@ -810,6 +813,15 @@ extension AppModel {
             break
         }
         agent = embedded.status(keepRunning: settings.agentKeepRunning)
+        // Running but not connected for a few minutes (a dead connection after
+        // sleep or a network change): restarted once, then at most every ten minutes.
+        let linkBefore = linkWatch.state
+        if linkWatch.observe(agentRunning: embedded.running, ownOnline: ownOnline, lastSync: lastSync, now: Date()) {
+            await restartEmbedded()
+            notifier.showPlain("WECOMMANDER", L.t("Ajan sunucuya bağlanamıyordu; yeniden başlatıldı."))
+            agent = embedded.status(keepRunning: settings.agentKeepRunning)
+        }
+        if linkWatch.state != linkBefore { agentLink = linkWatch.state }
         if agentVersion == nil || Date().timeIntervalSince(lastVersionCheck) >= 3600 {
             lastVersionCheck = Date()
             agentVersion = await embedded.version()
@@ -908,6 +920,45 @@ extension AppModel {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return data
+    }
+
+    /// This Mac's `online` in the account's device list (nil: not paired or not listed).
+    private var ownOnline: Bool? {
+        guard isEmbedded, embedded.paired else { return nil }
+        if ownDeviceId == nil, let data = FileManager.default.contents(atPath: embedded.configPath) {
+            // Only the deviceId is taken from agent.json; nothing of it is logged.
+            ownDeviceId = RemoteUpdate.deviceId(agentConfig: data)
+        }
+        guard let id = ownDeviceId else { return nil }
+        return devices.first { $0.id == id }?.online
+    }
+
+    /// "Ajanı yeniden başlat" / "Ajanı başlat" (Ayarlar, the menu bar): stops and starts the agent at once.
+    func restartAgent() async {
+        guard isEmbedded else {
+            // The agent of an earlier install: off and on again through its own control.
+            if agent?.running == true { await setAgentEnabled(false) }
+            await setAgentEnabled(true)
+            return
+        }
+        settings.agentKeepRunning = true
+        saveSettings()
+        if !embedded.paired { await ensurePaired(); return }
+        await restartEmbedded()
+        error = embedded.running ? nil : embedded.lastError
+        agent = embedded.status(keepRunning: true)
+        lastAgentCheck = Date()
+        requestSync()
+        publish()
+    }
+
+    private func restartEmbedded() async {
+        embedded.stop()
+        embedded.resetWatchdog()
+        // The old process gets a moment to close its connection.
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        embedded.start()
+        linkWatch.restarted(now: Date())
     }
 
     fileprivate func setEmbedded(_ on: Bool) {

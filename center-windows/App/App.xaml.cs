@@ -1073,6 +1073,7 @@ public partial class App : Application
         menu.Items.Add(_allowNotifyItem);
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(_agentItem);
+        menu.Items.Add(new MenuFlyoutItem { Text = L.T("Ajanı yeniden başlat"), Command = new RelayCommand(async () => { try { await RestartAgentAsync(); } catch (Exception e) { LogCrash(e); ReportError(e); } }) });
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(_accountItem);
         menu.Items.Add(quitItem);

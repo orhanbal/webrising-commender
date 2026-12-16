@@ -31,6 +31,8 @@ internal sealed class CenterSettings
     private readonly ProgressRing _agentProgress = new() { Width = 14, Height = 14, IsActive = false };
     private readonly ToggleSwitch _agentSwitch = new() { Header = L.T("Ajan çalışsın"), OnContent = L.T("Açık"), OffContent = L.T("Kapalı") };
     private readonly TextBlock _agentHelp = CenterUi.Caption("");
+    private readonly TextBlock _agentLink = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+    private readonly Button _agentRestart = new() { Margin = new Thickness(0, 4, 0, 0) };
     private readonly TextBlock _agentVersion = CenterUi.Caption("");
     private readonly Button _agentUpdate = new() { Margin = new Thickness(0, 4, 0, 0) };
     private readonly ToggleSwitch _autoUpdate = new() { Header = L.T("Otomatik güncelle"), Margin = new Thickness(0, 8, 0, 0) };
@@ -108,8 +110,10 @@ internal sealed class CenterSettings
         state.Children.Add(_agentState);
         state.Children.Add(_agentProgress);
         computer.Children.Add(state);
+        computer.Children.Add(_agentLink);
         computer.Children.Add(_agentSwitch);
         computer.Children.Add(_agentHelp);
+        computer.Children.Add(_agentRestart);
         _agentVersion.Margin = new Thickness(0, 4, 0, 0);
         computer.Children.Add(_agentVersion);
         computer.Children.Add(_agentUpdate);
@@ -131,6 +135,11 @@ internal sealed class CenterSettings
         computer.Children.Add(helper);
         Computer = CenterUi.Card(computer);
         _agentSwitch.Toggled += async (_, _) => await AgentToggledAsync();
+        _agentRestart.Click += async (_, _) =>
+        {
+            try { await CenterUi.RunAsync(Center.RestartAgentAsync); }
+            catch (Exception e) { App.LogCrash(e); }
+        };
         _agentUpdate.Click += (_, _) => Center.UpdateAgent();
         _autoUpdate.Toggled += (_, _) =>
         {
@@ -247,6 +256,22 @@ internal sealed class CenterSettings
         });
         _agentProgress.IsActive = busy;
         _agentSwitch.IsOn = agent?.Running ?? Center.Settings.AgentKeepRunning;
+        // Running is not connected: the server's view of this computer, and one button to start it again.
+        var link = agent is { Running: true } ? Center.AgentLink : AgentLinkState.Unknown;
+        _agentLink.Text = link switch
+        {
+            AgentLinkState.Connected => L.T("Sunucuya bağlı"),
+            AgentLinkState.Disconnected => L.T("Ajan çalışıyor ama sunucuya bağlanamıyor. Birkaç dakika sürerse uygulama onu kendiliğinden yeniden başlatır; beklemeden \"Ajanı yeniden başlat\"a basabilirsin."),
+            _ => "",
+        };
+        _agentLink.Foreground = link == AgentLinkState.Disconnected ? CenterUi.ToneBrush(StatusTone.Warning) : CenterUi.Secondary;
+        _agentLink.Visibility = link == AgentLinkState.Unknown ? Visibility.Collapsed : Visibility.Visible;
+        var canRun = agent is not null && agent.State != AgentRunState.NotInstalled;
+        _agentRestart.Content = agent?.Running == true ? L.T("Ajanı yeniden başlat") : L.T("Ajanı başlat");
+        _agentRestart.Visibility = canRun ? Visibility.Visible : Visibility.Collapsed;
+        _agentRestart.IsEnabled = !busy;
+        if (link == AgentLinkState.Disconnected) _agentRestart.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+        else _agentRestart.ClearValue(FrameworkElement.StyleProperty);
         _agentSwitch.IsEnabled = !busy && agent is not null && agent.State != AgentRunState.NotInstalled;
         _agentHelp.Text = agent switch
         {

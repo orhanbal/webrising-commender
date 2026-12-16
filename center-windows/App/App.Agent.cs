@@ -186,6 +186,17 @@ public partial class App
         }
         var status = _embedded.Status(Settings.AgentKeepRunning);
         if (status != Agent) { Agent = status; changed = true; }
+        // Running but not connected for a few minutes (a dead connection after
+        // sleep or a network change): restarted once, then at most every ten minutes.
+        var linkBefore = _linkWatch.State;
+        if (_linkWatch.Observe(_embedded.Running, OwnDeviceId(), Devices, LastSync is { } synced ? new DateTimeOffset(synced, TimeSpan.Zero) : null, DateTimeOffset.UtcNow))
+        {
+            RestartEmbedded();
+            Toast(L.T("Ajan sunucuya bağlanamıyordu; yeniden başlatıldı."));
+            status = _embedded.Status(Settings.AgentKeepRunning);
+            Agent = status;
+        }
+        if (_linkWatch.State != linkBefore) changed = true;
         if (AgentVersion is null || DateTime.UtcNow - _lastVersionCheck >= TimeSpan.FromHours(1))
         {
             _lastVersionCheck = DateTime.UtcNow;
@@ -258,6 +269,40 @@ public partial class App
         using var response = await Http.SendAsync(request);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadAsStringAsync();
+    }
+
+    private readonly AgentLinkWatch _linkWatch = new();
+
+    /// <summary>Whether the server sees this computer's agent connected (not only running).</summary>
+    public AgentLinkState AgentLink => _linkWatch.State;
+
+    /// <summary>"Ajanı yeniden başlat" / "Başlat" (Ayarlar, the tray menu): stops and starts the agent at once.</summary>
+    public async Task RestartAgentAsync()
+    {
+        if (!Embedded)
+        {
+            // The agent of an earlier install: off and on again through its own control.
+            if (Agent?.Running == true) await SetAgentEnabledAsync(false);
+            await SetAgentEnabledAsync(true);
+            return;
+        }
+        Settings.AgentKeepRunning = true;
+        SaveSettings();
+        if (!_embedded.Paired) { _ = EnsurePairedAsync(); return; }
+        RestartEmbedded();
+        Error = _embedded.Running ? null : _embedded.LastError;
+        Agent = _embedded.Status(true);
+        _lastAgentCheck = DateTime.UtcNow;
+        RequestSync();
+        Publish();
+    }
+
+    private void RestartEmbedded()
+    {
+        _embedded.Stop();
+        _embedded.ResetWatchdog();
+        _embedded.Start();
+        _linkWatch.Restarted(DateTimeOffset.UtcNow);
     }
 
     private void SetEmbeddedEnabled(bool on)
