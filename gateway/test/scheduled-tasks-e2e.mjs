@@ -143,10 +143,11 @@ try {
   const soon = (s) => new Date(Date.now() + s * 1000).toISOString();
   const once = (await call(owner, "POST", "/api/scheduled-tasks", { ...body, name: "Once", command: "echo once",
     schedule: { kind: "once", at: soon(1) } })).body.item;
+  let onceRuns = [];
   const onceRun = await until("once run", async () => {
-    const runs = (await call(viewer, "GET", `/api/scheduled-tasks/${once.id}/runs`)).body.items;
-    return runs?.find((r) => r.status === "succeeded");
-  });
+    onceRuns = (await call(viewer, "GET", `/api/scheduled-tasks/${once.id}/runs`)).body.items ?? [];
+    return onceRuns.find((r) => r.status === "succeeded");
+  }).catch((error) => { throw new Error(`${error.message}: ${JSON.stringify(onceRuns)}`); });
   assert.equal(onceRun.exitCode, 0);
   assert.equal(onceRun.runner, "agent");
   assert.equal(onceRun.trigger, "schedule");
