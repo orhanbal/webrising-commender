@@ -257,9 +257,10 @@ jobs:
       MAIL_DELIVERY_INTERVAL_MS: 250
       MAIL_DELIVERY_BATCH: 20
       TRUST_EXPIRY_INTERVAL_MS: 500
-      # The scheduled-tasks test waits up to 20 s for a due task to run; the
-      # default 30 s scheduler tick made it pass or fail by when it started.
-      SCHEDULED_TASKS_INTERVAL_MS: 1000
+      # scheduled-tasks-e2e starts its own gateway on the same database. A
+      # scheduler here would race it for the due runs and close them as
+      # device_offline (its fake agent is connected to the other gateway).
+      SCHEDULED_TASKS_DISABLED: "true"
       # The fake SSH connectors below count the calls they answer; the alert
       # sampler's own once-a-minute reads would land between them. Alerts are
       # tested with a real agent in the agent-e2e job.
