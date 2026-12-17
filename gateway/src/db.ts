@@ -1165,6 +1165,9 @@ export async function migrate() {
     create index if not exists endpoint_results_check_idx on endpoint_results(check_id,at desc);
     create index if not exists endpoint_results_at_idx on endpoint_results(at);
     alter table alert_events add column if not exists endpoint_check_id uuid;
+    -- "Yapay zekâma bırak" in the apps: the person handed this alert to their AI (alerts_list ai_requested, MCP prompt fix_alerts).
+    alter table alert_events add column if not exists ai_requested_at timestamptz;
+    alter table alert_events add column if not exists ai_requested_by text;
     alter table alert_events drop constraint if exists alert_events_check;
     alter table alert_events drop constraint if exists alert_events_target_check;
     alter table alert_events add constraint alert_events_target_check

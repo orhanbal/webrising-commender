@@ -596,6 +596,13 @@ extension GatewayClient {
         return try decode(ServerAlert.self, json)
     }
 
+    /// "Yapay zekâma bırak": marks the alert for the person's AI over MCP (alerts_list ai_requested) and acknowledges it. 409 already_resolved.
+    public func handAlertToAI(token: String, id: String) async throws -> ServerAlert {
+        let uuid = try Self.alertUUID(id)
+        let json = try await sendJSON("POST", "/api/alerts/\(uuid)/ai-request", token: token, body: [:])
+        return try decode(ServerAlert.self, json)
+    }
+
     public func serverAlertSettings(token: String) async throws -> ServerAlertSettings {
         let json = try await sendJSON("GET", "/api/alert-settings", token: token, body: nil)
         return try decode(ServerAlertSettings.self, json)

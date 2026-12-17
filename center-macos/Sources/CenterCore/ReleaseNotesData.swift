@@ -5,6 +5,34 @@ enum ReleaseNotesData {
 {
  "releases": [
   {
+   "id": "2026-12-17-alert-fix-in-app",
+   "date": "2026-12-17",
+   "platforms": [
+    "windows",
+    "macos"
+   ],
+   "items": {
+    "tr": [
+     "“Çöz” artık uygulamanın dışına çıkmıyor: bellek veya işlemci yüksekse en çok kaynak kullanan programları gösterip seçtiğini kapatıyor; çevrimdışı uyarısında bu bilgisayarsa ajanı yeniden başlatıyor, başka bir cihazsa orada ne yapacağını adım adım gösteriyor. Diğer uyarılar “Yapay zekâma bırak” ile WECOMMANDER'a bağlı yapay zekâna bırakılıyor: yapay zekâ uygulamanda “WECOMMANDER uyarılarını çöz” demen yeterli; önerisi Onaylar'a gelir."
+    ],
+    "en": [
+     "“Fix” no longer leaves the app: for high memory or CPU it lists the busiest programs and closes the one you pick; for an offline alert it restarts this computer's agent, or shows step by step what to do on another device. Other alerts go to your AI connected to WECOMMANDER with “Hand to my AI”: just say “Fix my WECOMMANDER alerts” in your AI app; its proposal comes to Approvals."
+    ],
+    "de": [
+     "„Beheben“ verlässt die App nicht mehr: Bei hoher Speicher- oder CPU-Last zeigt es die Programme mit dem höchsten Verbrauch und schließt das gewählte; bei einer Offline-Warnung startet es den Agent dieses Computers neu oder zeigt Schritt für Schritt, was auf einem anderen Gerät zu tun ist. Andere Warnungen übergibst du mit „Meiner KI übergeben“ deiner mit WECOMMANDER verbundenen KI: Sag in deiner KI-App einfach „Löse meine WECOMMANDER-Warnungen“; ihr Vorschlag kommt zu Freigaben."
+    ],
+    "fr": [
+     "« Résoudre » ne sort plus de l'application : en cas de mémoire ou de processeur élevés, il liste les programmes les plus gourmands et ferme celui que tu choisis ; pour une alerte hors ligne, il redémarre l'agent de cet ordinateur ou montre étape par étape quoi faire sur un autre appareil. Les autres alertes sont confiées à ton IA connectée à WECOMMANDER avec « Confier à mon IA » : dis simplement « Résous mes alertes WECOMMANDER » dans ton application d'IA ; sa proposition arrive dans Approbations."
+    ],
+    "es": [
+     "“Resolver” ya no sale de la app: con memoria o CPU altas muestra los programas que más consumen y cierra el que elijas; en una alerta sin conexión reinicia el agente de este equipo o muestra paso a paso qué hacer en otro dispositivo. Las demás alertas se dejan a tu IA conectada a WECOMMANDER con “Dejar a mi IA”: basta con decir “Resuelve mis alertas de WECOMMANDER” en tu app de IA; su propuesta llega a Aprobaciones."
+    ],
+    "pt-BR": [
+     "“Resolver” não sai mais do app: com memória ou CPU altas, mostra os programas que mais consomem e fecha o que você escolher; num alerta offline, reinicia o agente deste computador ou mostra passo a passo o que fazer em outro dispositivo. Os demais alertas vão para a sua IA conectada ao WECOMMANDER com “Entregar à minha IA”: basta dizer “Resolva meus alertas do WECOMMANDER” no seu app de IA; a proposta chega em Aprovações."
+    ]
+   }
+  },
+  {
    "id": "2026-12-16-agent-restart",
    "date": "2026-12-16",
    "platforms": [

@@ -922,6 +922,15 @@ extension AppModel {
         return data
     }
 
+    /// Whether a device is this Mac (its embedded agent's device id).
+    func isThisComputer(_ deviceId: String?) -> Bool {
+        guard let deviceId, !deviceId.isEmpty, isEmbedded, embedded.paired else { return false }
+        if ownDeviceId == nil, let data = FileManager.default.contents(atPath: embedded.configPath) {
+            ownDeviceId = RemoteUpdate.deviceId(agentConfig: data)
+        }
+        return ownDeviceId?.lowercased() == deviceId.lowercased()
+    }
+
     /// This Mac's `online` in the account's device list (nil: not paired or not listed).
     private var ownOnline: Bool? {
         guard isEmbedded, embedded.paired else { return nil }

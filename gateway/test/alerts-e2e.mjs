@@ -125,7 +125,7 @@ try {
   const list = await ok("/api/alerts?state=open");
   const event = list.items.find((i) => i.deviceId === deviceId && i.rule === "disk_full");
   assert.ok(event, `disk_full open after one round: ${JSON.stringify(list).slice(0, 600)}`);
-  assert.deepEqual(Object.keys(event).sort(), ["acknowledgedAt", "acknowledgedBy", "deviceId", "endpointCheckId", "id", "message",
+  assert.deepEqual(Object.keys(event).sort(), ["acknowledgedAt", "acknowledgedBy", "aiRequestedAt", "aiRequestedBy", "deviceId", "endpointCheckId", "id", "message",
     "openedAt", "resolvedAt", "rule", "severity", "sshTargetId", "state", "subject", "targetName", "updatedAt", "value"]);
   assert.equal(event.endpointCheckId, null);
   assert.equal(event.state, "open");
@@ -164,6 +164,14 @@ try {
   assert.ok(acked.acknowledgedAt && acked.acknowledgedBy);
   assert.equal((await ok(`/api/alerts/${event.id}`)).state, "acknowledged");
   console.log("alerts-e2e: viewer acknowledged it; viewer refused for rules and mutes");
+
+  // "Yapay zekâma bırak": the alert is marked for the person's AI, which finds it over MCP.
+  const handed = await ok(`/api/alerts/${event.id}/ai-request`, { method: "POST", headers: viewer });
+  assert.ok(handed.aiRequestedAt && handed.aiRequestedBy);
+  const forAi = await mcp("alerts_list", { ai_requested: true });
+  assert.ok(forAi.items.some((a) => a.id === event.id && a.aiRequestedAt), JSON.stringify(forAi).slice(0, 400));
+  assert.ok(forAi.items.every((a) => a.aiRequestedAt && a.state !== "resolved"));
+  console.log("alerts-e2e: alert handed to the AI is listed by alerts_list ai_requested");
 
   // 5b. Incident context (P5a): the alert's bundle over REST (a viewer, as the
   // apps' Ayrıntılar), the device's over MCP; machine text that tries to look

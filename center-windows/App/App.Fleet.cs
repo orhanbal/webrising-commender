@@ -158,6 +158,10 @@ public partial class App
     private DateTime _ownDeviceIdReadAt = DateTime.MinValue;
     private string? _releaseCheckRequestedFor;
 
+    /// <summary>Whether a device is this computer (its embedded agent's device id).</summary>
+    public bool IsThisComputer(string? deviceId) =>
+        !string.IsNullOrEmpty(deviceId) && string.Equals(OwnDeviceId(), deviceId, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The embedded agent's device id; only that field of agent.json is read (never its keys).</summary>
     private string? OwnDeviceId()
     {
