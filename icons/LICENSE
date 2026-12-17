@@ -35,3 +35,6 @@ icons/brands/Linux.svg (the os-linux icon, Tux) comes from Simple Icons
 Operating system logos are shown only to say which system a device runs.
 icons/brands/LinuxLight.svg and icons/brands/LinuxAccent.svg are parts of that
 same drawing (belly and eyes; beak and feet), separated to colour it.
+icons/brands/Apple.svg (the os-apple-logo icon) comes from the same Simple Icons
+release, under CC0 1.0. icons/brands/Windows11.svg (the os-windows-logo icon) is
+the Windows 11 logo's four panes, drawn for this project.

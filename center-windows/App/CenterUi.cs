@@ -35,7 +35,13 @@ internal static class CenterUi
         var layers = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var icon = Math.Round(size * 0.55);
         foreach (var layer in AgentDevices.PlatformLogo(platform) ?? [new LogoLayer(fallback, false, 0xFFFFFFFF)])
-            layers.Children.Add(Icons.Make(layer.Icon, layer.Bold, icon, Argb(layer.Argb)));
+            layers.Children.Add(Icons.Make(layer.Icon, layer.Bold, icon, layer.ArgbEnd is uint end
+                ? new LinearGradientBrush
+                {
+                    StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1),
+                    GradientStops = { new GradientStop { Color = Argb(layer.Argb).Color, Offset = 0 }, new GradientStop { Color = Argb(end).Color, Offset = 1 } },
+                }
+                : Argb(layer.Argb)));
         return new Border
         {
             Width = size, Height = size,

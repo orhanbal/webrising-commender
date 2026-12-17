@@ -412,7 +412,8 @@ struct DeviceLogo: View {
         ZStack {
             ForEach(Array(layers.enumerated()), id: \.offset) { _, layer in
                 WCIcon(layer.icon, active: layer.bold, size: (size * 0.55).rounded())
-                    .foregroundStyle(Self.color(layer.rgb))
+                    .foregroundStyle(LinearGradient(colors: [Self.color(layer.rgb), Self.color(layer.rgbEnd ?? layer.rgb)],
+                                                    startPoint: .topLeading, endPoint: .bottomTrailing))
             }
         }
         .frame(width: size, height: size)

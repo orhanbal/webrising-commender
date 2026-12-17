@@ -48,13 +48,13 @@ public static class AgentDevices
 
     /// <summary>
     /// A device's operating system logo as coloured layers, drawn in order on
-    /// <see cref="LogoTile"/>: Windows in its blue, Apple in white, Tux in black,
-    /// white and yellow. Null when the platform is unknown (a generic glyph instead).
+    /// <see cref="LogoTile"/>: Windows 11's four panes in their light-to-deep blue,
+    /// Apple in white, Tux in black, white and yellow. Null when the platform is unknown (a generic glyph instead).
     /// </summary>
     public static IReadOnlyList<LogoLayer>? PlatformLogo(string? platform) => PlatformIcon(platform) switch
     {
-        IconName.OsWindows => [new(IconName.OsWindows, true, 0xFF00A4EF)],
-        IconName.OsApple => [new(IconName.OsApple, true, 0xFFFFFFFF)],
+        IconName.OsWindows => [new(IconName.OsWindowsLogo, false, 0xFF7CDCFF, 0xFF0A9BFF)],
+        IconName.OsApple => [new(IconName.OsAppleLogo, false, 0xFFFFFFFF)],
         IconName.OsLinux => [new(IconName.OsLinux, false, 0xFF000000), new(IconName.OsLinuxLight, false, 0xFFFFFFFF),
             new(IconName.OsLinuxAccent, false, 0xFFF5BD0C)],
         _ => null,
@@ -86,5 +86,8 @@ public static class AgentDevices
             .Select(d => $"{d.Id}:{d.Name}:{d.Hostname}:{d.Platform}:{d.Online}:{d.AgentVersion}:{d.UpdateAvailable}:{d.UpdateRequestedAt}:{d.Update?.Stage}:{d.Update?.Percent}:{d.Update?.Message}:{d.SupersededBy}:{d.UpdateOffline}:{d.AppStore}:{d.LastSeenAt}"));
 }
 
-/// <summary>One layer of a logo: the icon, its Bold variant or not, and its colour (ARGB).</summary>
-public sealed record LogoLayer(IconName Icon, bool Bold, uint Argb);
+/// <summary>
+/// One layer of a logo: the icon, its Bold variant or not, and its colour (ARGB);
+/// with <paramref name="ArgbEnd"/>, a gradient from the top left to the bottom right.
+/// </summary>
+public sealed record LogoLayer(IconName Icon, bool Bold, uint Argb, uint? ArgbEnd = null);
