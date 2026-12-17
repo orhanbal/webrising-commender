@@ -479,7 +479,11 @@ public sealed partial class ServersWindow
             var card = new Grid { ColumnSpacing = 12 };
             card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            card.Children.Add(Icons.Make(d.Here ? IconName.Monitor : IconName.Server, size: 28, foreground: CenterUi.Secondary));
+            // The operating system's own logo (Windows in its blue); a generic one when the platform is unknown.
+            var logo = AgentDevices.PlatformIcon(d.Device.Platform);
+            card.Children.Add(Icons.Make(logo ?? (d.Here ? IconName.Monitor : IconName.Server), size: 28,
+                foreground: logo == IconName.OsWindows ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0, 120, 212))
+                    : logo is null ? CenterUi.Secondary : null));
             var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(new TextBlock { Text = d.Device.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
             var platform = AgentDevices.PlatformName(d.Device.Platform);

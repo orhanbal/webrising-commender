@@ -7,7 +7,7 @@
       "react-dom": "18.3.1"
     }
   },
-  "note": "Our name -> Iconsax component name (iconsax-react). rotate: degrees about the centre; bold: another Iconsax icon for the Bold variant. After a change: python3 scripts/gen-icons.py --fetch && python3 scripts/gen-icons.py",
+  "note": "Our name -> Iconsax component name (iconsax-react). rotate: degrees about the centre; bold: another Iconsax icon for the Bold variant. After a change: python3 scripts/gen-icons.py --fetch && python3 scripts/gen-icons.py brand: a logo Iconsax does not have, kept as one filled SVG in icons/brands (os-linux: Tux from Simple Icons, CC0).",
   "icons": {
     "activity": {
       "iconsax": "Activity"
@@ -148,6 +148,15 @@
     },
     "open-window": {
       "iconsax": "ExportSquare"
+    },
+    "os-apple": {
+      "iconsax": "Apple"
+    },
+    "os-linux": {
+      "brand": "Linux"
+    },
+    "os-windows": {
+      "iconsax": "Windows"
     },
     "play": {
       "iconsax": "Play"

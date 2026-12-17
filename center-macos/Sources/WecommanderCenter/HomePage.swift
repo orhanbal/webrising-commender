@@ -185,7 +185,8 @@ struct HomePage: View {
                 cpuPercent: device.online ? health?.cpuPercent : nil,
                 lastSeen: device.lastSeenAt.flatMap { GatewayDates.parse($0) }, now: now)
             let platform = AgentDevices.platformName(device.platform)
-            out.append(DeviceTile(id: device.id, name: device.name, note: platform, icon: .monitor, state: state))
+            out.append(DeviceTile(id: device.id, name: device.name, note: platform,
+                                  icon: AgentDevices.platformIcon(device.platform) ?? .monitor, state: state))
         }
         // Saved SSH servers shared through a computer, as İzleme lists them.
         for card in fleet.cards where card.item.isSSH {
@@ -331,6 +332,15 @@ struct DeviceTileView: View {
         }
     }
 
+    /// An operating system's logo in its own colour (Windows blue; Apple and Tux in the text colour).
+    private var logoTint: Color {
+        switch icon {
+        case .osWindows: return Color(red: 0, green: 120 / 255, blue: 212 / 255)
+        case .osApple, .osLinux: return .primary
+        default: return .accentColor
+        }
+    }
+
     private var stateIcon: WCIconName {
         switch state.level {
         case .good: return .check
@@ -344,9 +354,9 @@ struct DeviceTileView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 WCIcon(icon, size: 20)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(logoTint)
                     .frame(width: 38, height: 38)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                    .background(logoTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(name).font(.body.weight(.semibold)).lineLimit(1)

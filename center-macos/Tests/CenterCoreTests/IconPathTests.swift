@@ -14,7 +14,10 @@ final class IconPathTests: XCTestCase {
                 XCTAssertLessThanOrEqual(box.maxX, IconPath.box + 0.5, "\(name)")
                 XCTAssertLessThanOrEqual(box.maxY, IconPath.box + 0.5, "\(name)")
             }
-            XCTAssertNotEqual(IconData.path(name, active: false), IconData.path(name, active: true), "\(name)")
+            // A logo from icons/brands is one drawing for both variants.
+            if name != .osLinux {
+                XCTAssertNotEqual(IconData.path(name, active: false), IconData.path(name, active: true), "\(name)")
+            }
         }
     }
 

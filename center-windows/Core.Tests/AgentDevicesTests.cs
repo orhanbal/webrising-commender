@@ -40,6 +40,10 @@ public class AgentDevicesTests
         Assert.Equal("macOS", AgentDevices.PlatformName("darwin"));
         Assert.Equal("Windows", AgentDevices.PlatformName("windows"));
         Assert.Equal("freebsd", AgentDevices.PlatformName("freebsd"));
+        Assert.Equal(IconName.OsWindows, AgentDevices.PlatformIcon("windows"));
+        Assert.Equal(IconName.OsApple, AgentDevices.PlatformIcon("darwin"));
+        Assert.Equal(IconName.OsLinux, AgentDevices.PlatformIcon("linux"));
+        Assert.Null(AgentDevices.PlatformIcon("freebsd"));
         Assert.Equal("web-01.example.com", AgentDevices.Address(D("1", "web", "linux", true, " web-01.example.com ")));
         Assert.Equal("Ubuntu Server", AgentDevices.Address(D("1", "Ubuntu Server", "linux", true)));
     }
