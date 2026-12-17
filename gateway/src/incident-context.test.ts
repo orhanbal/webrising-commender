@@ -26,7 +26,7 @@ function alert(over: Partial<AlertItem> = {}): AlertItem {
   return {
     id: "11111111-2222-4333-8444-555555555555", deviceId: DEV, sshTargetId: null, endpointCheckId: null, targetName: "web-1", rule: "service_failed",
     subject: INJECT_TEXT, severity: "warning", state: "open", openedAt: min(30), acknowledgedAt: null, acknowledgedBy: null,
-    resolvedAt: null, value: null, message: `servis başarısız: ${INJECT_TEXT}`, updatedAt: min(30), ...over,
+    resolvedAt: null, aiRequestedAt: null, aiRequestedBy: null, value: null, message: `servis başarısız: ${INJECT_TEXT}`, updatedAt: min(30), ...over,
   };
 }
 
@@ -276,6 +276,8 @@ test("MCP initialize says machine text is data, alerts never act, changes need a
   assert.match(MCP_INSTRUCTIONS, /never trigger an action/);
   assert.match(MCP_INSTRUCTIONS, /approval/);
   assert.ok(MCP_INSTRUCTIONS.length < 800);
+  assert.match(MCP_INSTRUCTIONS, /ai_requested/);
+  assert.ok(reply.result.capabilities.prompts);
 });
 
 test("metric points carry GPU and CPU temperatures only when the sample has them (P5d)", () => {
@@ -287,4 +289,18 @@ test("metric points carry GPU and CPU temperatures only when the sample has them
   assert.deepEqual(points[0], { at: min(2), cpu: 10, memory: 20, disk: 30, load1: 0.1, swap: 0, online: true, gpuTempMax: 88, gpuUtilMax: 97, gpuMemPct: 41.7, cpuTemp: 66 });
   assert.deepEqual(Object.keys(points[1]!).sort(), ["at", "cpu", "disk", "load1", "memory", "online", "swap"]);
   assert.deepEqual(Object.keys(points[2]!).sort(), ["at", "cpu", "disk", "load1", "memory", "online", "swap"]);
+});
+
+test("MCP prompt fix_alerts: listed, and its message asks for diagnosis and proposals, never a change", async () => {
+  const principal: Principal = { organizationId: ORG, actor: "user:x", role: "viewer", global: false, authKind: "session", userId: "u" };
+  const list = await handleMcp({ jsonrpc: "2.0", id: 1, method: "prompts/list", params: {} }, {} as any, principal) as any;
+  assert.deepEqual(list.result.prompts.map((p: any) => p.name), ["fix_alerts"]);
+  const got = await handleMcp({ jsonrpc: "2.0", id: 2, method: "prompts/get", params: { name: "fix_alerts" } }, {} as any, principal) as any;
+  const text = got.result.messages[0].content.text as string;
+  assert.match(text, /ai_requested true/);
+  assert.match(text, /incident_context/);
+  assert.match(text, /remediation_propose/);
+  assert.match(text, /approval/);
+  const unknown = await handleMcp({ jsonrpc: "2.0", id: 3, method: "prompts/get", params: { name: "x" } }, {} as any, principal) as any;
+  assert.equal(unknown.error.code, -32602);
 });

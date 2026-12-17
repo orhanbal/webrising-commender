@@ -16,7 +16,7 @@ const DEVICE_A = "44444444-4444-4444-8444-444444444444";
 const CHECK_A = "88888888-8888-4888-8888-888888888888";
 const CHECK_MUTE = "99999999-9999-4999-8999-999999999999";
 
-type Event = { id: string; organization_id: string; device_id: string | null; ssh_target_id: string | null; state: string; rule: string };
+type Event = { id: string; organization_id: string; device_id: string | null; ssh_target_id: string | null; state: string; rule: string; ai_requested_at?: string | null; ai_requested_by?: string | null };
 
 /** An in-memory alert_events table that honours the workspace and id filters the routes send. */
 function fakeDb() {
@@ -26,7 +26,7 @@ function fakeDb() {
     { id: EVENT_B, organization_id: ORG_B, device_id: "55555555-5555-4555-8555-555555555555", ssh_target_id: null, state: "open", rule: "offline" },
   ];
   const queries: Array<{ text: string; values: unknown[] }> = [];
-  const row = (e: Event) => ({ ...e, target_name: "dev", subject: "", severity: "critical", opened_at: "2026-12-12T10:00:00Z",
+  const row = (e: Event) => ({ ai_requested_at: null, ai_requested_by: null, ...e, target_name: "dev", subject: "", severity: "critical", opened_at: "2026-12-12T10:00:00Z",
     acknowledged_at: null, acknowledged_by: null, resolved_at: null, value: 93, message: "disk %93 dolu (/)", updated_at: "2026-12-12T10:00:00Z" });
   const query = async (text: string, values: unknown[] = []) => {
     queries.push({ text, values });
@@ -37,10 +37,19 @@ function fakeDb() {
       e.state = "acknowledged";
       return { rows: [{ id: e.id }], rowCount: 1 };
     }
+    if (/update alert_events e set ai_requested_at=now\(\)/.test(text)) {
+      const e = events.find((x) => x.id === values[0] && x.organization_id === values[1] && x.state !== "resolved");
+      if (!e) return { rows: [], rowCount: 0 };
+      e.ai_requested_at = "2026-12-12T10:02:00Z";
+      e.ai_requested_by = String(values[2]);
+      if (e.state === "open") e.state = "acknowledged";
+      return { rows: [{ id: e.id }], rowCount: 1 };
+    }
     if (/from alert_events e/.test(text)) {
       let rows = events.filter((e) => e.organization_id === values[0]);
       if (/and e\.id=\$3/.test(text)) rows = rows.filter((e) => e.id === values[2]);
       else if (values[2] !== "all") rows = rows.filter((e) => e.state !== "resolved");
+      if (values[5] === true) rows = rows.filter((e) => e.ai_requested_at && e.state !== "resolved");
       return { rows: rows.map(row), rowCount: rows.length };
     }
     if (/from devices where id=\$1 and organization_id=\$2/.test(text)) {
@@ -90,12 +99,12 @@ test("viewers read alerts of their own workspace only", async () => {
   assert.equal(list.status, 200);
   assert.deepEqual(list.body.items.map((i: any) => i.id), [EVENT_A]);
   assert.equal(list.body.observedAt, "2026-12-12T10:01:00.000Z");
-  assert.deepEqual(Object.keys(list.body.items[0]).sort(), ["acknowledgedAt", "acknowledgedBy", "deviceId", "endpointCheckId", "id", "message",
+  assert.deepEqual(Object.keys(list.body.items[0]).sort(), ["acknowledgedAt", "acknowledgedBy", "aiRequestedAt", "aiRequestedBy", "deviceId", "endpointCheckId", "id", "message",
     "openedAt", "resolvedAt", "rule", "severity", "sshTargetId", "state", "subject", "targetName", "updatedAt", "value"]);
   const all = await call("GET", "/api/alerts?state=all&limit=10&since=2026-12-12T09:00:00Z", principal("viewer"));
   assert.deepEqual(all.body.items.map((i: any) => i.id).sort(), [EVENT_A, RESOLVED_A]);
   const q = all.db.queries.find((x) => /from alert_events e/.test(x.text))!;
-  assert.deepEqual(q.values, [ORG_A, "77777777-7777-4777-8777-777777777777", "all", "2026-12-12T09:00:00Z", 10]);
+  assert.deepEqual(q.values, [ORG_A, "77777777-7777-4777-8777-777777777777", "all", "2026-12-12T09:00:00Z", 10, null]);
   assert.equal((await call("GET", "/api/alerts?state=bogus", principal("viewer"))).status, 400);
   assert.equal((await call("GET", "/api/alerts?limit=501", principal("viewer"))).status, 400);
   assert.equal((await call("GET", `/api/alerts/${EVENT_A}`, principal("viewer"))).status, 200);
@@ -122,6 +131,23 @@ test("a viewer may acknowledge (audited, idempotent); a resolved alert answers 4
   const resolved = await call("POST", `/api/alerts/${RESOLVED_A}/acknowledge`, principal("viewer"), undefined, db);
   assert.equal(resolved.status, 409);
   assert.equal(resolved.body.error, "already_resolved");
+});
+
+test("handing an alert to the AI marks and acknowledges it (audited); ai_requested lists only those", async () => {
+  const db = fakeDb();
+  assert.equal((await call("GET", "/api/alerts?ai_requested=true", principal("viewer"), undefined, db)).body.items.length, 0);
+  const handed = await call("POST", `/api/alerts/${EVENT_A}/ai-request`, principal("viewer"), undefined, db);
+  assert.equal(handed.status, 200);
+  assert.equal(handed.body.state, "acknowledged");
+  assert.equal(handed.body.aiRequestedAt, "2026-12-12T10:02:00.000Z");
+  assert.equal(handed.body.aiRequestedBy, "viewer@example.test");
+  assert.deepEqual(handed.audits, ["alerts.ai_request:success"]);
+  const listed = await call("GET", "/api/alerts?ai_requested=true", principal("viewer"), undefined, db);
+  assert.deepEqual(listed.body.items.map((i: any) => i.id), [EVENT_A]);
+  assert.equal((await call("GET", "/api/alerts?ai_requested=maybe", principal("viewer"))).status, 400);
+  assert.equal((await call("POST", `/api/alerts/${RESOLVED_A}/ai-request`, principal("viewer"))).status, 409);
+  assert.equal((await call("POST", `/api/alerts/${EVENT_A}/ai-request`, principal("owner", ORG_B))).status, 404);
+  assert.ok(centerMayUseAlerts("POST", `/api/alerts/${EVENT_A}/ai-request`));
 });
 
 test("rules and mutes need admin; preferences are the caller's own; the sample round is control-only", async () => {

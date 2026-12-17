@@ -23,19 +23,31 @@ public class AlertFixTests
         Assert.Equal(AlertFixKind.Ai, AlertFix.For(Alert("service_failed"), "linux"));
         Assert.Equal(AlertFixKind.RestartContainer, AlertFix.For(Alert("container_down", "web-1"), "linux"));
         Assert.Equal(AlertFixKind.Ai, AlertFix.For(Alert("container_down", "-rm"), "linux"));
-        Assert.Equal(AlertFixKind.Ai, AlertFix.For(Alert("cpu_high"), "windows"));
+        Assert.Equal(AlertFixKind.Processes, AlertFix.For(Alert("cpu_high"), "windows"));
+        Assert.Equal(AlertFixKind.Processes, AlertFix.For(Alert("memory_high"), "macos"));
+        Assert.Equal(AlertFixKind.Ai, AlertFix.For(Alert("memory_high", device: null, ssh: "ssh-1"), "linux"));
+        Assert.Equal(AlertFixKind.Offline, AlertFix.For(Alert("offline"), "macos"));
+        Assert.Equal(AlertFixKind.Ai, AlertFix.For(Alert("zombies"), "linux"));
     }
 
     [Fact]
-    public void TheAiRequestNamesTheAlertAndAsksForAProposalNotAChange()
+    public void TheBusiestProgramsForTheAlert()
     {
-        var prompt = AlertFix.AiPrompt(Alert("disk_full"));
-        Assert.Contains("a1", prompt);
-        Assert.Contains("d1", prompt);
-        Assert.Contains("incident_context", prompt);
-        Assert.Contains("remediation_propose", prompt);
-        Assert.StartsWith("https://claude.ai/new?q=", AlertFix.ClaudeUri(prompt).AbsoluteUri);
-        Assert.DoesNotContain(" ", AlertFix.ClaudeUri(prompt).AbsoluteUri);
+        DeviceProcess P(long pid, double cpu, ulong mem, long? start = 100) => new(pid, "p" + pid, null, cpu, mem, null, start);
+        var items = new[] { P(10, 5, 900), P(11, 80, 100), P(12, 40, 500), P(1, 99, 999), P(13, 90, 950, null) };
+        Assert.Equal([11L, 12, 10], AlertFix.BusiestProcesses(Alert("cpu_high"), items).Select(p => p.Pid));
+        Assert.Equal([10L, 12, 11], AlertFix.BusiestProcesses(Alert("memory_high"), items).Select(p => p.Pid));
+        Assert.Single(AlertFix.BusiestProcesses(Alert("memory_high"), items, 1));
+    }
+
+    [Fact]
+    public void AnOfflineDeviceGetsStepsForItsPlatform()
+    {
+        Assert.Contains(AlertFix.OfflineSteps("linux"), s => s.Contains("systemctl restart webrising-commender"));
+        Assert.Contains(AlertFix.OfflineSteps("windows"), s => s.Contains("Ajanı yeniden başlat"));
+        Assert.DoesNotContain(AlertFix.OfflineSteps("macos"), s => s.Contains("systemctl"));
+        Assert.Contains("ajanı", AlertFix.Explain(AlertFixKind.Offline, Alert("offline"), own: true));
+        Assert.Contains("yapay zekân", AlertFix.Explain(AlertFixKind.Ai, Alert("zombies")));
     }
 
     [Fact]

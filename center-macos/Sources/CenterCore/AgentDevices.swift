@@ -23,6 +23,16 @@ public enum AgentDevices {
             }
     }
 
+    /// The logo of a device's operating system (Windows, Apple, Linux's Tux); nil when unknown.
+    public static func platformIcon(_ platform: String?) -> WCIconName? {
+        switch platformName(platform) {
+        case "Windows": return .osWindows
+        case "macOS": return .osApple
+        case "Linux": return .osLinux
+        default: return nil
+        }
+    }
+
     public static func platformName(_ platform: String?) -> String {
         let p = (platform ?? "").lowercased()
         // "darwin" contains "win": macOS is checked first.

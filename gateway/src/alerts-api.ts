@@ -11,6 +11,7 @@
 // GET  /api/alerts?state=open|all&since=ISO&limit=   (viewer)
 // GET  /api/alerts/:id                                (viewer)
 // POST /api/alerts/:id/acknowledge                    (viewer)
+// POST /api/alerts/:id/ai-request                     (viewer: hand it to the person's AI over MCP; also acknowledges)
 // GET  /api/alert-settings                            (viewer)
 // PUT  /api/alert-settings/rules                      (admin)
 // POST /api/alert-settings/mutes                      (admin)
@@ -42,13 +43,14 @@ export type AlertsContext = {
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const alertPath = new RegExp(`^/api/alerts/(${UUID})$`, "i");
 const ackPath = new RegExp(`^/api/alerts/(${UUID})/acknowledge$`, "i");
+const aiPath = new RegExp(`^/api/alerts/(${UUID})/ai-request$`, "i");
 const mutePath = new RegExp(`^/api/alert-settings/mutes/(${UUID})$`, "i");
 
 /** Routes a Management Center (app) token may reach (center-link.ts). */
 export function centerMayUseAlerts(method: string, pathname: string) {
   if (method === "GET" && (pathname === "/api/alerts" || pathname === "/api/alert-settings")) return true;
   if (method === "GET" && alertPath.test(pathname)) return true;
-  if (method === "POST" && ackPath.test(pathname)) return true;
+  if (method === "POST" && (ackPath.test(pathname) || aiPath.test(pathname))) return true;
   if (method === "PUT" && (pathname === "/api/alert-settings/rules" || pathname === "/api/alert-settings/preferences")) return true;
   if (method === "POST" && pathname === "/api/alert-settings/mutes") return true;
   if (method === "DELETE" && mutePath.test(pathname)) return true;
@@ -70,6 +72,9 @@ export type AlertItem = {
   acknowledgedAt: string | null;
   acknowledgedBy: string | null;
   resolvedAt: string | null;
+  /** The person handed this alert to their AI (apps' "Yapay zekâma bırak"); the AI finds it with ai_requested. */
+  aiRequestedAt: string | null;
+  aiRequestedBy: string | null;
   value: number | null;
   message: string;
   updatedAt: string;
@@ -92,6 +97,8 @@ function toItem(r: any): AlertItem {
     acknowledgedAt: iso(r.acknowledged_at),
     acknowledgedBy: r.acknowledged_by ?? null,
     resolvedAt: iso(r.resolved_at),
+    aiRequestedAt: iso(r.ai_requested_at),
+    aiRequestedBy: r.ai_requested_by ?? null,
     value: r.value === null || r.value === undefined ? null : Number(r.value),
     message: r.message ?? "",
     updatedAt: iso(r.updated_at)!,
@@ -102,7 +109,7 @@ function toItem(r: any): AlertItem {
 // Endpoint check events: every member, like agent devices.
 const SELECT = `
   select e.id,e.device_id,e.ssh_target_id,e.endpoint_check_id,coalesce(d.name,t.name,ec.name,'') as target_name,e.rule,e.subject,e.severity,e.state,
-         e.opened_at,e.acknowledged_at,e.acknowledged_by,e.resolved_at,e.value,e.message,e.updated_at
+         e.opened_at,e.acknowledged_at,e.acknowledged_by,e.resolved_at,e.ai_requested_at,e.ai_requested_by,e.value,e.message,e.updated_at
     from alert_events e
     left join devices d on d.id=e.device_id and d.organization_id=e.organization_id
     left join connector_targets t on t.organization_id=e.organization_id and t.target_id=e.ssh_target_id
@@ -115,6 +122,8 @@ export const listQuerySchema = z.object({
   state: z.enum(["open", "all"]).default("open"),
   since: z.string().datetime({ offset: true }).optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
+  /** Only alerts the person handed to their AI that are not resolved. */
+  ai_requested: z.preprocess((v) => (v === "true" ? true : v === "false" ? false : v), z.boolean()).optional(),
 });
 export type ListQuery = z.infer<typeof listQuerySchema>;
 
@@ -130,9 +139,10 @@ export async function listAlerts(query: Query, organizationId: string, userId: s
     `${SELECT}
        and ($3::text='all' or e.state<>'resolved')
        and ($4::timestamptz is null or e.updated_at > $4::timestamptz - interval '10 seconds')
+       and ($6::boolean is not true or (e.ai_requested_at is not null and e.state<>'resolved'))
      order by e.opened_at desc
      limit $5`,
-    [organizationId, userId, q.state, q.since ?? null, q.limit],
+    [organizationId, userId, q.state, q.since ?? null, q.limit, q.ai_requested ?? null],
   );
   return { items: result.rows.map(toItem), observedAt: iso(observed.rows[0]?.now ?? new Date())! };
 }
@@ -315,6 +325,31 @@ export async function handleAlerts(method: string, url: URL, principal: Principa
     if (item.state === "resolved") return { status: 409, body: { error: "already_resolved", item } };
     if (updated.rowCount) {
       await ctx.audit(principal, item.deviceId, "alerts.acknowledge", "low", "success",
+        JSON.stringify({ alert: id, rule: item.rule, ...(item.sshTargetId ? { target: item.sshTargetId } : {}) }));
+    }
+    return { status: 200, body: item };
+  }
+
+  const ai = aiPath.exec(path);
+  if (method === "POST" && ai) {
+    const id = ai[1]!.toLowerCase();
+    const by = (principal.email || principal.actor).slice(0, 200);
+    const updated = await ctx.query(
+      `update alert_events e set ai_requested_at=now(), ai_requested_by=$3,
+              state=case when e.state='open' then 'acknowledged' else e.state end,
+              acknowledged_at=coalesce(e.acknowledged_at, now()), acknowledged_by=coalesce(e.acknowledged_by, $3), updated_at=now()
+        where e.id=$1 and e.organization_id=$2 and e.state<>'resolved'
+          and (e.device_id is not null or e.endpoint_check_id is not null or exists(
+            select 1 from connector_targets t join management_centers c on c.id=t.center_id and c.revoked_at is null
+             where t.organization_id=e.organization_id and t.target_id=e.ssh_target_id and c.user_id=$4::uuid))
+        returning e.id`,
+      [id, org, by, userId],
+    );
+    const item = await getAlert(ctx.query, org, userId, id);
+    if (!item) return { status: 404, body: { error: "alert_not_found" } };
+    if (item.state === "resolved") return { status: 409, body: { error: "already_resolved", item } };
+    if (updated.rowCount) {
+      await ctx.audit(principal, item.deviceId, "alerts.ai_request", "low", "success",
         JSON.stringify({ alert: id, rule: item.rule, ...(item.sshTargetId ? { target: item.sshTargetId } : {}) }));
     }
     return { status: 200, body: item };

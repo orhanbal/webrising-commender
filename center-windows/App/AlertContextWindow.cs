@@ -68,10 +68,10 @@ public sealed class AlertContextWindow : Window
             var fix = new StackPanel { Spacing = 8 };
             fix.Children.Add(CenterUi.Body(HomeStatus.AlertSentence(item)));
             var kind = AlertFixUi.KindFor(item);
-            fix.Children.Add(CenterUi.Caption(AlertFix.Explain(kind, item)));
+            fix.Children.Add(CenterUi.Caption(AlertFixUi.Explain(item)));
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             buttons.Children.Add(AlertFixUi.Button(item, () => Content?.XamlRoot, ShowInfo));
-            if (kind != AlertFixKind.Ai) buttons.Children.Add(AlertFixUi.AskAiButton(item, () => Content?.XamlRoot));
+            if (kind != AlertFixKind.Ai) buttons.Children.Add(AlertFixUi.AskAiButton(item, () => Content?.XamlRoot, ShowInfo));
             fix.Children.Add(buttons);
             var tone = item.IsCritical ? StatusTone.Error : StatusTone.Warning;
             var card = CenterUi.Card(fix);

@@ -34,6 +34,15 @@ public static class AgentDevices
         return platform ?? "";
     }
 
+    /// <summary>The logo of a device's operating system (Windows, Apple, Linux's Tux); null when unknown.</summary>
+    public static IconName? PlatformIcon(string? platform) => PlatformName(platform) switch
+    {
+        "Windows" => IconName.OsWindows,
+        "macOS" => IconName.OsApple,
+        "Linux" => IconName.OsLinux,
+        _ => null,
+    };
+
     /// <summary>The address to prefill when saving the device as an SSH host: its host name, else its name.</summary>
     public static string Address(Device device) =>
         string.IsNullOrWhiteSpace(device.Hostname) ? device.Name.Trim() : device.Hostname.Trim();

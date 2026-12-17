@@ -20,6 +20,8 @@ public sealed class AlertItem
     [JsonPropertyName("acknowledgedAt")] public DateTimeOffset? AcknowledgedAt { get; set; }
     [JsonPropertyName("acknowledgedBy")] public string? AcknowledgedBy { get; set; }
     [JsonPropertyName("resolvedAt")] public DateTimeOffset? ResolvedAt { get; set; }
+    /// <summary>Handed to the person's AI ("Yapay zekâma bırak"); absent from older servers.</summary>
+    [JsonPropertyName("aiRequestedAt")] public DateTimeOffset? AiRequestedAt { get; set; }
     [JsonPropertyName("value")] public double? Value { get; set; }
     /// <summary>The server's Turkish text, used only for a rule this app does not know.</summary>
     [JsonPropertyName("message")] public string Message { get; set; } = "";

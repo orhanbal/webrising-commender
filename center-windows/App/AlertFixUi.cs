@@ -8,9 +8,12 @@ namespace Wecommander.Center;
 /// <summary>
 /// "Çöz" of an alert (Ana sayfa and the alert's Ayrıntılar window), in
 /// dialogs over <c>root</c>: a full disk is scanned and the chosen safe
-/// categories are cleaned; a stopped service or container is restarted;
-/// anything else goes to the person's AI, whose fix comes back as a proposal
-/// to approve in Onaylar. Every change waits for the person's click.
+/// categories are cleaned; a stopped service or container is restarted; high
+/// CPU or memory lists the busiest programs to end; an offline device restarts
+/// this computer's agent or shows the steps for another one; anything else is
+/// handed to the person's AI over MCP (never a link out of the app), whose fix
+/// comes back as a proposal to approve in Onaylar. Every change waits for the
+/// person's click.
 /// <c>show</c> puts a line in the caller's info bar; an empty text closes it.
 /// Decisions and texts: Core/AlertFix.cs.
 /// </summary>
@@ -25,18 +28,31 @@ public static class AlertFixUi
         return AlertFix.For(alert, platform);
     }
 
+    /// <summary>What "Çöz" does for this alert, in one line.</summary>
+    public static string Explain(AlertItem alert) => AlertFix.Explain(KindFor(alert), alert, App.Current.IsThisComputer(alert.DeviceId));
+
     /// <summary>The "Çöz" button (accent) for an alert.</summary>
     public static Button Button(AlertItem alert, Func<XamlRoot?> root, Action<string, InfoBarSeverity> show)
     {
         var button = CenterUi.IconButton(L.T("Çöz"), KindFor(alert) == AlertFixKind.Ai ? IconName.Ai : IconName.Check,
             () => _ = Run(alert, root(), show), accent: true);
-        ToolTipService.SetToolTip(button, AlertFix.Explain(KindFor(alert), alert));
+        ToolTipService.SetToolTip(button, Explain(alert));
         return button;
     }
 
-    /// <summary>"Yapay zekâya sor", for when the app's own fix is not what the person wants.</summary>
-    public static Button AskAiButton(AlertItem alert, Func<XamlRoot?> root) =>
-        CenterUi.IconButton(L.T("Yapay zekâya sor"), IconName.Ai, () => _ = AskAi(alert, root()));
+    /// <summary>"Yapay zekâma bırak", for when the app's own fix is not what the person wants.</summary>
+    public static Button AskAiButton(AlertItem alert, Func<XamlRoot?> root, Action<string, InfoBarSeverity> show) =>
+        CenterUi.IconButton(L.T("Yapay zekâma bırak"), IconName.Ai, () => _ = Guarded(() => AskAi(alert, root(), show), show));
+
+    private static async Task Guarded(Func<Task> work, Action<string, InfoBarSeverity> show)
+    {
+        try { await work(); }
+        catch (Exception e)
+        {
+            if (e is not GatewayException) App.LogCrash(e);
+            show(e is GatewayException g ? g.Message : L.T("Çözüm başlatılamadı."), InfoBarSeverity.Error);
+        }
+    }
 
     public static async Task Run(AlertItem alert, XamlRoot? root, Action<string, InfoBarSeverity> show)
     {
@@ -49,7 +65,9 @@ public static class AlertFixUi
                 case AlertFixKind.Cleanup: await Cleanup(alert, root, show); break;
                 case AlertFixKind.RestartService: await RestartService(alert, root, show); break;
                 case AlertFixKind.RestartContainer: await RestartContainer(alert, root, show); break;
-                default: await AskAi(alert, root); break;
+                case AlertFixKind.Processes: await Processes(alert, root, show); break;
+                case AlertFixKind.Offline: await Offline(alert, root, show); break;
+                default: await AskAi(alert, root, show); break;
             }
         }
         catch (Exception e)
@@ -115,10 +133,10 @@ public static class AlertFixUi
         panel.Children.Add(total);
         var dialog = Dialog(root, L.F("{0}: disk temizliği", alert.Name), new ScrollViewer { Content = panel, MaxHeight = 520 },
             boxes.Count > 0 ? L.T("Temizle") : null, boxes.Count > 0 ? L.T("Vazgeç") : L.T("Kapat"));
-        dialog.SecondaryButtonText = L.T("Yapay zekâya sor");
+        dialog.SecondaryButtonText = L.T("Yapay zekâma bırak");
         show("", InfoBarSeverity.Informational);
         var answer = await dialog.ShowAsync();
-        if (answer == ContentDialogResult.Secondary) { await AskAi(alert, root); return; }
+        if (answer == ContentDialogResult.Secondary) { await AskAi(alert, root, show); return; }
         if (answer != ContentDialogResult.Primary) return;
         var chosen = boxes.Where(b => b.Box.IsChecked == true).Select(b => b.Item).ToList();
         if (chosen.Count == 0) { show(L.T("Temizlenecek bir şey seçilmedi."), InfoBarSeverity.Informational); return; }
@@ -150,25 +168,100 @@ public static class AlertFixUi
         show(L.F("{0} yeniden başlatıldı.", alert.Subject), InfoBarSeverity.Success);
     }
 
-    /// <summary>The request for the AI: copied, and opened in Claude on request.</summary>
-    public static async Task AskAi(AlertItem alert, XamlRoot? root)
+    /// <summary>High CPU or memory: the busiest programs on the device; the person ends the one they pick.</summary>
+    private static async Task Processes(AlertItem alert, XamlRoot root, Action<string, InfoBarSeverity> show)
     {
-        if (root is null) return;
-        var prompt = AlertFix.AiPrompt(alert);
+        if (App.Current.Credentials() is not { } c) { show(L.T("Önce oturum aç."), InfoBarSeverity.Error); return; }
+        show(L.T("Programlar okunuyor…"), InfoBarSeverity.Informational);
+        var list = await c.Gateway.DeviceProcessesAsync(c.Token, alert.DeviceId!);
+        var busiest = AlertFix.BusiestProcesses(alert, list.Items);
+        var canEnd = FleetMonitor.CanUpdate(App.Current.Me?.Role);
+        var byCpu = AlertFix.ProcessOrder(alert) == DeviceProcessOrder.Cpu;
+        var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
+        panel.Children.Add(CenterUi.Caption(byCpu
+            ? L.T("İşlemciyi en çok kullanan programlar. Kapatmak istediğini seç; kaydedilmemiş işi varsa kaybolabilir.")
+            : L.T("Belleği en çok kullanan programlar. Kapatmak istediğini seç; kaydedilmemiş işi varsa kaybolabilir.")));
+        if (!canEnd) panel.Children.Add(CenterUi.ToneLine(StatusTone.Warning, L.T("Bunun için yönetici veya sahip rolü gerekir")));
+        var radios = new List<(RadioButton Radio, DeviceProcess Process)>();
+        foreach (var p in busiest)
+        {
+            var radio = new RadioButton
+            {
+                GroupName = "busiest-" + alert.Id,
+                IsEnabled = canEnd,
+                Content = new TextBlock
+                {
+                    Text = $"{p.Name} · " + (byCpu ? DeviceProcesses.Cpu(p.Cpu) : DeviceProcesses.Memory(p.Memory)) + $" · PID {p.Pid}",
+                    TextWrapping = TextWrapping.Wrap,
+                },
+            };
+            radios.Add((radio, p));
+            panel.Children.Add(radio);
+        }
+        if (radios.Count == 0) panel.Children.Add(CenterUi.Body(L.T("Kapatılabilecek bir program bulunamadı.")));
+        var dialog = Dialog(root, byCpu ? L.F("{0}: işlemci yüksek", alert.Name) : L.F("{0}: bellek dolu", alert.Name),
+            new ScrollViewer { Content = panel, MaxHeight = 520 }, radios.Count > 0 && canEnd ? L.T("Programı kapat") : null,
+            radios.Count > 0 && canEnd ? L.T("Vazgeç") : L.T("Kapat"));
+        dialog.SecondaryButtonText = L.T("Yapay zekâma bırak");
+        show("", InfoBarSeverity.Informational);
+        var answer = await dialog.ShowAsync();
+        if (answer == ContentDialogResult.Secondary) { await AskAi(alert, root, show); return; }
+        if (answer != ContentDialogResult.Primary) return;
+        if (radios.FirstOrDefault(r => r.Radio.IsChecked == true).Process is not { } chosen)
+        {
+            show(L.T("Kapatılacak bir program seçilmedi."), InfoBarSeverity.Informational);
+            return;
+        }
+        if (!await Confirm(root, L.T("Süreç sonlandırılsın mı?"), DeviceProcesses.ConfirmEnd(chosen), L.T("Sonlandır"))) return;
         try
         {
-            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            package.SetText(prompt);
-            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            await c.Gateway.EndDeviceProcessAsync(c.Token, alert.DeviceId!, chosen);
+            show(L.F("{0} (PID {1}) sonlandırıldı.", chosen.Name, chosen.Pid), InfoBarSeverity.Success);
         }
-        catch (Exception) { }
+        catch (Exception e)
+        {
+            if (e is not GatewayException) App.LogCrash(e);
+            show(DeviceProcesses.EndError(e), InfoBarSeverity.Error);
+        }
+    }
+
+    /// <summary>An offline device: this computer restarts its own agent; another device gets the steps to do there.</summary>
+    private static async Task Offline(AlertItem alert, XamlRoot root, Action<string, InfoBarSeverity> show)
+    {
+        if (App.Current.IsThisComputer(alert.DeviceId))
+        {
+            if (!await Confirm(root, L.T("Ajanı yeniden başlat"), L.T("Bu bilgisayardaki ajan yeniden başlatılsın mı? Birkaç saniye içinde yeniden bağlanır."), L.T("Yeniden başlat"))) return;
+            show(L.T("Yeniden başlatılıyor…"), InfoBarSeverity.Informational);
+            await App.Current.RestartAgentAsync();
+            show(L.T("Ajan yeniden başlatıldı; bağlanınca uyarı kendiliğinden kapanır."), InfoBarSeverity.Success);
+            return;
+        }
+        var platform = App.Current.Devices.FirstOrDefault(d => string.Equals(d.Id, alert.DeviceId, StringComparison.OrdinalIgnoreCase))?.Platform;
+        var panel = new StackPanel { Spacing = 8, MinWidth = 420 };
+        panel.Children.Add(CenterUi.Body(L.F("{0} sunucuya bağlanmıyor. Uzaktan ulaşılamadığı için şunları o cihazda yap:", alert.Name)));
+        var n = 0;
+        foreach (var step in AlertFix.OfflineSteps(platform))
+            panel.Children.Add(new TextBlock { Text = $"{++n}. {step}", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+        show("", InfoBarSeverity.Informational);
+        await Dialog(root, L.F("{0}: çevrimdışı", alert.Name), panel, null, L.T("Kapat")).ShowAsync();
+    }
+
+    /// <summary>
+    /// "Yapay zekâma bırak": the alert is marked on the server for the person's
+    /// AI (alerts_list ai_requested, MCP prompt fix_alerts); the dialog says how
+    /// to ask it. Nothing opens outside the app.
+    /// </summary>
+    public static async Task AskAi(AlertItem alert, XamlRoot? root, Action<string, InfoBarSeverity> show)
+    {
+        if (root is null) return;
+        if (App.Current.Credentials() is not { } c) { show(L.T("Önce oturum aç."), InfoBarSeverity.Error); return; }
+        await c.Gateway.HandAlertToAiAsync(c.Token, alert.Id);
+        App.Current.RequestSync();
         var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
-        panel.Children.Add(CenterUi.Body(L.T("Bu isteği yapay zekâ uygulamana ver. WECOMMANDER'a bağlıysa sorunu inceler ve bir çözüm önerir; öneri Onaylar'a gelir ve sen onaylamadan hiçbir şey çalışmaz.")));
-        panel.Children.Add(new TextBox { Text = prompt, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 220 });
-        panel.Children.Add(CenterUi.Caption(L.T("İstek panoya kopyalandı; başka bir yapay zekâ uygulaması kullanıyorsan oraya yapıştırabilirsin.")));
-        var dialog = Dialog(root, L.T("Yapay zekâya sor"), panel, L.T("Claude'da aç"), L.T("Kapat"));
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        try { await Windows.System.Launcher.LaunchUriAsync(AlertFix.ClaudeUri(prompt)); }
-        catch (Exception e) { App.LogCrash(e); }
+        panel.Children.Add(CenterUi.Body(L.T("Uyarı yapay zekâna bırakıldı. WECOMMANDER'a bağlı yapay zekâ uygulamanda şunu yaz:")));
+        panel.Children.Add(new TextBox { Text = AlertFix.AiAsk, IsReadOnly = true, FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(CenterUi.Caption(L.T("Komut listesi olan uygulamalarda \"WECOMMANDER uyarılarını çöz\" komutunu da seçebilirsin. Yapay zekân bu uyarıyı inceler ve bir çözüm önerir; öneri Onaylar'a gelir ve sen onaylamadan hiçbir şey çalışmaz.")));
+        show("", InfoBarSeverity.Informational);
+        await Dialog(root, L.T("Yapay zekâma bırak"), panel, null, L.T("Tamam")).ShowAsync();
     }
 }

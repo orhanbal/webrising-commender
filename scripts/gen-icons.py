@@ -58,30 +58,42 @@ def load_list():
         if not re.fullmatch(r"[a-z][a-z0-9]*(-[a-z0-9]+)*", name):
             raise SystemExit(f"icons.json: bad name {name!r} (kebab-case)")
         for v in VARIANTS:
-            if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", source(spec, v)[0]):
+            if not re.fullmatch(r"(brand:)?[A-Z][A-Za-z0-9]*", source(spec, v)[0]):
                 raise SystemExit(f"icons.json: {name}: bad Iconsax name {source(spec, v)[0]!r}")
     return data
 
 
+BRANDS = os.path.join(ICONS, "brands")
+
+
 def svg_path(variant, iconsax):
+    # A logo Iconsax does not have (icons.json "brand"): one filled SVG in
+    # icons/brands for both variants, kept in the repository (not fetched).
+    if iconsax.startswith("brand:"):
+        return os.path.join(BRANDS, iconsax[6:] + ".svg")
     return os.path.join(SVG, variant, iconsax + ".svg")
 
 
 def source(spec, variant):
     """(Iconsax name, rotation) of one variant; "bold" in icons.json names
     another icon for the Bold variant (then it is not rotated)."""
+    if "brand" in spec:
+        return "brand:" + spec["brand"], 0
     if variant == "bold" and "bold" in spec:
         return spec["bold"], 0
     return spec["iconsax"], spec.get("rotate", 0)
 
 
 def describe(spec):
-    text = spec["iconsax"] + (f" rotated {spec['rotate']} degrees" if spec.get("rotate") else "")
+    if "brand" in spec:
+        return f"icons/brands/{spec['brand']}.svg"
+    text = "Iconsax " + spec["iconsax"] + (f" rotated {spec['rotate']} degrees" if spec.get("rotate") else "")
     return text + (f", Bold: {spec['bold']}" if "bold" in spec else "")
 
 
-def needed_svgs(data):
-    return sorted({(v, source(s, v)[0]) for s in data["icons"].values() for v in VARIANTS})
+def needed_svgs(data, brands=True):
+    return sorted({(v, source(s, v)[0]) for s in data["icons"].values() for v in VARIANTS
+                   if brands or not source(s, v)[0].startswith("brand:")})
 
 
 def inputs_hash(data):
@@ -137,11 +149,11 @@ def fetch(data):
             f.write(FETCH_JS)
         if os.path.isdir(SVG):
             shutil.rmtree(SVG)
-        pairs = [f"{v}/{n}" for v, n in needed_svgs(data)]
+        pairs = [f"{v}/{n}" for v, n in needed_svgs(data, brands=False)]
         subprocess.run([shutil.which("node") or "node", script, SVG, *pairs], cwd=tmp, check=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print(f"fetched {len(needed_svgs(data))} SVGs into {os.path.relpath(SVG, ROOT)}")
+    print(f"fetched {len(needed_svgs(data, brands=False))} SVGs into {os.path.relpath(SVG, ROOT)}")
 
 
 # ---------------------------------------------------------------- convert
@@ -272,7 +284,7 @@ def render_cs(data, rows):
              "/// <summary>The Vuesax (Iconsax) icons of the app; see App/Icons.cs.</summary>",
              "public enum IconName", "{"]
     for name, spec, _ in rows:
-        lines.append(f"    /// <summary>{name}: Iconsax {describe(spec)}</summary>")
+        lines.append(f"    /// <summary>{name}: {describe(spec)}</summary>")
         lines.append(f"    {pascal(name)},")
     lines += ["}", "", "/// <summary>Filled outlines in a 24x24 box (absolute M/L/Q/C/Z, nonzero fill).</summary>",
               "public static partial class IconData", "{"]
@@ -293,7 +305,7 @@ def render_swift(data, rows):
     lines = ["", "/// The Vuesax (Iconsax) icons of the app; see WCIcon.swift.",
              "public enum WCIconName: Int, CaseIterable {"]
     for name, spec, _ in rows:
-        lines.append(f"    /// {name}: Iconsax {describe(spec)}")
+        lines.append(f"    /// {name}: {describe(spec)}")
         lines.append(f"    case {camel(name)}")
     lines += ["}", "", "/// Filled outlines in a 24x24 box (absolute M/L/Q/C/Z, nonzero fill, y down).",
               "public enum IconData {"]
@@ -323,8 +335,8 @@ def check(data):
     problems = []
     for v, n in needed_svgs(data):
         if not os.path.exists(svg_path(v, n)):
-            problems.append(f"missing icons/svg/{v}/{n}.svg (run gen-icons.py --fetch)")
-    wanted = {f"{v}/{n}.svg" for v, n in needed_svgs(data)}
+            problems.append(f"missing {os.path.relpath(svg_path(v, n), ROOT)} (run gen-icons.py --fetch)")
+    wanted = {f"{v}/{n}.svg" for v, n in needed_svgs(data, brands=False)}
     for v in VARIANTS:
         d = os.path.join(SVG, v)
         for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
@@ -375,7 +387,7 @@ def preview(data, file):
             mask = xor_fill(path_data(p), scale * 4)
             mask = mask.resize((24 * scale, 24 * scale), Image.LANCZOS)
             img.paste(0, (ox, oy), mask)
-        draw.text(((i % cols) * 2 * cell + 4, (i // cols) * cell + cell - 22), f"{name} ({spec['iconsax']})", fill=0)
+        draw.text(((i % cols) * 2 * cell + 4, (i // cols) * cell + cell - 22), f"{name} ({spec.get('iconsax') or spec['brand']})", fill=0)
     img.save(file)
     print("wrote", file)
 

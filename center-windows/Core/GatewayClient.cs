@@ -622,6 +622,10 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
     public async Task<AlertItem> AcknowledgeAlertAsync(string token, string id, CancellationToken ct = default) =>
         Read<AlertItem>(await SendAsync(HttpMethod.Post, $"/api/alerts/{Uuid(id)}/acknowledge", token, new { }, ct).ConfigureAwait(false));
 
+    /// <summary>"Yapay zekâma bırak": marks the alert for the person's AI over MCP (alerts_list ai_requested) and acknowledges it. 409 already_resolved.</summary>
+    public async Task<AlertItem> HandAlertToAiAsync(string token, string id, CancellationToken ct = default) =>
+        Read<AlertItem>(await SendAsync(HttpMethod.Post, $"/api/alerts/{Uuid(id)}/ai-request", token, new { }, ct).ConfigureAwait(false));
+
     public async Task<AlertSettings> AlertSettingsAsync(string token, CancellationToken ct = default) =>
         Read<AlertSettings>(await SendAsync(HttpMethod.Get, "/api/alert-settings", token, null, ct).ConfigureAwait(false));
 

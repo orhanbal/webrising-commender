@@ -8,7 +8,11 @@ public enum AlertFixKind: Equatable, Sendable {
     case restartService
     /// A stopped or unhealthy container on an agent device: restart it.
     case restartContainer
-    /// Anything else: hand it to the person's AI, whose fix comes back as a proposal to approve.
+    /// High CPU or memory on an agent device: the busiest programs, and ending the one the person picks.
+    case processes
+    /// An agent device that stopped answering: this computer restarts its own agent; another device gets the steps.
+    case offline
+    /// Anything else: handed to the person's AI over MCP (marked on the server), whose fix comes back as a proposal to approve.
     case ai
 }
 
@@ -25,6 +29,8 @@ public enum AlertFix {
         case "disk_full" where device && (os == "Linux" || os == "Windows"): return .cleanup
         case "service_failed" where device && !alert.subject.isEmpty: return .restartService
         case "container_down" where device && isContainerName(alert.subject): return .restartContainer
+        case "cpu_high" where device, "memory_high" where device: return .processes
+        case "offline" where device: return .offline
         default: return .ai
         }
     }
@@ -35,39 +41,51 @@ public enum AlertFix {
         return name.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "_.-".unicodeScalars.contains($0)) }
     }
 
-    /// One line under the button: what "Çöz" will do.
-    public static func explain(_ kind: AlertFixKind, _ alert: ServerAlert) -> String {
+    /// One line under the button: what "Çöz" will do. `own`: the alert is about this computer.
+    public static func explain(_ kind: AlertFixKind, _ alert: ServerAlert, own: Bool = false) -> String {
         switch kind {
         case .cleanup: return L.t("Güvenle silinebilecek dosyaları bulur; ne silineceğini sen seçersin.")
         case .restartService: return L.f("{0} hizmetini yeniden başlatır.", alert.subject)
         case .restartContainer: return L.f("{0} konteynerini yeniden başlatır.", alert.subject)
-        case .ai: return L.t("Yapay zekân sorunu inceler ve bir çözüm önerir. Sen onaylamadan hiçbir şey çalışmaz.")
+        case .processes:
+            return alert.rule == "cpu_high"
+                ? L.t("En çok işlemci kullanan programları gösterir; kapatılacak olanı sen seçersin.")
+                : L.t("En çok bellek kullanan programları gösterir; kapatılacak olanı sen seçersin.")
+        case .offline:
+            return own ? L.t("Bu bilgisayardaki ajanı yeniden başlatır.")
+                : L.t("Cihazı yeniden bağlamak için ne yapacağını adım adım gösterir.")
+        case .ai: return L.t("Uyarıyı yapay zekâna bırakır. WECOMMANDER'a bağlı yapay zekân inceler ve bir çözüm önerir; sen onaylamadan hiçbir şey çalışmaz.")
         }
     }
 
-    /// The request for the person's AI app (connected to WECOMMANDER over
-    /// MCP): look at the alert and propose a fix to approve, never run one.
-    public static func aiPrompt(_ alert: ServerAlert) -> String {
-        var lines = [L.t("WECOMMANDER'daki bu alarmı çözmeme yardım et."), ""]
-        lines.append(L.f("Alarm: {0}", PlainAlerts.sentence(alert)))
-        lines.append(L.f("Alarm kimliği (alert_id): {0}", alert.id))
-        if let id = alert.deviceId, !id.isEmpty {
-            lines.append(L.f("Cihaz: {0} (device_id: {1})", alert.name, id))
-        } else if let id = alert.sshTargetId, !id.isEmpty {
-            lines.append(L.f("Sunucu: {0} (target: {1})", alert.name, id))
-        }
-        lines.append("")
-        lines.append(L.t("Önce WECOMMANDER'ın incident_context aracıyla nedenini bul ve bana sade bir dille anlat. Sonra çözümü remediation_propose ile bir öneri olarak gönder; ben uygulamada onaylamadan hiçbir şeyi değiştirme."))
-        return lines.joined(separator: "\n")
+    /// Whether the processes are ordered by CPU (cpu_high) or by memory.
+    public static func byCpu(_ alert: ServerAlert) -> Bool { alert.rule == "cpu_high" }
+
+    /// The busiest programs for the alert: at most `count`, only ones that can be ended.
+    public static func busiestProcesses(_ alert: ServerAlert, _ items: [DeviceProcess], count: Int = 8) -> [DeviceProcess] {
+        let cpu = byCpu(alert)
+        let value: (DeviceProcess) -> Double = { cpu ? ($0.cpu ?? 0) : Double($0.memory ?? 0) }
+        return Array(items.filter { $0.canEnd && value($0) > 0 }.sorted { value($0) > value($1) }.prefix(count))
     }
 
-    /// Claude with the request already typed; the request is also copied for other AI apps.
-    public static func claudeURL(_ prompt: String) -> URL? {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        guard let q = prompt.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
-        return URL(string: "https://claude.ai/new?q=" + q)
+    /// Another device is offline: what the person does there, by its platform (nil when unknown).
+    public static func offlineSteps(platform: String?) -> [String] {
+        let os = AgentDevices.platformName(platform)
+        var steps = [L.t("Cihazın açık ve internete bağlı olduğundan emin ol.")]
+        if os == "Windows" || os == "macOS" {
+            steps.append(L.t("O bilgisayarda WECOMMANDER uygulamasını aç; kapalıysa ajanı kendisi başlatır."))
+            steps.append(L.t("Hâlâ bağlanmıyorsa Ayarlar'daki Ajan kartında \"Ajanı yeniden başlat\"a bas."))
+        } else if os == "Linux" {
+            steps.append(L.t("Sunucuya bağlanıp ajanı yeniden başlat: sudo systemctl restart webrising-commender"))
+        } else {
+            steps.append(L.t("O cihazda WECOMMANDER'ı yeniden başlat."))
+        }
+        steps.append(L.t("Cihaz bağlanınca bu uyarı kendiliğinden kapanır."))
+        return steps
     }
+
+    /// What the person says to their AI app (connected to WECOMMANDER over MCP) after handing alerts over.
+    public static var aiAsk: String { L.t("WECOMMANDER uyarılarını çöz") }
 
     /// Preselected in the cleanup: what frees space and has no warning (the Recycle Bin is the person's call).
     public static func preselect(_ item: CleanupItem) -> Bool {
