@@ -23,6 +23,36 @@ internal static class CenterUi
 
     public static Brush Secondary => Res("TextFillColorSecondaryBrush");
 
+    private static SolidColorBrush Argb(uint c) =>
+        new(Microsoft.UI.ColorHelper.FromArgb((byte)(c >> 24), (byte)(c >> 16), (byte)(c >> 8), (byte)c));
+
+    /// <summary>
+    /// A device's logo on a dark rounded tile: its operating system's logo in
+    /// colour (AgentDevices.PlatformLogo), or <paramref name="fallback"/> in white.
+    /// </summary>
+    public static Border DeviceLogo(string? platform, IconName fallback, double size = 40)
+    {
+        var layers = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var icon = Math.Round(size * 0.55);
+        foreach (var layer in AgentDevices.PlatformLogo(platform) ?? [new LogoLayer(fallback, false, 0xFFFFFFFF)])
+            layers.Children.Add(Icons.Make(layer.Icon, layer.Bold, icon, layer.ArgbEnd is uint end
+                ? new LinearGradientBrush
+                {
+                    StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1),
+                    GradientStops = { new GradientStop { Color = Argb(layer.Argb).Color, Offset = 0 }, new GradientStop { Color = Argb(end).Color, Offset = 1 } },
+                }
+                : Argb(layer.Argb)));
+        return new Border
+        {
+            Width = size, Height = size,
+            CornerRadius = new CornerRadius(size * 0.225),
+            Background = Argb(AgentDevices.LogoTile),
+            BorderBrush = Argb(0x14FFFFFF), BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = layers,
+        };
+    }
+
     public static Border Card(UIElement child, Thickness? padding = null) => new()
     {
         Background = Res("CardBackgroundFillColorDefaultBrush"),
