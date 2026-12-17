@@ -19,7 +19,7 @@ public class IconPathTests
                 Assert.All(commands.SelectMany(c => c.Points), v => Assert.InRange(v, -0.5, IconPath.Box + 0.5));
             }
             // Linear and Bold are different drawings (a logo from icons/brands is one drawing for both).
-            if (name != IconName.OsLinux) Assert.NotEqual(IconData.Path(name, false), IconData.Path(name, true));
+            if (name is not (IconName.OsLinux or IconName.OsLinuxLight or IconName.OsLinuxAccent)) Assert.NotEqual(IconData.Path(name, false), IconData.Path(name, true));
         }
     }
 

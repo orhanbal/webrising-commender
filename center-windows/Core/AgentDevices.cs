@@ -43,6 +43,23 @@ public static class AgentDevices
         _ => null,
     };
 
+    /// <summary>The dark rounded tile behind a device's logo (the same in light and dark mode).</summary>
+    public const uint LogoTile = 0xFF0F0F10;
+
+    /// <summary>
+    /// A device's operating system logo as coloured layers, drawn in order on
+    /// <see cref="LogoTile"/>: Windows in its blue, Apple in white, Tux in black,
+    /// white and yellow. Null when the platform is unknown (a generic glyph instead).
+    /// </summary>
+    public static IReadOnlyList<LogoLayer>? PlatformLogo(string? platform) => PlatformIcon(platform) switch
+    {
+        IconName.OsWindows => [new(IconName.OsWindows, true, 0xFF00A4EF)],
+        IconName.OsApple => [new(IconName.OsApple, true, 0xFFFFFFFF)],
+        IconName.OsLinux => [new(IconName.OsLinux, false, 0xFF000000), new(IconName.OsLinuxLight, false, 0xFFFFFFFF),
+            new(IconName.OsLinuxAccent, false, 0xFFF5BD0C)],
+        _ => null,
+    };
+
     /// <summary>The address to prefill when saving the device as an SSH host: its host name, else its name.</summary>
     public static string Address(Device device) =>
         string.IsNullOrWhiteSpace(device.Hostname) ? device.Name.Trim() : device.Hostname.Trim();
@@ -68,3 +85,6 @@ public static class AgentDevices
         string.Join("|", devices.Where(d => d.RevokedAt is null).OrderBy(d => d.Id, StringComparer.Ordinal)
             .Select(d => $"{d.Id}:{d.Name}:{d.Hostname}:{d.Platform}:{d.Online}:{d.AgentVersion}:{d.UpdateAvailable}:{d.UpdateRequestedAt}:{d.Update?.Stage}:{d.Update?.Percent}:{d.Update?.Message}:{d.SupersededBy}:{d.UpdateOffline}:{d.AppStore}:{d.LastSeenAt}"));
 }
+
+/// <summary>One layer of a logo: the icon, its Bold variant or not, and its colour (ARGB).</summary>
+public sealed record LogoLayer(IconName Icon, bool Bold, uint Argb);

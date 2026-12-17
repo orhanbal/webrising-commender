@@ -33,3 +33,5 @@ icons/brands/Linux.svg (the os-linux icon, Tux) comes from Simple Icons
 (https://simpleicons.org, npm simple-icons 13.21.0), published under CC0 1.0
 (public domain dedication). Tux was drawn by Larry Ewing with The GIMP.
 Operating system logos are shown only to say which system a device runs.
+icons/brands/LinuxLight.svg and icons/brands/LinuxAccent.svg are parts of that
+same drawing (belly and eyes; beak and feet), separated to colour it.

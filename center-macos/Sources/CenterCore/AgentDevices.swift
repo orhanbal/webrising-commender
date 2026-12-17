@@ -33,6 +33,23 @@ public enum AgentDevices {
         }
     }
 
+    /// The dark rounded tile behind a device's logo (the same in light and dark mode), 0xRRGGBB.
+    public static let logoTile: UInt32 = 0x0F0F10
+
+    /// A device's operating system logo as coloured layers, drawn in order on
+    /// `logoTile`: Windows in its blue, Apple in white, Tux in black, white and
+    /// yellow. nil when the platform is unknown (a generic glyph instead).
+    public static func platformLogo(_ platform: String?) -> [LogoLayer]? {
+        switch platformIcon(platform) {
+        case .osWindows?: return [LogoLayer(icon: .osWindows, bold: true, rgb: 0x00A4EF)]
+        case .osApple?: return [LogoLayer(icon: .osApple, bold: true, rgb: 0xFFFFFF)]
+        case .osLinux?: return [LogoLayer(icon: .osLinux, bold: false, rgb: 0x000000),
+                                LogoLayer(icon: .osLinuxLight, bold: false, rgb: 0xFFFFFF),
+                                LogoLayer(icon: .osLinuxAccent, bold: false, rgb: 0xF5BD0C)]
+        default: return nil
+        }
+    }
+
     public static func platformName(_ platform: String?) -> String {
         let p = (platform ?? "").lowercased()
         // "darwin" contains "win": macOS is checked first.
@@ -69,4 +86,12 @@ public enum AgentDevices {
         guard let dot = name.firstIndex(of: "."), dot != name.startIndex, !(name.first?.isNumber ?? false) else { return name }
         return String(name[..<dot])
     }
+}
+
+/// One layer of a logo: the icon, its Bold variant or not, and its colour (0xRRGGBB).
+public struct LogoLayer: Equatable, Sendable {
+    public let icon: WCIconName
+    public let bold: Bool
+    public let rgb: UInt32
+    public init(icon: WCIconName, bold: Bool, rgb: UInt32) { self.icon = icon; self.bold = bold; self.rgb = rgb }
 }

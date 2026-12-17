@@ -7,7 +7,7 @@
       "react-dom": "18.3.1"
     }
   },
-  "note": "Our name -> Iconsax component name (iconsax-react). rotate: degrees about the centre; bold: another Iconsax icon for the Bold variant. After a change: python3 scripts/gen-icons.py --fetch && python3 scripts/gen-icons.py brand: a logo Iconsax does not have, kept as one filled SVG in icons/brands (os-linux: Tux from Simple Icons, CC0).",
+  "note": "Our name -> Iconsax component name (iconsax-react). rotate: degrees about the centre; bold: another Iconsax icon for the Bold variant. After a change: python3 scripts/gen-icons.py --fetch && python3 scripts/gen-icons.py brand: a logo Iconsax does not have, kept as one filled SVG in icons/brands (os-linux: Tux from Simple Icons, CC0; os-linux-light and os-linux-accent are its belly and eyes, and its beak and feet, cut from the same drawing to colour it).",
   "icons": {
     "activity": {
       "iconsax": "Activity"
@@ -154,6 +154,12 @@
     },
     "os-linux": {
       "brand": "Linux"
+    },
+    "os-linux-accent": {
+      "brand": "LinuxAccent"
+    },
+    "os-linux-light": {
+      "brand": "LinuxLight"
     },
     "os-windows": {
       "iconsax": "Windows"

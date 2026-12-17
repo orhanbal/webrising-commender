@@ -167,6 +167,7 @@ struct HomePage: View {
         let name: String
         let note: String
         let icon: WCIconName
+        var platform: String? = nil
         let state: PlainDeviceState
     }
 
@@ -185,8 +186,8 @@ struct HomePage: View {
                 cpuPercent: device.online ? health?.cpuPercent : nil,
                 lastSeen: device.lastSeenAt.flatMap { GatewayDates.parse($0) }, now: now)
             let platform = AgentDevices.platformName(device.platform)
-            out.append(DeviceTile(id: device.id, name: device.name, note: platform,
-                                  icon: AgentDevices.platformIcon(device.platform) ?? .monitor, state: state))
+            out.append(DeviceTile(id: device.id, name: device.name, note: platform, icon: .monitor,
+                                  platform: device.platform, state: state))
         }
         // Saved SSH servers shared through a computer, as İzleme lists them.
         for card in fleet.cards where card.item.isSSH {
@@ -239,7 +240,7 @@ struct HomePage: View {
                     // A device with an open alert opens it (what is wrong, the evidence and "Çöz").
                     let alert = openAlert(for: tile.id)
                     Button { if let alert { detailsFor = alert } else { go(ServersView.hostsPage) } } label: {
-                        DeviceTileView(name: tile.name, note: tile.note, icon: tile.icon, state: tile.state)
+                        DeviceTileView(name: tile.name, note: tile.note, icon: tile.icon, platform: tile.platform, state: tile.state)
                     }
                     .buttonStyle(.plain)
                     .help(alert == nil ? "" : L.t("Ayrıntılar ve çözüm"))
@@ -321,6 +322,7 @@ struct DeviceTileView: View {
     let name: String
     let note: String
     let icon: WCIconName
+    var platform: String? = nil
     let state: PlainDeviceState
 
     private var tint: Color {
@@ -329,15 +331,6 @@ struct DeviceTileView: View {
         case .warning: return .orange
         case .neutral: return .secondary
         case .off: return .secondary
-        }
-    }
-
-    /// An operating system's logo in its own colour (Windows blue; Apple and Tux in the text colour).
-    private var logoTint: Color {
-        switch icon {
-        case .osWindows: return Color(red: 0, green: 120 / 255, blue: 212 / 255)
-        case .osApple, .osLinux: return .primary
-        default: return .accentColor
         }
     }
 
@@ -353,10 +346,7 @@ struct DeviceTileView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                WCIcon(icon, size: 20)
-                    .foregroundStyle(logoTint)
-                    .frame(width: 38, height: 38)
-                    .background(logoTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                DeviceLogo(platform: platform, fallback: icon)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(name).font(.body.weight(.semibold)).lineLimit(1)
@@ -403,5 +393,30 @@ struct QuickActionRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A device's logo on a dark rounded tile: its operating system's logo in
+/// colour (AgentDevices.platformLogo), or `fallback` in white.
+struct DeviceLogo: View {
+    let platform: String?
+    let fallback: WCIconName
+    var size: CGFloat = 38
+
+    private static func color(_ rgb: UInt32) -> Color {
+        Color(red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255)
+    }
+
+    var body: some View {
+        let layers = AgentDevices.platformLogo(platform) ?? [LogoLayer(icon: fallback, bold: false, rgb: 0xFFFFFF)]
+        ZStack {
+            ForEach(Array(layers.enumerated()), id: \.offset) { _, layer in
+                WCIcon(layer.icon, active: layer.bold, size: (size * 0.55).rounded())
+                    .foregroundStyle(Self.color(layer.rgb))
+            }
+        }
+        .frame(width: size, height: size)
+        .background(Self.color(AgentDevices.logoTile), in: RoundedRectangle(cornerRadius: size * 0.225))
+        .overlay(RoundedRectangle(cornerRadius: size * 0.225).strokeBorder(Color.white.opacity(0.08)))
     }
 }
