@@ -70,7 +70,7 @@ public struct AppDownloadRow: Equatable, Sendable, Identifiable {
 
 public enum AppDownloads {
     /// Every package is a GitHub release asset of the releases repository; the apps download nothing else.
-    public static let trustedPrefix = "https://github.com/\(AppUpdate.repo)/releases/download/"
+    public static let trustedPrefix = "https://github.com/\(AgentUpdate.releasesRepo)/releases/download/"
     /// Where the releases were before the code repository was made private; the
     /// server lists them from there until then, so they stay trusted.
     public static let legacyTrustedPrefix = "https://github.com/orhanbal/webrising-commender/releases/download/"
