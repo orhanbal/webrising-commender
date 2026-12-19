@@ -128,6 +128,27 @@ jobs:
               --prerelease --notes "$NOTES"
           fi
 
+      # The apps and installers download from orhanbal/wecommander-releases
+      # (public, release files only), so this repository's code can be private.
+      - name: Publish to wecommander-releases
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::RELEASES_TOKEN is not set: this preview is not in orhanbal/wecommander-releases"
+            exit 0
+          fi
+          N="${{ github.event.workflow_run.run_number }}"
+          test -s release-body.md
+          scripts/mirror-release.sh "ubuntu-preview-$N" "WECOMMANDER platform preview #$N" release-body.md \
+            dist/*.deb dist/*.exe dist/*.zip dist/*.tar.gz dist/*.apk dist/SHA256SUMS.txt
+          mkdir -p latest
+          cp dist/WECOMMANDER-Center-linux-x86_64.tar.gz latest/
+          (cd latest && sha256sum -- WECOMMANDER-Center-linux-x86_64.tar.gz > SHA256SUMS.txt)
+          echo "Newest WECOMMANDER Center for Linux (from ubuntu-preview-$N). Replaced on every platform preview; used by the one-line installer." > latest-notes.md
+          scripts/mirror-release.sh center-linux-latest "WECOMMANDER Center for Linux (latest preview)" latest-notes.md \
+            latest/WECOMMANDER-Center-linux-x86_64.tar.gz latest/SHA256SUMS.txt
+
       - name: Report preview publication status
         if: ${{ always() }}
         env:
