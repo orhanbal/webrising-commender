@@ -44,7 +44,11 @@ test("macOS is outside the production gate but still gates the macOS installer",
   assert.ok(!/\.pkg/.test(dist), "platform-distribution does not publish the macOS PKG");
   assert.match(macDist, /workflows: \["macos"\]/);
   assert.match(macDist, /workflow_run\.conclusion == 'success' && github\.event\.workflow_run\.event == 'push' && github\.event\.workflow_run\.head_branch == 'main'/);
-  assert.ok(!/secrets\./.test(macDist), "no secrets in macOS distribution");
+  // The only secret a distribution workflow may hold is RELEASES_TOKEN (Contents on
+  // orhanbal/wecommander-releases alone), to publish the files the apps download.
+  for (const yml of [macDist, dist]) {
+    assert.deepEqual([...new Set([...yml.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(m => m[1]))], ["RELEASES_TOKEN"], "distribution secrets");
+  }
 });
 
 test("release and guard workflows have read-only GITHUB_TOKEN", () => {

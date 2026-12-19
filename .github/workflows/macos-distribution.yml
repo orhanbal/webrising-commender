@@ -26,6 +26,7 @@ jobs:
           sparse-checkout: |
             release-notes
             scripts/gen-release-notes.py
+            scripts/mirror-release.sh
           sparse-checkout-cone-mode: false
       - name: Retrieve the macOS installer built and tested by the macos workflow
         env:
@@ -84,3 +85,20 @@ jobs:
               --title "WECOMMANDER Center for macOS (latest preview)" \
               --prerelease --notes "$NOTES"
           fi
+      # The apps and installers download from orhanbal/wecommander-releases
+      # (public, release files only), so this repository's code can be private.
+      - name: Publish to wecommander-releases
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::RELEASES_TOKEN is not set: this preview is not in orhanbal/wecommander-releases"
+            exit 0
+          fi
+          N="${{ github.event.workflow_run.run_number }}"
+          test -s release-body.md
+          scripts/mirror-release.sh "macos-preview-$N" "WECOMMANDER macOS preview #$N" release-body.md \
+            dist/*.pkg dist/*.zip dist/SHA256SUMS.txt
+          echo "Newest WECOMMANDER Center for macOS (from macos-preview-$N). Replaced on every macOS preview; used by the one-line installer." > latest-notes.md
+          scripts/mirror-release.sh macos-center-latest "WECOMMANDER Center for macOS (latest preview)" latest-notes.md \
+            latest/WECOMMANDER-Center-macos.zip latest/SHA256SUMS.txt

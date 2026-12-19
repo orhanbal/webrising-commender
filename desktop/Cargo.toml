@@ -2,7 +2,7 @@
 name = "wecommander-desktop"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "LicenseRef-Proprietary"
 description = "WECOMMANDER desktop app: User Mode (SSH, SFTP) and Agent Mode workspaces (V2 A01 skeleton)"
 authors = ["Orhan Balci / WebRising"]
 

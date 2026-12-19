@@ -2,7 +2,7 @@
 name = "wecommander-center"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "LicenseRef-Proprietary"
 description = "WECOMMANDER Management Center: tray app for approvals and autonomous mode"
 authors = ["Orhan Balci / WebRising"]
 
