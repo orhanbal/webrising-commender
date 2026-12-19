@@ -5,5 +5,5 @@
   "description": "WECOMMANDER terminal view (xterm.js) shared by the desktop app and the web console. xterm.js 5 view with fit-to-container and a dark theme (A03).",
   "type": "module",
   "main": "src/index.js",
-  "license": "MIT"
+  "license": "UNLICENSED"
 }

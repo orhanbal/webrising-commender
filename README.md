@@ -183,4 +183,4 @@ WECOMMANDER is offered as a hosted service (wecommander.app) with Free, Pro and 
 
 ## License
 
-MIT.
+Proprietary. Copyright (c) 2026 Orhan Balci / WebRising. All rights reserved. See [LICENSE](LICENSE).

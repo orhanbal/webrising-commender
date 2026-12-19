@@ -4,6 +4,6 @@ resolver = "2"
 
 [workspace.package]
 edition = "2021"
-license = "MIT"
+license = "LicenseRef-Proprietary"
 version = "0.1.0"
 authors = ["Orhan Balci / WebRising"]
