@@ -28,7 +28,7 @@ function Show-WecommanderBanner([string]$Subtitle){
 $ProgressPreference='SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Show-WecommanderBanner 'Agent installer for Windows'
-$repo='orhanbal/webrising-commender'
+$repo='orhanbal/wecommander-releases'
 $releases='https://api.github.com/repos/'+$repo+'/releases?per_page=30'
 $temp=Join-Path ([IO.Path]::GetTempPath()) ('wecommander-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp -Force | Out-Null

@@ -13,7 +13,8 @@ use std::process::{Child, Command, Stdio};
 
 /// The package the Linux installer downloads.
 pub const ASSET: &str = "WECOMMANDER-Center-linux-x86_64.tar.gz";
-const RELEASES: &str = "https://github.com/orhanbal/webrising-commender/releases/download";
+/// The public repository that holds only the release files (the code repository is private).
+const RELEASES: &str = "https://github.com/orhanbal/wecommander-releases/releases/download";
 /// At most one "downloading" report this often (plus 0 and 100).
 pub const THROTTLE_SECS: f64 = 2.0;
 
@@ -215,7 +216,7 @@ mod tests {
         );
         assert_eq!(
             asset_url("ubuntu-preview-42"),
-            "https://github.com/orhanbal/webrising-commender/releases/download/ubuntu-preview-42/WECOMMANDER-Center-linux-x86_64.tar.gz"
+            "https://github.com/orhanbal/wecommander-releases/releases/download/ubuntu-preview-42/WECOMMANDER-Center-linux-x86_64.tar.gz"
         );
         let installing = format!("{downloading}Verifying the SHA-256 checksum...\n");
         assert_eq!(phase(&installing), Phase::Installing);

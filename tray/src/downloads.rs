@@ -16,8 +16,12 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
-/// Every package is a GitHub release asset of this repository; the app downloads nothing else.
+/// Every package is a GitHub release asset of the releases repository; the app downloads nothing else.
 pub const TRUSTED_PREFIX: &str =
+    "https://github.com/orhanbal/wecommander-releases/releases/download/";
+/// Where the releases were before the code repository was made private; the
+/// server lists them from there until then, so they stay trusted.
+pub const LEGACY_TRUSTED_PREFIX: &str =
     "https://github.com/orhanbal/webrising-commender/releases/download/";
 
 /// The platforms in screen order. iOS has no downloadable build yet.
@@ -82,7 +86,7 @@ pub fn platform_of(value: &str) -> Option<&'static str> {
 }
 
 pub fn is_trusted(url: &str) -> bool {
-    url.starts_with(TRUSTED_PREFIX)
+    (url.starts_with(TRUSTED_PREFIX) || url.starts_with(LEGACY_TRUSTED_PREFIX))
         && !url.contains("..")
         && url::Url::parse(url)
             .is_ok_and(|u| u.scheme() == "https" && u.host_str() == Some("github.com"))
@@ -646,6 +650,9 @@ mod tests {
             "https://github.com/someone/else/releases/download/x/a.apk"
         ));
         assert!(!is_trusted(&format!("{BASE}../../evil/a.apk")));
+        assert!(is_trusted(
+            "https://github.com/orhanbal/wecommander-releases/releases/download/ubuntu-preview-1/a.apk"
+        ));
     }
 
     #[test]

@@ -240,11 +240,11 @@ public class EmbeddedAgentTests : IDisposable
     private const string Releases = """
     [
       {"tag_name":"ubuntu-preview-1900","draft":false,"assets":[
-        {"name":"WECOMMANDER-Center-windows-x64.zip","browser_download_url":"https://github.com/orhanbal/webrising-commender/releases/download/ubuntu-preview-1900/WECOMMANDER-Center-windows-x64.zip"},
-        {"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/orhanbal/webrising-commender/releases/download/ubuntu-preview-1900/SHA256SUMS.txt"}]},
+        {"name":"WECOMMANDER-Center-windows-x64.zip","browser_download_url":"https://github.com/orhanbal/wecommander-releases/releases/download/ubuntu-preview-1900/WECOMMANDER-Center-windows-x64.zip"},
+        {"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/orhanbal/wecommander-releases/releases/download/ubuntu-preview-1900/SHA256SUMS.txt"}]},
       {"tag_name":"ubuntu-preview-1950","draft":false,"assets":[
         {"name":"WECOMMANDER-Center-windows-x64.zip","browser_download_url":"https://evil.example/WECOMMANDER-Center-windows-x64.zip"},
-        {"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/orhanbal/webrising-commender/releases/download/ubuntu-preview-1950/SHA256SUMS.txt"}]},
+        {"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/orhanbal/wecommander-releases/releases/download/ubuntu-preview-1950/SHA256SUMS.txt"}]},
       {"tag_name":"ubuntu-preview-1960","draft":true,"assets":[]},
       {"tag_name":"center-linux-latest","draft":false,"assets":[]}
     ]
@@ -260,6 +260,9 @@ public class EmbeddedAgentTests : IDisposable
         Assert.False(AppUpdate.IsNewer(latest, 1900));
         Assert.False(AppUpdate.IsNewer(latest, null)); // developer build: never replaced
         Assert.Null(AppUpdate.Latest("not json"));
+        // Releases of the old code repository are not taken any more.
+        Assert.Null(AppUpdate.Latest(Releases.Replace("wecommander-releases", "webrising-commender")));
+        Assert.Equal("https://api.github.com/repos/orhanbal/wecommander-releases/releases?per_page=30", AgentUpdate.ReleasesUrl);
     }
 
     [Fact]

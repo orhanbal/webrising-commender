@@ -120,6 +120,7 @@ public class AppDownloadsTests
     public void TrustsOnlyTheRepositoryReleases()
     {
         Assert.True(AppDownloads.IsTrusted(Base + "ubuntu-preview-1/WECOMMANDER-android.apk"));
+        Assert.True(AppDownloads.IsTrusted("https://github.com/orhanbal/wecommander-releases/releases/download/ubuntu-preview-1/WECOMMANDER-android.apk"));
         Assert.False(AppDownloads.IsTrusted("https://github.com/someone/else/releases/download/x/a.apk"));
         Assert.False(AppDownloads.IsTrusted(Base + "../../../evil/a.apk"));
         Assert.False(AppDownloads.IsTrusted("http://github.com/orhanbal/webrising-commender/releases/download/x/a.apk"));

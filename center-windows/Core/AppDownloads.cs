@@ -36,8 +36,14 @@ public enum AppDownloadsState { Loading, Failed, Unavailable, Ready }
 
 public static class AppDownloads
 {
-    /// <summary>Every package is a GitHub release asset of this repository; the apps download nothing else.</summary>
-    public const string TrustedPrefix = "https://github.com/orhanbal/webrising-commender/releases/download/";
+    /// <summary>Every package is a GitHub release asset of the releases repository; the apps download nothing else.</summary>
+    public const string TrustedPrefix = "https://github.com/" + AppUpdate.Repo + "/releases/download/";
+
+    /// <summary>
+    /// Where the releases were before the code repository was made private; the
+    /// server lists them from there until then, so they stay trusted.
+    /// </summary>
+    public const string LegacyTrustedPrefix = "https://github.com/orhanbal/webrising-commender/releases/download/";
 
     public static readonly DownloadPlatform[] Order =
         [DownloadPlatform.Windows, DownloadPlatform.MacOS, DownloadPlatform.Linux, DownloadPlatform.Android, DownloadPlatform.IOS];
@@ -108,7 +114,8 @@ public static class AppDownloads
     };
 
     public static bool IsTrusted(string url) =>
-        url.StartsWith(TrustedPrefix, StringComparison.Ordinal) && !url.Contains("..", StringComparison.Ordinal)
+        (url.StartsWith(TrustedPrefix, StringComparison.Ordinal) || url.StartsWith(LegacyTrustedPrefix, StringComparison.Ordinal))
+        && !url.Contains("..", StringComparison.Ordinal)
         && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.Host == "github.com";
 
     // ---- texts ----

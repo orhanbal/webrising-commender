@@ -57,8 +57,10 @@ sealed interface AppDownloadsPhase {
 }
 
 object AppDownloads {
-    /** Every package is a GitHub release asset of this repository; the app downloads nothing else. */
-    const val TRUSTED_PREFIX = "https://github.com/orhanbal/webrising-commender/releases/download/"
+    /** Every package is a GitHub release asset of the releases repository; the app downloads nothing else. */
+    const val TRUSTED_PREFIX = "https://github.com/orhanbal/wecommander-releases/releases/download/"
+    /** Where the releases were before the code repository was made private; the server lists them from there until then. */
+    const val LEGACY_TRUSTED_PREFIX = "https://github.com/orhanbal/webrising-commender/releases/download/"
     const val APK_MIME = "application/vnd.android.package-archive"
 
     /**
@@ -95,7 +97,7 @@ object AppDownloads {
         DownloadPlatform.entries.firstOrNull { it.slug == value?.trim()?.lowercase(Locale.ROOT) }
 
     fun isTrusted(url: String): Boolean {
-        if (!url.startsWith(TRUSTED_PREFIX) || url.contains("..")) return false
+        if (!(url.startsWith(TRUSTED_PREFIX) || url.startsWith(LEGACY_TRUSTED_PREFIX)) || url.contains("..")) return false
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
         return uri.scheme == "https" && uri.host == "github.com"
     }

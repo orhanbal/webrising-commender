@@ -62,6 +62,7 @@ final class AppDownloadsTests: XCTestCase {
         XCTAssertNil(AppDownloads.platformOf("solaris"))
         XCTAssertEqual(DownloadPlatform.allCases, [.windows, .macos, .linux, .android, .ios])
         XCTAssertTrue(AppDownloads.isTrusted(Self.base + "ubuntu-preview-1/a.zip"))
+        XCTAssertTrue(AppDownloads.isTrusted("https://github.com/orhanbal/wecommander-releases/releases/download/ubuntu-preview-1/a.zip"))
         XCTAssertFalse(AppDownloads.isTrusted("http://github.com/orhanbal/webrising-commender/releases/download/a.zip"))
         XCTAssertFalse(AppDownloads.isTrusted("https://github.com/someone/else/releases/download/a.zip"))
         XCTAssertFalse(AppDownloads.isTrusted(Self.base + "../../evil"))

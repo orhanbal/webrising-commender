@@ -41,7 +41,7 @@ while (($#)); do
 done
 TMP="$(mktemp -d)"
 trap 'rm -rf -- "$TMP"' EXIT
-REPO="orhanbal/webrising-commender"
+REPO="orhanbal/wecommander-releases"
 API="https://api.github.com/repos/$REPO/releases?per_page=30"
 curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
   --connect-timeout 10 --max-time 30 -H 'Accept: application/vnd.github+json' \

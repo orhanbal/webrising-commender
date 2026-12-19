@@ -112,6 +112,7 @@ class AppDownloadsTest {
         assertEquals("https://wecommander.app/download/windows", AppDownloads.shortLink("https://wecommander.app/", DownloadPlatform.Windows))
         assertNull(AppDownloads.shortLink("https://wecommander.app", DownloadPlatform.IOS))
         assertTrue(AppDownloads.isTrusted("${base}ubuntu-preview-1/WECOMMANDER-android.apk"))
+        assertTrue(AppDownloads.isTrusted("https://github.com/orhanbal/wecommander-releases/releases/download/ubuntu-preview-1/WECOMMANDER-android.apk"))
         assertFalse(AppDownloads.isTrusted("https://github.com/someone/else/releases/download/x/a.apk"))
         assertFalse(AppDownloads.isTrusted("${base}../../evil/a.apk"))
         assertEquals("evil.apk", AppDownloads.safeFileName("../../evil.apk"))

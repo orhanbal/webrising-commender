@@ -10,7 +10,7 @@ namespace Wecommander.Center.Core;
 /// </summary>
 public static partial class AgentUpdate
 {
-    public const string ReleasesUrl = "https://api.github.com/repos/orhanbal/webrising-commender/releases?per_page=30";
+    public const string ReleasesUrl = "https://api.github.com/repos/" + AppUpdate.Repo + "/releases?per_page=30";
     public const string WindowsAsset = "WECOMMANDER-Setup-windows-x64.exe";
 
     [GeneratedRegex(@"^ubuntu-preview-(\d+)$")]
@@ -63,7 +63,8 @@ public static partial class AppUpdate
 {
     public const string ZipAsset = "WECOMMANDER-Center-windows-x64.zip";
     public const string SumsAsset = "SHA256SUMS.txt";
-    public const string Repo = "orhanbal/webrising-commender";
+    /// <summary>The public repository that holds only the release files (the code repository is private).</summary>
+    public const string Repo = "orhanbal/wecommander-releases";
 
     [GeneratedRegex(@"^ubuntu-preview-(\d+)$")]
     private static partial Regex PreviewTag();
