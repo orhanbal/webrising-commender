@@ -337,7 +337,8 @@ public struct LegacyAgentCleanup {
 public enum AppUpdate {
     public static let zipAsset = "WECOMMANDER-Center-macos.zip"
     public static let sumsAsset = "SHA256SUMS.txt"
-    public static let repo = "orhanbal/webrising-commender"
+    /// The public repository that holds only the release files (the code repository is private).
+    public static let repo = "orhanbal/wecommander-releases"
 
     public struct Release: Equatable {
         public let build: Int

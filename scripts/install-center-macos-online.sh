@@ -32,7 +32,7 @@ WECOMMANDER_BANNER
   echo
 }
 
-REPO="orhanbal/webrising-commender"
+REPO="orhanbal/wecommander-releases"
 DRY_RUN=0
 # --control-url and --pairing-code-file come from the install.sh dispatcher
 # and from earlier Management Centers; the app signs in and pairs itself, so

@@ -18,7 +18,7 @@ wecommander_banner() {
 WECOMMANDER_BANNER
   echo
 }
-REPO="orhanbal/webrising-commender"
+REPO="orhanbal/wecommander-releases"
 API="https://api.github.com/repos/$REPO/releases?per_page=30"
 PACKAGE_ONLY=0
 SETUP_ARGS=()

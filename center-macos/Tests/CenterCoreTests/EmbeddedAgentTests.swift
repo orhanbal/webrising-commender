@@ -186,11 +186,11 @@ final class EmbeddedAgentTests: XCTestCase {
         let json = """
         [
           {"tag_name":"macos-preview-80","draft":false,"assets":[
-            {"name":"WECOMMANDER-Center-macos.zip","browser_download_url":"https://github.com/orhanbal/webrising-commender/releases/download/macos-preview-80/WECOMMANDER-Center-macos.zip"},
-            {"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/orhanbal/webrising-commender/releases/download/macos-preview-80/SHA256SUMS.txt"}]},
+            {"name":"WECOMMANDER-Center-macos.zip","browser_download_url":"https://github.com/orhanbal/wecommander-releases/releases/download/macos-preview-80/WECOMMANDER-Center-macos.zip"},
+            {"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/orhanbal/wecommander-releases/releases/download/macos-preview-80/SHA256SUMS.txt"}]},
           {"tag_name":"macos-preview-90","draft":false,"assets":[
             {"name":"WECOMMANDER-Center-macos.zip","browser_download_url":"https://evil.example/WECOMMANDER-Center-macos.zip"},
-            {"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/orhanbal/webrising-commender/releases/download/macos-preview-90/SHA256SUMS.txt"}]},
+            {"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/orhanbal/wecommander-releases/releases/download/macos-preview-90/SHA256SUMS.txt"}]},
           {"tag_name":"macos-preview-95","draft":true,"assets":[]},
           {"tag_name":"macos-center-latest","draft":false,"assets":[]}
         ]
@@ -201,6 +201,9 @@ final class EmbeddedAgentTests: XCTestCase {
         XCTAssertFalse(AppUpdate.isNewer(latest, than: 80))
         XCTAssertFalse(AppUpdate.isNewer(latest, than: nil))
         XCTAssertNil(AppUpdate.latest(Data("x".utf8)))
+        // Releases of the old code repository are not taken any more.
+        XCTAssertNil(AppUpdate.latest(Data(json.replacingOccurrences(of: "wecommander-releases", with: "webrising-commender").utf8)))
+        XCTAssertEqual(AgentUpdate.releasesURL.absoluteString, "https://api.github.com/repos/orhanbal/wecommander-releases/releases?per_page=30")
     }
 
     func testChecksumAndSwapScript() {

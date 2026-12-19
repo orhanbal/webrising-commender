@@ -8,7 +8,8 @@ import type{Nav}from"../App";
 type Client="chatgpt"|"claude";
 type Platform="windows"|"macos"|"linux";
 type ReleaseInfo={available:boolean;releaseUrl:string;tagName:string|null;assets:Array<{name:string;size:number;url:string;platform:Platform}>};
-const project="https://github.com/orhanbal/webrising-commender";
+/** The public repository with the release files (the code repository is private). */
+const project="https://github.com/orhanbal/wecommander-releases";
 const endpoint=()=>location.origin+"/mcp";
 const oneLine=(p:Platform)=>p==="windows"
  ?`irm ${location.origin}/install.ps1 | iex`
@@ -76,7 +77,7 @@ export function InstallPage({nav}:{nav:Nav}){
    <div className="install-options">
     <div className={"install-option "+(expanded==="other"?"expanded":"")}>
      <button type="button" aria-expanded={expanded==="other"} className="install-option-head" onClick={()=>setExpanded(expanded==="other"?null:"other")}><span className="install-option-symbol"><Usb size={21}/></span><span className="install-option-copy"><strong>{translate("Başka bir MCP istemcisi mi kullanıyorsun?")}</strong><small>{translate("Cursor, VS Code ve özel AI ajanlarını aynı uzak MCP sunucusuna bağlayabilirsin.")}</small></span><ChevronDown size={19} className="install-chevron"/></button>
-     {expanded==="other"&&<div className="install-option-body"><p>{translate("İstemcinin uzak HTTPS MCP sunucusu ve bearer token desteğini doğrula. Bağlantı için aşağıdaki adresi kullan; API anahtarını herkese açık dosyalara yazma.")}</p><CopyField label={translate("MCP")} value={endpoint()} onCopy={copy}/><div className="flex gap-3 mt-4 flex-wrap"><Button size="sm" onClick={()=>nav("/mcp")}>{translate("MCP anahtarı oluştur")} <ArrowRight size={15}/></Button><a className="install-link" href={project+"/blob/main/docs/QUICKSTART.md"} target="_blank" rel="noopener noreferrer">{translate("Kurulum rehberi")} <ExternalLink size={14}/></a></div></div>}
+     {expanded==="other"&&<div className="install-option-body"><p>{translate("İstemcinin uzak HTTPS MCP sunucusu ve bearer token desteğini doğrula. Bağlantı için aşağıdaki adresi kullan; API anahtarını herkese açık dosyalara yazma.")}</p><CopyField label={translate("MCP")} value={endpoint()} onCopy={copy}/><div className="flex gap-3 mt-4 flex-wrap"><Button size="sm" onClick={()=>nav("/mcp")}>{translate("MCP anahtarı oluştur")} <ArrowRight size={15}/></Button><a className="install-link" href="/docs">{translate("Kurulum rehberi")} <ArrowRight size={14}/></a></div></div>}
     </div>
    </div>
   </section>
@@ -90,14 +91,14 @@ export function InstallPage({nav}:{nav:Nav}){
     {platform==="windows"
      ?<a className="install-primary-link" href="/install/WECOMMANDER-Kur.cmd" download><Download size={18}/> {translate("WECOMMANDER'ı indir (Windows)")}</a>
      :<button type="button" className="install-primary-link" onClick={()=>copy(oneLine(platform))}><Copy size={18}/> {translate("Kurulum komutunu kopyala")}</button>}
-    <a className="install-secondary-link" href={project+"/blob/main/docs/QUICKSTART.md"} target="_blank" rel="noopener noreferrer"><FolderOpen size={17}/> {translate("Kurulum rehberi")}</a>
+    <a className="install-secondary-link" href="/docs"><FolderOpen size={17}/> {translate("Kurulum rehberi")}</a>
    </div></div>:<div><div className="flex gap-2 items-center"><Badge><Info size={14}/> {translate("Dağıtım durumu")}</Badge></div><h3>{platforms.find(p=>p.key===platform)?.name} {translate("için kurulum")}</h3><p>{platformAsset
    ? translate("Doğrulanmış ")+downloads?.tagName+translate(" sürümündeki ")+platforms.find(p=>p.key===platform)?.name+translate(" agent dosyasını indirebilirsin. İndirdikten sonra aşağıdaki eşleştirme adımlarını uygula.")
    : translate("Bu platform için şu anda doğrulanmış bir yayın paketi listelenmiyor. GitHub Releases üzerinden sürümleri kontrol edebilir veya agent'ı kaynak koddan derleyebilirsin.")}</p>
    <div className="install-download-actions">
     {platformAsset?<a className="install-primary-link" href={platformAsset.url} target="_blank" rel="noopener noreferrer"><Download size={18}/> {platforms.find(p=>p.key===platform)?.name} {translate("Agent indir")} <ArrowUpRight size={16}/></a>
      :<a className="install-primary-link" href={downloads?.releaseUrl||project+"/releases"} target="_blank" rel="noopener noreferrer"><Download size={18}/> {translate("Sürümleri kontrol et")} <ArrowUpRight size={16}/></a>}
-    <a className="install-secondary-link" href={project+"/blob/main/docs/QUICKSTART.md"} target="_blank" rel="noopener noreferrer"><FolderOpen size={17}/> {translate("Kurulum rehberi")}</a>
+    <a className="install-secondary-link" href="/docs"><FolderOpen size={17}/> {translate("Kurulum rehberi")}</a>
    </div></div>}<div className="install-code-wrap"><div className="install-code-top"><span><Code2 size={15}/> {translate("Tek satırda kur")}</span><button type="button" className="install-code-copy" onClick={()=>copy(oneLine(platform))}><Copy size={14}/> {translate("Kopyala")}</button></div><pre className="install-code">{oneLine(platform)}</pre>{platform==="windows"
      ?<><p className="install-code-note">{translate("PowerShell'e yapıştır. WECOMMANDER uygulamasını (ajan içinde) bu Windows kullanıcısına, yönetici izni istemeden kurar; paket GitHub yayınından iner ve SHA-256 ile doğrulanır. Uygulama tarayıcıda hesabınla giriş yapmanı ister ve bu bilgisayarı kendiliğinden bağlar. Terminalden indiği için SmartScreen uyarısı çıkmaz.")}</p>
       <p className="install-code-note">{translate("İndirilen kurulum dosyası aynı komutu çalıştırır. Windows bu küçük dosya için bir kez “Yine de çalıştır” sorabilir.")}</p></>
@@ -107,7 +108,7 @@ export function InstallPage({nav}:{nav:Nav}){
    <div className="install-steps"><span><Check size={15}/> {translate("Agent'ı hazırla")}</span><ChevronRight size={16}/><span><Check size={15}/> <button type="button" onClick={()=>nav("/devices")}>{translate("Panelden cihaz eşleştir")}</button></span><ChevronRight size={16}/><span><Check size={15}/> {translate("AI istemcinle bağlan")}</span></div>
   </div></section>
   <section className="install-end container-w"><div className="install-end-banner"><div><span className="eyebrow">{translate("BAŞLAMAYA HAZIR MISIN?")}</span><h2>{translate("Tek panel. Çoklu cihaz.")} <span className="text-gradient">{translate("Tam kontrol.")}</span></h2><p>{translate("Kurulum adımlarını tamamladığında cihazlarını yönetmeye başlayabilirsin.")}</p></div><Button size="lg" onClick={()=>nav("/dashboard")}>{translate("Kullanıcı paneline git")} <ArrowRight size={17}/></Button></div></section>
-  <footer className="install-footer container-w"><span>© {new Date().getFullYear()} WECOMMANDER</span><a href={project} target="_blank" rel="noopener noreferrer">GitHub <ExternalLink size={14}/></a><a href={project+"/blob/main/docs/QUICKSTART.md"} target="_blank" rel="noopener noreferrer">{translate("Dokümantasyon")} <ExternalLink size={14}/></a></footer>
+  <footer className="install-footer container-w"><span>© {new Date().getFullYear()} WECOMMANDER</span><a href={project} target="_blank" rel="noopener noreferrer">GitHub <ExternalLink size={14}/></a><a href="/docs">{translate("Dokümantasyon")} <ArrowRight size={14}/></a></footer>
   <Dialog open={!!active} onOpenChange={open=>{if(!open)setActive(null)}}><DialogContent className="install-guide-dialog">{guide&&<><div className="flex gap-3 items-center mb-5"><span className="install-guide-icon">{active==="chatgpt"?"✺":"✳"}</span><div><DialogTitle className="text-xl font-bold">{guide.name} {translate("ile bağlantı")}</DialogTitle><DialogDescription className="text-sm muted mt-1">{translate("WECOMMANDER · Remote MCP kurulumu")}</DialogDescription></div></div><div className="install-guide-steps">{guide.steps.map((s,i)=><div key={s} className="install-guide-step"><span>{i+1}</span><p>{translate(s)}</p></div>)}</div><CopyField label={translate("MCP")} value={endpoint()} onCopy={copy}/><p className="install-guide-note"><LockKeyhole size={16}/>{translate(guide.caution)}</p><div className="install-guide-actions"><Button onClick={()=>{setActive(null);nav("/mcp")}}><ShieldCheck size={16}/> {translate("API erişimini ayarla")}</Button><a href={guide.url} className="install-secondary-link" target="_blank" rel="noopener noreferrer">{translate("Resmî yardım")} <ExternalLink size={15}/></a></div></>}</DialogContent></Dialog>
   {copied&&<div role="status" className="install-toast"><ClipboardCheck size={17}/>{copied}<button type="button" onClick={()=>setCopied("")} aria-label={translate("Bildirimi kapat")}>×</button></div>}
  </div>;

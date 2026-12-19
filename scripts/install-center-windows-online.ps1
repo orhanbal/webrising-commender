@@ -38,7 +38,7 @@ function Show-WecommanderBanner([string]$Subtitle){
 $ProgressPreference='SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Show-WecommanderBanner 'Windows installer'
-$repo='orhanbal/webrising-commender'
+$repo='orhanbal/wecommander-releases'
 $releases='https://api.github.com/repos/'+$repo+'/releases?per_page=30'
 $name=if($Tauri){'WECOMMANDER-Center-windows-x64.exe'}else{'WECOMMANDER-Center-windows-x64.zip'}
 $temp=Join-Path ([IO.Path]::GetTempPath()) ('wecommander-center-'+[guid]::NewGuid().ToString('N'))

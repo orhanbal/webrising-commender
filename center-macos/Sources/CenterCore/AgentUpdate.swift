@@ -4,7 +4,7 @@ import Foundation
 /// macos-preview-N release with the universal PKG, whose agent reports
 /// version 1.0.N (0.1.N before v1.0), so only N is compared.
 public enum AgentUpdate {
-    public static let releasesURL = URL(string: "https://api.github.com/repos/orhanbal/webrising-commender/releases?per_page=30")!
+    public static let releasesURL = URL(string: "https://api.github.com/repos/\(AppUpdate.repo)/releases?per_page=30")!
     public static let macAsset = "WECOMMANDER-macos-universal.pkg"
 
     public static func latestMacBuild(_ json: Data) -> Int? {
