@@ -546,17 +546,19 @@ const housekeepingTimer = setInterval(() => {
 housekeepingTimer.unref();
 // En düşük sürüm (min-version.ts): every few minutes, devices below the
 // minimum the platform admin set get the usual remote update.
-const minVersionTimer = setInterval(() => {
+const enforceMinimumNow = () => {
   void enforceMinimumVersion({
     query: (text, values) => db.query(text, values),
     onlineStatuses: (ids) => deviceRouter.onlineStatuses(ids),
     latest: () => ({ build: releaseBuild(peekReleaseTag()), macBuild: peekMacosBuild() }),
     start: async (device) => {
-      // Claim the device first, so two gateway nodes never both start it.
+      // Claim the device first, so two gateway nodes never both start it:
+      // not asked in the last 6 hours, or not since the minimum was last changed.
       const claimed = await db.query(
         `update devices set update_requested_at=now()
-          where id=$1 and (update_requested_at is null or update_requested_at < now() - interval '6 hours')
-          returning id`, [device.id]);
+          where id=$1 and (update_requested_at is null or update_requested_at < now() - interval '6 hours'
+            or update_requested_at < (select updated_at from platform_settings where key=$2))
+          returning id`, [device.id, MIN_VERSION_KEY]);
       if (!claimed.rowCount) return { status: 409 };
       const actor = "system:min-version";
       return startAgentUpdate(device, device.organization_id, actor, (outcome, detail) => db.query(
@@ -568,7 +570,8 @@ const minVersionTimer = setInterval(() => {
   }).catch((error) => {
     process.stderr.write(`minimum version check failed: ${redact(error instanceof Error ? error.message : error)}\n`);
   });
-}, ENFORCE_INTERVAL_MS);
+};
+const minVersionTimer = setInterval(enforceMinimumNow, ENFORCE_INTERVAL_MS);
 minVersionTimer.unref();
 const stopGrowthTimers = startGrowthTimers((line) => process.stderr.write(line + "\n"));
 
@@ -3165,6 +3168,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           [MIN_VERSION_KEY, JSON.stringify(value), principal.userId]);
         await db.query("insert into platform_admin_audit(actor_user_id,action,detail) values($1,'platform.min_version',$2)",
           [principal.userId, JSON.stringify(value)]);
+        // Saving starts the round at once instead of within five minutes.
+        enforceMinimumNow();
         return void json(res, 200, { ok: true, ...value });
       }
       // ---- marketing: in-app messages and surveys ----

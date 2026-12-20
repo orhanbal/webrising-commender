@@ -145,7 +145,17 @@ public static partial class AppUpdate
     /// next start. The window is a nicety: if it cannot be shown, the swap
     /// still runs.
     /// </summary>
-    public static string SwapScript(string appDir, string newDir, int appPid, string failFile, string? readyFile = null, string exeName = "WecommanderCenter.exe")
+    /// <summary>The arguments the swap helper starts the new version with.</summary>
+    public static string RestartArguments(bool silent, bool reopenWindow) =>
+        !silent ? "--updated" : reopenWindow ? "--updated --silent-update" : "--updated --silent-update --hidden";
+
+    /// <param name="silent">
+    /// An update the platform admin required, or one requested from another
+    /// app: no progress window, and the app comes back in the background
+    /// (--hidden) unless <paramref name="reopenWindow"/>.
+    /// </param>
+    public static string SwapScript(string appDir, string newDir, int appPid, string failFile, string? readyFile = null, string exeName = "WecommanderCenter.exe",
+        bool silent = false, bool reopenWindow = false)
     {
         static string Q(string s) => "'" + s.Replace("'", "''") + "'";
         var old = appDir.TrimEnd('\\') + ".old";
@@ -155,7 +165,7 @@ public static partial class AppUpdate
             $"$app={Q(appDir.TrimEnd('\\'))}; $new={Q(newDir)}; $old={Q(old)}; $fail={Q(failFile)}; $ready={(readyFile is null ? "$null" : Q(readyFile))}",
             // The progress window.
             "$form=$null; $label=$null; $bar=$null",
-            "try {",
+            silent ? "if($false) {" : "try {",
             // Sharp on scaled screens (125 %, 150 %): the window says it handles the
             // scale itself; otherwise Windows stretches a 100 % bitmap and it is blurry.
             "  try { Add-Type -Name Dpi -Namespace Wc -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v); [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); [DllImport(\"user32.dll\")] public static extern uint GetDpiForSystem();'; if(-not [Wc.Dpi]::SetProcessDpiAwarenessContext([IntPtr](-4))){ [void][Wc.Dpi]::SetProcessDPIAware() } } catch {}",
@@ -170,7 +180,7 @@ public static partial class AppUpdate
             L.T("  $label=New-Object System.Windows.Forms.Label; $label.AutoSize=$false; $label.SetBounds((Px 20),(Px 42),(Px 360),(Px 22)); $label.Text='Uygulama kapanıyor…'"),
             "  $bar=New-Object System.Windows.Forms.ProgressBar; $bar.SetBounds((Px 20),(Px 72),(Px 360),(Px 16)); $bar.Minimum=0; $bar.Maximum=100; $bar.Value=60",
             "  $form.Controls.AddRange(@($title,$label,$bar)); $form.WindowState='Normal'; $form.Show(); $form.Visible=$true; $form.BringToFront(); $form.Activate(); [System.Windows.Forms.Application]::DoEvents()",
-            "} catch { $form=$null }",
+            silent ? "}" : "} catch { $form=$null }",
             "function Step($text,$value){ if($form){ try { $label.Text=$text; $bar.Value=$value; [System.Windows.Forms.Application]::DoEvents() } catch {} } }",
             "function WaitUi($ms){ $end=[DateTime]::UtcNow.AddMilliseconds($ms); do { if($form){ try { [System.Windows.Forms.Application]::DoEvents() } catch {} }; Start-Sleep -Milliseconds 50 } while([DateTime]::UtcNow -lt $end) }",
             "if($ready){ try { Set-Content -LiteralPath $ready -Value 'ok' } catch {} }",
@@ -186,9 +196,9 @@ public static partial class AppUpdate
             "if($moved){ try { Move-Item -LiteralPath $new -Destination $app; Remove-Item -LiteralPath $fail -Force -ErrorAction SilentlyContinue } catch { $why=$_.Exception.Message; Rename-Item -LiteralPath $old -NewName (Split-Path $app -Leaf); $moved=$false } }",
             "if(-not $moved){ New-Item -ItemType Directory -Force -Path (Split-Path $fail) | Out-Null; Set-Content -LiteralPath $fail -Value $why -Encoding UTF8 }",
             L.T("if($moved){ Step 'WECOMMANDER başlatılıyor…' 95 } else { Step 'Güncelleme tamamlanamadı; mevcut sürüm açılıyor…' 95 }"),
-            $"Start-Process -FilePath (Join-Path $app {Q(exeName)}) -WorkingDirectory $app -ArgumentList '--updated'",
+            $"Start-Process -FilePath (Join-Path $app {Q(exeName)}) -WorkingDirectory $app -ArgumentList '{RestartArguments(silent, reopenWindow)}'",
             L.T("Step 'Hazır.' 100"),
-            "WaitUi 2500",
+            silent ? "" : "WaitUi 2500",
             "if($form){ try { $form.Close() } catch {} }",
             "if($moved){ Start-Sleep -Seconds 3; Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }");
     }

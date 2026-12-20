@@ -866,17 +866,16 @@ fn remote_update_pickup(app: &AppHandle) {
         inner.settings.remote_update_handled = requested;
         let _ = store::save_settings(&state.dir, &inner.settings);
     }
-    notify(app, "WECOMMANDER", fleet::REMOTE_UPDATE_NOTICE);
-    if let Err(e) = start_app_update(app) {
-        notify(app, "WECOMMANDER", &e);
-    }
+    // Requested by an admin (or the minimum version): quietly, in the
+    // background; the progress and any failure go to the gateway.
+    let _ = start_app_update(app, true);
 }
 
 /// Runs the app's own update in the background and reports its progress to
 /// the gateway (for the bar under this machine). Used for a remote request
 /// and for "Ajanı güncelle"; without a remote request the gateway ignores
 /// the reports.
-fn start_app_update(app: &AppHandle) -> Result<(), String> {
+fn start_app_update(app: &AppHandle, quiet: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     let server = {
         let mut inner = state.inner.lock().unwrap();
@@ -898,7 +897,7 @@ fn start_app_update(app: &AppHandle) -> Result<(), String> {
     };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        track_app_update(&app, tracked).await;
+        track_app_update(&app, tracked, quiet).await;
         app.state::<AppState>().inner.lock().unwrap().self_updating = false;
     });
     Ok(())
@@ -928,7 +927,7 @@ async fn report_update(
 }
 
 /// Follows the installer until it ends (or ends this app).
-async fn track_app_update(app: &AppHandle, mut tracked: selfupdate::Tracked) {
+async fn track_app_update(app: &AppHandle, mut tracked: selfupdate::Tracked, quiet: bool) {
     use selfupdate::Phase;
     let mut throttle = selfupdate::Throttle::default();
     let mut total: Option<Option<u64>> = None;
@@ -945,11 +944,13 @@ async fn track_app_update(app: &AppHandle, mut tracked: selfupdate::Tracked) {
             Ok(Some(status)) => {
                 let message = selfupdate::failure_message(&log, status.code());
                 report_update(app, &mut throttle, "failed", None, Some(&message)).await;
-                notify(
-                    app,
-                    "WECOMMANDER",
-                    &format!("Güncelleme başarısız: {message}"),
-                );
+                if !quiet {
+                    notify(
+                        app,
+                        "WECOMMANDER",
+                        &format!("Güncelleme başarısız: {message}"),
+                    );
+                }
                 return;
             }
             Err(_) => return,
@@ -1340,7 +1341,7 @@ async fn set_allowed_folders(
 async fn update_agent(app: AppHandle) -> Result<(), String> {
     if app.state::<AppState>().embedded.lock().unwrap().is_some() {
         // The agent comes with the app: update the app with the one-line installer.
-        return start_app_update(&app);
+        return start_app_update(&app, false);
     }
     let (server, not_installed) = {
         let state = app.state::<AppState>();

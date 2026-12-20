@@ -394,7 +394,10 @@ public enum AppUpdate {
     /// The helper (sh, in the background) that waits for the app to quit,
     /// moves the new bundle in (keeping the old one until it is in place)
     /// and opens the app again.
-    public static func swapScript(appPath: String, newAppPath: String, pid: Int32) -> String {
+    /// `silent`: an update requested from another app or required by the
+    /// platform admin; the new version opens in the background (`open -g`,
+    /// --hidden: only the menu bar icon) and shows no notifications.
+    public static func swapScript(appPath: String, newAppPath: String, pid: Int32, silent: Bool = false) -> String {
         func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let old = appPath + ".old"
         return """
@@ -405,7 +408,7 @@ public enum AppUpdate {
         if mv "$app" "$old"; then
           if mv "$new" "$app"; then rm -rf "$old"; else mv "$old" "$app"; fi
         fi
-        open "$app" --args --updated
+        \(silent ? "open -g \"$app\" --args --updated --silent-update --hidden" : "open \"$app\" --args --updated")
         """
     }
 }

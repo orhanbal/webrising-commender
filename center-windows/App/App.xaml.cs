@@ -322,7 +322,7 @@ public partial class App : Application
         if (Environment.GetCommandLineArgs().Contains("--open-task-manager")) TaskManagerWindow.Open(); // CI smoke test
         else if (!hidden) ShowServers();
         else if (Token is null) ShowTrayFlyout();
-        if (!hidden && Unlocked) MaybeShowWhatsNew(); // once after an update (App.WhatsNew.cs)
+        if (!hidden && Unlocked && !SilentUpdate) MaybeShowWhatsNew(); // once after an update (App.WhatsNew.cs); not after a silent one
         if (!hidden && Unlocked) MaybeOfferAdminHelper(); // once: the Yönetici yardımcısı (App.AdminHelper.cs)
 
         _timer = _ui.CreateTimer();

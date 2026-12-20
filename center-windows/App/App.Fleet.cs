@@ -187,8 +187,8 @@ public partial class App
         {
             case RemoteUpdateStep.Start when key is not null && !InstallerRunning:
                 MarkRemoteUpdateHandled(key);
-                Toast(L.T("Uzaktan güncelleme isteği: WECOMMANDER güncelleniyor"));
-                UpdateApp();
+                // Requested by an admin (or the minimum version): quietly, in the background.
+                UpdateApp(silent: true);
                 break;
             case RemoteUpdateStep.CheckReleases when key is not null && _releaseCheckRequestedFor != key:
                 // No newer version known here yet: read the releases on the next tick (once per request).

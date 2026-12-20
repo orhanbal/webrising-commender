@@ -13,10 +13,10 @@ final class AutoUpdatePolicyTests: XCTestCase {
                                      required: required)
     }
 
-    func testARequiredUpdateSkipsTheIdleWaitAndTheSwitchButNotOpenTerminals() {
+    func testARequiredUpdateStartsAtOnceEvenWhileTheMacIsInUse() {
         XCTAssertTrue(start(idle: 0, required: true))
         XCTAssertTrue(start(enabled: false, idle: 0, required: true))
-        XCTAssertFalse(start(terminals: 1, required: true))
+        XCTAssertTrue(start(idle: 0, terminals: 2, required: true))
         XCTAssertFalse(start(canUpdate: false, required: true))
         XCTAssertFalse(start(latest: 100, required: true))
     }

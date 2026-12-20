@@ -9,8 +9,8 @@ import Foundation
 ///
 /// "Zorunlu güncelleme": when the gateway marks this Mac's agent as below the
 /// minimum version (update_required), the update starts even if "Otomatik
-/// güncelle" is off and without waiting for idle; it still waits for open
-/// terminals to close.
+/// güncelle" is off, at once: also while the Mac is in use or a terminal is
+/// open (the platform admin decided it).
 public enum AutoUpdatePolicy {
     /// No keyboard or mouse input for this long counts as idle.
     public static let idleNeeded: TimeInterval = 10 * 60
@@ -24,7 +24,7 @@ public enum AutoUpdatePolicy {
                                    required: Bool = false) -> Bool {
         guard enabled || required, canUpdate, !updating else { return false }
         guard let current, let latest, latest > current else { return false }
-        guard required || idle >= idleNeeded, openTerminals == 0 else { return false }
+        guard required || (idle >= idleNeeded && openTerminals == 0) else { return false }
         if lastTriedBuild == latest, let at = lastTriedAt, now.timeIntervalSince(at) < retryAfter { return false }
         return true
     }

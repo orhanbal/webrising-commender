@@ -6,8 +6,9 @@
 // usual remote update (the same one as the Güncelle button) on each online
 // device below it, so nobody has to press anything. The apps also get
 // `update_required` in the device list: a newer app installs such an update
-// without waiting for the computer to be idle (it still waits for open
-// terminals to close).
+// at once, even while the computer is in use or a terminal is open.
+// Raising the minimum asks every device below it again at once, even one
+// that was asked within the last six hours.
 //
 // Not covered: Microsoft Store copies (the Store updates them), Linux agents
 // installed without root (they need the installer run by hand), devices that
@@ -24,7 +25,7 @@ export const RETRY_AFTER_MS = 6 * 60 * 60_000;
 /** At most this many updates are started per round. */
 export const MAX_PER_ROUND = 25;
 
-export type MinVersion = { build: number | null; macBuild: number | null };
+export type MinVersion = { build: number | null; macBuild: number | null; setAt?: number | null };
 
 const positive = (value: unknown): number | null =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
@@ -80,7 +81,9 @@ export function shouldEnforce(
   if (row.update_stage && RUNNING.has(row.update_stage)) return false;
   if (row.update_requested_at) {
     const at = new Date(row.update_requested_at).getTime();
-    if (Number.isFinite(at) && now - at < RETRY_AFTER_MS) return false;
+    // Asked lately, and not since the admin last changed the minimum.
+    const changedSince = typeof min.setAt === "number" && at < min.setAt;
+    if (Number.isFinite(at) && now - at < RETRY_AFTER_MS && !changedSince) return false;
   }
   return true;
 }
@@ -94,8 +97,9 @@ export type EnforceDeps = {
 };
 
 export async function readMinVersion(query: EnforceDeps["query"]): Promise<MinVersion> {
-  const row = await query("select value from platform_settings where key=$1", [MIN_VERSION_KEY]);
-  return parseMinVersion(row.rows[0]?.value);
+  const row = await query("select value,updated_at from platform_settings where key=$1", [MIN_VERSION_KEY]);
+  const setAt = row.rows[0]?.updated_at ? new Date(row.rows[0].updated_at).getTime() : null;
+  return { ...parseMinVersion(row.rows[0]?.value), setAt: Number.isFinite(setAt) ? setAt : null };
 }
 
 /** One round: starts the update on each online device below the minimum. Returns how many were started. */
