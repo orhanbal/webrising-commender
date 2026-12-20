@@ -236,9 +236,12 @@ public partial class App
     private void CheckAutoUpdate()
     {
         if (_latestApp is not { } latest) return;
+        var own = OwnDeviceId();
+        var required = own is not null && Devices.Any(d =>
+            string.Equals(d.Id, own, StringComparison.OrdinalIgnoreCase) && d.UpdateRequired == true);
         if (!AutoUpdate.ShouldStart(Settings.AutoUpdate, Embedded && !Packaging.IsPackaged, InstallerRunning,
                 AppBuild, latest.Build, IdleTime(), OpenTerminalCount(),
-                Settings.AutoUpdateTriedBuild, Settings.AutoUpdateTriedAt, DateTime.UtcNow)) return;
+                Settings.AutoUpdateTriedBuild, Settings.AutoUpdateTriedAt, DateTime.UtcNow, required)) return;
         Settings.AutoUpdateTriedBuild = latest.Build;
         Settings.AutoUpdateTriedAt = DateTime.UtcNow;
         SaveSettings();

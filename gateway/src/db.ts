@@ -791,6 +791,10 @@ export async function migrate() {
     alter table users add column if not exists marketing_opt_in boolean not null default false;
     alter table users add column if not exists marketing_opt_in_at timestamptz;
     alter table users add column if not exists marketing_opt_out_at timestamptz;
+    -- Console user list: country (Cloudflare code, no IP) and browser language.
+    alter table users add column if not exists signup_country text;
+    alter table users add column if not exists last_country text;
+    alter table users add column if not exists language text;
     alter table pending_signups add column if not exists marketing_opt_in boolean not null default false;
     create table if not exists marketing_emails (
       id uuid primary key default gen_random_uuid(),

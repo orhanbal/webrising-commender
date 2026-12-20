@@ -84,6 +84,8 @@ public struct Device: Decodable, Identifiable, Equatable {
     public let agentVersion: String?
     /// A newer agent is published (nil: not known).
     public let updateAvailable: Bool?
+    /// Below the minimum version the platform admin set: installed without waiting for idle (AutoUpdatePolicy).
+    public let updateRequired: Bool?
     /// How "Güncelle" updates it: "installer", "app" or "needs_root".
     public let updateVia: String?
     /// An update was requested less than an hour ago (ISO 8601, as the server sent it); nil: none pending.
@@ -114,6 +116,7 @@ public struct Device: Decodable, Identifiable, Equatable {
         case lastSeenAt = "last_seen_at"
         case agentVersion = "agent_version"
         case updateAvailable = "update_available"
+        case updateRequired = "update_required"
         case updateVia = "update_via"
         case updateRequestedAt = "update_requested_at"
         case update
@@ -144,6 +147,7 @@ public struct Device: Decodable, Identifiable, Equatable {
         hostname = try c.decodeIfPresent(String.self, forKey: .hostname)
         agentVersion = try? c.decodeIfPresent(String.self, forKey: .agentVersion)
         updateAvailable = try? c.decodeIfPresent(Bool.self, forKey: .updateAvailable)
+        updateRequired = try? c.decodeIfPresent(Bool.self, forKey: .updateRequired)
         updateVia = try? c.decodeIfPresent(String.self, forKey: .updateVia)
         updateRequestedAt = try? c.decodeIfPresent(String.self, forKey: .updateRequestedAt)
         update = try? c.decodeIfPresent(DeviceUpdateProgress.self, forKey: .update)

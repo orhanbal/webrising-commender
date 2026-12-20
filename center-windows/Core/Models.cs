@@ -50,6 +50,8 @@ public sealed class Device
     [JsonPropertyName("agent_version")] public string? AgentVersion { get; set; }
     /// <summary>A newer agent is published (null: not known).</summary>
     [JsonPropertyName("update_available")] public bool? UpdateAvailable { get; set; }
+    /// <summary>Below the minimum version the platform admin set: installed without waiting for idle (AutoUpdate).</summary>
+    [JsonPropertyName("update_required")] public bool? UpdateRequired { get; set; }
     /// <summary>"installer" (Linux server), "app" (a WECOMMANDER desktop app updates itself) or "needs_root".</summary>
     [JsonPropertyName("update_via")] public string? UpdateVia { get; set; }
     /// <summary>A pending update request (less than an hour old), kept exactly as the server wrote it; null: none.</summary>

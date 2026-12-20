@@ -7,6 +7,11 @@ namespace Wecommander.Center.Core;
 /// someone's work. A version that was already tried is not tried again for
 /// six hours (a failed attempt is reported the usual way). The Store copy is
 /// updated by the Store and never by this.
+///
+/// "Zorunlu güncelleme": when the gateway marks this computer's agent as
+/// below the minimum version (update_required), the update starts even if
+/// "Otomatik güncelle" is off and without waiting for the computer to be
+/// idle; it still waits for open terminals to close.
 /// </summary>
 public static class AutoUpdate
 {
@@ -19,11 +24,11 @@ public static class AutoUpdate
         bool enabled, bool canUpdate, bool updating,
         int? current, int? latest,
         TimeSpan idle, int openTerminals,
-        int? lastTriedBuild, DateTime? lastTriedAt, DateTime now)
+        int? lastTriedBuild, DateTime? lastTriedAt, DateTime now, bool required = false)
     {
-        if (!enabled || !canUpdate || updating) return false;
+        if (!(enabled || required) || !canUpdate || updating) return false;
         if (current is null || latest is null || latest <= current) return false;
-        if (idle < IdleNeeded || openTerminals > 0) return false;
+        if ((!required && idle < IdleNeeded) || openTerminals > 0) return false;
         if (lastTriedBuild == latest && lastTriedAt is { } at && now - at < RetryAfter) return false;
         return true;
     }

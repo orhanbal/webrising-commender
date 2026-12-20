@@ -9,8 +9,18 @@ public class AutoUpdateTests
     private static readonly TimeSpan Idle = TimeSpan.FromMinutes(15);
 
     private static bool Start(bool enabled = true, bool canUpdate = true, bool updating = false, int? current = 100, int? latest = 101,
-        TimeSpan? idle = null, int terminals = 0, int? triedBuild = null, DateTime? triedAt = null) =>
-        AutoUpdate.ShouldStart(enabled, canUpdate, updating, current, latest, idle ?? Idle, terminals, triedBuild, triedAt, Now);
+        TimeSpan? idle = null, int terminals = 0, int? triedBuild = null, DateTime? triedAt = null, bool required = false) =>
+        AutoUpdate.ShouldStart(enabled, canUpdate, updating, current, latest, idle ?? Idle, terminals, triedBuild, triedAt, Now, required);
+
+    [Fact]
+    public void ARequiredUpdateSkipsTheIdleWaitAndTheSwitchButNotOpenTerminals()
+    {
+        Assert.True(Start(required: true, idle: TimeSpan.Zero));
+        Assert.True(Start(required: true, enabled: false, idle: TimeSpan.Zero));
+        Assert.False(Start(required: true, terminals: 1));
+        Assert.False(Start(required: true, canUpdate: false));
+        Assert.False(Start(required: true, latest: 100));
+    }
 
     [Fact]
     public void ANewerVersionOnAnIdleComputerIsInstalled() => Assert.True(Start());

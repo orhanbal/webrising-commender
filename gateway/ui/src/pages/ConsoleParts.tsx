@@ -1,4 +1,4 @@
-import type {ReactNode} from "react";
+import {Component,type ReactNode} from "react";
 import {ChevronLeft,ChevronRight,Search} from "../components/icons";
 import {cn} from "../lib";
 
@@ -98,4 +98,35 @@ export function AdminTable<T>({columns,rows,rowKey}:{columns:Column<T>[];rows:T[
    <tbody>{rows.map((row,i)=><tr key={rowKey(row,i)}>{columns.map(c=><td key={c.key} data-label={c.label} className={c.className}>{c.render(row)}</td>)}</tr>)}</tbody>
   </table>
  </div>;
+}
+
+/** Keeps a failing console page from blanking the whole console: the menu
+ * stays usable and the page shows a short message instead. */
+export class SectionBoundary extends Component<{children:ReactNode;message:string},{failed:boolean}>{
+ state={failed:false};
+ static getDerivedStateFromError(){return {failed:true}}
+ componentDidCatch(error:unknown){console.error("console section failed",error)}
+ render(){return this.state.failed?<p role="alert" className="rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] p-5 text-sm text-[var(--danger)]">{this.props.message}</p>:this.props.children}
+}
+
+/** Flag and name of a two-letter country code ("TR" -> 🇹🇷 Türkiye). */
+export function countryLabel(code:unknown,locale:"en"|"tr"):string{
+ if(typeof code!=="string"||!/^[A-Z]{2}$/.test(code))return "—";
+ const flag=String.fromCodePoint(...[...code].map(c=>0x1F1E6+c.charCodeAt(0)-65));
+ let name=code;
+ try{name=new Intl.DisplayNames([locale==="tr"?"tr":"en"],{type:"region"}).of(code)??code}catch{/* old browser */}
+ return flag+" "+name;
+}
+/** Name of a language code ("tr" -> Türkçe). */
+export function languageLabel(code:unknown,locale:"en"|"tr"):string{
+ if(typeof code!=="string"||!code)return "—";
+ try{return new Intl.DisplayNames([locale==="tr"?"tr":"en"],{type:"language"}).of(code)??code}catch{return code}
+}
+const planTones:Record<string,Tone>={free:"neutral",pro:"accent",team:"success"};
+/** The plan a person or workspace is on, with the subscription's state when it is not plainly active. */
+export function PlanPill({plan,name,status,cancelAtPeriodEnd,ui}:{plan:unknown;name?:unknown;status?:unknown;cancelAtPeriodEnd?:unknown;ui:(s:string)=>string}){
+ const key=typeof plan==="string"?plan:"free";
+ const label=typeof name==="string"&&name?name:key.charAt(0).toUpperCase()+key.slice(1);
+ const note=status==="trialing"?ui("Trial"):status==="past_due"?ui("Payment due"):status==="paused"?ui("Paused"):status==="canceled"?ui("Canceled"):cancelAtPeriodEnd?ui("Ends at period end"):"";
+ return <span className="inline-flex flex-wrap items-center gap-1"><Pill tone={planTones[key]??"accent"}>{label}</Pill>{note&&<span className="text-xs text-[var(--muted)]">{note}</span>}</span>;
 }
