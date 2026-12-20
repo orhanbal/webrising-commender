@@ -218,5 +218,7 @@ final class EmbeddedAgentTests: XCTestCase {
         XCTAssertTrue(script.contains("app='/Users/o'\\''b/Applications/WECOMMANDER Center.app'"))
         XCTAssertTrue(script.contains("mv \"$old\" \"$app\""))
         XCTAssertTrue(script.contains("open \"$app\" --args --updated"))
+        let quiet = AppUpdate.swapScript(appPath: "/Applications/W.app", newAppPath: "/tmp/new.app", pid: 42, silent: true)
+        XCTAssertTrue(quiet.contains("open -g \"$app\" --args --updated --silent-update --hidden"))
     }
 }

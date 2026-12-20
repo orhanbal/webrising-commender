@@ -281,6 +281,20 @@ public class EmbeddedAgentTests : IDisposable
     }
 
     [Fact]
+    public void ASilentSwapShowsNoWindowAndComesBackInTheBackground()
+    {
+        var loud = AppUpdate.SwapScript(@"C:\App", @"C:\New", 42, @"C:\fail.txt");
+        var quiet = AppUpdate.SwapScript(@"C:\App", @"C:\New", 42, @"C:\fail.txt", silent: true);
+        Assert.Contains("try {", loud);
+        Assert.Contains("if($false) {", quiet);
+        Assert.Contains("-ArgumentList '--updated'", loud);
+        Assert.Contains("-ArgumentList '--updated --silent-update --hidden'", quiet);
+        Assert.Contains("-ArgumentList '--updated --silent-update'",
+            AppUpdate.SwapScript(@"C:\App", @"C:\New", 42, @"C:\fail.txt", silent: true, reopenWindow: true));
+        Assert.DoesNotContain("WaitUi 2500", quiet);
+    }
+
+    [Fact]
     public void SwapScriptKeepsTheOldCopyUntilTheNewOneIsIn()
     {
         var script = AppUpdate.SwapScript(@"C:\Users\o'b\AppData\Local\Programs\WECOMMANDER Center\", @"C:\Temp\new", 42, @"C:\Users\o'b\AppData\Local\WECOMMANDER\update-failed.txt", @"C:\Temp\ready.txt");

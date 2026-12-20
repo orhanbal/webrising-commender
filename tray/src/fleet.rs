@@ -33,8 +33,6 @@ pub const WARN_AT: f64 = 80.0;
 
 pub const CSV_HEADER: &str = "time,cpu_percent,memory_percent,disk_percent,disk_mount,net_rx_bytes_per_s,net_tx_bytes_per_s,load1,uptime_seconds\n";
 
-pub const REMOTE_UPDATE_NOTICE: &str = "Uzaktan güncelleme isteği: WECOMMANDER güncelleniyor";
-
 // ---- gateway shapes ----
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -866,6 +866,7 @@ extension AppModel {
         settings.autoUpdateTriedBuild = latest.build
         settings.autoUpdateTriedAt = Date()
         saveSettings()
+        if ownUpdateRequired { Task { await updateApp(silent: true) }; return }
         notifier.showPlain("WECOMMANDER", L.f("Otomatik güncelleme: WECOMMANDER {0} sürümüne güncelleniyor.", AppVersion.of(latest.build)))
         Task { await updateApp() }
     }
@@ -893,8 +894,8 @@ extension AppModel {
         if RemoteUpdate.shouldStart(request: request, handled: settings.remoteUpdateHandled, newerAvailable: agentUpdateAvailable) {
             settings.remoteUpdateHandled = request
             saveSettings()
-            notifier.showPlain("WECOMMANDER", L.t("Uzaktan güncelleme isteği: WECOMMANDER güncelleniyor"))
-            Task { await updateApp() }
+            // Requested by an admin (or the minimum version): quietly, in the background.
+            Task { await updateApp(silent: true) }
             return
         }
         // No newer version known yet: look at the releases now (at most every ten minutes).
@@ -997,7 +998,9 @@ extension AppModel {
     /// Downloads the newest app (with its agent), checks it against
     /// SHA256SUMS.txt, unpacks it and lets a helper swap it in after the app
     /// quits; the app then opens again by itself.
-    fileprivate func updateApp() async {
+    /// `silent`: requested from another app or required by the platform
+    /// admin; no notifications, and the app comes back in the background.
+    fileprivate func updateApp(silent: Bool = false) async {
         guard !updating else { return }
         updating = true
         updateProgress = nil
@@ -1063,7 +1066,7 @@ extension AppModel {
                   FileManager.default.isExecutableFile(atPath: newApp.appendingPathComponent("Contents/MacOS/\(EmbeddedAgent.executableName)").path)
             else { throw AgentError(L.t("Paket açılamadı ya da içinde ajan yok; güncelleme durduruldu.")) }
             let script = work.appendingPathComponent("swap.sh")
-            try AppUpdate.swapScript(appPath: Bundle.main.bundlePath, newAppPath: newApp.path, pid: getpid())
+            try AppUpdate.swapScript(appPath: Bundle.main.bundlePath, newAppPath: newApp.path, pid: getpid(), silent: silent)
                 .write(to: script, atomically: true, encoding: .utf8)
             let helper = Process()
             helper.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -1074,7 +1077,7 @@ extension AppModel {
             updateMessage = L.t("Uygulama yeniden başlatılıyor…")
             updateProgress = 1
             publish()
-            notifier.showPlain("WECOMMANDER", L.t("Güncelleme kuruluyor; uygulama birkaç saniye içinde yeniden açılacak."))
+            if !silent { notifier.showPlain("WECOMMANDER", L.t("Güncelleme kuruluyor; uygulama birkaç saniye içinde yeniden açılacak.")) }
             reporter?.send("restarting")
             await reporter?.flush(seconds: 4)
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -1086,7 +1089,7 @@ extension AppModel {
             updateMessage = error.localizedDescription
             reporter?.send("failed", message: error.localizedDescription)
             ErrorReporter.record(error, "AppModel.updateApp")
-            notifier.showPlain("WECOMMANDER", L.t("Güncelleme tamamlanamadı; ayrıntı Ayarlar → Bu bilgisayar'da."))
+            if !silent { notifier.showPlain("WECOMMANDER", L.t("Güncelleme tamamlanamadı; ayrıntı Ayarlar → Bu bilgisayar'da.")) }
             publish()
         }
     }

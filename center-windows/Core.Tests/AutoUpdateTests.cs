@@ -13,11 +13,11 @@ public class AutoUpdateTests
         AutoUpdate.ShouldStart(enabled, canUpdate, updating, current, latest, idle ?? Idle, terminals, triedBuild, triedAt, Now, required);
 
     [Fact]
-    public void ARequiredUpdateSkipsTheIdleWaitAndTheSwitchButNotOpenTerminals()
+    public void ARequiredUpdateStartsAtOnceEvenWhileTheComputerIsInUse()
     {
         Assert.True(Start(required: true, idle: TimeSpan.Zero));
         Assert.True(Start(required: true, enabled: false, idle: TimeSpan.Zero));
-        Assert.False(Start(required: true, terminals: 1));
+        Assert.True(Start(required: true, terminals: 2, idle: TimeSpan.Zero));
         Assert.False(Start(required: true, canUpdate: false));
         Assert.False(Start(required: true, latest: 100));
     }

@@ -22,15 +22,15 @@ export function MinVersionPanel(){
  };
  useEffect(()=>{void load().catch(e=>setMessage(String(e)))},[]);
  const parse=(v:string)=>v.trim()===""?null:Number(v.replace(/^\d+\.\d+\./,""));
- const save=async()=>{
+ const save=async(nextBuild:number|null=parse(build),nextMac:number|null=parse(macBuild))=>{
   setBusy(true);setMessage("");
   try{
-   await api("/api/console/settings/min-version",{method:"POST",body:JSON.stringify({build:parse(build),macBuild:parse(macBuild),currentPassword:password})});
-   setPassword("");await load();setMessage(ui("Saved. Devices below it are updated within a few minutes."));
+   await api("/api/console/settings/min-version",{method:"POST",body:JSON.stringify({build:nextBuild,macBuild:nextMac,currentPassword:password})});
+   setPassword("");await load();setMessage(ui("Saved. Devices below it are being updated now; offline ones when they connect."));
   }catch(e){setMessage(String(e))}finally{setBusy(false)}
  };
  const valid=(v:string)=>v.trim()===""||Number.isSafeInteger(parse(v))&&(parse(v)??0)>0;
- return <Panel title={ui("Minimum app version")} description={ui("Apps and agents below this build are updated automatically: the gateway sends them the update, they install it without waiting for the computer to be idle. Empty turns it off.")}>
+ return <Panel title={ui("Minimum app version")} description={ui("Apps and agents below this build are updated automatically and silently in the background, even while the computer is in use. Empty turns it off.")}>
   <div className="grid gap-4 sm:grid-cols-2 max-w-2xl">
    <label className="grid gap-1 text-sm"><span className="font-semibold">{ui("Windows and Linux (build)")}</span>
     <input inputMode="numeric" className={fieldClass} value={build} onChange={e=>setBuild(e.target.value)} placeholder={state?.latest.build?String(state.latest.build):""}/>
@@ -43,7 +43,11 @@ export function MinVersionPanel(){
   <div className="mt-4 grid gap-2 max-w-md">
    <label className="text-sm font-semibold" htmlFor="min-version-password">{ui("Current administrator password")}</label>
    <input id="min-version-password" type="password" autoComplete="current-password" className={fieldClass} value={password} onChange={e=>setPassword(e.target.value)}/>
-   <button type="button" className={smallButton+" justify-self-start"} disabled={busy||password.length<12||!valid(build)||!valid(macBuild)} onClick={()=>void save()}>{ui("Save")}</button>
+   <div className="flex flex-wrap gap-2">
+    <button type="button" className={smallButton} disabled={busy||password.length<12||!valid(build)||!valid(macBuild)} onClick={()=>void save()}>{ui("Save")}</button>
+    <button type="button" className={smallButton+" border-[var(--accent)] text-[var(--accent)]"} disabled={busy||password.length<12||!state||(state.latest.build===null&&state.latest.macBuild===null)}
+     onClick={()=>void save(state?.latest.build??parse(build),state?.latest.macBuild??parse(macBuild))}>{ui("Update everyone to the newest version")}</button>
+   </div>
   </div>
   <p className="mt-3 text-sm" role="status">{message}</p>
  </Panel>;

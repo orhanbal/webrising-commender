@@ -53,6 +53,9 @@ public partial class App
     private static string UpdateFailFile => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WECOMMANDER", "update-failed.txt");
 
+    /// <summary>Started again after a silent (remote or required) update: no notifications.</summary>
+    private static bool SilentUpdate => Environment.GetCommandLineArgs().Contains("--silent-update");
+
     /// <summary>After an update: say whether it worked (the helper leaves a note when it did not).</summary>
     private void ReportUpdateResult()
     {
@@ -64,9 +67,9 @@ public partial class App
                 var why = File.ReadAllText(UpdateFailFile).Trim();
                 File.Delete(UpdateFailFile);
                 Error = L.T("Güncelleme tamamlanamadı: ") + (why.Length > 0 ? why : L.T("dosyalar değiştirilemedi")) + L.T(". Paneldeki indirme dosyasıyla yeniden kurabilirsin.");
-                Toast(L.T("Güncelleme tamamlanamadı; ayrıntı panelde."));
+                if (!SilentUpdate) Toast(L.T("Güncelleme tamamlanamadı; ayrıntı panelde."));
             }
-            else if (AppBuild is { } b) Toast(L.F("WECOMMANDER {0} sürümüne güncellendi.", AppVersion.Of(b)));
+            else if (AppBuild is { } b && !SilentUpdate) Toast(L.F("WECOMMANDER {0} sürümüne güncellendi.", AppVersion.Of(b)));
         }
         catch (Exception) { }
     }
@@ -245,8 +248,12 @@ public partial class App
         Settings.AutoUpdateTriedBuild = latest.Build;
         Settings.AutoUpdateTriedAt = DateTime.UtcNow;
         SaveSettings();
-        Toast(L.F("Otomatik güncelleme: WECOMMANDER {0} sürümüne güncelleniyor.", AppVersion.Of(latest.Build)));
-        UpdateApp();
+        if (required) UpdateApp(silent: true);
+        else
+        {
+            Toast(L.F("Otomatik güncelleme: WECOMMANDER {0} sürümüne güncelleniyor.", AppVersion.Of(latest.Build)));
+            UpdateApp();
+        }
     }
 
     private int OpenTerminalCount() => (_servers?.OpenTerminalCount ?? 0) + DeviceTerminalWindow.OpenCount;
@@ -330,7 +337,12 @@ public partial class App
     /// SHA256SUMS.txt, unpacks it next to this copy and lets a hidden helper
     /// swap it in after the app quits; the app then starts again by itself.
     /// </summary>
-    private async void UpdateApp()
+    /// <param name="silent">
+    /// Requested from another app or required by the platform admin: no
+    /// progress window and no notifications; the app comes back as it was
+    /// (in the tray, or with its window if that was open).
+    /// </param>
+    private async void UpdateApp(bool silent = false)
     {
         if (InstallerRunning) return;
         _installerLog.Clear();
@@ -357,8 +369,12 @@ public partial class App
             }
             Directory.CreateDirectory(temp);
             _updateWindow?.CloseNow();
-            _updateWindow = new UpdateWindow(latest.Build);
-            _updateWindow.ShowCentered();
+            _updateWindow = null;
+            if (!silent)
+            {
+                _updateWindow = new UpdateWindow(latest.Build);
+                _updateWindow.ShowCentered();
+            }
             // Download 0–85 %, check 85–90 %, unpack 90–98 %; the swap window carries on from there.
             UpdatePercent = 0;
             AddInstallerLine($"{AppVersion.Of(latest.Build)} indiriliyor…");
@@ -428,7 +444,8 @@ public partial class App
             var script = Path.Combine(Path.GetTempPath(), "wecommander-swap-" + id + ".ps1");
             var ready = Path.Combine(Path.GetTempPath(), "wecommander-swap-" + id + ".ready");
             // With a BOM: Windows PowerShell reads a file without one as ANSI and garbles the Turkish text of the window.
-            await File.WriteAllTextAsync(script, Core.AppUpdate.SwapScript(appDir, staged, Environment.ProcessId, UpdateFailFile, ready),
+            await File.WriteAllTextAsync(script, Core.AppUpdate.SwapScript(appDir, staged, Environment.ProcessId, UpdateFailFile, ready,
+                silent: silent, reopenWindow: _servers?.IsShown == true),
                 new System.Text.UTF8Encoding(true));
             var info = new ProcessStartInfo("powershell.exe")
             {
@@ -463,7 +480,7 @@ public partial class App
             ReportUpdate(UpdateProgress.Failed, message: e.Message);
             _updateWindow?.CloseNow();
             _updateWindow = null;
-            Toast(L.T("Güncelleme tamamlanamadı; ayrıntı panelde."));
+            if (!silent) Toast(L.T("Güncelleme tamamlanamadı; ayrıntı panelde."));
         }
         finally
         {

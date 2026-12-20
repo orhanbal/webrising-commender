@@ -10,8 +10,8 @@ namespace Wecommander.Center.Core;
 ///
 /// "Zorunlu güncelleme": when the gateway marks this computer's agent as
 /// below the minimum version (update_required), the update starts even if
-/// "Otomatik güncelle" is off and without waiting for the computer to be
-/// idle; it still waits for open terminals to close.
+/// "Otomatik güncelle" is off, at once: also while the computer is in use
+/// or a terminal is open (the platform admin decided it).
 /// </summary>
 public static class AutoUpdate
 {
@@ -28,7 +28,7 @@ public static class AutoUpdate
     {
         if (!(enabled || required) || !canUpdate || updating) return false;
         if (current is null || latest is null || latest <= current) return false;
-        if ((!required && idle < IdleNeeded) || openTerminals > 0) return false;
+        if (!required && (idle < IdleNeeded || openTerminals > 0)) return false;
         if (lastTriedBuild == latest && lastTriedAt is { } at && now - at < RetryAfter) return false;
         return true;
     }
