@@ -79,7 +79,12 @@ export function Growth({page}:{page:string}){
  const {ui,n,locale}=useText();
  const endpoint=growthPages[page]??"overview";
  const [days,setDays]=useState(7);
- const [data,setData]=useState<Any|null>(null);
+ // The data is kept with the page it was loaded for: moving to another Growth
+ // page must never draw it with the previous page's numbers (that crashed
+ // the whole console, e.g. Traffic drawn from the overview's data).
+ const [loaded,setLoaded]=useState<{endpoint:string;data:Any}|null>(null);
+ const data=loaded?.endpoint===endpoint?loaded.data:null;
+ const setData=(d:Any|null)=>setLoaded(d?{endpoint,data:d}:null);
  const [error,setError]=useState("");
  const [busy,setBusy]=useState(true);
  const [reload,setReload]=useState(0);

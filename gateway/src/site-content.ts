@@ -421,6 +421,7 @@ export const publicPages: PublicPage[] = [
     blocks: [
       { ul: [
         "We keep account, device, subscription and audit log data to run the service; card details are handled by Paddle and never reach us.",
+        "With your account we keep the country you signed up and last signed in from (a two-letter code, never your IP address) and your browser language.",
         "SSH passwords, keys and host details stay in your computer's keychain; sync is end-to-end encrypted and terminal contents do not pass through our servers.",
         "Only necessary HttpOnly session cookies, plus one first-party cookie (wc_via) holding only a partner's code when you arrive through a partner link; no advertising or tracking cookies.",
         "Connected AI apps get only the results of the tools you let them use; you choose what each may do and can disconnect it any time.",

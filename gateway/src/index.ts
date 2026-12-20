@@ -84,6 +84,8 @@ import { matchWorkspaceRoute, plainRoot, withContentSha256, withPlainPaths, work
 import { FixedWindowRateLimiter } from "./rate-limit.js";
 import { connectionsRoute } from "./connections.js";
 import { attributeSignup, consolePartnersRoute, handlePartnerLink, normalizeCode, partnerRoute, publicProgram, viaFromCookie, type RouteResult } from "./affiliates.js";
+import { noteSignIn } from "./user-origin.js";
+import { ENFORCE_INTERVAL_MS, MIN_VERSION_KEY, enforceMinimumVersion, parseMinVersion, readMinVersion, updateRequired } from "./min-version.js";
 import { flushCounters, growthConsoleRoute, handleBeacon, recordCenterSeen, recordInstallFetch, recordRequest, recordServerPageView, startGrowthTimers } from "./growth.js";
 import {activePlatformIncidents} from "./platform-incidents.js";
 import { AgentHub } from "./relay.js";
@@ -215,6 +217,21 @@ const resetEmailRateLimit = new FixedWindowRateLimiter();
 const resetConfirmIpRateLimit = new FixedWindowRateLimiter();
 const resetTokenRateLimit = new FixedWindowRateLimiter();
 const unsubscribeRateLimit = new FixedWindowRateLimiter();
+// The plan a workspace is on now: its subscription's plan while that is
+// active or trialing and not past its period end, otherwise Free (the same
+// rule as billing.ts). Reads `s` = organization_subscriptions.
+const EFFECTIVE_PLAN_SQL = `coalesce(case when s.status in ('active','trialing')
+    and (s.current_period_end is null or s.current_period_end>now()) then s.plan_key end,'free')`;
+// A person's plan for the console user list: the best one among their
+// workspaces (a paid one first, then a workspace they own). Reads `u`.
+const USER_PLAN_SQL = `select ${EFFECTIVE_PLAN_SQL} as plan_key,bp.name as plan_name,
+    s.status as subscription_status,s.current_period_end as period_end,s.cancel_at_period_end
+  from organization_members m
+  left join organization_subscriptions s on s.organization_id=m.organization_id
+  left join billing_plans bp on bp.key=${EFFECTIVE_PLAN_SQL}
+  where m.user_id=u.id
+  order by (${EFFECTIVE_PLAN_SQL}<>'free') desc,(m.role='owner') desc,m.created_at asc
+  limit 1`;
 const trustProxyHeaders = /^(1|true|yes)$/i.test(String(process.env.TRUST_PROXY_HEADERS || ""));
 
 await migrate();
@@ -527,6 +544,32 @@ const housekeepingTimer = setInterval(() => {
   });
 }, 60 * 60 * 1000);
 housekeepingTimer.unref();
+// En düşük sürüm (min-version.ts): every few minutes, devices below the
+// minimum the platform admin set get the usual remote update.
+const minVersionTimer = setInterval(() => {
+  void enforceMinimumVersion({
+    query: (text, values) => db.query(text, values),
+    onlineStatuses: (ids) => deviceRouter.onlineStatuses(ids),
+    latest: () => ({ build: releaseBuild(peekReleaseTag()), macBuild: peekMacosBuild() }),
+    start: async (device) => {
+      // Claim the device first, so two gateway nodes never both start it.
+      const claimed = await db.query(
+        `update devices set update_requested_at=now()
+          where id=$1 and (update_requested_at is null or update_requested_at < now() - interval '6 hours')
+          returning id`, [device.id]);
+      if (!claimed.rowCount) return { status: 409 };
+      const actor = "system:min-version";
+      return startAgentUpdate(device, device.organization_id, actor, (outcome, detail) => db.query(
+        "insert into audit_logs(organization_id,actor,device_id,tool,risk,outcome,detail) values($1,$2,$3,'device.update','high',$4,$5)",
+        [device.organization_id, actor, device.id, outcome, JSON.stringify({ reason: "minimum_version", detail })]));
+    },
+  }, UPDATE_COLUMNS).then((started) => {
+    if (started) process.stderr.write(`minimum version: started ${started} update(s)\n`);
+  }).catch((error) => {
+    process.stderr.write(`minimum version check failed: ${redact(error instanceof Error ? error.message : error)}\n`);
+  });
+}, ENFORCE_INTERVAL_MS);
+minVersionTimer.unref();
 const stopGrowthTimers = startGrowthTimers((line) => process.stderr.write(line + "\n"));
 
 function securityHeaders() {
@@ -738,6 +781,65 @@ async function revokeDevice(principal: Principal, deviceId: string, detail: Reco
   await settleRemovedDevice(remediationQuery, principal.organizationId, deviceId, principal.actor).catch(() => undefined);
   await auditControl(principal, deviceId, "device.revoke", "high", "success", detail ? JSON.stringify(detail) : "");
   return revoked.rows[0] as { id: string; revoked_at: Date };
+}
+
+/**
+ * Starts a remote agent update on one device: asks the app on that computer
+ * ("app"), or runs the official Linux installer ("installer"). Used by the
+ * Güncelle button (the admin's click is the approval) and by the minimum
+ * version rule (min-version.ts), which the platform admin set.
+ */
+async function startAgentUpdate(
+  device: Record<string, any>,
+  orgId: string,
+  actor: string,
+  audit: (outcome: string, detail: string) => Promise<unknown>,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const deviceId = String(device.id);
+  const via = updateVia(device as any);
+  if (via === "needs_root") {
+    await audit("denied", "needs_root");
+    return { status: 409, body: { error: "needs_root", via } };
+  }
+  if (updateRunning(device as any)) return { status: 409, body: { error: "update_running", via, update: updateProgress(device as any) } };
+  const begin = (stage: "waiting_app" | "starting") => db.query(
+    `update devices set update_requested_at=now(), update_stage=$2, update_percent=5, update_message=null,
+            update_started_at=now(), update_progress_at=now(), update_from_version=agent_version
+      where id=$1`,
+    [deviceId, stage],
+  );
+  const setStage = (stage: string, percent: number | null, message: string | null) => db.query(
+    `update devices set update_stage=$2, update_percent=$3, update_message=$4, update_progress_at=now()
+      where id=$1 and update_stage in ('starting','installing')`,
+    [deviceId, stage, percent, message],
+  );
+  const line = (stage: string, detail: string | null = null, percent: number | null = null) =>
+    publishUpdateLine(orgId, device as any, stage, { actor, detail, percent });
+  if (via === "app") {
+    await begin("waiting_app");
+    line("waiting_app");
+    await audit("success", "requested_from_app");
+    return { status: 200, body: { ok: true, status: "requested", via } };
+  }
+  if (!(await deviceRouter.isOnline(deviceId))) return { status: 409, body: { error: "device_offline", via } };
+  await begin("starting");
+  line("starting");
+  try {
+    const action = installerAction(process.env.PUBLIC_BASE_URL || "", Date.now());
+    await deviceRouter.request(deviceId, action, issueApproval(deviceId, action, 60).token,
+      undefined, undefined, undefined, undefined,
+      { organizationId: orgId, actor });
+    await setStage("installing", 30, null);
+    line("installing", null, 30);
+    await audit("success", "installer_started");
+    return { status: 200, body: { ok: true, status: "started", via } };
+  } catch (error) {
+    const detail = redact(error instanceof Error ? error.message : error);
+    await setStage("failed", null, detail.slice(0, 200));
+    line("failed", detail.slice(0, 200));
+    await audit("error", detail);
+    return { status: 422, body: { ok: false, error: detail, via, ...operationFields(error) } };
+  }
 }
 
 async function auditControl(
@@ -1598,7 +1700,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
          returning id`,
         [row.user_id, row.organization_id, material.sessionHash, material.csrfHash, maxAge],
       );
-      await db.query("update users set last_login_at=now() where id=$1", [row.user_id]);
+      await noteSignIn(db, row.user_id, req, trustProxyHeaders);
       await db.query(
         "insert into audit_logs(organization_id,actor,device_id,tool,risk,outcome,detail) values($1,$2,null,'auth.login','low','success','browser session created')",
         [row.organization_id, `user:${row.user_id}`],
@@ -1855,6 +1957,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             JSON.stringify({ email: user.rows[0]!.email }),
           ],
         );
+        await noteSignIn(client, user.rows[0]!.id, req, trustProxyHeaders);
         await client.query("commit");
         response = {
           userId: user.rows[0]!.id,
@@ -2215,7 +2318,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
 
         await client.query("update invitations set accepted_at=now() where id=$1", [invite.id]);
-        await client.query("update users set last_login_at=now() where id=$1", [userId]);
+        await noteSignIn(client, userId, req, trustProxyHeaders);
         await client.query("commit");
         acceptedUserId = userId;
         acceptedEmail = email;
@@ -2557,12 +2660,19 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
                    (select count(*)::int from browser_sessions s
                      where s.user_id=u.id and s.revoked_at is null and s.expires_at>now()) as active_sessions,
                    (select count(*)::int from browser_sessions s
-                     where s.user_id=u.id and s.revoked_at is not null) as revoked_sessions
-            from users u where u.id=$1`,[userId]);
+                     where s.user_id=u.id and s.revoked_at is not null) as revoked_sessions,
+                   u.signup_country,u.last_country,u.language,u.marketing_opt_in,
+                   pl.plan_key,pl.plan_name,pl.subscription_status,pl.period_end,pl.cancel_at_period_end
+            from users u left join lateral (${USER_PLAN_SQL}) pl on true where u.id=$1`,[userId]);
         if(!user.rows[0])return void json(res,404,{error:"user_not_found"});
         const organizations=await db.query(
-          `select o.id,o.name,m.role,m.created_at
+          `select o.id,o.name,m.role,m.created_at,
+                  s.plan_key as subscription_plan,s.status as subscription_status,s.current_period_end,s.cancel_at_period_end,
+                  ${EFFECTIVE_PLAN_SQL} as plan_key,
+                  (select count(*)::int from devices d where d.organization_id=o.id and d.revoked_at is null) as device_count,
+                  (select count(*)::int from organization_members x where x.organization_id=o.id) as member_count
             from organization_members m join organizations o on o.id=m.organization_id
+            left join organization_subscriptions s on s.organization_id=o.id
             where m.user_id=$1 order by m.created_at asc,o.id asc limit 100`,
           [userId],
         );
@@ -2611,14 +2721,23 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             `select u.id,u.email,u.created_at,u.last_login_at,
                 (u.disabled_at is not null) as disabled,
                 (u.email_verified_at is not null) as verified,
-                count(m.organization_id)::int as workspace_count
-             from users u left join organization_members m on m.user_id=u.id
-             where ($1::text='' or u.email ilike '%'||$1||'%')
-             group by u.id order by u.created_at desc,u.id desc limit $2 offset $3`,
+                u.signup_country,u.last_country,u.language,u.marketing_opt_in,
+                (select count(*)::int from organization_members m where m.user_id=u.id) as workspace_count,
+                (select count(*)::int from devices d
+                   where d.revoked_at is null
+                     and d.organization_id in (select m.organization_id from organization_members m where m.user_id=u.id)) as device_count,
+                (select coalesce(array_agg(distinct d.platform order by d.platform),'{}') from devices d
+                   where d.revoked_at is null and d.platform is not null
+                     and d.organization_id in (select m.organization_id from organization_members m where m.user_id=u.id)) as platforms,
+                pl.plan_key,pl.plan_name,pl.subscription_status,pl.period_end,pl.cancel_at_period_end
+             from users u
+             left join lateral (${USER_PLAN_SQL}) pl on true
+             where ($1::text='' or u.email ilike '%'||$1||'%' or u.last_country=upper($1) or u.signup_country=upper($1))
+             order by u.created_at desc,u.id desc limit $2 offset $3`,
             [search,limit,offset],
           ),
           db.query<{total:number}>(
-            "select count(*)::int as total from users where ($1::text='' or email ilike '%'||$1||'%')",[search]),
+            "select count(*)::int as total from users where ($1::text='' or email ilike '%'||$1||'%' or last_country=upper($1) or signup_country=upper($1))",[search]),
         ]);
         return void json(res,200,{items:records.rows,total:total.rows[0]?.total??0,limit,offset});
       }
@@ -3013,6 +3132,40 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         await db.query("insert into platform_admin_audit(actor_user_id,action,detail) values($1,'platform.public_signup',$2)",
           [principal.userId,payload.enabled?"enabled":"disabled"]);
         return void json(res,200,{ok:true,signupSetting:await publicSignupSetting(),mailConfigured:mailConfigured()});
+      }
+      if (req.method === "GET" && url.pathname === "/api/console/settings/min-version") {
+        const min = await readMinVersion((text, values) => db.query(text, values));
+        const stats = await db.query<{ platform: string | null; agent_version: string | null; app_store: boolean | null; online: boolean }>(
+          `select platform,agent_version,app_store,(last_seen_at > now() - interval '15 minutes') as online
+             from devices where revoked_at is null`);
+        const below = stats.rows.filter((row) => updateRequired(row, min));
+        return void json(res, 200, {
+          ...min,
+          latest: { build: releaseBuild(peekReleaseTag()), macBuild: peekMacosBuild() },
+          devicesBelow: below.length,
+          devicesBelowOnline: below.filter((row) => row.online).length,
+          storeCopies: stats.rows.filter((row) => row.app_store).length,
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/api/console/settings/min-version") {
+        const build = z.number().int().min(1).max(10_000_000).nullable();
+        const payload = z.object({ build, macBuild: build, currentPassword: z.string().min(12).max(256) }).parse(await readJson(req));
+        const passwordRow = await db.query<{ password_hash: string }>("select password_hash from users where id=$1 and disabled_at is null", [principal.userId]);
+        if (!passwordRow.rows[0] || !(await verifyPassword(payload.currentPassword, passwordRow.rows[0].password_hash)))
+          return void json(res, 403, { error: "reauthentication_failed" });
+        const latest = { build: releaseBuild(peekReleaseTag()), macBuild: peekMacosBuild() };
+        if (payload.build !== null && latest.build !== null && payload.build > latest.build)
+          return void json(res, 422, { error: "above_latest", latest });
+        if (payload.macBuild !== null && latest.macBuild !== null && payload.macBuild > latest.macBuild)
+          return void json(res, 422, { error: "above_latest", latest });
+        const value = { build: payload.build, macBuild: payload.macBuild };
+        await db.query(
+          `insert into platform_settings(key,value,updated_by,updated_at) values($1,$2::jsonb,$3,now())
+           on conflict (key) do update set value=excluded.value,updated_by=excluded.updated_by,updated_at=now()`,
+          [MIN_VERSION_KEY, JSON.stringify(value), principal.userId]);
+        await db.query("insert into platform_admin_audit(actor_user_id,action,detail) values($1,'platform.min_version',$2)",
+          [principal.userId, JSON.stringify(value)]);
+        return void json(res, 200, { ok: true, ...value });
       }
       // ---- marketing: in-app messages and surveys ----
       if (req.method === "GET" && url.pathname === "/api/console/marketing/campaigns") {
@@ -4881,6 +5034,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const online = await deviceRouter.onlineStatuses(result.rows.map((row) => row.id));
       const latest = releaseBuild(peekReleaseTag());
       const latestMac = peekMacosBuild();
+      const minVersion = await readMinVersion((text, values) => db.query(text, values)).catch(() => parseMinVersion(null));
       const now = Date.now();
       // An old record of a re-enrolled machine (docs/DEVICE_IDENTITY.md); computed, nothing is deleted.
       const superseded = supersededBy(result.rows, online, now);
@@ -4910,6 +5064,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               ? storeUpdateAvailable(storeUpdate, storeChecked)
               : updateAvailable(row.agent_version, row.platform === "macos" ? latestMac : latest),
             app_store: appStore === true,
+            // Below the minimum version the platform admin set (min-version.ts):
+            // newer apps install it without waiting for the computer to be idle.
+            update_required: updateRequired({ platform: row.platform, agent_version: row.agent_version, app_store: appStore }, minVersion),
             update_via: updateVia(row),
             // Older apps show "waiting" while this is set: only while an update runs.
             update_requested_at: running ? row.update_requested_at : null,
@@ -5023,52 +5180,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       );
       const device = found.rows[0];
       if (!device) return void json(res, 404, { error: "device_not_found" });
-      const via = updateVia(device);
-      if (via === "needs_root") {
-        await auditControl(principal!, deviceId, "device.update", "high", "denied", "needs_root");
-        return void json(res, 409, { error: "needs_root", via });
-      }
-      if (updateRunning(device)) return void json(res, 409, { error: "update_running", via, update: updateProgress(device) });
-      const begin = (stage: "waiting_app" | "starting") => db.query(
-        `update devices set update_requested_at=now(), update_stage=$2, update_percent=5, update_message=null,
-                update_started_at=now(), update_progress_at=now(), update_from_version=agent_version
-          where id=$1`,
-        [deviceId, stage],
-      );
-      const setStage = (stage: string, percent: number | null, message: string | null) => db.query(
-        `update devices set update_stage=$2, update_percent=$3, update_message=$4, update_progress_at=now()
-          where id=$1 and update_stage in ('starting','installing')`,
-        [deviceId, stage, percent, message],
-      );
-      const orgId = principal!.organizationId;
-      const line = (stage: string, detail: string | null = null, percent: number | null = null) =>
-        publishUpdateLine(orgId, device, stage, { actor: principal!.actor, detail, percent });
-      if (via === "app") {
-        await begin("waiting_app");
-        line("waiting_app");
-        await auditControl(principal!, deviceId, "device.update", "high", "success", "requested_from_app");
-        return void json(res, 200, { ok: true, status: "requested", via });
-      }
-      if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline", via });
-      await begin("starting");
-      line("starting");
-      try {
-        // The admin's click in the app is the approval of this one fixed command.
-        const action = installerAction(process.env.PUBLIC_BASE_URL || "", Date.now());
-        await deviceRouter.request(deviceId, action, issueApproval(deviceId, action, 60).token,
-          undefined, undefined, undefined, undefined,
-          { organizationId: principal!.organizationId, actor: principal!.actor });
-        await setStage("installing", 30, null);
-        line("installing", null, 30);
-        await auditControl(principal!, deviceId, "device.update", "high", "success", "installer_started");
-        return void json(res, 200, { ok: true, status: "started", via });
-      } catch (error) {
-        const detail = redact(error instanceof Error ? error.message : error);
-        await setStage("failed", null, detail.slice(0, 200));
-        line("failed", detail.slice(0, 200));
-        await auditControl(principal!, deviceId, "device.update", "high", "error", detail);
-        return void json(res, 422, { ok: false, error: detail, via, ...operationFields(error) });
-      }
+      const reply = await startAgentUpdate(device, principal!.organizationId, principal!.actor,
+        (outcome, detail) => auditControl(principal!, deviceId, "device.update", "high", outcome, detail));
+      return void json(res, reply.status, reply.body);
     }
 
     // Süreçler screen in the apps: the device's processes, and ending one.

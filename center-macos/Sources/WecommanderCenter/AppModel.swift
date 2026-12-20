@@ -849,6 +849,12 @@ extension AppModel {
     /// installed by itself once nobody has used the Mac for a while and no
     /// terminal is open. The build is remembered first, so a failing update
     /// is not started again for six hours.
+    /// The gateway marked this Mac's agent as below the minimum version.
+    private var ownUpdateRequired: Bool {
+        guard let own = ownDeviceId else { return false }
+        return devices.contains { $0.id.lowercased() == own.lowercased() && $0.updateRequired == true }
+    }
+
     private func checkAutoUpdate() {
         guard let latest = latestApp else { return }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
@@ -856,7 +862,7 @@ extension AppModel {
                                            current: appBuild, latest: latest.build,
                                            idle: idle, openTerminals: openTerminals(),
                                            lastTriedBuild: settings.autoUpdateTriedBuild, lastTriedAt: settings.autoUpdateTriedAt,
-                                           now: Date()) else { return }
+                                           now: Date(), required: ownUpdateRequired) else { return }
         settings.autoUpdateTriedBuild = latest.build
         settings.autoUpdateTriedAt = Date()
         saveSettings()

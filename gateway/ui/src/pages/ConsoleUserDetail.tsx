@@ -3,13 +3,18 @@ import {ShieldCheck,Users,Monitor,CalendarClock,X} from "../components/icons";
 import {api} from "../api";
 import {useLocale} from "../i18n";
 import {consoleText} from "../console-text";
+import {PlanPill,countryLabel,languageLabel} from "./ConsoleParts";
 
 export type ConsoleUser={
  id:string;email:string;created_at:string;last_login_at:string|null;
  disabled:boolean;verified:boolean;platform_administrator:boolean;
  active_sessions:number;revoked_sessions:number;
+ signup_country?:string|null;last_country?:string|null;language?:string|null;marketing_opt_in?:boolean;
+ plan_key?:string|null;plan_name?:string|null;subscription_status?:string|null;period_end?:string|null;cancel_at_period_end?:boolean|null;
 };
-type Membership={id:string;name:string;role:string;created_at:string};
+type Membership={id:string;name:string;role:string;created_at:string;
+ plan_key?:string;subscription_plan?:string|null;subscription_status?:string|null;current_period_end?:string|null;cancel_at_period_end?:boolean|null;
+ device_count?:number;member_count?:number};
 type Detail={user:ConsoleUser;organizations:Membership[]};
 type Props={userId:string;onClose:()=>void;onSessions:(user:{id:string;email:string})=>void};
 export function ConsoleUserDetail({userId,onClose,onSessions}:Props){
@@ -61,6 +66,12 @@ export function ConsoleUserDetail({userId,onClose,onSessions}:Props){
      <div className="rounded-xl border border-[var(--stroke)] p-4"><p className="muted text-sm">{ui("Platform access")}</p><p className="font-semibold mt-2">{detail.user.platform_administrator?ui("Platform administrator"):ui("Workspace member")}</p></div>
      <div className="rounded-xl border border-[var(--stroke)] p-4"><div className="flex gap-2 muted items-center text-sm"><Monitor size={17}/>{ui("Active sessions")}</div><p className="font-semibold text-2xl tabular-nums mt-2">{detail.user.active_sessions}</p></div>
     </div>
+    <div className="grid sm:grid-cols-2 gap-3 mt-3">
+     <div className="rounded-xl border border-[var(--stroke)] p-4"><p className="muted text-sm">{ui("Plan")}</p><div className="font-semibold mt-2"><PlanPill plan={detail.user.plan_key} name={detail.user.plan_name} status={detail.user.subscription_status} cancelAtPeriodEnd={detail.user.cancel_at_period_end} ui={ui}/></div>{detail.user.period_end&&<p className="muted text-xs mt-2">{ui("Period ends")}: {date(detail.user.period_end)}</p>}</div>
+     <div className="rounded-xl border border-[var(--stroke)] p-4"><p className="muted text-sm">{ui("Country")}</p><p className="font-semibold mt-2">{countryLabel(detail.user.last_country??detail.user.signup_country,locale)}</p><p className="muted text-xs mt-2">{ui("At sign-up")}: {countryLabel(detail.user.signup_country,locale)}</p></div>
+     <div className="rounded-xl border border-[var(--stroke)] p-4"><p className="muted text-sm">{ui("Language")}</p><p className="font-semibold mt-2">{languageLabel(detail.user.language,locale)}</p></div>
+     <div className="rounded-xl border border-[var(--stroke)] p-4"><p className="muted text-sm">{ui("Marketing emails")}</p><p className="font-semibold mt-2">{detail.user.marketing_opt_in?ui("Opted in"):ui("Not opted in")}</p></div>
+    </div>
     <div className="grid sm:grid-cols-2 gap-3 text-sm mt-5">
       <p className="flex items-center gap-2"><CalendarClock size={16}/>{ui("Created")}: {date(detail.user.created_at)}</p>
       <p className="flex items-center gap-2"><CalendarClock size={16}/>{ui("Last login")}: {date(detail.user.last_login_at)}</p>
@@ -71,8 +82,11 @@ export function ConsoleUserDetail({userId,onClose,onSessions}:Props){
     </div>
     {detail.organizations.length===0?<p className="muted mt-4">{ui("No workspace memberships.")}</p>:
       <div className="grid gap-3 mt-4">{detail.organizations.map(org=><div key={org.id} className="rounded-xl border border-[var(--stroke)] p-4 flex justify-between gap-4 flex-wrap">
-        <div><p className="font-semibold break-words">{org.name}</p><p className="muted text-sm mt-1">{ui("Joined")}: {date(org.created_at)}</p></div>
-        <p className="text-sm font-semibold">{org.role}</p>
+        <div><p className="font-semibold break-words">{org.name}</p><p className="muted text-sm mt-1">{ui("Joined")}: {date(org.created_at)}</p>
+          <p className="muted text-sm mt-1">{ui("Devices")}: {org.device_count??0} · {ui("Members")}: {org.member_count??0}</p></div>
+        <div className="text-right grid gap-2 justify-items-end"><PlanPill plan={org.plan_key} status={org.subscription_status} cancelAtPeriodEnd={org.cancel_at_period_end} ui={ui}/>
+          {org.current_period_end&&<p className="muted text-xs">{ui("Period ends")}: {date(org.current_period_end)}</p>}
+          <p className="text-sm font-semibold">{org.role}</p></div>
       </div>)}</div>}
     <p className="muted text-xs mt-6">{ui("This view does not expose passwords, tokens or raw session credentials.")}</p>
    </>}

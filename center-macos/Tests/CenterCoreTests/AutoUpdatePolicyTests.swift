@@ -6,9 +6,19 @@ final class AutoUpdatePolicyTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func start(enabled: Bool = true, canUpdate: Bool = true, updating: Bool = false, current: Int? = 100, latest: Int? = 101,
-                       idle: TimeInterval = 15 * 60, terminals: Int = 0, triedBuild: Int? = nil, triedAt: Date? = nil) -> Bool {
+                       idle: TimeInterval = 15 * 60, terminals: Int = 0, triedBuild: Int? = nil, triedAt: Date? = nil,
+                       required: Bool = false) -> Bool {
         AutoUpdatePolicy.shouldStart(enabled: enabled, canUpdate: canUpdate, updating: updating, current: current, latest: latest,
-                                     idle: idle, openTerminals: terminals, lastTriedBuild: triedBuild, lastTriedAt: triedAt, now: now)
+                                     idle: idle, openTerminals: terminals, lastTriedBuild: triedBuild, lastTriedAt: triedAt, now: now,
+                                     required: required)
+    }
+
+    func testARequiredUpdateSkipsTheIdleWaitAndTheSwitchButNotOpenTerminals() {
+        XCTAssertTrue(start(idle: 0, required: true))
+        XCTAssertTrue(start(enabled: false, idle: 0, required: true))
+        XCTAssertFalse(start(terminals: 1, required: true))
+        XCTAssertFalse(start(canUpdate: false, required: true))
+        XCTAssertFalse(start(latest: 100, required: true))
     }
 
     func testANewerVersionOnAnIdleMacIsInstalled() { XCTAssertTrue(start()) }
