@@ -326,13 +326,13 @@ try{
 
 
  await visit("/features","All your server work.","modern-features-scroll");
- assert.equal(await evalJs("document.querySelectorAll('.features-grid .feature-card').length"),12,"Landing content cards must be present");
+ assert.equal(await evalJs("document.querySelectorAll('.features-grid .feature-card').length"),15,"Landing content cards must be present");
  assert.ok(await evalJs("([...document.querySelectorAll('.features-grid .feature-card')].every(el=>{const css=getComputedStyle(el);return css.opacity==='1'&&css.display!=='none'&&css.visibility!=='hidden'}))"),"Landing cards must never be hidden by reveal effects");
  assert.equal(await evalJs("location.hash"),"","Landing section URLs must have no hash");
  // Landing v1.1: one-line install, comparison and FAQ are present and real.
  await visit("/","in one app.","modern-landing-sections");
  assert.ok(await evalJs("document.querySelector('.hero-install code')?.textContent===`curl -fsSL ${location.origin}/install.sh | sh`"),"Hero must show the one-line install command");
- assert.equal(await evalJs("document.querySelectorAll('.compare-table tbody tr').length"),9,"Comparison table must list nine rows");
+ assert.equal(await evalJs("document.querySelectorAll('.compare-table tbody tr').length"),10,"Comparison table must list ten rows");
  assert.ok(await evalJs("document.querySelectorAll('#faq details').length>=6"),"FAQ must list the questions");
  assert.ok(await evalJs("!!document.querySelector('.session-preview figcaption')?.textContent.trim()"),"Session illustration needs a text alternative");
  await visit("/how-it-works","Ready in two minutes.","modern-how-it-works");
