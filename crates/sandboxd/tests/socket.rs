@@ -14,9 +14,7 @@ async fn start(allowed: Vec<u32>) -> (tempfile::TempDir, std::path::PathBuf) {
     let store = store::Store::open(&tmp.path().join("state")).unwrap();
     let engine = Arc::new(engine::Engine::new(
         store,
-        engine::Podman {
-            binary: "podman-not-used".into(),
-        },
+        engine::Podman::new("podman-not-used".into()),
     ));
     let path = socket.clone();
     tokio::spawn(async move { server::serve(&path, allowed, engine).await });

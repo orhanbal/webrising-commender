@@ -40,9 +40,7 @@ async fn the_sandbox_profile_holds_on_real_podman() {
     std::fs::create_dir(root.join("WECOMMANDER-Sandboxes")).unwrap();
     let e = Engine::new(
         Store::open(&root.join("state")).unwrap(),
-        Podman {
-            binary: "podman".into(),
-        },
+        Podman::new("podman".into()),
     );
 
     let created = e

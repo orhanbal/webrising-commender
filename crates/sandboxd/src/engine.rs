@@ -46,6 +46,54 @@ pub trait Runner: Send + Sync {
 /// The real runner: the podman binary, never a shell, killed on timeout.
 pub struct Podman {
     pub binary: String,
+    /// The only environment podman gets (see `Podman::new`).
+    pub env: Vec<(String, String)>,
+}
+
+impl Podman {
+    /// Podman with a clean environment for the account this runs as: its own
+    /// home and runtime folder, a fixed PATH. Nothing inherited (another
+    /// user's HOME, XDG_CONFIG_HOME or XDG_RUNTIME_DIR) can point podman at
+    /// someone else's configuration or storage.
+    pub fn new(binary: String) -> Self {
+        let mut env = vec![(
+            "PATH".to_string(),
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string(),
+        )];
+        #[cfg(unix)]
+        {
+            let uid = unsafe { libc::geteuid() };
+            if let Some((name, home)) = account(uid) {
+                env.push(("HOME".into(), home));
+                env.push(("USER".into(), name.clone()));
+                env.push(("LOGNAME".into(), name));
+            }
+            let runtime = format!("/run/user/{uid}");
+            if Path::new(&runtime).is_dir() {
+                env.push(("XDG_RUNTIME_DIR".into(), runtime));
+            }
+        }
+        env.push(("LANG".into(), "C.UTF-8".into()));
+        Podman { binary, env }
+    }
+}
+
+/// The account's name and home from the user database.
+#[cfg(unix)]
+fn account(uid: u32) -> Option<(String, String)> {
+    let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    let rc = unsafe { libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr(), buf.len(), &mut result) };
+    if rc != 0 || result.is_null() {
+        return None;
+    }
+    let text = |p: *const libc::c_char| {
+        unsafe { std::ffi::CStr::from_ptr(p) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    Some((text(pwd.pw_name), text(pwd.pw_dir)))
 }
 
 impl Runner for Podman {
@@ -53,6 +101,8 @@ impl Runner for Podman {
         Box::pin(async move {
             let mut child = tokio::process::Command::new(&self.binary)
                 .args(&args)
+                .env_clear()
+                .envs(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
