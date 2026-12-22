@@ -58,6 +58,18 @@ export type AgentAction =
   | { kind: "fs_undo"; path: string; undoId: string; expectedSha256: string }
   | { kind: "process_exec"; command: string; cwd?: string; timeoutMs?: number; runAs?: "root" }
   | { kind: "process_list" }
+  // Sandboxes (test environments, docs/WECOMMANDER_SANDBOX_P0.md): forwarded by the
+  // agent to wecommander-sandboxd; nothing runs on the machine itself.
+  | { kind: "sandbox_storage_candidates" }
+  | { kind: "sandbox_list" }
+  | { kind: "sandbox_inspect"; sandboxId: string }
+  | { kind: "sandbox_create"; name: string; image: SandboxImage; storageRoot: string;
+      limits?: { cpus: number; memoryMb: number; diskGb: number; pids: number }; network?: "none" | "packages" }
+  | { kind: "sandbox_start"; sandboxId: string }
+  | { kind: "sandbox_stop"; sandboxId: string }
+  | { kind: "sandbox_exec"; sandboxId: string; command: string; timeoutSecs?: number }
+  | { kind: "sandbox_reset"; sandboxId: string }
+  | { kind: "sandbox_delete"; sandboxId: string }
   | { kind: "process_kill"; pid: number; expectedStartTime?: number }
   | { kind: "task_start"; command: string; cwd?: string; timeoutMs?: number; runAs?: "root" }
   | { kind: "task_status"; taskId: string }
@@ -127,6 +139,17 @@ export const PROTECTED_SERVICES: readonly string[] = [
 export function isProtectedService(unit: string): boolean {
   return PROTECTED_SERVICES.includes(unit) || unit.startsWith("wecommander");
 }
+/** Images wecommander-sandboxd allows (crates/sandboxd/src/spec.rs IMAGES). */
+export const SANDBOX_IMAGES = ["generic-debian", "node-lts", "python", "rust"] as const;
+export type SandboxImage = (typeof SANDBOX_IMAGES)[number];
+const sandboxIdSchema = z.string().uuid();
+/** Bounds match crates/sandboxd/src/spec.rs Limits::validate. */
+export const sandboxLimitsSchema = z.object({
+  cpus: z.number().min(0.25).max(16),
+  memoryMb: z.number().int().min(256).max(65_536),
+  diskGb: z.number().int().min(1).max(500),
+  pids: z.number().int().min(32).max(8192),
+}).strict();
 export const SERVICE_ACTIONS = ["start", "stop", "restart", "enable", "disable"] as const;
 export type ServiceAction = (typeof SERVICE_ACTIONS)[number];
 // A unit for the journal (log_query): systemd's escapes (\x2d) and : allowed.
@@ -388,6 +411,26 @@ export const agentActionSchema = z.discriminatedUnion("kind", [
     sessionId: sessionIdSchema,
   }).strict(),
   z.object({ kind: z.literal("terminal_list") }).strict(),
+  z.object({ kind: z.literal("sandbox_storage_candidates") }).strict(),
+  z.object({ kind: z.literal("sandbox_list") }).strict(),
+  z.object({ kind: z.literal("sandbox_inspect"), sandboxId: sandboxIdSchema }).strict(),
+  z.object({
+    kind: z.literal("sandbox_create"),
+    name: z.string().min(1).max(80).regex(/^[^\u0000-\u001f\u007f]+$/),
+    image: z.enum(SANDBOX_IMAGES),
+    storageRoot: z.string().min(2).max(4096).regex(/^\/[^\n\0]*$/),
+    limits: sandboxLimitsSchema.optional(),
+    network: z.enum(["none", "packages"]).optional(),
+  }).strict(),
+  z.object({ kind: z.literal("sandbox_start"), sandboxId: sandboxIdSchema }).strict(),
+  z.object({ kind: z.literal("sandbox_stop"), sandboxId: sandboxIdSchema }).strict(),
+  z.object({
+    kind: z.literal("sandbox_exec"), sandboxId: sandboxIdSchema,
+    command: z.string().min(1).max(32_000).regex(/^[^\0]+$/),
+    timeoutSecs: z.number().int().min(1).max(3600).optional(),
+  }).strict(),
+  z.object({ kind: z.literal("sandbox_reset"), sandboxId: sandboxIdSchema }).strict(),
+  z.object({ kind: z.literal("sandbox_delete"), sandboxId: sandboxIdSchema }).strict(),
 ]);
 
 export function parseAgentAction(value: unknown): AgentAction {
@@ -484,6 +527,10 @@ export function actionRisk(kind: AgentAction["kind"] | string): Risk {
     case "terminal_read":
     case "terminal_read_page":
     case "terminal_list":
+    // Sandboxes: reading their list and state.
+    case "sandbox_storage_candidates":
+    case "sandbox_list":
+    case "sandbox_inspect":
       return "low";
     case "fs_write":
     case "xlsx_write_cells":
@@ -493,6 +540,9 @@ export function actionRisk(kind: AgentAction["kind"] | string): Risk {
     case "fs_replace":
     case "fs_undo":
     case "terminal_resize":
+    // Starting or stopping a sandbox changes nothing on the machine.
+    case "sandbox_start":
+    case "sandbox_stop":
       return "medium";
     // Typing into a live shell runs whatever is typed: an AI writing to a PTY
     // needs the same exact-payload human approval as process_exec.
@@ -520,6 +570,13 @@ export function actionRisk(kind: AgentAction["kind"] | string): Risk {
     case "task_cancel":
     case "terminal_start":
     case "terminal_stop":
+    // A command inside a sandbox, and making, resetting or deleting one: a
+    // signed approval, given by the gateway itself only when the sandbox's
+    // autonomy allows commands inside it (P0 §5.3); create/reset/delete always ask.
+    case "sandbox_create":
+    case "sandbox_exec":
+    case "sandbox_reset":
+    case "sandbox_delete":
       return "high";
     default:
       throw new Error(`unknown agent action: ${kind}`);

@@ -84,8 +84,9 @@ jobs:
           sudo useradd --create-home wcagenttest
           sudo mkdir -p /srv
           sudo bash scripts/install-linux-sandbox.sh enable target/release/wecommander-sandboxd --agent-user wcagenttest
-          sudo -u wcagenttest python3 crates/sandboxd/tests/ci/installed_check.py /run/wecommander-sandbox/sandboxd.sock /srv
-          python3 crates/sandboxd/tests/ci/installed_check.py /run/wecommander-sandbox/sandboxd.sock /srv --expect-refused
+          install -m 0644 crates/sandboxd/tests/ci/installed_check.py /tmp/installed_check.py
+          sudo -u wcagenttest python3 /tmp/installed_check.py /run/wecommander-sandbox/sandboxd.sock /srv
+          python3 /tmp/installed_check.py /run/wecommander-sandbox/sandboxd.sock /srv --expect-refused
           sudo bash scripts/install-linux-sandbox.sh disable
           test ! -e /run/wecommander-sandbox
           sudo bash scripts/install-linux-sandbox.sh purge

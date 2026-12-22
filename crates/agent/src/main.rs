@@ -21,6 +21,7 @@ mod protocol;
 #[cfg(target_os = "linux")]
 mod reaper;
 mod redact;
+mod sandbox_ops;
 mod server_ops;
 mod spreadsheet_ops;
 mod stdio_mcp;
@@ -731,6 +732,11 @@ async fn connected_loop(
     ];
     if root_capable {
         hello_capabilities.push("root-capable".into());
+    }
+    // wecommander-sandboxd answers this account: sandbox_* actions work
+    // (scripts/install-linux-sandbox.sh, sandbox_ops.rs).
+    if sandbox_ops::available().await {
+        hello_capabilities.push("sandbox".into());
     }
     // The Windows admin helper answers: service, power and task changes
     // work without the agent being elevated (windows_helper.rs).
