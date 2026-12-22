@@ -62,6 +62,9 @@ export function localTools(): Tool[] {
     // consent); a restart or shutdown needs a human approval on every call,
     // so it is not offered there at all.
     if (NEVER_AUTO_APPROVED.has(tool.name)) return [];
+    // Sandboxes are workspace records with plan limits and approvals the
+    // gateway keeps; local mode does not offer them.
+    if (tool.name.startsWith("sandbox_")) return [];
     let action: { kind?: string };
     try { action = actionFromTool(tool.name, sampleArgs(tool)) as { kind?: string }; } catch { return []; }
     if (action?.kind !== tool.name) return [];

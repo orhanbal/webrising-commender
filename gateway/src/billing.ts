@@ -637,3 +637,24 @@ export function scheduledTaskLimit(snapshot: QuotaSnapshot): number {
   if (snapshot.plan?.key === FREE_PLAN_KEY) return FREE_SCHEDULED_TASKS_DEFAULT;
   return snapshot.entitled ? MAX_SCHEDULED_TASKS : 0;
 }
+
+/** Sandboxes: never more than this per workspace, whatever the plan says. */
+export const MAX_SANDBOXES = 20;
+
+/** How many sandboxes a workspace may keep and how large each may be
+ *  (plan metadata `maxSandboxes`, `maxSandboxDiskGb`; P0 §9: Free 1/20 GB,
+ *  Pro 3/50 GB, Team 10/100 GB). */
+export function sandboxLimit(snapshot: QuotaSnapshot): { count: number; diskGb: number } {
+  if (snapshot.mode === "self_hosted" || snapshot.plan?.key === "internal") return { count: MAX_SANDBOXES, diskGb: 500 };
+  const metadata = (snapshot.plan?.metadata ?? {}) as Record<string, unknown>;
+  const key = snapshot.plan?.key ?? "";
+  const base = key === FREE_PLAN_KEY ? { count: 1, diskGb: 20 }
+    : key === "team" ? { count: 10, diskGb: 100 }
+    : snapshot.entitled ? { count: 3, diskGb: 50 } : { count: 0, diskGb: 0 };
+  const count = Number(metadata.maxSandboxes ?? Number.NaN);
+  const disk = Number(metadata.maxSandboxDiskGb ?? Number.NaN);
+  return {
+    count: Number.isFinite(count) && count >= 0 ? Math.min(MAX_SANDBOXES, Math.floor(count)) : base.count,
+    diskGb: Number.isFinite(disk) && disk >= 1 ? Math.min(500, Math.floor(disk)) : base.diskGb,
+  };
+}

@@ -52,6 +52,47 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  sandboxd-e2e:
+    # Sandbox P1a (docs/WECOMMANDER_SANDBOX_P0.md): the sandbox profile on real
+    # rootless Podman with cgroup v2 limits, in a delegated systemd user scope.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rootless Podman with delegated cgroups
+        run: |
+          podman --version
+          sudo loginctl enable-linger "$(id -un)"
+          for i in $(seq 1 30); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          systemctl --user show -p DelegateControllers user@$(id -u).service || true
+          cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers || true
+          podman info --format '{{.Host.CgroupsVersion}} {{.Host.CgroupManager}} rootless={{.Host.Security.Rootless}}'
+      - name: Build tests
+        run: cargo test -p wecommander-sandboxd --no-run
+      - name: Sandbox profile on real Podman
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          mkdir -p "$HOME/wc-e2e"
+          systemd-run --user --scope --quiet -p Delegate=yes -- \
+            env WC_SANDBOX_E2E=1 WC_SANDBOX_E2E_ROOT="$HOME/wc-e2e" \
+            cargo test -p wecommander-sandboxd --test podman_e2e -- --nocapture
+      - name: Installer turns sandboxes on and off
+        run: |
+          cargo build --release -p wecommander-sandboxd
+          sudo useradd --create-home wcagenttest
+          sudo mkdir -p /srv
+          sudo bash scripts/install-linux-sandbox.sh enable target/release/wecommander-sandboxd --agent-user wcagenttest
+          install -m 0644 crates/sandboxd/tests/ci/installed_check.py /tmp/installed_check.py
+          sudo -u wcagenttest python3 /tmp/installed_check.py /run/wecommander-sandbox/sandboxd.sock /srv
+          python3 /tmp/installed_check.py /run/wecommander-sandbox/sandboxd.sock /srv --expect-refused
+          sudo bash scripts/install-linux-sandbox.sh disable
+          test ! -e /run/wecommander-sandbox
+          sudo bash scripts/install-linux-sandbox.sh purge
+          ! id wcsandbox
+          test ! -e /srv/WECOMMANDER-Sandboxes
+
   rust-platforms:
     strategy:
       fail-fast: false
@@ -738,6 +779,7 @@ jobs:
           bash -n scripts/install-macos-online.sh
           bash scripts/setup-ubuntu.sh --help >/dev/null
           bash -n scripts/uninstall-linux.sh
+          bash -n scripts/install-linux-sandbox.sh
           bash -n scripts/install-macos.sh
           bash -n scripts/uninstall-macos.sh
       - name: PowerShell syntax
@@ -791,6 +833,7 @@ jobs:
           test -x /usr/bin/wecommander-setup
           cp scripts/install-linux.sh dist/
           cp scripts/uninstall-linux.sh dist/
+          cp scripts/install-linux-sandbox.sh dist/
           cp scripts/setup-ubuntu.sh dist/
           cp docs/UBUNTU_INSTALL.md dist/
           cp docs/QUICKSTART.md dist/

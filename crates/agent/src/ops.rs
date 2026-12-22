@@ -96,6 +96,7 @@ fn output_is_redacted(action: &AgentAction) -> bool {
             | AgentAction::TaskStatus { .. }
             | AgentAction::TerminalRead { .. }
             | AgentAction::TerminalReadPage { .. }
+            | AgentAction::SandboxExec { .. }
     )
 }
 
@@ -690,6 +691,15 @@ async fn execute_unredacted(context: ExecutionContext<'_>, action: AgentAction) 
             terminals.stop(&session_id, require_undo_key()?)
         }
         AgentAction::TerminalList => terminals.list(require_undo_key()?),
+        AgentAction::SandboxStorageCandidates
+        | AgentAction::SandboxList
+        | AgentAction::SandboxInspect { .. }
+        | AgentAction::SandboxCreate { .. }
+        | AgentAction::SandboxStart { .. }
+        | AgentAction::SandboxStop { .. }
+        | AgentAction::SandboxExec { .. }
+        | AgentAction::SandboxReset { .. }
+        | AgentAction::SandboxDelete { .. } => crate::sandbox_ops::execute(action).await,
     }
 }
 

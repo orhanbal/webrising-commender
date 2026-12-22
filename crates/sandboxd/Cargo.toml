@@ -1,0 +1,29 @@
+[package]
+name = "wecommander-sandboxd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# The WECOMMANDER sandbox service (docs/WECOMMANDER_SANDBOX_P0.md): a fixed
+# JSON API on a unix socket that runs named, isolated test environments with
+# rootless Podman under its own user. It never takes a command line for the
+# host, never mounts a host path it did not create and never touches the
+# user's own Docker.
+
+[[bin]]
+name = "wecommander-sandboxd"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.48", features = ["full"] }
+uuid = { version = "1.18", features = ["v4", "serde"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

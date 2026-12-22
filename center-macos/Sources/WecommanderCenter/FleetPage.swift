@@ -396,6 +396,9 @@ struct FleetCardView: View {
             if item.status == .online && !item.isSSH {
                 Button(L.t("Süreçler…")) { openProcesses() }
                 Button(L.t("Konteynerler…")) { openContainers() }
+                if offersSandboxes {
+                    Button(L.t("Test ortamları…")) { openSandboxes() }
+                }
                 Button(L.t("Servisler…")) { openServices() }
                 Button(L.t("Ağ ve güvenlik…")) { openNetwork() }
                 Button(L.t("Terminal…")) { openTerminal() }
@@ -482,6 +485,11 @@ struct FleetCardView: View {
             Button(L.t("Konteynerler")) { openContainers() }
                 .controlSize(.small)
                 .help(L.t("Bu cihazdaki Docker konteynerlerini gör, loglarını oku, başlat ya da durdur."))
+            if offersSandboxes {
+                Button(L.t("Test ortamları")) { openSandboxes() }
+                    .controlSize(.small)
+                    .help(DeviceSandboxes.subtitle)
+            }
             Button(L.t("Servisler")) { openServices() }
                 .controlSize(.small)
                 .help(L.t("Bu cihazdaki servisleri gör, loglarını oku, başlat ya da durdur."))
@@ -528,6 +536,16 @@ struct FleetCardView: View {
 
     private func openServices() {
         DeviceServicesWindows.show(app: app, subject: ServerSubject(fleetItem: item))
+    }
+
+    /// Test ortamları: agent devices on Linux or with the sandbox capability, as on the web.
+    private var offersSandboxes: Bool {
+        !item.isSSH && DeviceSandboxes.offered(device, platform: item.platform)
+    }
+
+    private func openSandboxes() {
+        guard !item.isSSH else { return }
+        DeviceSandboxesWindows.show(app: app, deviceId: item.id, name: item.name)
     }
 
     /// Ağ ve güvenlik: read-only, the same for agent devices and shared SSH servers.

@@ -355,6 +355,47 @@ pub enum AgentAction {
         session_id: String,
     },
     TerminalList,
+    /// Sandboxes (test environments, sandbox_ops.rs): forwarded to
+    /// wecommander-sandboxd, which runs them as its own account in rootless
+    /// Podman. Nothing runs on the machine itself.
+    SandboxStorageCandidates,
+    SandboxList,
+    SandboxInspect {
+        sandbox_id: String,
+    },
+    SandboxCreate {
+        name: String,
+        image: String,
+        storage_root: String,
+        limits: Option<SandboxLimits>,
+        network: Option<String>,
+    },
+    SandboxStart {
+        sandbox_id: String,
+    },
+    SandboxStop {
+        sandbox_id: String,
+    },
+    SandboxExec {
+        sandbox_id: String,
+        command: String,
+        timeout_secs: Option<u64>,
+    },
+    SandboxReset {
+        sandbox_id: String,
+    },
+    SandboxDelete {
+        sandbox_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SandboxLimits {
+    pub cpus: f32,
+    pub memory_mb: u32,
+    pub disk_gb: u32,
+    pub pids: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -505,6 +546,15 @@ impl AgentAction {
             Self::TerminalResize { .. } => "terminal_resize",
             Self::TerminalStop { .. } => "terminal_stop",
             Self::TerminalList => "terminal_list",
+            Self::SandboxStorageCandidates => "sandbox_storage_candidates",
+            Self::SandboxList => "sandbox_list",
+            Self::SandboxInspect { .. } => "sandbox_inspect",
+            Self::SandboxCreate { .. } => "sandbox_create",
+            Self::SandboxStart { .. } => "sandbox_start",
+            Self::SandboxStop { .. } => "sandbox_stop",
+            Self::SandboxExec { .. } => "sandbox_exec",
+            Self::SandboxReset { .. } => "sandbox_reset",
+            Self::SandboxDelete { .. } => "sandbox_delete",
         }
     }
 
@@ -528,6 +578,10 @@ impl AgentAction {
         )
     }
 
+    /// Sandboxes: list/inspect are low, start/stop medium (nothing changes
+    /// on the machine), and create, exec, reset and delete high: a signed
+    /// approval, which the gateway gives by itself for exec only when the
+    /// sandbox's autonomy allows it (docs/WECOMMANDER_SANDBOX_P0.md §5.3).
     pub fn risk(&self) -> Risk {
         match self {
             Self::SystemInfo
@@ -568,7 +622,10 @@ impl AgentAction {
             | Self::TaskList
             | Self::TerminalRead { .. }
             | Self::TerminalReadPage { .. }
-            | Self::TerminalList => Risk::Low,
+            | Self::TerminalList
+            | Self::SandboxStorageCandidates
+            | Self::SandboxList
+            | Self::SandboxInspect { .. } => Risk::Low,
 
             Self::FsWrite { .. }
             | Self::XlsxWriteCells { .. }
@@ -577,7 +634,9 @@ impl AgentAction {
             | Self::FsMove { .. }
             | Self::FsReplace { .. }
             | Self::FsUndo { .. }
-            | Self::TerminalResize { .. } => Risk::Medium,
+            | Self::TerminalResize { .. }
+            | Self::SandboxStart { .. }
+            | Self::SandboxStop { .. } => Risk::Medium,
 
             // Typing into a live shell runs whatever is typed: it needs the
             // same exact-payload approval as process_exec, checked here so a
@@ -599,7 +658,11 @@ impl AgentAction {
             | Self::TaskStart { .. }
             | Self::TaskCancel { .. }
             | Self::TerminalStart { .. }
-            | Self::TerminalStop { .. } => Risk::High,
+            | Self::TerminalStop { .. }
+            | Self::SandboxCreate { .. }
+            | Self::SandboxExec { .. }
+            | Self::SandboxReset { .. }
+            | Self::SandboxDelete { .. } => Risk::High,
         }
     }
 }

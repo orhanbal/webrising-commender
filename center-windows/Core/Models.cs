@@ -70,6 +70,8 @@ public sealed class Device
     [JsonPropertyName("state")] public string? State { get; set; }
     /// <summary>The Windows helper's report while "booted" (null otherwise).</summary>
     [JsonPropertyName("presence")] public PresenceInfo? Presence { get; set; }
+    /// <summary>What the device's agent last advertised (a JSON array of names, e.g. "sandbox"); kept as sent, read with <see cref="DeviceSandboxes.HasCapability"/>.</summary>
+    [JsonPropertyName("capabilities")] public JsonElement? Capabilities { get; set; }
 }
 
 public sealed class AutonomyItem

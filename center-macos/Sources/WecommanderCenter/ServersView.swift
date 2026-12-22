@@ -612,6 +612,11 @@ struct HostsPage: View {
                                         Button(L.t("Konteynerler…")) {
                                             DeviceContainersWindows.show(app: app, deviceId: device.id, name: device.name)
                                         }
+                                        if DeviceSandboxes.offered(device) {
+                                            Button(L.t("Test ortamları…")) {
+                                                DeviceSandboxesWindows.show(app: app, deviceId: device.id, name: device.name)
+                                            }
+                                        }
                                         Button(L.t("Servisler…")) {
                                             DeviceServicesWindows.show(app: app, subject: .device(id: device.id, name: device.name, platform: device.platform))
                                         }

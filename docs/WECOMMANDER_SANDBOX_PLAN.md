@@ -1,5 +1,5 @@
 # WeCommander Sandbox — geliştirme planı
-**Tarih:** 22 Aralık 2026 · **Durum:** önerilen yeni özellik, henüz uygulamaya alınmadı · **Sorumlu:** ürün ve mühendislik ekibi (uygulama öncesi tasarım incelemesi)
+**Tarih:** 22 Aralık 2026 · **Durum:** önerilen yeni özellik, henüz uygulamaya alınmadı; P0 raporu: [WECOMMANDER_SANDBOX_P0.md](WECOMMANDER_SANDBOX_P0.md) · **Sorumlu:** ürün ve mühendislik ekibi (uygulama öncesi tasarım incelemesi)
 
 ## 1. Ürün hedefi ve kapsam
 WeCommander üzerinden mevcut bilgisayar ve sunucularını yöneten kullanıcı, canlı altyapıya dokunmadan yapay zekâ asistanına uygulamalarını test ettirebilsin. Kullanıcı kendi yerel bilgisayarının veya seçtiği bağlı sunucunun kaynaklarından yararlanır; zorunlu üçüncü taraf bulut hizmeti yoktur. Bu özellik mevcut yetki ve denetim yaklaşımını tamamlar, bağımsız bir yapay zekâ modeli gerektirmez.

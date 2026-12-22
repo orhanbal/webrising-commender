@@ -261,6 +261,34 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
             await SendAsync(HttpMethod.Post, SubjectPath(subject) + "/containers/action", token, DeviceContainers.ActionBody(daemon, container, action), ct).ConfigureAwait(false),
             container.Name);
 
+    // ---- Test ortamları screen (agent devices; Core/DeviceSandboxes.cs) ----
+
+    /// <summary>
+    /// The device's sandboxes and the plan's limits (viewer and up). A device
+    /// without the sandbox service answers enabled:false; 409 device_offline.
+    /// </summary>
+    public async Task<SandboxList> SandboxesAsync(string token, string deviceId, CancellationToken ct = default) =>
+        DeviceSandboxes.Parse(await SendAsync(HttpMethod.Get, DeviceSandboxes.ListPath(deviceId) ?? throw InvalidRequest(), token, null, ct).ConfigureAwait(false))
+        ?? throw BadReply();
+
+    /// <summary>The disks the device offers for a new sandbox (viewer and up); all of them, <see cref="DeviceSandboxes.Usable"/> picks.</summary>
+    public async Task<List<SandboxStorage>> SandboxStorageAsync(string token, string deviceId, CancellationToken ct = default) =>
+        DeviceSandboxes.ParseStorage(await SendAsync(HttpMethod.Get, DeviceSandboxes.StoragePath(deviceId) ?? throw InvalidRequest(), token, null, ct).ConfigureAwait(false))
+        ?? throw BadReply();
+
+    /// <summary>Creates a sandbox (admin; the click is the approval). 409 sandbox_limit_reached / sandbox_disk_limit; 422 the device's own sentence.</summary>
+    public async Task CreateSandboxAsync(string token, string deviceId, string name, string image, string storageRoot, string size, string network, CancellationToken ct = default) =>
+        DeviceSandboxes.CheckReply(await SendAsync(HttpMethod.Post, DeviceSandboxes.ListPath(deviceId) ?? throw InvalidRequest(), token,
+            DeviceSandboxes.CreateBody(name, image, storageRoot, size, network), ct).ConfigureAwait(false));
+
+    /// <summary>Starts or stops (operator), resets or deletes (admin) a sandbox; the click is the approval.</summary>
+    public async Task SandboxActionAsync(string token, string deviceId, string sandboxId, SandboxAction action, CancellationToken ct = default) =>
+        DeviceSandboxes.CheckReply(await SendAsync(HttpMethod.Post, DeviceSandboxes.ActionPath(deviceId, sandboxId, action) ?? throw InvalidRequest(), token, new JsonObject(), ct).ConfigureAwait(false));
+
+    /// <summary>Lets AI run commands inside the sandbox without a per-command approval, or not (admin; a signed-in person only).</summary>
+    public async Task SetSandboxAutonomyAsync(string token, string sandboxId, string autonomy, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Put, DeviceSandboxes.AutonomyPath(sandboxId) ?? throw InvalidRequest(), token, DeviceSandboxes.AutonomyBody(autonomy), ct).ConfigureAwait(false);
+
     /// <summary>Servisler: the subject's systemd services (viewer and up); errors as <see cref="ContainersAsync"/>.</summary>
     public async Task<DeviceServiceList> ServicesAsync(string token, DeviceSubject subject, CancellationToken ct = default) =>
         DeviceServices.Parse(await SendAsync(HttpMethod.Get, SubjectPath(subject) + "/services", token, null, ct).ConfigureAwait(false))

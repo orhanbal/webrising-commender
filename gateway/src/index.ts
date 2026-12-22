@@ -37,6 +37,7 @@ import {
   billingSnapshot,
   deploymentMode,
   monthlyToolCallLimit,
+  sandboxLimit,
   scheduledTaskLimit,
   upsertBillingPlan,
   upsertSubscription,
@@ -101,6 +102,7 @@ import { deviceApprovalKeyForAgent, issueApproval, randomToken, redact, redactSe
 import { runMail, ScheduledTaskStore } from "./scheduled-tasks.js";
 import { ScheduledTaskRunner } from "./scheduled-task-runner.js";
 import { handleScheduledTasks, type ScheduledTasksContext } from "./scheduled-tasks-api.js";
+import { listSandboxRecords, matchSandboxRoute, recordSandboxResult, SANDBOX_CAPABILITY, sandboxPrecheck, sandboxRouteAction, sandboxRouteRole, setSandboxAutonomy, withAutonomy } from "./sandboxes.js";
 import { pgAlertStore, pgSamplerLock, startAlertSampler } from "./alert-sampler.js";
 import { notifyAlertChanges, notifyMax } from "./alert-notify.js";
 import {
@@ -5313,6 +5315,58 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
     }
 
+    // Test ortamları screen in the apps (sandboxes.ts): list, disks, create,
+    // start, stop, reset and delete; the person's click is the approval of
+    // that one action. Plan limits and the workspace's records as for MCP.
+    const sandboxRoute = matchSandboxRoute(req.method ?? "", url.pathname);
+    if (sandboxRoute) {
+      if (!requireRole(principal!, sandboxRouteRole(sandboxRoute.route), res)) return;
+      const { deviceId, route } = sandboxRoute;
+      const orgId = principal!.organizationId;
+      const q = (t: string, v?: unknown[]) => db.query(t, v as unknown[]);
+      const found = await db.query<{ capabilities: unknown }>(
+        "select capabilities from devices where id=$1 and organization_id=$2 and revoked_at is null", [deviceId, orgId]);
+      if (!found.rowCount) return void json(res, 404, { error: "device_not_found" });
+      const limits = sandboxLimit(await billingSnapshot(orgId));
+      const enabled = hasCapability(found.rows[0]!.capabilities, SANDBOX_CAPABILITY);
+      if (route.op === "list" && !enabled) {
+        const items = await listSandboxRecords(q, orgId, deviceId);
+        const used = (await listSandboxRecords(q, orgId)).length;
+        return void json(res, 200, { enabled: false, items, limits: { ...limits, used } });
+      }
+      if (!enabled) return void json(res, 409, { error: "sandbox_not_enabled" });
+      let action: AgentAction;
+      try {
+        action = sandboxRouteAction(route, route.op === "create" ? await readJson(req) : undefined);
+      } catch (error) {
+        if (error instanceof z.ZodError || error instanceof SyntaxError) return void json(res, 400, { error: "invalid_request" });
+        throw error;
+      }
+      const pre = await sandboxPrecheck(q, orgId, deviceId, action, async () => limits);
+      if ("refused" in pre) return void json(res, pre.refused.error === "sandbox_not_found" ? 404 : 409, pre.refused);
+      if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline" });
+      const context = { organizationId: orgId, actor: principal!.actor };
+      const risky = actionRisk(action.kind) === "high";
+      const label = JSON.stringify(route.op === "create" ? { op: "create", name: (action as { name: string }).name, image: (action as { image: string }).image }
+        : { op: route.op, ...("sandboxId" in route ? { sandboxId: route.sandboxId } : {}) });
+      try {
+        let data = await deviceRouter.request(deviceId, action, risky ? issueApproval(deviceId, action, 60).token : undefined,
+          undefined, undefined, undefined, undefined, context);
+        await recordSandboxResult(q, orgId, deviceId, principal!.actor, action, data);
+        data = await withAutonomy(q, orgId, deviceId, action, data);
+        if (route.op !== "list" && route.op !== "storage") await auditControl(principal!, deviceId, "sandbox." + route.op, actionRisk(action.kind), "success", label);
+        if (route.op === "list") {
+          const used = (await listSandboxRecords(q, orgId)).length;
+          return void json(res, 200, { enabled: true, ...(data as object), limits: { ...limits, used }, observedAt: new Date().toISOString() });
+        }
+        return void json(res, 200, route.op === "storage" ? data : { ok: true, data });
+      } catch (error) {
+        const detail = redact(error instanceof Error ? error.message : error);
+        if (route.op !== "list" && route.op !== "storage") await auditControl(principal!, deviceId, "sandbox." + route.op, actionRisk(action.kind), "error", `${label}: ${detail}`);
+        return void json(res, 422, { ok: false, error: detail });
+      }
+    }
+
     // Servisler screen in the apps (device-services.ts): the device's
     // services (systemd, Windows SCM or launchd), one's logs (log_query by
     // the device's platform, masked), and start/stop/restart/enable/disable,
@@ -5673,6 +5727,30 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const waitMs = url.searchParams.get("wait") === "1" ? 25_000 : 0;
       const result = await readLive(principal!.organizationId, after, 200, waitMs);
       return void json(res, 200, result);
+    }
+
+    // Sandboxes (sandboxes.ts): the workspace's records for the apps, and a
+    // person's choice of a sandbox's autonomy. Only an admin in an app (a
+    // browser or app session, never an API token or MCP) may let AI run
+    // commands inside a sandbox without a per-call approval.
+    if (req.method === "GET" && url.pathname === "/api/sandboxes") {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const deviceId = url.searchParams.get("deviceId") || undefined;
+      if (deviceId && !/^[0-9a-f-]{36}$/i.test(deviceId)) return void json(res, 400, { error: "invalid_device_id" });
+      const items = await listSandboxRecords((t, v) => db.query(t, v as unknown[]), principal!.organizationId, deviceId);
+      const limits = sandboxLimit(await billingSnapshot(principal!.organizationId));
+      return void json(res, 200, { items, limits: { count: limits.count, diskGb: limits.diskGb, used: items.length } });
+    }
+    const sandboxAutonomyMatch = url.pathname.match(/^\/api\/sandboxes\/([0-9a-f-]{36})\/autonomy$/i);
+    if (req.method === "PUT" && sandboxAutonomyMatch) {
+      if (!requireRole(principal!, "admin", res)) return;
+      if (!canChangePermissions(principal!)) return void json(res, 403, { error: "browser_session_required" });
+      const body = z.object({ autonomy: z.enum(["ask", "inside_sandbox"]) }).parse(await readJson(req));
+      const item = await setSandboxAutonomy((t, v) => db.query(t, v as unknown[]), principal!.organizationId, sandboxAutonomyMatch[1]!, body.autonomy);
+      if (!item) return void json(res, 404, { error: "sandbox_not_found" });
+      await auditControl(principal!, item.device_id, "sandbox.autonomy", "high", "success",
+        JSON.stringify({ sandboxId: item.id, autonomy: item.autonomy }));
+      return void json(res, 200, { item });
     }
 
     // Per-device trust level. Only an admin browser session may change it;

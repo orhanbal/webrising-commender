@@ -73,11 +73,18 @@ try {
   }
   assert.ok(guarded.length >= 15, `only ${guarded.length} guarded tools found`);
 
-  for (const [name, risk] of guarded) {
-    const v = await call(viewer, name, { device_id: device, path: "/tmp/x", command: "id", session_id: "s", task_id: "t", pid: 1, content_base64: "", data_base64: "" });
+  // One connected app may make 20 high-risk calls a minute (mcp-call-context.ts);
+  // fresh tokens every 15 tools keep the matrix under it.
+  let viewerNow = viewer, operatorNow = operator;
+  for (const [index, [name, risk]] of guarded.entries()) {
+    if (index > 0 && index % 15 === 0) {
+      viewerNow = await token(await user(org, "viewer"));
+      operatorNow = await token(await user(org, "operator"));
+    }
+    const v = await call(viewerNow, name, { device_id: device, path: "/tmp/x", command: "id", session_id: "s", task_id: "t", pid: 1, content_base64: "", data_base64: "" });
     assert.equal(v.error, "forbidden", `viewer ${name} (${risk}): ${JSON.stringify(v)}`);
     assert.equal(v.required_role, "operator");
-    const o = await call(operator, name, { device_id: device, path: "/tmp/x", command: "id", session_id: "s", task_id: "t", pid: 1, content_base64: "", data_base64: "" });
+    const o = await call(operatorNow, name, { device_id: device, path: "/tmp/x", command: "id", session_id: "s", task_id: "t", pid: 1, content_base64: "", data_base64: "" });
     assert.notEqual(o.error, "forbidden", `operator must not be role-denied for ${name}`);
   }
   const denied = await db.query(

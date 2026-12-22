@@ -873,6 +873,25 @@ export async function migrate() {
     -- One scheduled run per due time, even with several gateway instances.
     create unique index if not exists scheduled_task_runs_due_uidx on scheduled_task_runs(task_id,scheduled_for)
       where trigger='schedule';
+    -- Sandboxes (test environments, docs/WECOMMANDER_SANDBOX_P0.md): the
+    -- gateway's record of what wecommander-sandboxd made on a device. The id
+    -- is sandboxd's. autonomy 'inside_sandbox' lets AI run commands inside
+    -- that sandbox without a per-call approval; only a person sets it, in an app.
+    create table if not exists sandboxes (
+      id uuid primary key,
+      organization_id uuid not null references organizations(id) on delete cascade,
+      device_id uuid not null references devices(id) on delete cascade,
+      name text not null check (length(name) between 1 and 80),
+      image text not null check (length(image) between 1 and 40),
+      storage_root text not null check (length(storage_root) between 1 and 4096),
+      disk_gb integer not null check (disk_gb between 1 and 500),
+      autonomy text not null default 'ask' check (autonomy in ('ask','inside_sandbox')),
+      created_by text not null,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    );
+    create index if not exists sandboxes_org_idx on sandboxes(organization_id,created_at);
+    create index if not exists sandboxes_device_idx on sandboxes(device_id);
     -- Growth (console): daily aggregate counters only. No IP addresses, user
     -- agents, cookies or per-visitor identifiers are ever stored here.
     create table if not exists analytics_daily (
