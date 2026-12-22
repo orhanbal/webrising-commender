@@ -185,6 +185,7 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 
+SANDBOX_UID="$(id -u "$ACCOUNT")"
 UNIT_DIR="$HOME_DIR/.config/systemd/user"
 install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 0700 "$HOME_DIR/.config" "$HOME_DIR/.config/systemd" "$UNIT_DIR"
 cat >"$UNIT_DIR/$USER_UNIT_NAME" <<EOF
@@ -193,6 +194,10 @@ Description=WECOMMANDER sandboxes (rootless Podman)
 
 [Service]
 Type=simple
+# Podman finds its runtime and storage through these; set them so nothing
+# inherited from whoever ran systemctl can point it elsewhere.
+Environment=XDG_RUNTIME_DIR=/run/user/$SANDBOX_UID
+Environment=HOME=$HOME_DIR
 ExecStart=$BIN --socket $RUN_DIR/sandboxd.sock --state-dir $HOME_DIR/state --allow-uid $AGENT_UID
 Restart=always
 RestartSec=5

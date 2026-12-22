@@ -38,6 +38,17 @@ async fn main() -> anyhow::Result<()> {
     if allowed.is_empty() {
         anyhow::bail!("--allow-uid is required: the agent's user id");
     }
+    // Podman keeps its runtime state in XDG_RUNTIME_DIR; it must be this
+    // account's own, never one inherited from whoever started the service.
+    let own_runtime = PathBuf::from(format!("/run/user/{}", unsafe { libc::geteuid() }));
+    if own_runtime.is_dir()
+        && std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .as_ref()
+            != Some(&own_runtime)
+    {
+        std::env::set_var("XDG_RUNTIME_DIR", &own_runtime);
+    }
     let store = store::Store::open(&state_dir)?;
     let engine = Arc::new(engine::Engine::new(
         store,
