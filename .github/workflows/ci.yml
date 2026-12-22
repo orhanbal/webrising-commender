@@ -78,6 +78,19 @@ jobs:
           systemd-run --user --scope --quiet -p Delegate=yes -- \
             env WC_SANDBOX_E2E=1 WC_SANDBOX_E2E_ROOT="$HOME/wc-e2e" \
             cargo test -p wecommander-sandboxd --test podman_e2e -- --nocapture
+      - name: Installer turns sandboxes on and off
+        run: |
+          cargo build --release -p wecommander-sandboxd
+          sudo useradd --create-home wcagenttest
+          sudo mkdir -p /srv
+          sudo bash scripts/install-linux-sandbox.sh enable target/release/wecommander-sandboxd --agent-user wcagenttest
+          sudo -u wcagenttest python3 crates/sandboxd/tests/ci/installed_check.py /run/wecommander-sandbox/sandboxd.sock /srv
+          python3 crates/sandboxd/tests/ci/installed_check.py /run/wecommander-sandbox/sandboxd.sock /srv --expect-refused
+          sudo bash scripts/install-linux-sandbox.sh disable
+          test ! -e /run/wecommander-sandbox
+          sudo bash scripts/install-linux-sandbox.sh purge
+          ! id wcsandbox
+          test ! -e /srv/WECOMMANDER-Sandboxes
 
   rust-platforms:
     strategy:
@@ -765,6 +778,7 @@ jobs:
           bash -n scripts/install-macos-online.sh
           bash scripts/setup-ubuntu.sh --help >/dev/null
           bash -n scripts/uninstall-linux.sh
+          bash -n scripts/install-linux-sandbox.sh
           bash -n scripts/install-macos.sh
           bash -n scripts/uninstall-macos.sh
       - name: PowerShell syntax
@@ -818,6 +832,7 @@ jobs:
           test -x /usr/bin/wecommander-setup
           cp scripts/install-linux.sh dist/
           cp scripts/uninstall-linux.sh dist/
+          cp scripts/install-linux-sandbox.sh dist/
           cp scripts/setup-ubuntu.sh dist/
           cp docs/UBUNTU_INSTALL.md dist/
           cp docs/QUICKSTART.md dist/
