@@ -52,6 +52,33 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  sandboxd-e2e:
+    # Sandbox P1a (docs/WECOMMANDER_SANDBOX_P0.md): the sandbox profile on real
+    # rootless Podman with cgroup v2 limits, in a delegated systemd user scope.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rootless Podman with delegated cgroups
+        run: |
+          podman --version
+          sudo loginctl enable-linger "$(id -un)"
+          for i in $(seq 1 30); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          systemctl --user show -p DelegateControllers user@$(id -u).service || true
+          cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers || true
+          podman info --format '{{.Host.CgroupsVersion}} {{.Host.CgroupManager}} rootless={{.Host.Security.Rootless}}'
+      - name: Build tests
+        run: cargo test -p wecommander-sandboxd --no-run
+      - name: Sandbox profile on real Podman
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          mkdir -p "$HOME/wc-e2e"
+          systemd-run --user --scope --quiet -p Delegate=yes -- \
+            env WC_SANDBOX_E2E=1 WC_SANDBOX_E2E_ROOT="$HOME/wc-e2e" \
+            cargo test -p wecommander-sandboxd --test podman_e2e -- --nocapture
+
   rust-platforms:
     strategy:
       fail-fast: false
