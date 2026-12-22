@@ -2,7 +2,7 @@
 
 **Tarih:** 22 Aralık 2026
 **Kapsam:** [WECOMMANDER_SANDBOX_PLAN.md](WECOMMANDER_SANDBOX_PLAN.md) §3'teki P0 adımı. Mevcut gateway ve ajan kodu incelendi; izolasyon altyapısı seçenekleri karşılaştırıldı; tehdit modeli, destek matrisi ve P1 için somut tasarım çıkarıldı.
-**Durum:** öneri. Kod değişikliği yok. Açık kararlar §9'da, sahibinin onayını bekliyor.
+**Durum:** öneriler 22 Aralık 2026'da sahibi tarafından onaylandı (§9). P1a (sandboxd) geliştirmesi başladı.
 
 ---
 
@@ -250,7 +250,10 @@ Bugün parçalı ya da manifestli bir aktarım yok (`fs_read` en çok 4 MiB). İ
 
 Bu tahminler kabaca; P1 bitince yeniden değerlendirilir.
 
-## 9. Sahibinin kararı gereken konular
+## 9. Sahibinin kararları
+
+**22 Aralık 2026:** sahibi aşağıdaki önerileri onayladı. Pilot makine (madde 1), P1 pilotundan önce seçilecek; o zamana kadar gerçek konteyner testleri CI'da GitHub'ın Linux makinelerinde çalışır.
+
 
 1. **P1 test makinesi:** production sunucusu yerine ayrı bir Linux makine. Öneri: küçük bir VPS (4 CPU, 8 GB, 80 GB disk) ya da venture'da Hyper-V üzerinde bir Ubuntu VM. CI'daki e2e testleri GitHub'ın Linux makinelerinde çalışır; pilot için gerçek bir cihaz gerekir.
 2. **Altyapı seçimi:**
