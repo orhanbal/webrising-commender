@@ -1051,6 +1051,65 @@ const scheduledTasks = doc({
   ],
 });
 
+const sandboxes = doc({
+  slug: "sandboxes",
+  group: "Server management",
+  title: "Test environments (sandboxes)",
+  description: "Isolated Linux environments on your own machine where AI builds and tests code without touching the machine's files: rootless containers with CPU, memory, disk and network limits, made and reset with your approval.",
+  intro: "A test environment is a named, isolated Linux space on one of your devices. AI can build, install packages and run tests inside it; nothing it does there reaches the machine's own files, other environments or (unless you allow it) the network. You can reset an environment to how it was created, or delete it, at any time.",
+  blocks: [
+    { h2: "Turn them on" },
+    { p: "WECOMMANDER never installs this by itself. The machine's owner runs the installer once; it sets up rootless Podman under its own unprivileged user, a disk folder for the environments and a small local service the agent talks to." },
+    { ol: [
+      "On the Linux machine (Ubuntu 24.04, Debian 12 or later; Podman 4.4 or later), download install-linux-sandbox.sh and wecommander-sandboxd from the release.",
+      "Run: sudo bash install-linux-sandbox.sh enable ./wecommander-sandboxd --install-podman (add --storage /path to keep environments on another disk; the default is /srv).",
+      "The device page shows a Test environments tab once the agent sees the service. sudo bash install-linux-sandbox.sh disable turns it off and keeps the files; purge removes everything.",
+    ] },
+    { p: "Windows (WSL2) and macOS support will follow." },
+    { h2: "Create one" },
+    { p: "Open the device, then Test environments \u2192 New test environment, or ask your AI to create one; its request comes to you for approval. Choose a name, a template and a size, whether it may reach the internet to install packages, and the disk." },
+    { table: {
+      head: ["Template", "Good for"],
+      rows: [
+        ["General (Debian)", "Basic Linux tools"],
+        ["Node.js LTS", "Web and JavaScript projects"],
+        ["Python", "Scripts and data"],
+        ["Rust", "Compiled projects"],
+      ],
+    } },
+    { table: {
+      head: ["Size", "CPU", "Memory", "Disk"],
+      rows: [
+        ["Small", "1", "2 GB", "10 GB"],
+        ["Medium", "2", "4 GB", "20 GB"],
+      ],
+    } },
+    { h2: "What keeps it isolated" },
+    { ul: [
+      "Each environment runs as an unprivileged user in a rootless container with every Linux capability dropped, no-new-privileges and a read-only system; only its own workspace folder is writable.",
+      "The machine's files, other environments and WECOMMANDER itself are not visible inside.",
+      "No network by default; \"on for package installs\" gives outbound access for npm, pip, apt and similar.",
+      "CPU, memory, process count and disk are limited, and every command has a time limit (at most an hour).",
+    ] },
+    { h2: "Approvals and autonomy" },
+    { p: "Creating, resetting and deleting an environment always need a person's approval, whatever the device's trust. Running a command inside asks for approval too, unless an admin turns on \"AI can run commands here without approval\" for that one environment; the switch covers only commands inside it and can be turned off at any time. Every action is in the audit log." },
+    { h2: "Who can do what" },
+    { p: "Anyone in the workspace can see environments. Operators can start and stop them; admins and owners create, reset and delete them and change the autonomy switch." },
+    { h2: "Limits" },
+    { table: {
+      head: ["Plan", "Environments", "Disk per environment"],
+      rows: [
+        ["Free", "1", "20 GB"],
+        ["Pro", "3", "50 GB"],
+        ["Team", "10", "100 GB"],
+      ],
+    } },
+    { h2: "For AI" },
+    { p: "sandbox_list, sandbox_inspect and sandbox_storage_candidates are read-only. sandbox_create, sandbox_reset and sandbox_delete always need an approval; sandbox_start and sandbox_stop run directly; sandbox_exec runs a command inside the environment, never on the machine, and needs an approval unless autonomy is on for that environment." },
+    { see: ["/docs/mcp-tools", "/docs/ai-permissions", "/docs/approvals", "/docs/docker"] },
+  ],
+});
+
 // ---------------------------------------------------------------------------
 // AI and MCP
 // ---------------------------------------------------------------------------
@@ -1997,7 +2056,7 @@ export const docPages: PublicPage[] = [
   gettingStarted, install, webDashboard,
   desktopApp, hosts, terminals, sftp, tunnels, protocols, keys, syncBackup, teamLibrary,
   windowsDock, macosMenuBar, linuxCenter, androidApp,
-  serverOverview, diskCleanup, processes, serverTimers, docker, services, alerts, machinePower, networkSecurity, scheduledTasks,
+  serverOverview, diskCleanup, processes, serverTimers, docker, services, alerts, machinePower, networkSecurity, scheduledTasks, sandboxes,
   mcp, connectClaude, connectChatgpt, connectOther, localMcp, agent, hybrid, mcpTools,
   aiPermissions, approvals, auditLog, secretMasking, securityModel,
   teams, billing,
