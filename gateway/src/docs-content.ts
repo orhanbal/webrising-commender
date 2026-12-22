@@ -1492,6 +1492,17 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
     ["docker_container_logs", "The last lines of a container's logs (tail 1\u20132000, since, at most 256 KiB), secrets masked.", READ, LINUX, "container, daemon, tail, since"],
     ["docker_container_action", "start, stop or restart one container.", "High risk: approval every call unless full trust; never allowlisted; refused on read-only SSH servers", LINUX, "container, action, daemon"],
   ] },
+  { title: "Sandboxes (test environments)", intro: "Named, isolated Linux environments on a device for building and testing code: a rootless container with its own unprivileged user, no access to the machine's files, no network unless allowed, and CPU, memory, disk and process limits. The machine owner turns sandboxes on with install-linux-sandbox.sh enable (Linux, rootless Podman 4.4 or later); the plan sets how many a workspace has and their disk.", rows: [
+    ["sandbox_storage_candidates", "Disks that can hold sandboxes, with size, free space and whether the owner prepared them.", READ, LINUX, "device_id"],
+    ["sandbox_list", "This workspace's sandboxes on a device: name, image, state, limits, network, disk used and autonomy.", READ, LINUX, "device_id"],
+    ["sandbox_inspect", "One sandbox, in the sandbox_list shape.", READ, LINUX, "sandbox_id"],
+    ["sandbox_create", "Create a sandbox from generic-debian, node-lts, python or rust on a prepared disk.", "High risk: a person approves every call, whatever the device's trust", LINUX, "name, image, storage_root, limits, network"],
+    ["sandbox_start", "Start a sandbox.", "Runs directly (nothing changes on the machine)", LINUX, "sandbox_id"],
+    ["sandbox_stop", "Stop a sandbox; its files stay.", "Runs directly (nothing changes on the machine)", LINUX, "sandbox_id"],
+    ["sandbox_exec", "Run a shell command inside a running sandbox, never on the machine; output at most 1 MiB per stream, timeout up to an hour.", "High risk: approval every call unless a person set the sandbox's autonomy to inside_sandbox, or the device is on full trust", LINUX, "sandbox_id, command, timeout_secs"],
+    ["sandbox_reset", "Return a sandbox to how it was created (files removed, same image).", "High risk: a person approves every call", LINUX, "sandbox_id"],
+    ["sandbox_delete", "Delete a sandbox and all its files.", "High risk: a person approves every call", LINUX, "sandbox_id"],
+  ] },
   { title: "Services", intro: "Every system service, loaded or not: systemd on Linux, the Service Control Manager on Windows devices, launchd's system domain on macOS devices (same shape). SSH, Docker, containerd, D-Bus, journald, logind, the Windows services that keep the computer running or reachable, Apple's own daemons (com.apple.*) and WECOMMANDER's own services are never changed.", rows: [
     ["service_list", "Every service with state, unit file state, main PID, memory, time in state, restarts and protected, plus a summary (at most 1000). On Windows and macOS memory, time in state and restarts are null.", READ, SERVICES, "target or device_id"],
     ["service_logs", "One service's journal (Linux), Event Log entries (Windows) or unified log messages (macOS), newest first, in the log_query shape (window, level, limit, repeated lines grouped), secrets masked.", READ, SERVICES, "unit, since_minutes, limit, level"],

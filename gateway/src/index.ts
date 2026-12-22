@@ -37,6 +37,7 @@ import {
   billingSnapshot,
   deploymentMode,
   monthlyToolCallLimit,
+  sandboxLimit,
   scheduledTaskLimit,
   upsertBillingPlan,
   upsertSubscription,
@@ -101,6 +102,7 @@ import { deviceApprovalKeyForAgent, issueApproval, randomToken, redact, redactSe
 import { runMail, ScheduledTaskStore } from "./scheduled-tasks.js";
 import { ScheduledTaskRunner } from "./scheduled-task-runner.js";
 import { handleScheduledTasks, type ScheduledTasksContext } from "./scheduled-tasks-api.js";
+import { listSandboxRecords, setSandboxAutonomy } from "./sandboxes.js";
 import { pgAlertStore, pgSamplerLock, startAlertSampler } from "./alert-sampler.js";
 import { notifyAlertChanges, notifyMax } from "./alert-notify.js";
 import {
@@ -5673,6 +5675,30 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const waitMs = url.searchParams.get("wait") === "1" ? 25_000 : 0;
       const result = await readLive(principal!.organizationId, after, 200, waitMs);
       return void json(res, 200, result);
+    }
+
+    // Sandboxes (sandboxes.ts): the workspace's records for the apps, and a
+    // person's choice of a sandbox's autonomy. Only an admin in an app (a
+    // browser or app session, never an API token or MCP) may let AI run
+    // commands inside a sandbox without a per-call approval.
+    if (req.method === "GET" && url.pathname === "/api/sandboxes") {
+      if (!requireRole(principal!, "viewer", res)) return;
+      const deviceId = url.searchParams.get("deviceId") || undefined;
+      if (deviceId && !/^[0-9a-f-]{36}$/i.test(deviceId)) return void json(res, 400, { error: "invalid_device_id" });
+      const items = await listSandboxRecords((t, v) => db.query(t, v as unknown[]), principal!.organizationId, deviceId);
+      const limits = sandboxLimit(await billingSnapshot(principal!.organizationId));
+      return void json(res, 200, { items, limits: { count: limits.count, diskGb: limits.diskGb, used: items.length } });
+    }
+    const sandboxAutonomyMatch = url.pathname.match(/^\/api\/sandboxes\/([0-9a-f-]{36})\/autonomy$/i);
+    if (req.method === "PUT" && sandboxAutonomyMatch) {
+      if (!requireRole(principal!, "admin", res)) return;
+      if (!canChangePermissions(principal!)) return void json(res, 403, { error: "browser_session_required" });
+      const body = z.object({ autonomy: z.enum(["ask", "inside_sandbox"]) }).parse(await readJson(req));
+      const item = await setSandboxAutonomy((t, v) => db.query(t, v as unknown[]), principal!.organizationId, sandboxAutonomyMatch[1]!, body.autonomy);
+      if (!item) return void json(res, 404, { error: "sandbox_not_found" });
+      await auditControl(principal!, item.device_id, "sandbox.autonomy", "high", "success",
+        JSON.stringify({ sandboxId: item.id, autonomy: item.autonomy }));
+      return void json(res, 200, { item });
     }
 
     // Per-device trust level. Only an admin browser session may change it;

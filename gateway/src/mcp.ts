@@ -11,8 +11,9 @@ import { notifyApprovers } from "./approval-notify.js";
 import { consumeApproval } from "./approvals.js";
 import { roleAtLeast, type Principal } from "./auth.js";
 import { db } from "./db.js";
-import { toolCallQuota } from "./billing.js";
-import { actionRisk, agentActionSchema, isWindowsServiceName, ROOT_CAPABLE_ACTIONS, type AgentAction, type ServiceAction } from "./protocol.js";
+import { billingSnapshot, sandboxLimit, toolCallQuota } from "./billing.js";
+import { actionRisk, agentActionSchema, isWindowsServiceName, ROOT_CAPABLE_ACTIONS, type AgentAction, type SandboxImage, type ServiceAction } from "./protocol.js";
+import { autonomyApproves, isSandboxKind, recordSandboxResult, SANDBOX_ALWAYS_ASK, SANDBOX_CAPABILITY, sandboxPrecheck, withAutonomy, type SandboxRecord } from "./sandboxes.js";
 import { safetyNetCheck } from "./safety-net.js";
 import type { DeviceRouter } from "./device-router.js";
 import { issueApproval, redact, redactSecrets } from "./security.js";
@@ -254,6 +255,35 @@ export const tools = [
     confirm_name: { type: "string", maxLength: 255, description: "The device's or SSH server's name exactly as targets_list shows it." },
     delay_seconds: { type: "integer", minimum: 0, maximum: 300, description: "Seconds before the power command runs (default 5)." },
   }, ["action", "confirm_name"]),
+  // Sandboxes (test environments, sandboxes.ts): named, isolated Linux
+  // environments on a device; nothing runs on the machine itself.
+  tool("sandbox_storage_candidates", "Read-only: the disks of a device that can hold sandboxes (test environments), {candidates: [{mountPoint, fsType, totalBytes, freeBytes, prepared, refused}]}. Only a prepared one (the owner ran install-linux-sandbox.sh enable --storage for it) can be used as storage_root. Needs sandboxes turned on on the device.", {}),
+  tool("sandbox_list", "Read-only: this workspace's sandboxes on a device. A sandbox is a named, isolated Linux environment (rootless container: its own user, no access to the machine's files, no network unless allowed, CPU, memory, disk and process limits) for building and testing code safely. Each has id, name, image, state (creating, ready, running, stopped, resetting, deleting, error), stateDetail, limits, network, diskUsedBytes, baselineImageId and autonomy (ask, or inside_sandbox: commands inside it run without a per-call approval).", {}),
+  tool("sandbox_inspect", "Read-only: one sandbox, in the sandbox_list shape.", { sandbox_id: { type: "string", description: "Sandbox id from sandbox_list." } }, ["sandbox_id"]),
+  tool("sandbox_create", "Creates a sandbox (an isolated test environment) on a device and returns it in the sandbox_list shape (state ready; start it with sandbox_start). image: generic-debian, node-lts, python or rust (Debian bookworm based). storage_root: a prepared disk folder from sandbox_storage_candidates. limits default to 2 CPUs, 4096 MB memory, 20 GB disk and 512 processes; the workspace's plan caps how many sandboxes it has and their disk. network none (default) or packages (outbound access to install packages). Needs a person's approval on EVERY call, whatever the device's trust.", {
+    name: { type: "string", minLength: 1, maxLength: 80 },
+    image: { type: "string", enum: ["generic-debian", "node-lts", "python", "rust"] },
+    storage_root: { type: "string", description: "A prepared mount point or folder from sandbox_storage_candidates." },
+    limits: {
+      type: "object", additionalProperties: false, required: ["cpus", "memory_mb", "disk_gb", "pids"],
+      properties: {
+        cpus: { type: "number", minimum: 0.25, maximum: 16 },
+        memory_mb: { type: "integer", minimum: 256, maximum: 65536 },
+        disk_gb: { type: "integer", minimum: 1, maximum: 500 },
+        pids: { type: "integer", minimum: 32, maximum: 8192 },
+      },
+    },
+    network: { type: "string", enum: ["none", "packages"] },
+  }, ["name", "image", "storage_root"]),
+  tool("sandbox_start", "Starts a sandbox (ready or stopped) so commands can run in it.", { sandbox_id: { type: "string", description: "Sandbox id from sandbox_list." } }, ["sandbox_id"]),
+  tool("sandbox_stop", "Stops a running sandbox; its files stay.", { sandbox_id: { type: "string", description: "Sandbox id from sandbox_list." } }, ["sandbox_id"]),
+  tool("sandbox_exec", "Runs a shell command inside a running sandbox, never on the machine: as the sandbox's unprivileged user, in /workspace, with the sandbox's limits. Returns {exitCode, stdout, stderr, truncated, timedOut} (at most 1 MiB per stream). timeout_secs 1-3600 (default 60). Needs a person's approval for every call unless a person set this sandbox's autonomy to inside_sandbox (sandbox_list shows it) or the device's trust is full.", {
+    sandbox_id: { type: "string", description: "Sandbox id from sandbox_list." },
+    command: { type: "string", minLength: 1, maxLength: 32000 },
+    timeout_secs: { type: "integer", minimum: 1, maximum: 3600 },
+  }, ["sandbox_id", "command"]),
+  tool("sandbox_reset", "Returns a sandbox to how it was created: its files are removed and it is rebuilt from the same image. Needs a person's approval on EVERY call.", { sandbox_id: { type: "string", description: "Sandbox id from sandbox_list." } }, ["sandbox_id"]),
+  tool("sandbox_delete", "Deletes a sandbox and all its files. Needs a person's approval on EVERY call.", { sandbox_id: { type: "string", description: "Sandbox id from sandbox_list." } }, ["sandbox_id"]),
   tool("listening_ports", "Read-only: the TCP ports listening and the UDP ports bound on the machine, sorted by port (at most 2000): ports [{proto tcp|udp, address (0.0.0.0, ::, 127.0.0.1...), port, exposed (true unless bound to loopback), pid, process, user}], partial and note. On Linux (agent devices and SSH targets) from /proc/net with each socket's process; without root or passwordless sudo other users' processes stay unknown (partial true, note \"run as root to see all processes\"). On Windows devices Get-NetTCPConnection and Get-NetUDPEndpoint (user is null); on macOS devices lsof. Works on Linux, Windows and macOS agent devices and SSH targets.", {}),
   tool("firewall_status", "Read-only: the machine's firewall, {active (null when it cannot be told), product (ufw, firewalld, nftables, iptables, windows, macos-alf or pf), summary, profiles? [{name, enabled, defaultInbound allow|block}], rules?, error?}. Linux checks ufw, then firewalld, then nftables, then iptables (rules need root or passwordless sudo, otherwise error \"needs root\"); Windows reads the Domain, Private and Public profiles and counts enabled inbound rules; macOS reads the application firewall (and pf as root). Works on Linux, Windows and macOS agent devices and SSH targets.", {}),
   tool("security_summary", "Read-only: a short security review of the machine, {checks: [{id, status ok|warn|critical|unknown, title, detail}], generatedAt}. Check ids (each platform reports what applies): reboot_required (Linux /var/run/reboot-required, Windows pending-reboot keys), updates_pending (Linux update-notifier's cached count; unknown on Windows and macOS), failed_logins_24h (sshd failures in the journal or auth log, Windows Security event 4625 as administrator; warn from 20, critical from 200), ssh_root_login and ssh_password_auth (Linux and macOS sshd settings), local_admins (sudo/wheel/admin members, the Administrators group, the macOS admin group), firewall (as firewall_status: off is warn) and exposed_ports (ports not bound to loopback; warn above 20). Some checks need root or administrator and are unknown otherwise. Details are masked and at most 300 characters. Fix nothing from here: any change is an ordinary tool call with its usual approval. Works on Linux, Windows and macOS agent devices and SSH targets.", {}),
@@ -517,7 +547,7 @@ export const ALWAYS_APPROVE: ReadonlySet<string> = new Set(["docker_container_ac
 
 /** Whether a device's full trust replaces the per-call human approval. */
 export function fullTrustSkipsApproval(kind: string, trust: string): boolean {
-  return trust === "full" && !NEVER_AUTO_APPROVED.has(kind);
+  return trust === "full" && !NEVER_AUTO_APPROVED.has(kind) && !SANDBOX_ALWAYS_ASK.has(kind);
 }
 
 /** The device's AI permissions as the gateway applies them. */
@@ -712,6 +742,24 @@ export function actionFromTool(name: string, a: any): AgentAction {
     case "terminal_resize": return { kind: "terminal_resize", sessionId: String(a.session_id), cols: Number(a.cols), rows: Number(a.rows) };
     case "terminal_stop": return { kind: "terminal_stop", sessionId: String(a.session_id) };
     case "terminal_list": return { kind: "terminal_list" };
+    case "sandbox_storage_candidates": return { kind: "sandbox_storage_candidates" };
+    case "sandbox_list": return { kind: "sandbox_list" };
+    case "sandbox_inspect": return { kind: "sandbox_inspect", sandboxId: String(a.sandbox_id ?? "") };
+    case "sandbox_create": return {
+      kind: "sandbox_create", name: String(a.name ?? ""), image: String(a.image ?? "") as SandboxImage, storageRoot: String(a.storage_root ?? ""),
+      ...(a.limits && typeof a.limits === "object" ? { limits: {
+        cpus: Number(a.limits.cpus), memoryMb: Number(a.limits.memory_mb), diskGb: Number(a.limits.disk_gb), pids: Number(a.limits.pids),
+      } } : {}),
+      ...(a.network !== undefined ? { network: String(a.network) as "none" | "packages" } : {}),
+    };
+    case "sandbox_start": return { kind: "sandbox_start", sandboxId: String(a.sandbox_id ?? "") };
+    case "sandbox_stop": return { kind: "sandbox_stop", sandboxId: String(a.sandbox_id ?? "") };
+    case "sandbox_exec": return {
+      kind: "sandbox_exec", sandboxId: String(a.sandbox_id ?? ""), command: String(a.command ?? ""),
+      ...(a.timeout_secs !== undefined ? { timeoutSecs: Number(a.timeout_secs) } : {}),
+    };
+    case "sandbox_reset": return { kind: "sandbox_reset", sandboxId: String(a.sandbox_id ?? "") };
+    case "sandbox_delete": return { kind: "sandbox_delete", sandboxId: String(a.sandbox_id ?? "") };
     default: throw Object.assign(new Error("unknown-tool"), { code: "unknown_tool" });
   }
 }
@@ -1235,6 +1283,27 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
       message: "This device's agent is too old for listening_ports, firewall_status and security_summary; update the agent first." }, true));
   }
 
+  // Sandboxes (sandboxes.ts): strict arguments, an agent whose sandbox
+  // service answers, the workspace's own sandbox and the plan's limits.
+  let sandboxRecord: SandboxRecord | null = null;
+  if (isSandboxKind(action.kind)) {
+    const deny = async (error: string, message: string) => {
+      await audit(orgId, principal.actor, deviceId, name, risk, "denied", JSON.stringify({ reason: error }));
+      return ok(request.id, toolResult({ error, message }, true));
+    };
+    if (!agentActionSchema.safeParse(action).success) {
+      return deny("invalid_arguments", "Check sandbox_id (a UUID from sandbox_list), name, image, storage_root (an absolute path), limits and timeout_secs.");
+    }
+    if (!hasCapability(device.rows[0]!.capabilities, SANDBOX_CAPABILITY)) {
+      return deny("sandbox_not_enabled", "Sandboxes are not turned on on this device. The machine owner turns them on with install-linux-sandbox.sh enable (Linux, rootless Podman 4.4+).");
+    }
+    const pre = await sandboxPrecheck((t, v) => db.query(t, v as unknown[]), orgId, deviceId, action, async () => {
+      return sandboxLimit(await billingSnapshot(orgId));
+    });
+    if ("refused" in pre) return deny(pre.refused.error, pre.refused.message);
+    sandboxRecord = pre.record;
+  }
+
   if (name === "terminal_input" &&
       (typeof args.data_base64 !== "string" ||
        args.data_base64.length > MAX_TERMINAL_INPUT_BASE64_BYTES)) {
@@ -1325,6 +1394,11 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
         );
         return ok(request.id, toolResult({ error: "approval_required", action: action.kind }, true));
       }
+    } else if (!managed && autonomyApproves(action, sandboxRecord)) {
+      // A person set this sandbox's autonomy to inside_sandbox: commands run
+      // inside it (never on the machine) without a per-call approval.
+      approvalToken = issueApproval(deviceId, action, 60).token;
+      await audit(orgId, principal.actor, deviceId, name, risk, "sandbox_autonomy", JSON.stringify({ sandboxId: sandboxRecord!.id }));
     } else if (!managed && fullTrustSkipsApproval(action.kind, device.rows[0]!.trust)) {
       // Owner chose Desktop Commander-style trust for this device: no
       // per-call approval. Device-local capabilities still apply on the Agent.
@@ -1434,6 +1508,11 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
     }
     await audit(orgId, principal.actor, deviceId, name, risk, "success",
       redact({ kind: action.kind, runAs, ...(operationId ? { operationId } : {}) }), live);
+    if (isSandboxKind(action.kind)) {
+      const q = (t: string, v?: unknown[]) => db.query(t, v as unknown[]);
+      await recordSandboxResult(q, orgId, deviceId, principal.actor, action, data);
+      data = await withAutonomy(q, orgId, deviceId, action, data);
+    }
     if (action.kind === "machine_power") {
       // The watcher follows it from here (went_down, back, timed_out).
       await recordPowerOperation((t, v) => db.query(t, v as unknown[]), { organizationId: orgId, deviceId }, {

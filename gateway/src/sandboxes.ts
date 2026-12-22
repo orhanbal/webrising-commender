@@ -1,0 +1,124 @@
+// Sandboxes (test environments, docs/WECOMMANDER_SANDBOX_P0.md): the
+// gateway's side. The sandbox itself lives on the device in
+// wecommander-sandboxd (rootless Podman); the gateway keeps a record per
+// sandbox (workspace, device, plan limits, autonomy) and decides approvals:
+//   - create, reset and delete always need a person's approval (never full
+//     trust, never autonomy);
+//   - a command inside a sandbox needs one unless a person set that
+//     sandbox's autonomy to "inside_sandbox" in an app;
+//   - list, inspect and storage candidates are reads.
+import type { AgentAction } from "./protocol.js";
+
+export type SandboxQuery = (text: string, values?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>;
+
+/** hello capability of agents whose wecommander-sandboxd answers. */
+export const SANDBOX_CAPABILITY = "sandbox";
+/** Never automatic: a person approves every one (full trust and autonomy do not skip it). */
+export const SANDBOX_ALWAYS_ASK: ReadonlySet<string> = new Set(["sandbox_create", "sandbox_reset", "sandbox_delete"]);
+/** Actions on one sandbox: it must be this workspace's, on this device. */
+const ID_KINDS: ReadonlySet<string> = new Set([
+  "sandbox_inspect", "sandbox_start", "sandbox_stop", "sandbox_exec", "sandbox_reset", "sandbox_delete",
+]);
+export const DEFAULT_SANDBOX_DISK_GB = 20;
+
+export type SandboxAutonomy = "ask" | "inside_sandbox";
+export type SandboxRecord = {
+  id: string;
+  organization_id: string;
+  device_id: string;
+  name: string;
+  image: string;
+  storage_root: string;
+  disk_gb: number;
+  autonomy: SandboxAutonomy;
+  created_by: string;
+  created_at: string | Date;
+  updated_at: string | Date;
+};
+export type SandboxLimits = { count: number; diskGb: number };
+export type SandboxRefusal = { error: string; message: string };
+
+export function isSandboxKind(kind: string): boolean {
+  return kind.startsWith("sandbox_");
+}
+
+/** Checks a sandbox call before any approval: the record for actions on one
+ *  sandbox, the plan's limits for a new one. */
+export async function sandboxPrecheck(
+  q: SandboxQuery, orgId: string, deviceId: string, action: AgentAction, limits: () => Promise<SandboxLimits>,
+): Promise<{ refused: SandboxRefusal } | { record: SandboxRecord | null }> {
+  if (ID_KINDS.has(action.kind)) {
+    const id = (action as { sandboxId: string }).sandboxId;
+    const row = await q("select * from sandboxes where id=$1 and organization_id=$2 and device_id=$3", [id, orgId, deviceId]);
+    if (!row.rowCount) {
+      return { refused: { error: "sandbox_not_found", message: "No sandbox with this id on this device in this workspace; sandbox_list shows them." } };
+    }
+    return { record: row.rows[0] as SandboxRecord };
+  }
+  if (action.kind === "sandbox_create") {
+    const limit = await limits();
+    const used = await q("select count(*)::int as n from sandboxes where organization_id=$1", [orgId]);
+    const n = Number(used.rows[0]?.n ?? 0);
+    if (n >= limit.count) {
+      return { refused: { error: "sandbox_limit_reached",
+        message: limit.count === 0
+          ? "This workspace's plan has no sandboxes; the owner can upgrade at /pricing."
+          : `This workspace's plan allows ${limit.count} sandbox${limit.count === 1 ? "" : "es"} and all are in use; delete one or upgrade.` } };
+    }
+    const disk = action.limits?.diskGb ?? DEFAULT_SANDBOX_DISK_GB;
+    if (disk > limit.diskGb) {
+      return { refused: { error: "sandbox_disk_limit", message: `This workspace's plan allows at most ${limit.diskGb} GB per sandbox.` } };
+    }
+  }
+  return { record: null };
+}
+
+/** Whether the gateway gives the approval itself: a command inside a sandbox
+ *  whose autonomy a person set to inside_sandbox. Never create/reset/delete. */
+export function autonomyApproves(action: AgentAction, record: SandboxRecord | null): boolean {
+  return action.kind === "sandbox_exec" && record?.autonomy === "inside_sandbox";
+}
+
+/** After the device answered: keep the gateway's record in step. */
+export async function recordSandboxResult(
+  q: SandboxQuery, orgId: string, deviceId: string, actor: string, action: AgentAction, data: unknown,
+): Promise<void> {
+  if (action.kind === "sandbox_create") {
+    const id = String((data as { id?: unknown })?.id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return;
+    await q(
+      `insert into sandboxes(id,organization_id,device_id,name,image,storage_root,disk_gb,created_by)
+       values($1,$2,$3,$4,$5,$6,$7,$8) on conflict (id) do nothing`,
+      [id, orgId, deviceId, action.name, action.image, action.storageRoot, action.limits?.diskGb ?? DEFAULT_SANDBOX_DISK_GB, actor]);
+  } else if (action.kind === "sandbox_delete") {
+    await q("delete from sandboxes where id=$1 and organization_id=$2 and device_id=$3", [action.sandboxId, orgId, deviceId]);
+  } else if (action.kind === "sandbox_reset" || action.kind === "sandbox_start" || action.kind === "sandbox_stop") {
+    await q("update sandboxes set updated_at=now() where id=$1 and organization_id=$2", [action.sandboxId, orgId]);
+  }
+}
+
+/** sandbox_list / sandbox_inspect as the AI sees them: the device's state with
+ *  the workspace's autonomy. Sandboxes this workspace did not make are left out. */
+export async function withAutonomy(q: SandboxQuery, orgId: string, deviceId: string, action: AgentAction, data: unknown): Promise<unknown> {
+  if (action.kind !== "sandbox_list" && action.kind !== "sandbox_inspect") return data;
+  const rows = await q("select id,autonomy from sandboxes where organization_id=$1 and device_id=$2", [orgId, deviceId]);
+  const autonomy = new Map(rows.rows.map((r) => [String(r.id), r.autonomy as SandboxAutonomy]));
+  const view = (s: any) => (s && typeof s === "object" ? { ...s, autonomy: autonomy.get(String(s.id)) ?? "ask" } : s);
+  if (action.kind === "sandbox_inspect") return view(data);
+  const list = Array.isArray((data as any)?.sandboxes) ? (data as any).sandboxes : [];
+  return { sandboxes: list.filter((s: any) => autonomy.has(String(s?.id))).map(view) };
+}
+
+/** The workspace's sandboxes for the apps (GET /api/sandboxes). */
+export async function listSandboxRecords(q: SandboxQuery, orgId: string, deviceId?: string): Promise<SandboxRecord[]> {
+  const result = deviceId
+    ? await q("select * from sandboxes where organization_id=$1 and device_id=$2 order by created_at", [orgId, deviceId])
+    : await q("select * from sandboxes where organization_id=$1 order by created_at", [orgId]);
+  return result.rows as SandboxRecord[];
+}
+
+/** A person's change of a sandbox's autonomy (PUT /api/sandboxes/:id/autonomy). */
+export async function setSandboxAutonomy(q: SandboxQuery, orgId: string, id: string, autonomy: SandboxAutonomy): Promise<SandboxRecord | null> {
+  const result = await q("update sandboxes set autonomy=$3, updated_at=now() where id=$1 and organization_id=$2 returning *", [id, orgId, autonomy]);
+  return (result.rows[0] as SandboxRecord) ?? null;
+}
