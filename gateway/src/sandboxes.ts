@@ -7,7 +7,8 @@
 //   - a command inside a sandbox needs one unless a person set that
 //     sandbox's autonomy to "inside_sandbox" in an app;
 //   - list, inspect and storage candidates are reads.
-import type { AgentAction } from "./protocol.js";
+import { z } from "zod";
+import { SANDBOX_IMAGES, type AgentAction } from "./protocol.js";
 
 export type SandboxQuery = (text: string, values?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }>;
 
@@ -101,9 +102,11 @@ export async function recordSandboxResult(
  *  the workspace's autonomy. Sandboxes this workspace did not make are left out. */
 export async function withAutonomy(q: SandboxQuery, orgId: string, deviceId: string, action: AgentAction, data: unknown): Promise<unknown> {
   if (action.kind !== "sandbox_list" && action.kind !== "sandbox_inspect") return data;
-  const rows = await q("select id,autonomy from sandboxes where organization_id=$1 and device_id=$2", [orgId, deviceId]);
+  const rows = await q("select id,autonomy,created_by from sandboxes where organization_id=$1 and device_id=$2", [orgId, deviceId]);
   const autonomy = new Map(rows.rows.map((r) => [String(r.id), r.autonomy as SandboxAutonomy]));
-  const view = (s: any) => (s && typeof s === "object" ? { ...s, autonomy: autonomy.get(String(s.id)) ?? "ask" } : s);
+  const creator = new Map(rows.rows.map((r) => [String(r.id), r.created_by == null ? null : String(r.created_by)]));
+  const view = (s: any) => (s && typeof s === "object"
+    ? { ...s, autonomy: autonomy.get(String(s.id)) ?? "ask", createdBy: creator.get(String(s.id)) ?? null } : s);
   if (action.kind === "sandbox_inspect") return view(data);
   const list = Array.isArray((data as any)?.sandboxes) ? (data as any).sandboxes : [];
   return { sandboxes: list.filter((s: any) => autonomy.has(String(s?.id))).map(view) };
@@ -122,3 +125,66 @@ export async function setSandboxAutonomy(q: SandboxQuery, orgId: string, id: str
   const result = await q("update sandboxes set autonomy=$3, updated_at=now() where id=$1 and organization_id=$2 returning *", [id, orgId, autonomy]);
   return (result.rows[0] as SandboxRecord) ?? null;
 }
+
+// ---- Apps (Test ortamları screen) over REST --------------------------------
+// The apps never send people to the web panel, so every app lists, creates,
+// starts, stops, resets and deletes sandboxes through these routes. A
+// person's click is the approval of that one action (as for containers):
+// create, reset and delete need an admin; start and stop an operator.
+
+export const SANDBOX_SIZES = {
+  small: { cpus: 1, memoryMb: 2048, diskGb: 10, pids: 256 },
+  medium: { cpus: 2, memoryMb: 4096, diskGb: 20, pids: 512 },
+} as const;
+export type SandboxSize = keyof typeof SANDBOX_SIZES;
+
+const ROUTE_UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const SANDBOX_ROUTE = new RegExp(`^/api/devices/(${ROUTE_UUID})/sandboxes(?:/(storage)|/(${ROUTE_UUID})/(start|stop|reset|delete))?$`, "i");
+
+export type SandboxRoute =
+  | { op: "list" }
+  | { op: "storage" }
+  | { op: "create" }
+  | { op: "start" | "stop" | "reset" | "delete"; sandboxId: string };
+
+export function matchSandboxRoute(method: string, pathname: string): { deviceId: string; route: SandboxRoute } | null {
+  const m = SANDBOX_ROUTE.exec(pathname);
+  if (!m) return null;
+  const deviceId = m[1]!.toLowerCase();
+  if (m[2]) return method === "GET" ? { deviceId, route: { op: "storage" } } : null;
+  if (m[3]) return method === "POST" ? { deviceId, route: { op: m[4]!.toLowerCase() as "start", sandboxId: m[3]!.toLowerCase() } } : null;
+  if (method === "GET") return { deviceId, route: { op: "list" } };
+  if (method === "POST") return { deviceId, route: { op: "create" } };
+  return null;
+}
+
+export function sandboxRouteRole(route: SandboxRoute): "viewer" | "operator" | "admin" {
+  if (route.op === "list" || route.op === "storage") return "viewer";
+  if (route.op === "start" || route.op === "stop") return "operator";
+  return "admin";
+}
+
+/** The agent action a route asks for; body is the create form. Throws on a bad body. */
+export function sandboxRouteAction(route: SandboxRoute, body: unknown): AgentAction {
+  switch (route.op) {
+    case "list": return { kind: "sandbox_list" };
+    case "storage": return { kind: "sandbox_storage_candidates" };
+    case "create": {
+      const b = createBody.parse(body);
+      return { kind: "sandbox_create", name: b.name.trim(), image: b.image, storageRoot: b.storageRoot,
+        limits: { ...SANDBOX_SIZES[b.size] }, network: b.network };
+    }
+    case "start": return { kind: "sandbox_start", sandboxId: route.sandboxId };
+    case "stop": return { kind: "sandbox_stop", sandboxId: route.sandboxId };
+    case "reset": return { kind: "sandbox_reset", sandboxId: route.sandboxId };
+    case "delete": return { kind: "sandbox_delete", sandboxId: route.sandboxId };
+  }
+}
+
+const createBody = z.object({
+  name: z.string().trim().min(1).max(80).regex(/^[^\u0000-\u001f\u007f]+$/),
+  image: z.enum(SANDBOX_IMAGES),
+  storageRoot: z.string().min(2).max(4096).regex(/^\/[^\n\0]*$/),
+  size: z.enum(["small", "medium"]).default("medium"),
+  network: z.enum(["none", "packages"]).default("none"),
+}).strict();

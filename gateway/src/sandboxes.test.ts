@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { actionRisk, agentActionSchema } from "./protocol.js";
-import { autonomyApproves, recordSandboxResult, sandboxPrecheck, withAutonomy, type SandboxQuery, type SandboxRecord } from "./sandboxes.js";
+import { autonomyApproves, matchSandboxRoute, recordSandboxResult, sandboxPrecheck, sandboxRouteAction, sandboxRouteRole, withAutonomy, type SandboxQuery, type SandboxRecord } from "./sandboxes.js";
 
 process.env.DATABASE_URL ??= "postgres://unused@127.0.0.1:1/unused";
 process.env.CONTROL_API_KEY ??= "unit-test-control-key-0123456789-0123456789";
@@ -22,7 +22,7 @@ function fakeDb(rows: Partial<SandboxRecord>[] = []) {
       const hit = rows.filter((r) => r.id === values[0] && r.organization_id === values[1] && r.device_id === values[2]);
       return { rows: hit, rowCount: hit.length };
     }
-    if (text.startsWith("select id,autonomy")) return { rows: rows.map((r) => ({ id: r.id, autonomy: r.autonomy })), rowCount: rows.length };
+    if (text.startsWith("select id,autonomy")) return { rows: rows.map((r) => ({ id: r.id, autonomy: r.autonomy, created_by: r.created_by })), rowCount: rows.length };
     return { rows: [], rowCount: 1 };
   };
   return { q, calls };
@@ -92,7 +92,7 @@ test("records follow create and delete; lists show only this workspace's sandbox
   await recordSandboxResult(q, ORG, DEV, "user:a", { kind: "sandbox_delete", sandboxId: SBX }, { deleted: true });
   assert.match(calls.at(-1)!.text, /^delete from sandboxes/);
   const listed = await withAutonomy(q, ORG, DEV, { kind: "sandbox_list" }, { sandboxes: [{ id: SBX, state: "running" }, { id: "other", state: "ready" }] });
-  assert.deepEqual(listed, { sandboxes: [{ id: SBX, state: "running", autonomy: "inside_sandbox" }] });
+  assert.deepEqual(listed, { sandboxes: [{ id: SBX, state: "running", autonomy: "inside_sandbox", createdBy: null }] });
 });
 
 test("the action schema refuses what sandboxd would refuse", () => {
@@ -126,7 +126,7 @@ async function mcp(name: string, args: Record<string, unknown>, opts: { trust?: 
       return { rows: hit, rowCount: hit.length };
     }
     if (/select count\(\*\)::int as n from sandboxes/.test(sql)) return { rows: [{ n: rows.length }], rowCount: 1 };
-    if (/select id,autonomy from sandboxes/.test(sql)) return { rows: rows.map((r) => ({ id: r.id, autonomy: r.autonomy })), rowCount: rows.length };
+    if (/select id,autonomy,created_by from sandboxes/.test(sql)) return { rows: rows.map((r) => ({ id: r.id, autonomy: r.autonomy })), rowCount: rows.length };
     if (/insert into approval_requests/.test(sql)) return { rows: [{ id: "req-1", expires_at: new Date(Date.now() + 600_000) }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
   };
@@ -186,4 +186,20 @@ test("MCP: start runs directly; list shows this workspace's sandboxes with auton
   const start = await mcp("sandbox_start", { sandbox_id: SBX }, { sandboxes: [record("ask")] });
   assert.equal(start.isError, false, JSON.stringify(start.body));
   assert.equal(start.sent[0]!.action.kind, "sandbox_start");
+});
+
+test("app routes: paths, roles and the create form", () => {
+  assert.deepEqual(matchSandboxRoute("GET", `/api/devices/${DEV}/sandboxes`), { deviceId: DEV, route: { op: "list" } });
+  assert.deepEqual(matchSandboxRoute("GET", `/api/devices/${DEV}/sandboxes/storage`), { deviceId: DEV, route: { op: "storage" } });
+  assert.deepEqual(matchSandboxRoute("POST", `/api/devices/${DEV}/sandboxes/${SBX}/reset`), { deviceId: DEV, route: { op: "reset", sandboxId: SBX } });
+  assert.equal(matchSandboxRoute("GET", `/api/devices/${DEV}/sandboxes/${SBX}/reset`), null);
+  assert.equal(matchSandboxRoute("POST", `/api/devices/${DEV}/sandboxes/${SBX}/exec`), null, "no commands from the screen");
+  assert.equal(sandboxRouteRole({ op: "list" }), "viewer");
+  assert.equal(sandboxRouteRole({ op: "start", sandboxId: SBX }), "operator");
+  for (const op of ["reset", "delete"] as const) assert.equal(sandboxRouteRole({ op, sandboxId: SBX }), "admin");
+  assert.equal(sandboxRouteRole({ op: "create" }), "admin");
+  assert.deepEqual(sandboxRouteAction({ op: "create" }, { name: " Web ", image: "node-lts", storageRoot: "/srv", size: "small" }),
+    { kind: "sandbox_create", name: "Web", image: "node-lts", storageRoot: "/srv", limits: { cpus: 1, memoryMb: 2048, diskGb: 10, pids: 256 }, network: "none" });
+  assert.throws(() => sandboxRouteAction({ op: "create" }, { name: "x", image: "node-lts", storageRoot: "/srv", size: "huge" }));
+  assert.throws(() => sandboxRouteAction({ op: "create" }, { name: "x", image: "node-lts", storageRoot: "/srv", privileged: true }));
 });

@@ -8,6 +8,7 @@ import type {Nav} from "../App";
 import {POWER_MAX_DELAY,bytesText,getContainers,getNetwork,getPower,getProcesses,getSecurity,getServices,hasCapability,percentText,requestPower,requestUpdate,resetJournal,revokeDevice,roleAtLeast,updateRunning,type ContainerList,type DeviceFacts,type DeviceUpdate,type NetworkInfo,type PowerOperation,type Presence,type ProcessItem,type SecurityCheck,type ServiceList} from "../api-operations";
 import {StatusPill,actorText,ago,errorMessage,fmt,rememberSelf,when,type Tone} from "../components/OpsParts";
 import {cn} from "../lib";
+import {DeviceSandboxes} from "./DeviceSandboxes";
 
 // Device detail in the web panel: what the apps' device card and its screens
 // show (center-windows/Core: DevicePresence, DeviceIdentity, LiveProgress,
@@ -63,14 +64,14 @@ export function updateLine(u:DeviceUpdate){
  }
 }
 
-type Tab="overview"|"containers"|"services"|"network"|"processes";
+type Tab="overview"|"containers"|"services"|"network"|"processes"|"sandboxes";
 export function DeviceDetail({device,account,nav,onBack,onChanged,onPermissions}:{device:DetailDevice;account:Account|null;nav:Nav;onBack:()=>void;onChanged:()=>void;onPermissions?:()=>void}){
  rememberSelf(account);
  useLocale();
- const [tab,setTab]=useState<Tab>(()=>{const t=new URLSearchParams(location.search).get("tab");return t==="containers"||t==="services"||t==="network"||t==="processes"?t:"overview"});
+ const [tab,setTab]=useState<Tab>(()=>{const t=new URLSearchParams(location.search).get("tab");return t==="containers"||t==="services"||t==="network"||t==="processes"||t==="sandboxes"?t:"overview"});
  useEffect(()=>{const q=new URLSearchParams(location.search);if(tab==="overview")q.delete("tab");else q.set("tab",tab);history.replaceState(history.state,"","/devices?"+q)},[tab]);
  const status=deviceStatus(device);
- const tabs:{key:Tab;label:string}[]=[{key:"overview",label:translate("Genel")},{key:"containers",label:translate("Konteynerler")},{key:"services",label:translate("Servisler")},{key:"network",label:translate("Ağ ve güvenlik")},{key:"processes",label:translate("Süreçler")}];
+ const tabs:{key:Tab;label:string}[]=[{key:"overview",label:translate("Genel")},{key:"containers",label:translate("Konteynerler")},{key:"services",label:translate("Servisler")},{key:"network",label:translate("Ağ ve güvenlik")},{key:"processes",label:translate("Süreçler")},...(hasCapability(device,"sandbox")||/linux/i.test(device.platform||"")?[{key:"sandboxes" as Tab,label:translate("Test ortamları")}]:[])];
  return <div>
   <button type="button" onClick={onBack} className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--accent)]"><ArrowLeft className="size-4"/>{translate("Cihazlarım")}</button>
   <div className="flex flex-wrap items-start gap-4 mt-4">
@@ -85,7 +86,7 @@ export function DeviceDetail({device,account,nav,onBack,onChanged,onPermissions}
    {tab==="overview"&&<Overview device={device} account={account} nav={nav} onChanged={onChanged} onPermissions={onPermissions}/>}
    {tab!=="overview"&&(device.revoked_at?<Alert tone="info">{translate("Bu cihazın kaydı iptal edilmiş.")}</Alert>
     :!device.online?<Offline device={device}/>
-    :tab==="containers"?<Containers id={device.id}/>:tab==="services"?<Services device={device}/>:tab==="network"?<Network id={device.id}/>:<Processes id={device.id}/>)}
+    :tab==="sandboxes"?<DeviceSandboxes deviceId={device.id} deviceName={device.name} account={account}/>:tab==="containers"?<Containers id={device.id}/>:tab==="services"?<Services device={device}/>:tab==="network"?<Network id={device.id}/>:<Processes id={device.id}/>)}
   </div>
  </div>;
 }
