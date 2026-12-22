@@ -813,6 +813,8 @@ public sealed partial class ServersWindow : Window
             flyout.Items.Add(Item(L.T("Dosyalar"), () => OpenDeviceWindow(() => DeviceFilesWindow.OpenFor(device.Id, device.Name))));
             flyout.Items.Add(Item(L.T("Süreçler"), () => OpenDeviceWindow(() => DeviceProcessesWindow.OpenFor(device.Id, device.Name))));
             flyout.Items.Add(Item(L.T("Konteynerler"), () => OpenDeviceWindow(() => DeviceContainersWindow.OpenFor(device.Id, device.Name))));
+            if (DeviceSandboxes.ShowsFor(device.Platform, device.Capabilities))
+                flyout.Items.Add(Item(DeviceSandboxes.MenuText, () => OpenDeviceWindow(() => DeviceSandboxesWindow.OpenFor(device.Id, device.Name))));
             flyout.Items.Add(Item(L.T("Servisler"), () => OpenDeviceWindow(() => DeviceServicesWindow.OpenFor(device.Id, device.Name, device.Platform))));
             flyout.Items.Add(Item(DeviceNetwork.MenuText, () => OpenDeviceWindow(() => DeviceNetworkWindow.OpenFor(DeviceSubject.Device(device.Id, device.Name, device.Platform)))));
         }

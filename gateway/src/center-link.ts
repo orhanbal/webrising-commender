@@ -4,6 +4,7 @@ import { matchIncidentRoute } from "./incident-context.js";
 import { matchMetricsRoute } from "./metric-history.js";
 import { matchSshAppRoute, matchSshWorkspaceRoute } from "./ssh-app-routes.js";
 import { matchContainerRoute } from "./device-containers.js";
+import { matchSandboxRoute } from "./sandboxes.js";
 import { matchServiceRoute } from "./device-services.js";
 import { matchCleanupRoute } from "./device-cleanup.js";
 import { matchNetworkSecurityRoute } from "./network-security.js";
@@ -187,6 +188,10 @@ export function centerMayAccess(method: string, pathname: string) {
   // Terminal and Files screens (device-workspace.ts; roles and approvals there).
   if (matchWorkspaceRoute(method, pathname)) return true;
   if (matchContainerRoute(method, pathname)) return true;
+  // Test ortamları screen: list, disks, create, start, stop, reset, delete,
+  // and the per-sandbox autonomy switch (roles are checked by each route).
+  if (matchSandboxRoute(method, pathname)) return true;
+  if (method === "PUT" && /^\/api\/sandboxes\/[0-9a-f-]{36}\/autonomy$/i.test(pathname)) return true;
   if (matchSshAppRoute(method, pathname)) return true;
   if (matchSshWorkspaceRoute(method, pathname)) return true;
   // Servisler screen (device-services.ts; viewer reads, admin actions).

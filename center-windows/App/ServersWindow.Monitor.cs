@@ -478,6 +478,8 @@ public sealed partial class ServersWindow
         private readonly MenuFlyoutItem _containers = new() { Visibility = Visibility.Collapsed };
         // Servisler: next to Konteynerler in the card's menu, with the same gating.
         private readonly MenuFlyoutItem _services = new() { Visibility = Visibility.Collapsed };
+        // Test ortamları: after Konteynerler for agent devices that are Linux or report the sandbox service (DeviceSandboxes.ShowsFor).
+        private readonly MenuFlyoutItem _sandboxes = new() { Visibility = Visibility.Collapsed };
         // Ağ ve güvenlik (read-only): next to Servisler, with the same gating.
         private readonly MenuFlyoutItem _network = new() { Visibility = Visibility.Collapsed };
         // Yeniden başlat… / Kapat…: admins, an agent that can or an SSH server not shared read-only (MachinePower.Shows).
@@ -578,6 +580,13 @@ public sealed partial class ServersWindow
                 catch (Exception e) { App.LogCrash(e); }
             };
             menu.Items.Add(_containers);
+            _sandboxes.Text = DeviceSandboxes.MenuText;
+            _sandboxes.Click += (_, _) =>
+            {
+                try { if (_id.Length > 0 && !_isSsh) DeviceSandboxesWindow.OpenFor(_id, _deviceName); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            menu.Items.Add(_sandboxes);
             _services.Text = L.T("Servisler");
             _services.Click += (_, _) =>
             {
@@ -787,6 +796,8 @@ public sealed partial class ServersWindow
             }
             _containers.Visibility = FleetView.ShowsContainers(item) ? Visibility.Visible : Visibility.Collapsed;
             _services.Visibility = _containers.Visibility;
+            _sandboxes.Visibility = !ssh && _containers.Visibility == Visibility.Visible
+                && DeviceSandboxes.ShowsFor(item.Platform ?? device?.Platform, device?.Capabilities) ? Visibility.Visible : Visibility.Collapsed;
             _network.Visibility = _containers.Visibility;
             _restart.Visibility = MachinePower.Shows(item, canUpdate) ? Visibility.Visible : Visibility.Collapsed;
             _shutdown.Visibility = _powerSeparator.Visibility = _restart.Visibility;

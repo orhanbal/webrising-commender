@@ -161,6 +161,13 @@ test("a Center may read the fleet and ask for updates", () => {
   }
   assert.equal(centerMayAccess("PUT", `/api/devices/${id}/terminal`), false);
   assert.equal(centerMayAccess("GET", `/api/devices/${id}/containers`), true);
+  assert.equal(centerMayAccess("GET", `/api/devices/${id}/sandboxes`), true);
+  assert.equal(centerMayAccess("POST", `/api/devices/${id}/sandboxes`), true);
+  assert.equal(centerMayAccess("GET", `/api/devices/${id}/sandboxes/storage`), true);
+  assert.equal(centerMayAccess("POST", `/api/devices/${id}/sandboxes/${id}/reset`), true);
+  assert.equal(centerMayAccess("POST", `/api/devices/${id}/sandboxes/${id}/exec`), false);
+  assert.equal(centerMayAccess("PUT", `/api/sandboxes/${id}/autonomy`), true);
+  assert.equal(centerMayAccess("DELETE", `/api/sandboxes/${id}/autonomy`), false);
   assert.equal(centerMayAccess("GET", `/api/devices/${id}/containers/logs`), true);
   assert.equal(centerMayAccess("POST", `/api/devices/${id}/containers/action`), true);
   assert.equal(centerMayAccess("POST", `/api/devices/${id}/containers`), false);
