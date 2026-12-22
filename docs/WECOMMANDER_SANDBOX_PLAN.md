@@ -1,0 +1,58 @@
+# WeCommander Sandbox — geliştirme planı
+**Tarih:** 22 Aralık 2026 · **Durum:** önerilen yeni özellik, henüz uygulamaya alınmadı · **Sorumlu:** ürün ve mühendislik ekibi (uygulama öncesi tasarım incelemesi)
+
+## 1. Ürün hedefi ve kapsam
+WeCommander üzerinden mevcut bilgisayar ve sunucularını yöneten kullanıcı, canlı altyapıya dokunmadan yapay zekâ asistanına uygulamalarını test ettirebilsin. Kullanıcı kendi yerel bilgisayarının veya seçtiği bağlı sunucunun kaynaklarından yararlanır; zorunlu üçüncü taraf bulut hizmeti yoktur. Bu özellik mevcut yetki ve denetim yaklaşımını tamamlar, bağımsız bir yapay zekâ modeli gerektirmez.
+
+- **Kalıcı ortam tanımı, geçici çalışma içeriği:** Örneğin "Yerel Test Ortamım" bir kez oluşturulur. WeTalks test edilir, çıktı alınır, içerik sıfırlanır ve aynı ortam daha sonra Maxiom için kullanılır. Ortam kimliği, adı, hedef cihazı, disk tercihi, kaynak sınırları ve izin politikası korunur.
+- **İki eşdeğer giriş noktası:** WeCommander arayüzünden "Test ortamı oluştur" veya kullanıcı tarafından yetkilendirilmiş MCP asistanına "Yerel bilgisayarımda Test ortamı oluştur" komutu. İkisi de aynı servis ve yetkilendirme kurallarını kullanır.
+- **Konum seçimi:** yerel bilgisayar, uzak bağlı sunucu ya da ayrı test sunucusu. Yerel ortam, kullanıcı tarafından seçilen bağlı cihazda gerçekleşir; yapay zekâ istemcisinin otomatik olarak hangi fiziksel cihazda olduğunu varsaymaz.
+- **Depolama seçimi:** Windows C:/D: veya ikinci disk, macOS/Linux uygun bağlama noktası; örn. D:\\WeCommander\\Sandboxes. Mevcut yedekleme alanını silmeden ayrı klasör/hacim oluşturulur. Kalıcı ortam verisi, geçici uygulama içeriği, test çıktısı ve isteğe bağlı yedekler ayrı tutulur. Ortam dizini kaynak dosyaların veya yedeklerin üzerine yazmaz.
+- **Her cihazdan yönetim:** Aynı hesap/organizasyondaki yetkili kullanıcılar ve MCP istemcileri, merkez üzerinden isimlendirilmiş ortamı keşfeder ve yönetir. Ortam fiziksel olarak hedef cihazda kalır; hedef çevrimdışıyken çalışma yapılamaz. Yeniden bağlantıda kayıtlı disk durumu geri keşfedilir; canlı işlem kaldığı yerden otomatik devam eder diye vaat edilmez.
+- **Kopyalama kapsamı:** Tam sunucu klonu zorunlu değildir. Proje dosyaları, bağımlılık tanımları, test için gereken güvenli yapılandırma ve seçilmiş, maskelenmiş test verisi taşınır. Sır, özel anahtar, canlı müşteri verisi, üretim kimlik bilgileri ve işlem yapabilen dış servis bağlantıları varsayılan olarak dışlanır; bu kapsamda canlı yedekleme özelliği vaat edilmez.
+
+## 2. Örnek kullanıcı akışı
+1. Cihazlar bölümünden kaynak sunucu seçilir. "Test ortamı oluştur" ekranında ad (Yerel Test Ortamım), hedef cihaz, disk/klasör, CPU/RAM/disk kotası ve izolasyon türü seçilir. Uygunluk, boş alan ve çakışmalar kontrol edilir; oluşturma özeti gösterilir.
+2. Kullanıcı mevcut ortamı seçer ve "WeTalks'u burada test et" der. WeCommander önce uygulama, sürüm/commit, taşınacak dosya ve bağımlılık listesini tespit eder. Kullanıcıya aktarım kapsamı gösterilir; gerekli izin alınır.
+3. Kaynak, mümkünse salt okunur bir anlık görüntü veya sürümlenmiş artefakt üzerinden alınır. Dosya bütünlüğü ve boyutu doğrulanır. Uygulama, test ağına ve yalnız test ortamına ait kimlik bilgilerine sahip olarak çalıştırılır.
+4. Asistan yalnız Sandbox kimliğiyle, kullanıcının verdiği yetkiler kapsamında test, düzenleme ve komut çalıştırır. Çıktılar, değişiklik özeti/diff, loglar, test sonuçları ve erişim kayıtları arayüzden görülebilir.
+5. Kullanıcı sonuçları dışarı aktarabilir (patch, rapor, log), ortamı durdurabilir veya isteğe bağlı anlık görüntü alabilir. "İçeriği sıfırla" temiz başlangıç durumuna döndürür; kayıtlı ortam tanımı ve ayarları saklanır. Sıfırlamanın hangi içerik ve verileri sileceği açıkça gösterilir; dışa aktarım/geri alma imkânı sunulur ve yıkıcı kapsam ayrıca onaylanır. "Ortamı kaldır" ayrı işlemdir.
+6. Ertesi gün "Maxiom'u aynı ortamda test et" komutuyla temiz ortam yeniden kullanılır. Canlıya aktarım ayrı, açıkça yetkilendirilmiş bir süreçtir; test başarısı otomatik deploy veya üretim garantisi vermez.
+
+## 3. MVP ve sonraki sürümler
+- **P0 — tasarım / keşif:** Mevcut gateway, Rust Agent, cihaz kimliği, tenant RBAC, approval ve audit iş akışlarını incele. Mevcut standart/tam otomasyon profillerini test et; sandbox yetkisini üretim yetkisinden ayır. Docker/Podman rootless ve VM backend alternatifleri, Windows/macOS/Linux erişilebilirliği, lisans ve dağıtım koşulları, minimum gereksinimler, destek matrisi ve tehdit modeli. Mevcut cihazlarda mutlak uygunluk varsayma.
+- **P1 — temel sandbox:** İlk desteklenen backend (Linux üzerinde doğrulanmış rootless konteyner, diğer OS için destek matrisi). Kalıcı isim ve hedef cihaz kayıtları, kullanıcı onaylı depolama kökü/kota, create/list/inspect/start/stop/reset/delete. Boş şablondan kurulum. Test ortamı ve canlı altyapı kimliklerini kesin ayır. Kaynak ve hedef cihaz doğrulaması; offline görünümü. Gerekirse host'ta backend kurulumu için açık kullanıcı onayı; sessiz kurulum yok.
+- **P2 — proje taşıma ve tekrar kullanım:** Yetkilendirilmiş SSH/agent veya git/artefakt aktarımı, manifest ve checksum, path denetimi, sır taraması, maskelenmiş test verisi, bağımlılık hazırlığı, ayrı test ağı, uygulama portu ön izlemesi; WeTalks örnek senaryosu ardından Maxiom ile reset/yeniden kullanım.
+- **P3 — arayüz ve MCP:** "Sandbox'lar" ekranı; oluşturma sihirbazı (ad, kaynak, hedef, disk, izolasyon/kota); durum, boş alan, seçili proje, log/diff/test çıktısı, sıfırlama/çıkartma. İsimden güvenli ID çözümleme, aynı isimde seçici, arayüz ve MCP işlemlerinin aynı servisle çalışması. En az Windows D: seçimi, Linux bağlama noktası, çevrimdışı cihaz ve çoklu cihaz e2e testleri; platform hazır değilse açıkça "desteklenmiyor".
+- **P4 — gelişmiş izolasyon ve devralma:** VM backend, ayrı test sunucusu, isteğe bağlı şablonlar/versiyonlar, snapshot/restore ve yedekleme politikası, takım erişim paylaşımı. Üretime aktarım yalnızca ayrı tasarım ve onaylı iş akışı ile; exact diff/commit, yedek ve geri alma planı, test raporu ve ayrı üretim kapsamlı yetki.
+
+## 4. Mimari yaklaşım
+- **Gateway:** mevcut tenant-scoped kimlik/RBAC, approvals, audit ve WSS relay bileşenlerini yeniden kullan. Sandbox için bağımsız kaynak türü, cihaz ID ve ortam ID ile sunucu tarafı yetki doğrulama. Durum makinesi: creating → ready/running → stopped/resetting/deleting; offline/error ayrı görünür. İdempotent işlemler, tekrar bağlantı sonrası agent durum uzlaştırması, görev ilerlemesi.
+- **Agent:** yerel platformda yetkili dizin altında sandbox runtime yönetimi, disk ve kaynak kapasitesi ön kontrolü, iş manifesti, artefakt aktarımı, süreç sınırlandırma; test işlemlerine host shell veya docker socket açma. Çalışma çıktıları diskte tutulur, gateway sadece gereken metadata/audit ve yetkili çıktıları alır.
+- **Veri modeli (taslak):** sandbox_id, tenant_id, name, host_device_id, storage_root_ref, runtime_type, resource_limits, state, baseline/version_ref, attached_project_ref, access_policy_id, last_seen, timestamps. Proje import job ve reset/export kayıtları; şifreler/üretim bağlantıları metadata'ya yazılmaz.
+- **MCP sözleşmesi (önerilen, isimler mevcut API taraması sonrası netleşecek):** sandbox_list, sandbox_get, sandbox_create, sandbox_start/stop, sandbox_import_project, sandbox_task_start/status, sandbox_export_results, sandbox_reset, sandbox_delete. Maksat belirtimi ve ID tabanlı yönlendirme; açıkça üretim cihazı komutu sandbox aracına dönüştürülemez. Her işlemde kullanıcı/tenant/cihaz/ortam yetkisi; riskli komutlar mevcut approval kuralları ile ayrıca denetlenir. Asistan kendi approval'ını veremez. Tam otomasyon seçimi yalnızca kullanıcının tanımladığı sandbox kapsamındaki izinli hareketler için geçerli olabilir; üretim eylemi için geniş yetki vermez.
+
+## 5. Güvenlik, veri ve kapasite şartları
+- Konteynerler VM ile aynı güvenlik sınırı değildir; ilk sürümde ayrı non-root kimlik, privilege drop, read-only base image, kısıtlı volume bağlama, capability drop ve host kaynaklerine erişimin engellenmesi; gerekirse VM zorunlu. Host network, host PID, privileged mode, Docker socket, gerçek üretim kimlik bilgileri, disk kökü ve yönetici yetkisi varsayılan kapalı.
+- Sandbox ağı varsayılan izole; dış istekler asgari allowlist/izin; bağımlılık indirme güvenilir kaynaklarla sınırlı. Canlı veritabanına, e-posta/SMS, ödeme sistemlerine ve gerçek webhook'lara yönelen test çağrıları engellenir; test karşılıkları kullanılır.
+- Kaynak verisini sadece kullanıcının açıkça seçtiği cihaz/ortam kapsamına aktar. Kaynak okuma ve hedef yazma ayrı yetkiler. Veri maskelenmeli, gereksiz dosya ve sırlar kopyalanmamalı, aktarım şifreli ve doğrulanmış olmalı. Yol geçişi, symlink/junction, farklı tenant ve disk dışı erişim engellenmeli.
+- Disk seçiminde mevcut volume/klasörleri listele, salt okunur doğrula; hedef dizin altında ayrı, sınırlandırılmış workspace. Boş alan, CPU, RAM, I/O sınırı ve transfer kotası. Üretimle aynı makinede yük sınırı/boş kaynak şartı; yerel cihaz kapalıyken dürüst offline durum. Reset yalnız ortamın kendisine ait çalışma dizinini etkiler; geri yükleme ve isteğe bağlı snapshot politikası belirlenir.
+- Canlıya geçiş varsayılan kapalı; her değişiklik önce görünür diff/patch; ayrı üretim yetkisi ve onayı; yedek/rollback hazırlığı. İzinler test sonuçlarından veya yapay zekâ önerisinden türetilemez.
+
+## 6. Kabul kriterleri / test senaryoları
+- Arayüz ve MCP ile ayrı ayrı isimlendirilmiş sandbox oluştur; aynı tenant'taki yetkili başka cihazdan listele ve çalıştır; tenant dışı erişim ve yetkisiz cihaz girişimi reddedilsin.
+- Windows'ta kullanıcının seçtiği D: kökü (desteklenen platform/backend), Linux'ta seçilen bağlama noktası; yanlış, yetersiz, salt-okunur ve mevcut yedek klasörü çakışması durumları güvenle durdurulsun. Diğer disk içeriği hiçbir şekilde silinmesin.
+- Uzak kaynaktan örnek WeTalks projesinin onaylı dosyalarını yerel ortama al, gerçek üretim sırları ve müşteri verisinin taşınmadığını kanıtla; testleri çalıştır ve rapor/diff göster. Canlı kaynak durumunun değişmediğini doğrula.
+- Agent bağlantısı kesildiğinde offline göster; yeniden bağlanınca ortam kimliği, kayıtlı ayarlar, dosyalar ve görev durumunu uzlaştır. Host yeniden başlatma sonrası kalıcı durum doğrulaması.
+- Çıktıyı dışa aktar, temiz baseline'a sıfırla; isim, ortam ID, konum, disk seçimi ve kota korunmalı. Maxiom ile ikinci iş; WeTalks kalıntısı veya kimlik bilgisi bulunmamalı. Ayrı sandbox'lar birbirini etkileyememeli.
+- İzinsiz host dosyasına erişim, Docker socket, privileged container, tenant ihlali, path traversal/junction, canlı veritabanı/ödeme bağlantısı, disk taşması ve otomasyonla üretim eylemi denemeleri reddedilmeli. Ağ izolasyonu ve audit kanıtlanmalı.
+- Sıfırlama/çıktı kaybı için yanlış ID ve stale işlem testleri; üretime aktarım ayrı akış olmadan yapılamamalı. Önce izole CI, sonra gerçek kullanıcı izinli pilot; bağımsız güvenlik incelemesi ve ürün kabulü ayrı.
+
+## 7. Ölçüm, açık kararlar ve ticari yön
+İlk ürün ölçümleri: kurulum başarı oranı, ilk test ortamının hazır olma süresi, aktarım hacmi, reset sonrası kalan veri bulguları, test tamamlanma oranı, tekrar kullanım, kaynak ve destek maliyeti. Pilot kullanıcılarla yerel/uzak kullanım ve ücretli paket isteğini doğrula. Ürünleşmeden önce backend/platform seçimleri, aktarım protokolü, snapshot saklama politikası ve fiyatlandırma kesinleşecek. Bu belge yatırımcı sunumuna mevcut yetenek iddiası eklemez.
+
+## 8. Mühendislik kaynakları
+- README.md — mevcut agent/gateway, izinler ve denetim.
+- docs/MCP_CLIENT_ACCEPTANCE.md — izole kabul testleri (mevcut ürün).
+- docs/SECURITY.md ve docs/HYBRID_ACCESS.md — güvenlik ve SSH/agent ayrımı.
+Bu plan yeni özellik için başlangıç belgesidir, uygulama veya üretime dağıtım talimatı değildir.
