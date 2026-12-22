@@ -50,7 +50,8 @@ pub fn create_args(
         "no-new-privileges".into(),
         "--read-only".into(),
         "--tmpfs".into(),
-        format!("{HOME}:rw,nosuid,nodev,size=512m,uid={SANDBOX_UID},gid={SANDBOX_UID},mode=0700"),
+        // Podman 4.x tmpfs takes no uid=; the container has one user, so a sticky shared mode is enough.
+        format!("{HOME}:rw,nosuid,nodev,size=512m,mode=1777"),
         "--mount".into(),
         format!("type=bind,src={},dst={WORKSPACE},rw", workspace.display()),
         "--workdir".into(),

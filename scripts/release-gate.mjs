@@ -41,6 +41,7 @@ export const REQUIRED_CI_JOBS = Object.freeze([
   "marketplace-gate",
   "security-dependencies",
   "relay-e2e",
+  "sandboxd-e2e",
   "tls-smoke",
   "compose-smoke",
   "installer-syntax (ubuntu-latest)",
