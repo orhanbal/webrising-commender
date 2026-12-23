@@ -959,7 +959,7 @@ const modernPages = new Set([
   "/devices", "/terminal", "/files", "/tasks", "/mcp", "/usage", "/approvals", "/team", "/audit", "/invite",
   "/privacy", "/terms", "/refund", "/changelog",
   "/partner", "/partners", "/console/partners", "/connections",
-  "/operations", "/proposals", "/download",
+  "/operations", "/proposals", "/sandboxes", "/download",
   "/monitoring", "/alerts", "/endpoints",
   ...contentPagePaths,
 ]);

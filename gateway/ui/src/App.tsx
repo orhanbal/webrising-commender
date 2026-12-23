@@ -16,6 +16,7 @@ const pages={
  Workspace:()=>import("./pages/Workspace"),
  Approvals:()=>import("./pages/Approvals"),
  ScheduledTasks:()=>import("./pages/ScheduledTasks"),
+ Sandboxes:()=>import("./pages/Sandboxes"),
  Team:()=>import("./pages/Team"),
  Audit:()=>import("./pages/Audit"),
  Invite:()=>import("./pages/Invite"),
@@ -44,6 +45,7 @@ const DevicesPage=lazy(()=>pages.Devices().then(m=>({default:m.DevicesPage})));
 const WorkspacePage=lazy(()=>pages.Workspace().then(m=>({default:m.WorkspacePage})));
 const ApprovalsPage=lazy(()=>pages.Approvals().then(m=>({default:m.ApprovalsPage})));
 const ScheduledTasksPage=lazy(()=>pages.ScheduledTasks().then(m=>({default:m.ScheduledTasksPage})));
+const SandboxesPage=lazy(()=>pages.Sandboxes().then(m=>({default:m.SandboxesPage})));
 const TeamPage=lazy(()=>pages.Team().then(m=>({default:m.TeamPage})));
 const AuditPage=lazy(()=>pages.Audit().then(m=>({default:m.AuditPage})));
 const InvitePage=lazy(()=>pages.Invite().then(m=>({default:m.InvitePage})));
@@ -62,7 +64,8 @@ const ConnectionsPage=lazy(()=>pages.Connections().then(m=>({default:m.Connectio
 // İşlemler and Öneriler (approved operations, AI remediation and device-removal proposals).
 const OperationsPage=lazy(()=>pages.Operations().then(m=>({default:m.OperationsPage})));
 const ProposalsPage=lazy(()=>pages.Proposals().then(m=>({default:m.ProposalsPage})));
-const opsRoutes=["/operations","/proposals"];
+// Test ortamları (every device's sandboxes) shares the same panel lists.
+const opsRoutes=["/operations","/proposals","/sandboxes"];
 // İzleme, Alarmlar and Uç nokta kontrolleri (signed-in panel pages).
 const MonitoringPage=lazy(()=>pages.Monitoring().then(m=>({default:m.MonitoringPage})));
 const AlertsPage=lazy(()=>pages.Alerts().then(m=>({default:m.AlertsPage})));
@@ -144,6 +147,7 @@ export default function App(){
   {["/terminal","/files","/tasks","/mcp"].includes(path)&&<WorkspacePage nav={navigate} path={path.slice(1) as "terminal"|"files"|"tasks"|"mcp"} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
   {path==="/approvals"&&<ApprovalsPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
   {path==="/scheduled-tasks"&&<ScheduledTasksPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
+  {path==="/sandboxes"&&<SandboxesPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
  {path==="/team"&&<TeamPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
  {path==="/audit"&&<AuditPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
  {path==="/invite"&&<InvitePage nav={navigate} refresh={refresh}/>}

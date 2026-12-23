@@ -23,6 +23,7 @@ struct ServersView: View {
     static let hostsPage = "page:hosts"
     static let terminalsPage = "page:terminals"
     static let scheduledPage = "page:scheduled"
+    static let sandboxesPage = "page:sandboxes"
     static let aiPage = "page:ai"
     static let fleetPage = "page:fleet"
     static let alertsPage = "page:alerts"
@@ -32,7 +33,7 @@ struct ServersView: View {
     static let signInPage = "page:signin"
     /// Basit: the pages under "Gelişmiş araçlar".
     static let advancedPages: [String] = [terminalsPage, fleetPage, endpointsPage, "page:keys", "page:identities", "page:known",
-                                          "page:snippets", "page:tunnels", scheduledPage, "page:history"]
+                                          "page:snippets", "page:tunnels", scheduledPage, sandboxesPage, "page:history"]
 
     var body: some View {
         // Without an account: only the welcome screen (no sidebar, no pages).
@@ -132,6 +133,7 @@ struct ServersView: View {
                 row(L.t("Parçacıklar"), .snippet, "page:snippets")
                 row(L.t("Tüneller"), .tunnel, "page:tunnels")
                 row(L.t("Zamanlanmış görevler"), .calendar, Self.scheduledPage)
+                row(L.t("Test ortamları"), .sandbox, Self.sandboxesPage)
                 row(L.t("Geçmiş"), .history, "page:history")
                 row(AiAccessText.sectionTitle, .ai, Self.aiPage)
             }
@@ -168,6 +170,7 @@ struct ServersView: View {
                     row(L.t("Parçacıklar"), .snippet, "page:snippets")
                     row(L.t("Tüneller"), .tunnel, "page:tunnels")
                     row(L.t("Zamanlanmış görevler"), .calendar, Self.scheduledPage)
+                    row(L.t("Test ortamları"), .sandbox, Self.sandboxesPage)
                     row(L.t("Geçmiş"), .history, "page:history")
                 }
                 .font(.callout)
@@ -377,6 +380,7 @@ struct ServersView: View {
             case "page:endpoints": EndpointsPage(app: app)
             case "page:scheduled":
                 if let scheduled = model.scheduled { ScheduledTasksPage(model: scheduled) }
+            case "page:sandboxes": SandboxesPage(app: app)
             case "page:ai":
                 if let connector = model.connector { AiAccessPage(model: model, connector: connector) }
             default: HostsPage(model: model, app: app, edit: { editing = EditRequest(host: $0) },

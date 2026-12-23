@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";import type React from "react";import type{ReactNode}from"react";
 import { t as translate,useLocale,locale,LanguageSwitcher } from "../i18n";
-import {Activity,ListChecks,Sparkles,ArrowRight,CalendarClock,Plug,Download,Bell,ChevronDown,Clock3,Command,CreditCard,FileText,HardDrive,LayoutDashboard,LockKeyhole,LogOut,Menu,Monitor,Plus,Search,Server,Settings2,ShieldCheck,TerminalSquare,Users,Workflow,Zap,iconVariant}from "../components/icons";
+import {Activity,ListChecks,Sparkles,ArrowRight,CalendarClock,Plug,Download,Bell,ChevronDown,Clock3,Command,CreditCard,FileText,HardDrive,LayoutDashboard,LockKeyhole,LogOut,Menu,Monitor,Plus,Search,Server,Settings2,ShieldCheck,TerminalSquare,Users,Workflow,Zap,Box3D,iconVariant}from "../components/icons";
 import{Button,Card,CardContent,CardDescription,CardHeader,CardTitle,Badge}from"../components/ui";
 import{api,type Account,type Device,type Usage,type Billing}from"../api";
 import{dateText,formatCount}from"../lib";
@@ -13,6 +13,7 @@ const sections:NavSection[]=[
 {title:"Genel Bakış",href:"/dashboard",icon:LayoutDashboard},
 {title:"Cihazlar",icon:Monitor,children:[
  {title:"Cihazlarım",href:"/devices",icon:Monitor},
+ {title:"Test ortamları",href:"/sandboxes",icon:Box3D},
  {title:"Uygulamayı indir",href:"/download",icon:Download}]},
 {title:"İzleme ve alarmlar",icon:Activity,children:[
  {title:"İzleme",href:"/monitoring",icon:Activity},

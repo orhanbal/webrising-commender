@@ -1991,5 +1991,12 @@ export const table:Record<string,string> = {
   "Web ve JavaScript": "Web und JavaScript",
   "Betikler ve veri": "Skripte und Daten",
   "Derlenen projeler": "Kompilierte Projekte",
-  "Oluştur": "Erstellen"
+  "Oluştur": "Erstellen",
+  "CİHAZLAR": "GERÄTE",
+  "Yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlar. Her cihazın test ortamları burada; birini yönetmek için cihazın Yönet düğmesine basın.": "Isolierte Bereiche, in denen die KI Code baut und testet, ohne deinen Computer anzufassen. Hier siehst du die Testumgebungen jedes Geräts; mit „Verwalten“ beim Gerät verwaltest du sie.",
+  "Henüz bağlı cihaz yok. Bir bilgisayara WECOMMANDER ajanını kurunca burada görünür.": "Noch keine Geräte verbunden. Installiere den WECOMMANDER-Agent auf einem Computer, dann erscheint er hier.",
+  "Test ortamları şimdilik yalnızca Linux cihazlarda. Windows ve macOS desteği sonra gelecek.": "Testumgebungen gibt es vorerst nur auf Linux-Geräten. Unterstützung für Windows und macOS folgt später.",
+  "Bu cihazda test ortamları henüz açık değil; Yönet'e basınca kurulum komutu görünür.": "Testumgebungen sind auf diesem Gerät noch nicht eingeschaltet; unter „Verwalten“ siehst du den Einrichtungsbefehl.",
+  "1 test ortamı": "1 Testumgebung",
+  "{0} test ortamı": "{0} Testumgebungen"
 };
