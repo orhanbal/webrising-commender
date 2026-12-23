@@ -1290,5 +1290,12 @@ export const productEnglish:Record<string,string> = {
   "Web ve JavaScript": "Web and JavaScript",
   "Betikler ve veri": "Scripts and data",
   "Derlenen projeler": "Compiled projects",
-  "Oluştur": "Create"
+  "Oluştur": "Create",
+  "CİHAZLAR": "DEVICES",
+  "Yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlar. Her cihazın test ortamları burada; birini yönetmek için cihazın Yönet düğmesine basın.": "Isolated spaces where AI builds and tries code without touching your computer. Every device's test environments are here; press a device's Manage button to manage them.",
+  "Henüz bağlı cihaz yok. Bir bilgisayara WECOMMANDER ajanını kurunca burada görünür.": "No devices are connected yet. Install the WECOMMANDER agent on a computer and it shows up here.",
+  "Test ortamları şimdilik yalnızca Linux cihazlarda. Windows ve macOS desteği sonra gelecek.": "Test environments are on Linux devices only for now. Windows and macOS support will come later.",
+  "Bu cihazda test ortamları henüz açık değil; Yönet'e basınca kurulum komutu görünür.": "Test environments aren't turned on for this device yet; press Manage to see the setup command.",
+  "1 test ortamı": "1 test environment",
+  "{0} test ortamı": "{0} test environments"
 };

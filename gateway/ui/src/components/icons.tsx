@@ -18,7 +18,7 @@ import {
   Gallery, GalleryAdd, Global, HamburgerMenu, Hierarchy, Import, InfoCircle, Judge, Key, Lock, Logout, MagicStar, MessageText, Monitor,
   Moon, More, MouseCircle, Notification, Play, Profile2User, ReceiptText, Refresh2, SearchNormal1, Setting4, ShieldSearch, ShieldSecurity,
   ShieldTick, Sms, SmsEdit, SmsNotification, Stop, Sun1, TaskSquare, TickCircle, TickSquare, Trash, TrendUp, UserAdd, UserMinus, UserTick,
-  VolumeHigh, Warning2, Wifi, CloudCross,
+  VolumeHigh, Warning2, Wifi, CloudCross, I3Dcube,
 } from "./iconsax";
 import type { IconComponent, IconProps, IconVariant } from "./iconsax-base";
 
@@ -75,4 +75,6 @@ export {
   Sms as Mail, SmsNotification as MailCheck, SmsEdit as MailPlus, Sms as MailX, VolumeHigh as Megaphone,
   // money & misc
   Card as CreditCard, Judge as Scale, MagicStar as Sparkles, Flash as Zap,
+  // sandboxes (test environments)
+  I3Dcube as Box3D,
 };

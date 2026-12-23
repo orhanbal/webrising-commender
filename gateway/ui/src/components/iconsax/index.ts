@@ -46,6 +46,7 @@ export { GalleryAdd } from "./GalleryAdd";
 export { Global } from "./Global";
 export { HamburgerMenu } from "./HamburgerMenu";
 export { Hierarchy } from "./Hierarchy";
+export { I3Dcube } from "./I3Dcube";
 export { Import } from "./Import";
 export { InfoCircle } from "./InfoCircle";
 export { Judge } from "./Judge";
