@@ -523,4 +523,22 @@ public static class DeviceSandboxes
         : !string.IsNullOrWhiteSpace(g.Code) ? g.Code
         : !string.IsNullOrWhiteSpace(g.Message) ? g.Message
         : L.T("İşlem yapılamadı.");
+
+    // ---- the main window's "Test ortamları" page (every device) ----
+
+    /// <summary>What the page shows for one device: its sandboxes, or why it has none here.</summary>
+    public enum PageState { Ready, Offline, NotSupported }
+
+    /// <summary>Linux or the capability: Ready when online, Offline otherwise; any other platform: NotSupported (for now).</summary>
+    public static PageState PageStateFor(string? platform, JsonElement? capabilities, bool online) =>
+        !ShowsFor(platform, capabilities) ? PageState.NotSupported : online ? PageState.Ready : PageState.Offline;
+
+    public static string PageSubtitle => L.T("Yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlar. Her cihazın test ortamları burada; birini yönetmek için cihazın Yönet düğmesine basın.");
+    public static string PageNoDevices => L.T("Henüz bağlı cihaz yok. Bir bilgisayara WECOMMANDER ajanını kurunca burada görünür.");
+    public static string PageSignedOut => L.T("Test ortamlarını görmek için oturum aç.");
+    public static string PageManage => L.T("Yönet");
+    public static string PageNotSupported => L.T("Test ortamları şimdilik yalnızca Linux cihazlarda. Windows ve macOS desteği sonra gelecek.");
+    public static string PageOffline => L.T("Cihaz çevrimdışı.");
+    public static string PageNotEnabled => L.T("Bu cihazda test ortamları henüz açık değil; Yönet'e basınca kurulum komutu görünür.");
+    public static string PageCount(int n) => n == 0 ? L.T("Bu cihazda henüz test ortamı yok.") : n == 1 ? L.T("1 test ortamı") : L.F("{0} test ortamı", n);
 }

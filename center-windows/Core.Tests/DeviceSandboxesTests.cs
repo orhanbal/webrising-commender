@@ -349,4 +349,21 @@ public class DeviceSandboxesTests
         var bad = await Assert.ThrowsAsync<GatewayException>(() => odd.SandboxActionAsync("tok", DeviceId, "b2", SandboxAction.Start));
         Assert.Equal(400, bad.Status);
     }
+
+    [Fact]
+    public void Page_state_for_every_device()
+    {
+        var sandbox = JsonDocument.Parse("[\"sandbox\"]").RootElement;
+        Assert.Equal(DeviceSandboxes.PageState.Ready, DeviceSandboxes.PageStateFor("linux", null, online: true));
+        Assert.Equal(DeviceSandboxes.PageState.Offline, DeviceSandboxes.PageStateFor("linux", null, online: false));
+        Assert.Equal(DeviceSandboxes.PageState.NotSupported, DeviceSandboxes.PageStateFor("windows", null, online: true));
+        Assert.Equal(DeviceSandboxes.PageState.NotSupported, DeviceSandboxes.PageStateFor("macos", null, online: true));
+        Assert.Equal(DeviceSandboxes.PageState.Ready, DeviceSandboxes.PageStateFor("windows", sandbox, online: true));
+        // Ready devices sort first on the page.
+        Assert.True(DeviceSandboxes.PageState.Ready < DeviceSandboxes.PageState.Offline);
+        Assert.True(DeviceSandboxes.PageState.Offline < DeviceSandboxes.PageState.NotSupported);
+        Assert.Equal(L.T("1 test ortamı"), DeviceSandboxes.PageCount(1));
+        Assert.Equal(L.F("{0} test ortamı", 3), DeviceSandboxes.PageCount(3));
+        Assert.Equal(L.T("Bu cihazda henüz test ortamı yok."), DeviceSandboxes.PageCount(0));
+    }
 }

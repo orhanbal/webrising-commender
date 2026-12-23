@@ -2546,5 +2546,13 @@
  "İnternet: kapalı": "Internet: off",
  "İnternet: yalnızca paket kurulumu": "Internet: package installs only",
  "Şablon": "Template",
- "Şimdilik Linux (Ubuntu 24.04, Debian 12 ve üstü). Windows ve macOS sonra gelecek.": "Linux for now (Ubuntu 24.04, Debian 12 and later). Windows and macOS will come later."
+ "Şimdilik Linux (Ubuntu 24.04, Debian 12 ve üstü). Windows ve macOS sonra gelecek.": "Linux for now (Ubuntu 24.04, Debian 12 and later). Windows and macOS will come later.",
+ "Yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlar. Her cihazın test ortamları burada; birini yönetmek için cihazın Yönet düğmesine basın.": "Isolated spaces where AI builds and tries code without touching your computer. Every device's test environments are here; press a device's Manage button to manage them.",
+ "Henüz bağlı cihaz yok. Bir bilgisayara WECOMMANDER ajanını kurunca burada görünür.": "No devices are connected yet. Install the WECOMMANDER agent on a computer and it shows up here.",
+ "Test ortamlarını görmek için oturum aç.": "Sign in to see test environments.",
+ "Yönet": "Manage",
+ "Test ortamları şimdilik yalnızca Linux cihazlarda. Windows ve macOS desteği sonra gelecek.": "Test environments are on Linux devices only for now. Windows and macOS support will come later.",
+ "Bu cihazda test ortamları henüz açık değil; Yönet'e basınca kurulum komutu görünür.": "Test environments aren't turned on for this device yet; press Manage to see the setup command.",
+ "{0} test ortamı": "{0} test environments",
+ "1 test ortamı": "1 test environment"
 }

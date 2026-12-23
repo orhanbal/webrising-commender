@@ -651,6 +651,7 @@ public sealed partial class ServersWindow : Window
             case "known": _ = ShowKnown(); break;
             case "history": _ = ShowHistory(); break;
             case "scheduled": _ = ShowScheduledTasks(); break;
+            case "sandboxes": _ = ShowSandboxesPage(); break;
             case "ai": _ = ShowAiPage(); break;
             case "monitor": ShowMonitorPage(); break;
             case "alerts": ShowAlertsPage(); break;
