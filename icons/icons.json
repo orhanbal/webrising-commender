@@ -179,6 +179,9 @@
     "refresh": {
       "iconsax": "ArrowRotateRight"
     },
+    "sandbox": {
+      "iconsax": "I3Dcube"
+    },
     "search": {
       "iconsax": "SearchNormal1"
     },

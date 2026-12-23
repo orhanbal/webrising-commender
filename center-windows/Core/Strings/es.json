@@ -2546,5 +2546,13 @@
  "İnternet: kapalı": "Internet: desactivado",
  "İnternet: yalnızca paket kurulumu": "Internet: solo instalación de paquetes",
  "Şablon": "Plantilla",
- "Şimdilik Linux (Ubuntu 24.04, Debian 12 ve üstü). Windows ve macOS sonra gelecek.": "Por ahora Linux (Ubuntu 24.04, Debian 12 o posterior). Windows y macOS llegarán más adelante."
+ "Şimdilik Linux (Ubuntu 24.04, Debian 12 ve üstü). Windows ve macOS sonra gelecek.": "Por ahora Linux (Ubuntu 24.04, Debian 12 o posterior). Windows y macOS llegarán más adelante.",
+ "Yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlar. Her cihazın test ortamları burada; birini yönetmek için cihazın Yönet düğmesine basın.": "Espacios aislados donde la IA compila y prueba código sin tocar tu equipo. Aquí están los entornos de prueba de cada dispositivo; pulsa Administrar en un dispositivo para gestionarlos.",
+ "Henüz bağlı cihaz yok. Bir bilgisayara WECOMMANDER ajanını kurunca burada görünür.": "Aún no hay dispositivos conectados. Instala el agente de WECOMMANDER en un equipo y aparecerá aquí.",
+ "Test ortamlarını görmek için oturum aç.": "Inicia sesión para ver los entornos de prueba.",
+ "Yönet": "Administrar",
+ "Test ortamları şimdilik yalnızca Linux cihazlarda. Windows ve macOS desteği sonra gelecek.": "Por ahora, los entornos de prueba solo están en dispositivos Linux. La compatibilidad con Windows y macOS llegará más adelante.",
+ "Bu cihazda test ortamları henüz açık değil; Yönet'e basınca kurulum komutu görünür.": "Los entornos de prueba aún no están activados en este dispositivo; pulsa Administrar para ver el comando de instalación.",
+ "{0} test ortamı": "{0} entornos de prueba",
+ "1 test ortamı": "1 entorno de prueba"
 }

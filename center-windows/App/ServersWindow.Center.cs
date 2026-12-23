@@ -30,6 +30,7 @@ public sealed partial class ServersWindow
     private readonly NavigationViewItem _knownItem = new() { Content = L.T("Bilinen sunucular"), Tag = "known", Icon = Icons.Make(IconName.KnownHosts) };
     private readonly NavigationViewItem _historyItem = new() { Content = L.T("Geçmiş"), Tag = "history", Icon = Icons.Make(IconName.History) };
     private readonly NavigationViewItem _scheduledItem = new() { Content = L.T("Zamanlanmış görevler"), Tag = "scheduled", Icon = Icons.Make(IconName.Calendar) };
+    private readonly NavigationViewItem _sandboxesItem = new() { Content = DeviceSandboxes.MenuText, Tag = "sandboxes", Icon = Icons.Make(IconName.Sandbox) };
     private readonly NavigationViewItem _aiItem = new() { Content = AiAccessText.PageTitle, Tag = "ai", Icon = Icons.Make(IconName.Ai) };
     private readonly NavigationViewItem _advancedItem = new() { Content = L.T("Gelişmiş araçlar"), Icon = Icons.Make(IconName.MoreCircle), SelectsOnInvoked = false };
     private readonly NavigationViewItem _settingsItem = new() { Content = L.T("Ayarlar"), Tag = "settings", Icon = Icons.Make(IconName.Settings) };
@@ -47,7 +48,7 @@ public sealed partial class ServersWindow
 
     /// <summary>The tools that are only in Uzman's main list (and under "Gelişmiş araçlar" in Basit).</summary>
     private IEnumerable<NavigationViewItem> ToolItems() =>
-        [_endpointsItem, _keysItem, _identitiesItem, _knownItem, _snippetsItem, _tunnelsItem, _scheduledItem, _historyItem];
+        [_endpointsItem, _keysItem, _identitiesItem, _knownItem, _snippetsItem, _tunnelsItem, _scheduledItem, _sandboxesItem, _historyItem];
 
     private IEnumerable<NavigationViewItem> AllNavItems() =>
         _nav.MenuItems.OfType<NavigationViewItem>()
