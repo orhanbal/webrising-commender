@@ -382,9 +382,44 @@ public struct DeviceSandboxDraft: Equatable, Sendable {
     }
 }
 
+/// The platforms with sandbox support: Linux (rootless Podman), Windows (a WSL2 distro), macOS (a Lima VM).
+public enum DeviceSandboxPlatform: Equatable { case linux, windows, macos }
+
 public enum DeviceSandboxes {
-    /// The command the computer's owner runs once to turn sandboxes on.
-    public static let enableCommand = "sudo bash install-linux-sandbox.sh enable ./wecommander-sandboxd --install-podman"
+    public static let linuxEnableCommand = "curl -fsSL https://wecommander.app/install/sandbox.sh | sudo bash"
+    public static let macEnableCommand = "curl -fsSL https://wecommander.app/install/sandbox-macos.sh | bash"
+    public static let windowsEnableCommand = "irm https://wecommander.app/install/sandbox.ps1 | iex"
+
+    /// The agent's platform string ("linux", "windows", "macos"; "darwin"/"mac…" read as macOS); nil for any other.
+    public static func platform(of platform: String?) -> DeviceSandboxPlatform? {
+        let p = (platform ?? "").lowercased()
+        if p.contains("mac") || p.contains("darwin") { return .macos }
+        if p.contains("windows") { return .windows }
+        if p.contains("linux") { return .linux }
+        return nil
+    }
+
+    /// The command the computer's owner runs once on that computer to turn sandboxes on (Linux's when the platform is not known).
+    public static func enableCommand(platform: String?) -> String {
+        switch self.platform(of: platform) {
+        case .windows: return windowsEnableCommand
+        case .macos: return macEnableCommand
+        case .linux, nil: return linuxEnableCommand
+        }
+    }
+
+    /// The short requirement note under the command.
+    public static func enableNote(platform: String?) -> String {
+        switch self.platform(of: platform) {
+        case .windows:
+            return L.t("Komutu PowerShell'de, yönetici olarak değil kendi kullanıcınızla çalıştırın.") + " "
+                + L.t("Windows 10 (2004 veya sonrası) ya da Windows 11, WSL2 ve BIOS'ta sanallaştırma gerekir. Komut test ortamlarının duracağı diski sorar; WSL kurulu değilse nasıl kurulacağını söyler.")
+        case .macos:
+            return L.t("macOS 13 veya sonrası gerekir (Apple Silicon önerilir). Komut Homebrew ile Lima'yı kurar ve test ortamları için hafif bir Linux sanal makinesi oluşturur; Mac'inizdeki klasörler bu makineye bağlanmaz.")
+        case .linux, nil:
+            return L.t("Ubuntu 24.04, Debian 12 veya daha yenisi gerekir; test ortamları rootless Podman ile çalışır.")
+        }
+    }
     /// The capability an agent advertises when its sandbox helper is installed.
     public static let capability = "sandbox"
     /// While one is creating, resetting or deleting, the list is read again this often.
@@ -396,9 +431,9 @@ public enum DeviceSandboxes {
 
     // MARK: where it is offered
 
-    /// "Test ortamları" is offered for a Linux device or one whose agent has the sandbox capability (as on the web).
+    /// "Test ortamları" is offered for a Linux, Windows or macOS device or one whose agent has the sandbox capability (as on the web).
     public static func offered(platform: String?, capabilities: [String] = []) -> Bool {
-        capabilities.contains(capability) || (platform ?? "").lowercased().contains("linux")
+        capabilities.contains(capability) || self.platform(of: platform) != nil
     }
 
     public static func offered(_ device: Device?, platform: String? = nil) -> Bool {
@@ -588,7 +623,8 @@ public enum DeviceSandboxes {
     public static var notEnabledText: String {
         L.t("Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır. Açmak için bilgisayarın sahibi bir kez şu komutu çalıştırır:")
     }
-    public static var platformsText: String { L.t("Şimdilik Linux (Ubuntu 24.04, Debian 12 ve üstü). Windows ve macOS sonra gelecek.") }
+    /// The left menu's note for a device type without sandboxes (Android, unknown).
+    public static var unsupportedText: String { L.t("Test ortamları bu cihaz türünde desteklenmiyor.") }
     public static var fullText: String { L.t("Planınızın sınırına ulaştınız; yenisi için birini silin ya da planınızı yükseltin.") }
     public static var emptyText: String { L.t("Bu cihazda henüz test ortamı yok.") }
     public static var emptyAdminText: String {

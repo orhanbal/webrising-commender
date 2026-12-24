@@ -87,6 +87,10 @@ jobs:
           install -m 0644 crates/sandboxd/tests/ci/installed_check.py /tmp/installed_check.py
           sudo -u wcagenttest python3 /tmp/installed_check.py /run/wecommander-sandbox/sandboxd.sock /srv
           python3 /tmp/installed_check.py /run/wecommander-sandbox/sandboxd.sock /srv --expect-refused
+          # The bridge the Windows/macOS agent runs inside the WSL2 distro or Lima VM:
+          # answers for the agent's account, nothing for anyone else.
+          echo '{"op":"hello"}' | sudo -u wcagenttest /usr/local/bin/wecommander-sandboxd bridge --wait 5 | grep -q '"ok":true'
+          test -z "$(echo '{"op":"hello"}' | /usr/local/bin/wecommander-sandboxd bridge --wait 5 || true)"
           sudo bash scripts/install-linux-sandbox.sh disable
           test ! -e /run/wecommander-sandbox
           sudo bash scripts/install-linux-sandbox.sh purge

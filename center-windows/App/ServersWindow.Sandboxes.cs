@@ -11,7 +11,7 @@ namespace Wecommander.Center;
 
 /// <summary>
 /// "Test ortamları" in the main window's menu: every device of the workspace
-/// with its sandboxes (Linux devices, or any whose agent reports the sandbox
+/// with its sandboxes (Linux, Windows and macOS devices, or any whose agent reports the sandbox
 /// service), and a Yönet button that opens the device's Test ortamları window
 /// (DeviceSandboxesWindow) where they are created, started and deleted.
 /// </summary>
@@ -91,9 +91,10 @@ public sealed partial class ServersWindow
         {
             var id = d.Id;
             var name = d.Name;
+            var platform = d.Platform;
             var manage = ActionButton(DeviceSandboxes.PageManage, IconName.Sandbox, () =>
             {
-                try { DeviceSandboxesWindow.OpenFor(id, name); }
+                try { DeviceSandboxesWindow.OpenFor(id, name, platform); }
                 catch (Exception e) { App.LogCrash(e); }
             }, accent: true);
             Grid.SetColumn(manage, 1);

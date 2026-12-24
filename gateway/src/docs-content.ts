@@ -1055,17 +1055,33 @@ const sandboxes = doc({
   slug: "sandboxes",
   group: "Server management",
   title: "Test environments (sandboxes)",
-  description: "Isolated Linux environments on your own machine where AI builds and tests code without touching the machine's files: rootless containers with CPU, memory, disk and network limits, made and reset with your approval.",
+  description: "Isolated Linux environments on your own Linux, Windows or Mac machine where AI builds and tests code without touching the machine's files: rootless containers with CPU, memory, disk and network limits, made and reset with your approval.",
   intro: "A test environment is a named, isolated Linux space on one of your devices. AI can build, install packages and run tests inside it; nothing it does there reaches the machine's own files, other environments or (unless you allow it) the network. You can reset an environment to how it was created, or delete it, at any time.",
   blocks: [
+    { h2: "Where they run" },
+    { table: {
+      head: ["Device", "How", "Needs"],
+      rows: [
+        ["Linux", "Rootless Podman under its own unprivileged user, on the machine itself", "Ubuntu 24.04, Debian 12 or newer"],
+        ["Windows", "Rootless Podman inside a dedicated WSL2 distro, kept on the disk you choose", "Windows 10 (2004 or later) or Windows 11, WSL2, virtualization turned on in the BIOS"],
+        ["macOS", "Rootless Podman inside a lightweight Linux virtual machine run by Lima", "macOS 13 or later (Apple Silicon recommended), Homebrew"],
+      ],
+    } },
+    { p: "Other devices (phones, tablets, SSH-only servers) have no test environments." },
     { h2: "Turn them on" },
-    { p: "WECOMMANDER never installs this by itself. The machine's owner runs the installer once; it sets up rootless Podman under its own unprivileged user, a disk folder for the environments and a small local service the agent talks to." },
-    { ol: [
-      "On the Linux machine (Ubuntu 24.04, Debian 12 or later; Podman 4.4 or later), download install-linux-sandbox.sh and wecommander-sandboxd from the release.",
-      "Run: sudo bash install-linux-sandbox.sh enable ./wecommander-sandboxd --install-podman (add --storage /path to keep environments on another disk; the default is /srv).",
-      "The device page shows a Test environments tab once the agent sees the service. sudo bash install-linux-sandbox.sh disable turns it off and keeps the files; purge removes everything.",
-    ] },
-    { p: "Windows (WSL2) and macOS support will follow." },
+    { p: "WECOMMANDER never installs this by itself. The machine's owner runs one command once on that machine; the device page's Test environments tab shows the right one for the device, with a copy button. The tab appears once the agent sees the service." },
+    { h3: "Linux" },
+    { code: "curl -fsSL https://wecommander.app/install/sandbox.sh | sudo bash" },
+    { p: "Sets up rootless Podman under its own unprivileged user, a disk folder for the environments and a small local service the agent talks to." },
+    { h3: "Windows (PowerShell, as your normal user, not as administrator)" },
+    { code: "irm https://wecommander.app/install/sandbox.ps1 | iex" },
+    { p: "Creates a dedicated WSL2 distro for test environments on the disk you choose (the command asks). Your Windows drives and Windows programs are not reachable from inside it. If WSL is not installed yet, the command tells you how to install it." },
+    { h3: "macOS (Terminal)" },
+    { code: "curl -fsSL https://wecommander.app/install/sandbox-macos.sh | bash" },
+    { p: "Installs Lima with Homebrew and creates a lightweight Linux virtual machine for the environments. No Mac folders are mounted into it." },
+    { h3: "Turn off or remove" },
+    { p: "disable turns test environments off and keeps their files; purge removes everything, environments included." },
+    { code: "# Linux\ncurl -fsSL https://wecommander.app/install/sandbox.sh | sudo bash -s -- disable   # or purge\n\n# macOS\ncurl -fsSL https://wecommander.app/install/sandbox-macos.sh | bash -s -- disable   # or purge\n\n# Windows (PowerShell)\n& ([scriptblock]::Create((irm https://wecommander.app/install/sandbox.ps1))) disable   # or purge" },
     { h2: "Create one" },
     { p: "Open the device, then Test environments \u2192 New test environment, or ask your AI to create one; its request comes to you for approval. Choose a name, a template and a size, whether it may reach the internet to install packages, and the disk." },
     { table: {
@@ -1451,6 +1467,7 @@ const HIGH = "High risk: needs a single-use human approval unless allowlisted (p
 const ANY = "Agent devices (Windows, macOS, Linux)";
 const ANY_SSH = "Agent devices and SSH servers (Hybrid Access)";
 const LINUX = "Linux agent devices and SSH servers";
+const SANDBOX_DEVICES = "Linux, Windows (WSL2) and macOS (Lima VM) agent devices with test environments turned on";
 const SERVICES = "Linux, Windows and macOS agent devices and SSH servers";
 
 const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
@@ -1551,16 +1568,16 @@ const toolGroups: { title: string; intro: string; rows: ToolRow[] }[] = [
     ["docker_container_logs", "The last lines of a container's logs (tail 1\u20132000, since, at most 256 KiB), secrets masked.", READ, LINUX, "container, daemon, tail, since"],
     ["docker_container_action", "start, stop or restart one container.", "High risk: approval every call unless full trust; never allowlisted; refused on read-only SSH servers", LINUX, "container, action, daemon"],
   ] },
-  { title: "Sandboxes (test environments)", intro: "Named, isolated Linux environments on a device for building and testing code: a rootless container with its own unprivileged user, no access to the machine's files, no network unless allowed, and CPU, memory, disk and process limits. The machine owner turns sandboxes on with install-linux-sandbox.sh enable (Linux, rootless Podman 4.4 or later); the plan sets how many a workspace has and their disk.", rows: [
-    ["sandbox_storage_candidates", "Disks that can hold sandboxes, with size, free space and whether the owner prepared them.", READ, LINUX, "device_id"],
-    ["sandbox_list", "This workspace's sandboxes on a device: name, image, state, limits, network, disk used and autonomy.", READ, LINUX, "device_id"],
-    ["sandbox_inspect", "One sandbox, in the sandbox_list shape.", READ, LINUX, "sandbox_id"],
-    ["sandbox_create", "Create a sandbox from generic-debian, node-lts, python or rust on a prepared disk.", "High risk: a person approves every call, whatever the device's trust", LINUX, "name, image, storage_root, limits, network"],
-    ["sandbox_start", "Start a sandbox.", "Runs directly (nothing changes on the machine)", LINUX, "sandbox_id"],
-    ["sandbox_stop", "Stop a sandbox; its files stay.", "Runs directly (nothing changes on the machine)", LINUX, "sandbox_id"],
-    ["sandbox_exec", "Run a shell command inside a running sandbox, never on the machine; output at most 1 MiB per stream, timeout up to an hour.", "High risk: approval every call unless a person set the sandbox's autonomy to inside_sandbox, or the device is on full trust", LINUX, "sandbox_id, command, timeout_secs"],
-    ["sandbox_reset", "Return a sandbox to how it was created (files removed, same image).", "High risk: a person approves every call", LINUX, "sandbox_id"],
-    ["sandbox_delete", "Delete a sandbox and all its files.", "High risk: a person approves every call", LINUX, "sandbox_id"],
+  { title: "Sandboxes (test environments)", intro: "Named, isolated Linux environments on a device for building and testing code: a rootless container with its own unprivileged user, no access to the machine's files, no network unless allowed, and CPU, memory, disk and process limits. The machine owner turns sandboxes on with one command on that machine: sandbox.sh on Linux (rootless Podman), sandbox.ps1 on Windows (a dedicated WSL2 distro) or sandbox-macos.sh on macOS (a Lima VM); see /docs/sandboxes. The plan sets how many a workspace has and their disk.", rows: [
+    ["sandbox_storage_candidates", "Disks that can hold sandboxes, with size, free space and whether the owner prepared them.", READ, SANDBOX_DEVICES, "device_id"],
+    ["sandbox_list", "This workspace's sandboxes on a device: name, image, state, limits, network, disk used and autonomy.", READ, SANDBOX_DEVICES, "device_id"],
+    ["sandbox_inspect", "One sandbox, in the sandbox_list shape.", READ, SANDBOX_DEVICES, "sandbox_id"],
+    ["sandbox_create", "Create a sandbox from generic-debian, node-lts, python or rust on a prepared disk.", "High risk: a person approves every call, whatever the device's trust", SANDBOX_DEVICES, "name, image, storage_root, limits, network"],
+    ["sandbox_start", "Start a sandbox.", "Runs directly (nothing changes on the machine)", SANDBOX_DEVICES, "sandbox_id"],
+    ["sandbox_stop", "Stop a sandbox; its files stay.", "Runs directly (nothing changes on the machine)", SANDBOX_DEVICES, "sandbox_id"],
+    ["sandbox_exec", "Run a shell command inside a running sandbox, never on the machine; output at most 1 MiB per stream, timeout up to an hour.", "High risk: approval every call unless a person set the sandbox's autonomy to inside_sandbox, or the device is on full trust", SANDBOX_DEVICES, "sandbox_id, command, timeout_secs"],
+    ["sandbox_reset", "Return a sandbox to how it was created (files removed, same image).", "High risk: a person approves every call", SANDBOX_DEVICES, "sandbox_id"],
+    ["sandbox_delete", "Delete a sandbox and all its files.", "High risk: a person approves every call", SANDBOX_DEVICES, "sandbox_id"],
   ] },
   { title: "Services", intro: "Every system service, loaded or not: systemd on Linux, the Service Control Manager on Windows devices, launchd's system domain on macOS devices (same shape). SSH, Docker, containerd, D-Bus, journald, logind, the Windows services that keep the computer running or reachable, Apple's own daemons (com.apple.*) and WECOMMANDER's own services are never changed.", rows: [
     ["service_list", "Every service with state, unit file state, main PID, memory, time in state, restarts and protected, plus a summary (at most 1000). On Windows and macOS memory, time in state and restarts are null.", READ, SERVICES, "target or device_id"],

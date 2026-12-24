@@ -71,8 +71,29 @@ final class DeviceSandboxesTests: XCTestCase {
         XCTAssertFalse(odd.enabled)
         XCTAssertTrue(odd.sandboxes.isEmpty)
         XCTAssertNil(odd.limits)
-        XCTAssertEqual(DeviceSandboxes.enableCommand,
-                       "sudo bash install-linux-sandbox.sh enable ./wecommander-sandboxd --install-podman")
+    }
+
+    func testEnableCommandPerPlatform() {
+        XCTAssertEqual(DeviceSandboxes.platform(of: "linux"), .linux)
+        XCTAssertEqual(DeviceSandboxes.platform(of: "Windows"), .windows)
+        XCTAssertEqual(DeviceSandboxes.platform(of: "macos"), .macos)
+        XCTAssertEqual(DeviceSandboxes.platform(of: "darwin"), .macos)
+        XCTAssertNil(DeviceSandboxes.platform(of: "android"))
+        XCTAssertNil(DeviceSandboxes.platform(of: nil))
+        XCTAssertEqual(DeviceSandboxes.enableCommand(platform: "linux"),
+                       "curl -fsSL https://wecommander.app/install/sandbox.sh | sudo bash")
+        XCTAssertEqual(DeviceSandboxes.enableCommand(platform: "macos"),
+                       "curl -fsSL https://wecommander.app/install/sandbox-macos.sh | bash")
+        XCTAssertEqual(DeviceSandboxes.enableCommand(platform: "windows"),
+                       "irm https://wecommander.app/install/sandbox.ps1 | iex")
+        // A device with the capability but an unknown platform gets Linux's.
+        XCTAssertEqual(DeviceSandboxes.enableCommand(platform: nil), DeviceSandboxes.linuxEnableCommand)
+        XCTAssertEqual(DeviceSandboxes.enableNote(platform: "macos"),
+                       L.t("macOS 13 veya sonrası gerekir (Apple Silicon önerilir). Komut Homebrew ile Lima'yı kurar ve test ortamları için hafif bir Linux sanal makinesi oluşturur; Mac'inizdeki klasörler bu makineye bağlanmaz."))
+        XCTAssertTrue(DeviceSandboxes.enableNote(platform: "windows")
+            .contains(L.t("Windows 10 (2004 veya sonrası) ya da Windows 11, WSL2 ve BIOS'ta sanallaştırma gerekir. Komut test ortamlarının duracağı diski sorar; WSL kurulu değilse nasıl kurulacağını söyler.")))
+        XCTAssertEqual(DeviceSandboxes.enableNote(platform: "linux"),
+                       L.t("Ubuntu 24.04, Debian 12 veya daha yenisi gerekir; test ortamları rootless Podman ile çalışır."))
     }
 
     func testOddFieldsFallBackToSafeValues() throws {
@@ -283,14 +304,18 @@ final class DeviceSandboxesTests: XCTestCase {
     func testWhereItIsOffered() throws {
         XCTAssertTrue(DeviceSandboxes.offered(platform: "linux"))
         XCTAssertTrue(DeviceSandboxes.offered(platform: "Linux-x86_64"))
-        XCTAssertFalse(DeviceSandboxes.offered(platform: "windows"))
+        XCTAssertTrue(DeviceSandboxes.offered(platform: "windows"))
+        XCTAssertTrue(DeviceSandboxes.offered(platform: "macos"))
+        XCTAssertTrue(DeviceSandboxes.offered(platform: "darwin"))
+        XCTAssertFalse(DeviceSandboxes.offered(platform: "android"))
+        XCTAssertTrue(DeviceSandboxes.offered(platform: "android", capabilities: ["sandbox"]))
         XCTAssertFalse(DeviceSandboxes.offered(platform: nil))
         XCTAssertTrue(DeviceSandboxes.offered(platform: "macos", capabilities: ["process", "sandbox"]))
         let json = Data(#"{"id":"d1","name":"Mac","platform":"macos","online":true,"capabilities":["sandbox"]}"#.utf8)
         let device = try GatewayDates.decoder().decode(Device.self, from: json)
         XCTAssertEqual(device.capabilities, ["sandbox"])
         XCTAssertTrue(DeviceSandboxes.offered(device))
-        let old = try GatewayDates.decoder().decode(Device.self, from: Data(#"{"id":"d2","platform":"windows","capabilities":"x"}"#.utf8))
+        let old = try GatewayDates.decoder().decode(Device.self, from: Data(#"{"id":"d2","platform":"android","capabilities":"x"}"#.utf8))
         XCTAssertEqual(old.capabilities, [], "an odd value is no capability, not a failure")
         XCTAssertFalse(DeviceSandboxes.offered(old))
         XCTAssertTrue(DeviceSandboxes.offered(nil, platform: "linux"))

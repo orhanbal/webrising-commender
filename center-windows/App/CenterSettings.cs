@@ -608,9 +608,9 @@ internal sealed class CenterSettings
             {
                 Link(L.T("Süreçler"), () => DeviceProcessesWindow.OpenFor(device.Id, device.Name));
                 Link(L.T("Konteynerler"), () => DeviceContainersWindow.OpenFor(device.Id, device.Name));
-                // Test ortamları: Linux devices and devices whose agent reports the sandbox service (as the web panel).
+                // Test ortamları: Linux, Windows and macOS devices and devices whose agent reports the sandbox service (as the web panel).
                 if (DeviceSandboxes.ShowsFor(device.Platform, device.Capabilities))
-                    Link(DeviceSandboxes.MenuText, () => DeviceSandboxesWindow.OpenFor(device.Id, device.Name));
+                    Link(DeviceSandboxes.MenuText, () => DeviceSandboxesWindow.OpenFor(device.Id, device.Name, device.Platform));
                 Link(L.T("Servisler"), () => DeviceServicesWindow.OpenFor(device.Id, device.Name, device.Platform));
                 Link(L.T("Terminal"), () => DeviceTerminalWindow.OpenFor(device.Id, device.Name));
                 Link(L.T("Dosyalar"), () => DeviceFilesWindow.OpenFor(device.Id, device.Name));

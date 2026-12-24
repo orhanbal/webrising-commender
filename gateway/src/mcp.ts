@@ -256,9 +256,10 @@ export const tools = [
     delay_seconds: { type: "integer", minimum: 0, maximum: 300, description: "Seconds before the power command runs (default 5)." },
   }, ["action", "confirm_name"]),
   // Sandboxes (test environments, sandboxes.ts): named, isolated Linux
-  // environments on a device; nothing runs on the machine itself.
-  tool("sandbox_storage_candidates", "Read-only: the disks of a device that can hold sandboxes (test environments), {candidates: [{mountPoint, fsType, totalBytes, freeBytes, prepared, refused}]}. Only a prepared one (the owner ran install-linux-sandbox.sh enable --storage for it) can be used as storage_root. Needs sandboxes turned on on the device.", {}),
-  tool("sandbox_list", "Read-only: this workspace's sandboxes on a device. A sandbox is a named, isolated Linux environment (rootless container: its own user, no access to the machine's files, no network unless allowed, CPU, memory, disk and process limits) for building and testing code safely. Each has id, name, image, state (creating, ready, running, stopped, resetting, deleting, error), stateDetail, limits, network, diskUsedBytes, baselineImageId and autonomy (ask, or inside_sandbox: commands inside it run without a per-call approval).", {}),
+  // environments on a Linux, Windows (WSL2) or macOS (Lima VM) device;
+  // nothing runs on the machine itself.
+  tool("sandbox_storage_candidates", "Read-only: the disks of a device that can hold sandboxes (test environments), {candidates: [{mountPoint, fsType, totalBytes, freeBytes, prepared, refused}]}. Only a prepared one (the owner prepared it when turning sandboxes on) can be used as storage_root. Needs sandboxes turned on on the device.", {}),
+  tool("sandbox_list", "Read-only: this workspace's sandboxes on a device. A sandbox is a named, isolated Linux environment on a Linux, Windows (inside a dedicated WSL2 distro) or macOS (inside a Lima VM) device (rootless container: its own user, no access to the machine's files, no network unless allowed, CPU, memory, disk and process limits) for building and testing code safely. Each has id, name, image, state (creating, ready, running, stopped, resetting, deleting, error), stateDetail, limits, network, diskUsedBytes, baselineImageId and autonomy (ask, or inside_sandbox: commands inside it run without a per-call approval).", {}),
   tool("sandbox_inspect", "Read-only: one sandbox, in the sandbox_list shape.", { sandbox_id: { type: "string", description: "Sandbox id from sandbox_list." } }, ["sandbox_id"]),
   tool("sandbox_create", "Creates a sandbox (an isolated test environment) on a device and returns it in the sandbox_list shape (state ready; start it with sandbox_start). image: generic-debian, node-lts, python or rust (Debian bookworm based). storage_root: a prepared disk folder from sandbox_storage_candidates. limits default to 2 CPUs, 4096 MB memory, 20 GB disk and 512 processes; the workspace's plan caps how many sandboxes it has and their disk. network none (default) or packages (outbound access to install packages). Needs a person's approval on EVERY call, whatever the device's trust.", {
     name: { type: "string", minLength: 1, maxLength: 80 },
@@ -1295,7 +1296,7 @@ async function callTool(request: JsonRpcRequest, router: DeviceRouter, principal
       return deny("invalid_arguments", "Check sandbox_id (a UUID from sandbox_list), name, image, storage_root (an absolute path), limits and timeout_secs.");
     }
     if (!hasCapability(device.rows[0]!.capabilities, SANDBOX_CAPABILITY)) {
-      return deny("sandbox_not_enabled", "Sandboxes are not turned on on this device. The machine owner turns them on with install-linux-sandbox.sh enable (Linux, rootless Podman 4.4+).");
+      return deny("sandbox_not_enabled", "Sandboxes are not turned on on this device. The machine owner turns them on once on that machine: Linux `curl -fsSL https://wecommander.app/install/sandbox.sh | sudo bash`, macOS `curl -fsSL https://wecommander.app/install/sandbox-macos.sh | bash`, Windows (PowerShell, normal user) `irm https://wecommander.app/install/sandbox.ps1 | iex`. The device page's Test environments tab shows the command too.");
     }
     const pre = await sandboxPrecheck((t, v) => db.query(t, v as unknown[]), orgId, deviceId, action, async () => {
       return sandboxLimit(await billingSnapshot(orgId));

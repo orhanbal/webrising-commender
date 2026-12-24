@@ -67,8 +67,39 @@ public static class DeviceSandboxes
     /// <summary>The device capability that says the sandbox service is installed.</summary>
     public const string Capability = "sandbox";
 
-    /// <summary>What the machine's owner runs once to turn sandboxes on.</summary>
-    public const string EnableCommand = "sudo bash install-linux-sandbox.sh enable ./wecommander-sandboxd --install-podman";
+    /// <summary>The platforms with sandbox support: Linux (rootless Podman), Windows (a WSL2 distro), macOS (a Lima VM).</summary>
+    public enum SandboxPlatform { Linux, Windows, MacOS }
+
+    public const string LinuxEnableCommand = "curl -fsSL https://wecommander.app/install/sandbox.sh | sudo bash";
+    public const string MacEnableCommand = "curl -fsSL https://wecommander.app/install/sandbox-macos.sh | bash";
+    public const string WindowsEnableCommand = "irm https://wecommander.app/install/sandbox.ps1 | iex";
+
+    /// <summary>The agent's platform string ("linux", "windows", "macos"; "darwin"/"mac…" read as macOS) as a sandbox platform; null for any other.</summary>
+    public static SandboxPlatform? PlatformOf(string? platform)
+    {
+        var p = platform ?? "";
+        if (p.Contains("mac", StringComparison.OrdinalIgnoreCase) || p.Contains("darwin", StringComparison.OrdinalIgnoreCase)) return SandboxPlatform.MacOS;
+        if (p.Contains("windows", StringComparison.OrdinalIgnoreCase)) return SandboxPlatform.Windows;
+        if (p.Contains("linux", StringComparison.OrdinalIgnoreCase)) return SandboxPlatform.Linux;
+        return null;
+    }
+
+    /// <summary>What the machine's owner runs once on that machine to turn sandboxes on (Linux's when the platform is not known).</summary>
+    public static string EnableCommand(string? platform) => PlatformOf(platform) switch
+    {
+        SandboxPlatform.Windows => WindowsEnableCommand,
+        SandboxPlatform.MacOS => MacEnableCommand,
+        _ => LinuxEnableCommand,
+    };
+
+    /// <summary>The short requirement note under the command.</summary>
+    public static string EnableNote(string? platform) => PlatformOf(platform) switch
+    {
+        SandboxPlatform.Windows => L.T("Komutu PowerShell'de, yönetici olarak değil kendi kullanıcınızla çalıştırın.") + " "
+            + L.T("Windows 10 (2004 veya sonrası) ya da Windows 11, WSL2 ve BIOS'ta sanallaştırma gerekir. Komut test ortamlarının duracağı diski sorar; WSL kurulu değilse nasıl kurulacağını söyler."),
+        SandboxPlatform.MacOS => L.T("macOS 13 veya sonrası gerekir (Apple Silicon önerilir). Komut Homebrew ile Lima'yı kurar ve test ortamları için hafif bir Linux sanal makinesi oluşturur; Mac'inizdeki klasörler bu makineye bağlanmaz."),
+        _ => L.T("Ubuntu 24.04, Debian 12 veya daha yenisi gerekir; test ortamları rootless Podman ile çalışır."),
+    };
 
     /// <summary>The templates, in the create dialog's order.</summary>
     public static readonly string[] Images = ["generic-debian", "node-lts", "python", "rust"];
@@ -88,12 +119,11 @@ public static class DeviceSandboxes
     // ---- where it is shown ----
 
     /// <summary>
-    /// The Test ortamları entry is shown for Linux devices and devices that
-    /// report the "sandbox" capability (as the web panel's device page).
+    /// The Test ortamları entry is shown for Linux, Windows and macOS devices and
+    /// devices that report the "sandbox" capability (as the web panel's device page).
     /// </summary>
     public static bool ShowsFor(string? platform, JsonElement? capabilities) =>
-        HasCapability(capabilities, Capability)
-        || (platform ?? "").Contains("linux", StringComparison.OrdinalIgnoreCase);
+        HasCapability(capabilities, Capability) || PlatformOf(platform) is not null;
 
     /// <summary>Whether the device's capability list (a JSON array of strings) has <paramref name="capability"/>.</summary>
     public static bool HasCapability(JsonElement? capabilities, string capability) =>
@@ -413,7 +443,6 @@ public static class DeviceSandboxes
 
     public static string NotEnabledTitle => L.T("Bu bilgisayarda test ortamları henüz açık değil");
     public static string NotEnabledText => L.T("Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır. Açmak için bilgisayarın sahibi bir kez şu komutu çalıştırır:");
-    public static string NotEnabledPlatforms => L.T("Şimdilik Linux (Ubuntu 24.04, Debian 12 ve üstü). Windows ve macOS sonra gelecek.");
 
     // The autonomy switch.
 
@@ -529,7 +558,7 @@ public static class DeviceSandboxes
     /// <summary>What the page shows for one device: its sandboxes, or why it has none here.</summary>
     public enum PageState { Ready, Offline, NotSupported }
 
-    /// <summary>Linux or the capability: Ready when online, Offline otherwise; any other platform: NotSupported (for now).</summary>
+    /// <summary>Linux, Windows, macOS or the capability: Ready when online, Offline otherwise; any other platform: NotSupported.</summary>
     public static PageState PageStateFor(string? platform, JsonElement? capabilities, bool online) =>
         !ShowsFor(platform, capabilities) ? PageState.NotSupported : online ? PageState.Ready : PageState.Offline;
 
@@ -537,7 +566,7 @@ public static class DeviceSandboxes
     public static string PageNoDevices => L.T("Henüz bağlı cihaz yok. Bir bilgisayara WECOMMANDER ajanını kurunca burada görünür.");
     public static string PageSignedOut => L.T("Test ortamlarını görmek için oturum aç.");
     public static string PageManage => L.T("Yönet");
-    public static string PageNotSupported => L.T("Test ortamları şimdilik yalnızca Linux cihazlarda. Windows ve macOS desteği sonra gelecek.");
+    public static string PageNotSupported => L.T("Test ortamları bu cihaz türünde desteklenmiyor.");
     public static string PageOffline => L.T("Cihaz çevrimdışı.");
     public static string PageNotEnabled => L.T("Bu cihazda test ortamları henüz açık değil; Yönet'e basınca kurulum komutu görünür.");
     public static string PageCount(int n) => n == 0 ? L.T("Bu cihazda henüz test ortamı yok.") : n == 1 ? L.T("1 test ortamı") : L.F("{0} test ortamı", n);

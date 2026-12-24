@@ -538,14 +538,14 @@ struct FleetCardView: View {
         DeviceServicesWindows.show(app: app, subject: ServerSubject(fleetItem: item))
     }
 
-    /// Test ortamları: agent devices on Linux or with the sandbox capability, as on the web.
+    /// Test ortamları: agent devices on Linux, Windows or macOS or with the sandbox capability, as on the web.
     private var offersSandboxes: Bool {
         !item.isSSH && DeviceSandboxes.offered(device, platform: item.platform)
     }
 
     private func openSandboxes() {
         guard !item.isSSH else { return }
-        DeviceSandboxesWindows.show(app: app, deviceId: item.id, name: item.name)
+        DeviceSandboxesWindows.show(app: app, deviceId: item.id, name: item.name, platform: device?.platform ?? item.platform)
     }
 
     /// Ağ ve güvenlik: read-only, the same for agent devices and shared SSH servers.
