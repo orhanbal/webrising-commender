@@ -2,7 +2,7 @@ import SwiftUI
 import CenterCore
 
 // "Test ortamları" in the sidebar: every device of the workspace with its
-// sandboxes. Linux devices (or any whose agent reports the sandbox service)
+// sandboxes. Linux, Windows and macOS devices (or any whose agent reports the sandbox service)
 // are read and get a Yönet button that opens the device's Test ortamları
 // window, where sandboxes are created, started and deleted.
 
@@ -67,7 +67,7 @@ struct SandboxesPage: View {
 
     private func note(_ d: Device, _ state: SandboxPageState) -> String? {
         switch state {
-        case .unsupported: return L.t("Test ortamları şimdilik yalnızca Linux cihazlarda. Windows ve macOS desteği sonra gelecek.")
+        case .unsupported: return DeviceSandboxes.unsupportedText
         case .offline: return L.t("Cihaz çevrimdışı.")
         case .ready:
             guard let read = reads[d.id] else { return nil }
@@ -94,7 +94,7 @@ struct SandboxesPage: View {
                 }
                 Spacer()
                 if state == .ready {
-                    Button { _ = DeviceSandboxesWindows.show(app: app, deviceId: d.id, name: d.name) } label: {
+                    Button { _ = DeviceSandboxesWindows.show(app: app, deviceId: d.id, name: d.name, platform: d.platform) } label: {
                         Label(L.t("Yönet"), icon: .sandbox)
                     }
                     .buttonStyle(.borderedProminent)

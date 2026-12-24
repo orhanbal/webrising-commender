@@ -115,6 +115,7 @@ AGENT_UID="$(id -u "$AGENT_USER")"
 if ! command -v podman >/dev/null || ! command -v newuidmap >/dev/null || ! command -v pasta >/dev/null; then
   if [[ "$INSTALL_PODMAN" == 1 ]] && command -v apt-get >/dev/null; then
     echo "Installing podman, uidmap and passt..."
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null
     DEBIAN_FRONTEND=noninteractive apt-get install -y podman uidmap passt >/dev/null
   else
     echo "Rootless Podman is needed: podman, uidmap (newuidmap) and passt (pasta)." >&2

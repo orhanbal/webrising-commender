@@ -5,19 +5,18 @@ import {api,type Account,type Device} from "../api";
 import {Alert,Button,Card,CardContent,EmptyState,PageHeader,Skeleton} from "../components/ui";
 import {StatusPill,errorMessage,fmt} from "../components/OpsParts";
 import {DashboardShell} from "./Dashboard";
-import {getSandboxes,imageText,sandboxState,type SandboxList} from "./DeviceSandboxes";
+import {getSandboxes,imageText,sandboxState,sandboxesOffered,type SandboxList} from "./DeviceSandboxes";
 import type {Nav,Theme} from "../App";
 
 // Test ortamları in the left menu: every device of the workspace with its
-// sandboxes. Linux devices (or any whose agent reports the sandbox service)
+// sandboxes. Linux, Windows and macOS devices (or any whose agent reports the sandbox service)
 // are read and get a Yönet button that opens the device page's Test
 // ortamları tab, where sandboxes are created, started and deleted.
 
 type PanelDevice=Device&{capabilities?:string[]|null};
 export type PageState="ready"|"offline"|"unsupported";
 export function pageState(d:PanelDevice):PageState{
- const able=(Array.isArray(d.capabilities)&&d.capabilities.includes("sandbox"))||/linux/i.test(d.platform||"");
- return !able?"unsupported":d.online?"ready":"offline";
+ return !sandboxesOffered(d.platform,d.capabilities)?"unsupported":d.online?"ready":"offline";
 }
 const order:Record<PageState,number>={ready:0,offline:1,unsupported:2};
 type Read={list?:SandboxList;error?:string};
@@ -58,7 +57,7 @@ export function SandboxesPage({nav,account,theme,toggle,logout}:{nav:Nav;account
     const state=pageState(d);
     const read=reads[d.id];
     const items=read?.list?.sandboxes??[];
-    const note=state==="unsupported"?translate("Test ortamları şimdilik yalnızca Linux cihazlarda. Windows ve macOS desteği sonra gelecek.")
+    const note=state==="unsupported"?translate("Test ortamları bu cihaz türünde desteklenmiyor.")
      :state==="offline"?translate("Cihaz çevrimdışı.")
      :read?.error?read.error
      :read?.list&&!read.list.enabled?translate("Bu cihazda test ortamları henüz açık değil; Yönet'e basınca kurulum komutu görünür.")

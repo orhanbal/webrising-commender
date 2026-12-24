@@ -1034,7 +1034,6 @@
  "İnternet: kapalı": "Internet : désactivé",
  "İnternet: yalnızca paket kurulumu": "Internet : installation de paquets uniquement",
  "Şablon": "Modèle",
- "Şimdilik Linux (Ubuntu 24.04, Debian 12 ve üstü). Windows ve macOS sonra gelecek.": "Linux pour l'instant (Ubuntu 24.04, Debian 12 et plus). Windows et macOS suivront.",
  "Bu boyut planınızın ortam başına disk sınırını aşıyor; daha küçük bir boyut seçin.": "Cette taille dépasse la limite de disque par environnement de votre offre ; choisissez une taille plus petite.",
  "Bu test ortamı bulunamadı; listeyi yenileyin.": "Cet environnement de test est introuvable ; actualisez la liste.",
  "Test ortamları okunuyor…": "Lecture des environnements de test…",

@@ -17,8 +17,8 @@ namespace Wecommander.Center;
 /// approval of that one action; "Yeni test ortamı" (admins) asks for the name,
 /// template, size, internet and disk. A device without the sandbox service
 /// shows the one command its owner runs to turn it on. Opened next to
-/// Konteynerler for Linux devices and devices that report the "sandbox"
-/// capability (online devices only). One window per device. Reads every 10 s
+/// Konteynerler for Linux, Windows and macOS devices and devices that report
+/// the "sandbox" capability (online devices only). One window per device. Reads every 10 s
 /// while it is shown and not minimized. Reading and the texts are
 /// Core/DeviceSandboxes.cs (the web panel's texts).
 /// </summary>
@@ -27,11 +27,11 @@ public sealed class DeviceSandboxesWindow : Window
     private static readonly Dictionary<string, DeviceSandboxesWindow> OpenWindows = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Opens the device's Test ortamları window (a second call brings it forward).</summary>
-    public static void OpenFor(string deviceId, string deviceName)
+    public static void OpenFor(string deviceId, string deviceName, string? platform)
     {
         if (!OpenWindows.TryGetValue(deviceId, out var window))
         {
-            window = new DeviceSandboxesWindow(deviceId, deviceName);
+            window = new DeviceSandboxesWindow(deviceId, deviceName, platform);
             OpenWindows[deviceId] = window;
         }
         window.AppWindow.Show();
@@ -40,6 +40,7 @@ public sealed class DeviceSandboxesWindow : Window
     }
 
     private readonly string _deviceId, _deviceName;
+    private readonly string? _platform;
     private readonly TextBlock _summary = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _error = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, IsTextSelectionEnabled = true };
     private readonly InfoBar _info = new() { IsClosable = true, IsOpen = false };
@@ -60,10 +61,11 @@ public sealed class DeviceSandboxesWindow : Window
     private static readonly Windows.UI.Color Success = ColorHelper.FromArgb(255, 0x34, 0xD3, 0x99);
     private static readonly Windows.UI.Color Info = ColorHelper.FromArgb(255, 0x60, 0xA5, 0xFA);
 
-    private DeviceSandboxesWindow(string deviceId, string deviceName)
+    private DeviceSandboxesWindow(string deviceId, string deviceName, string? platform)
     {
         _deviceId = deviceId;
         _deviceName = deviceName;
+        _platform = platform;
         Title = DeviceSandboxes.Title(deviceName);
         SystemBackdrop = new MicaBackdrop();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(880, 760));
@@ -271,7 +273,7 @@ public sealed class DeviceSandboxesWindow : Window
             Padding = new Thickness(10, 6, 10, 6),
             Child = new TextBlock
             {
-                Text = DeviceSandboxes.EnableCommand,
+                Text = DeviceSandboxes.EnableCommand(_platform),
                 FontFamily = new FontFamily("Cascadia Mono, Consolas"),
                 FontSize = 12,
                 IsTextSelectionEnabled = true,
@@ -282,13 +284,13 @@ public sealed class DeviceSandboxesWindow : Window
         copy.Click += (_, _) => Guard(() =>
         {
             var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            package.SetText(DeviceSandboxes.EnableCommand);
+            package.SetText(DeviceSandboxes.EnableCommand(_platform));
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
         });
         Grid.SetColumn(copy, 1);
         command.Children.Add(copy);
         panel.Children.Add(command);
-        panel.Children.Add(new TextBlock { Text = DeviceSandboxes.NotEnabledPlatforms, Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = DeviceSandboxes.EnableNote(_platform), Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         return Card(panel);
     }
 

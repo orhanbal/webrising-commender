@@ -21,6 +21,10 @@ const files: Record<string, string> = {
   "/install/agent.ps1": "windows.ps1",
   "/install/center.ps1": "center-windows.ps1",
   "/install/center.sh": "center-macos.sh",
+  // Test environments (sandboxes), run by the machine's owner (docs: sandboxes).
+  "/install/sandbox.sh": "sandbox.sh",
+  "/install/sandbox-macos.sh": "sandbox-macos.sh",
+  "/install/sandbox.ps1": "sandbox.ps1",
 };
 
 export function installCommands(origin: string) {
@@ -32,6 +36,9 @@ export function installCommands(origin: string) {
     windowsAgent: `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm ${origin}/install/agent.ps1)))"`,
     centerWindows: `irm ${origin}/install/center.ps1 | iex`,
     centerMacos: `curl -fsSL ${origin}/install/center.sh | sh`,
+    sandboxLinux: `curl -fsSL ${origin}/install/sandbox.sh | sudo bash`,
+    sandboxMacos: `curl -fsSL ${origin}/install/sandbox-macos.sh | bash`,
+    sandboxWindows: `irm ${origin}/install/sandbox.ps1 | iex`,
   };
 }
 

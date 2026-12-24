@@ -735,7 +735,8 @@ async fn connected_loop(
     }
     // wecommander-sandboxd answers this account: sandbox_* actions work
     // (scripts/install-linux-sandbox.sh, sandbox_ops.rs).
-    if sandbox_ops::available().await {
+    let sandbox_on = sandbox_ops::available().await;
+    if sandbox_on {
         hello_capabilities.push("sandbox".into());
     }
     // The Windows admin helper answers: service, power and task changes
@@ -839,8 +840,26 @@ async fn connected_loop(
     // Older gateways that never ping are not affected.
     const GATEWAY_SILENCE: Duration = Duration::from_secs(90);
     let mut gateway_pings = false;
+    // Sandboxes turned on or off by the owner's installer while connected:
+    // reconnect, so hello carries the new `sandbox` capability (no app or
+    // agent restart needed).
+    let (sandbox_changed_tx, mut sandbox_changed) = tokio::sync::oneshot::channel::<()>();
+    let sandbox_watch = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(120)).await;
+            if sandbox_ops::available().await != sandbox_on {
+                let _ = sandbox_changed_tx.send(());
+                break;
+            }
+        }
+    });
+    let _sandbox_watch = AbortOnDrop(sandbox_watch);
     loop {
         let message = tokio::select! {
+            Ok(()) = &mut sandbox_changed => {
+                heartbeat.abort();
+                return Err(anyhow!("sandboxes were turned {} on this machine; reconnecting", if sandbox_on { "off" } else { "on" }));
+            }
             changed = shutdown.changed() => {
                 if changed.is_err() || *shutdown.borrow() {
                     break;
@@ -1097,6 +1116,15 @@ async fn connected_loop(
 
     heartbeat.abort();
     Ok(())
+}
+
+/// Aborts a background task when the connection it belongs to ends.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 struct OperationRun<S> {

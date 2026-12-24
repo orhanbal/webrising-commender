@@ -618,7 +618,7 @@ struct HostsPage: View {
                                         }
                                         if DeviceSandboxes.offered(device) {
                                             Button(L.t("Test ortamları…")) {
-                                                DeviceSandboxesWindows.show(app: app, deviceId: device.id, name: device.name)
+                                                DeviceSandboxesWindows.show(app: app, deviceId: device.id, name: device.name, platform: device.platform)
                                             }
                                         }
                                         Button(L.t("Servisler…")) {

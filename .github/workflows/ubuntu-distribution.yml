@@ -27,6 +27,29 @@ jobs:
         env:
           WECOMMANDER_VERSION: 1.0.${{ github.event.workflow_run.run_number }}
         run: cargo build --release -p webrising-commender-agent
+      - name: Build the sandbox kits (wecommander-sandboxd and its installer; x86_64 and aarch64)
+        id: sandbox_kit
+        # A failed kit must not hold back the other installers.
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu >/dev/null
+          rustup target add aarch64-unknown-linux-gnu
+          cargo build --release -p wecommander-sandboxd
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+            cargo build --release -p wecommander-sandboxd --target aarch64-unknown-linux-gnu
+          # Used by https://wecommander.app/install/sandbox.sh (Linux), sandbox.ps1
+          # (Windows, inside the WSL2 distro) and sandbox-macos.sh (inside the Lima VM).
+          mkdir -p sandbox
+          for pair in x86_64:target/release aarch64:target/aarch64-unknown-linux-gnu/release; do
+            arch="${pair%%:*}"; dir="${pair#*:}"
+            kit="$(mktemp -d)"
+            install -m 0755 "$dir/wecommander-sandboxd" "$kit/wecommander-sandboxd"
+            install -m 0755 scripts/install-linux-sandbox.sh "$kit/install-linux-sandbox.sh"
+            tar -C "$kit" --owner=0 --group=0 -czf "sandbox/WECOMMANDER-Sandbox-linux-$arch.tar.gz" wecommander-sandboxd install-linux-sandbox.sh
+          done
+          (cd sandbox && sha256sum -- *.tar.gz > SHA256SUMS.txt)
+          file target/aarch64-unknown-linux-gnu/release/wecommander-sandboxd | grep -q aarch64
       - name: Package Linux Debian installer
         run: |
           VERSION="1.0.${{ github.event.workflow_run.run_number }}"
@@ -148,6 +171,19 @@ jobs:
           echo "Newest WECOMMANDER Center for Linux (from ubuntu-preview-$N). Replaced on every platform preview; used by the one-line installer." > latest-notes.md
           scripts/mirror-release.sh center-linux-latest "WECOMMANDER Center for Linux (latest preview)" latest-notes.md \
             latest/WECOMMANDER-Center-linux-x86_64.tar.gz latest/SHA256SUMS.txt
+
+      - name: Refresh the fixed sandbox-latest kit used by the sandbox installers
+        if: ${{ steps.sandbox_kit.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::RELEASES_TOKEN is not set: the sandbox kit is not in orhanbal/wecommander-releases"
+            exit 0
+          fi
+          echo "WECOMMANDER sandbox kit (wecommander-sandboxd and install-linux-sandbox.sh) from ubuntu-preview-${{ github.event.workflow_run.run_number }}, ${{ github.event.workflow_run.head_sha }}. Replaced on every platform preview; used by https://wecommander.app/install/sandbox.sh, sandbox.ps1 and sandbox-macos.sh." > sandbox-notes.md
+          scripts/mirror-release.sh sandbox-latest "WECOMMANDER sandbox kit (latest)" sandbox-notes.md \
+            sandbox/WECOMMANDER-Sandbox-linux-x86_64.tar.gz sandbox/WECOMMANDER-Sandbox-linux-aarch64.tar.gz sandbox/SHA256SUMS.txt
 
       - name: Report preview publication status
         if: ${{ always() }}

@@ -478,7 +478,7 @@ public sealed partial class ServersWindow
         private readonly MenuFlyoutItem _containers = new() { Visibility = Visibility.Collapsed };
         // Servisler: next to Konteynerler in the card's menu, with the same gating.
         private readonly MenuFlyoutItem _services = new() { Visibility = Visibility.Collapsed };
-        // Test ortamları: after Konteynerler for agent devices that are Linux or report the sandbox service (DeviceSandboxes.ShowsFor).
+        // Test ortamları: after Konteynerler for agent devices that are Linux, Windows or macOS or report the sandbox service (DeviceSandboxes.ShowsFor).
         private readonly MenuFlyoutItem _sandboxes = new() { Visibility = Visibility.Collapsed };
         // Ağ ve güvenlik (read-only): next to Servisler, with the same gating.
         private readonly MenuFlyoutItem _network = new() { Visibility = Visibility.Collapsed };
@@ -583,7 +583,7 @@ public sealed partial class ServersWindow
             _sandboxes.Text = DeviceSandboxes.MenuText;
             _sandboxes.Click += (_, _) =>
             {
-                try { if (_id.Length > 0 && !_isSsh) DeviceSandboxesWindow.OpenFor(_id, _deviceName); }
+                try { if (_id.Length > 0 && !_isSsh) DeviceSandboxesWindow.OpenFor(_id, _deviceName, _platform); }
                 catch (Exception e) { App.LogCrash(e); }
             };
             menu.Items.Add(_sandboxes);
@@ -771,7 +771,7 @@ public sealed partial class ServersWindow
         {
             _id = item.Id;
             _deviceName = item.Name;
-            _platform = item.Platform;
+            _platform = item.Platform ?? device?.Platform;
             _name.Text = item.Name;
             var status = FleetView.StatusOf(item);
             var ssh = item.IsSsh;

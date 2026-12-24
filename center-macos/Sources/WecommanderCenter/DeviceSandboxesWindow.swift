@@ -18,7 +18,7 @@ enum DeviceSandboxesWindows {
     private static var delegates: [String: ServerWindowDelegate] = [:]
 
     @discardableResult
-    static func show(app: AppModel, deviceId: String, name: String) -> NSWindow {
+    static func show(app: AppModel, deviceId: String, name: String, platform: String? = nil) -> NSWindow {
         let key = deviceId.lowercased()
         if let window = windows[key] {
             models[key]?.start()
@@ -26,7 +26,7 @@ enum DeviceSandboxesWindows {
             NSApp.activate(ignoringOtherApps: true)
             return window
         }
-        let m = DeviceSandboxesModel(app: app, deviceId: deviceId, deviceName: name)
+        let m = DeviceSandboxesModel(app: app, deviceId: deviceId, deviceName: name, platform: platform)
         let hosting = NSHostingController(rootView: DeviceSandboxesView(model: m))
         let w = NSWindow(contentViewController: hosting)
         w.title = DeviceSandboxes.title(device: name)
@@ -58,6 +58,8 @@ enum DeviceSandboxesWindows {
 final class DeviceSandboxesModel: ObservableObject {
     let deviceId: String
     let deviceName: String
+    /// The platform the window was opened with; the device list's when not given.
+    private let openedPlatform: String?
 
     @Published private(set) var list: DeviceSandboxList?
     @Published private(set) var loading = false
@@ -76,10 +78,16 @@ final class DeviceSandboxesModel: ObservableObject {
     private var loop: Task<Void, Never>?
     private var lastLoad = Date.distantPast
 
-    init(app: AppModel, deviceId: String, deviceName: String) {
+    init(app: AppModel, deviceId: String, deviceName: String, platform: String? = nil) {
         self.app = app
         self.deviceId = deviceId
         self.deviceName = deviceName
+        self.openedPlatform = platform
+    }
+
+    /// The device's platform ("linux", "windows", "macos"), for the command that turns sandboxes on.
+    var platform: String? {
+        openedPlatform ?? app?.devices.first { $0.id.caseInsensitiveCompare(deviceId) == .orderedSame }?.platform
     }
 
     var role: String? { app?.me?.role }
@@ -323,7 +331,7 @@ struct DeviceSandboxesView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 520)
             HStack(spacing: 8) {
-                Text(DeviceSandboxes.enableCommand)
+                Text(DeviceSandboxes.enableCommand(platform: model.platform))
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
                     .lineLimit(1)
@@ -333,11 +341,13 @@ struct DeviceSandboxesView: View {
                     .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
                 Button(L.t("Kopyala")) {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(DeviceSandboxes.enableCommand, forType: .string)
+                    NSPasteboard.general.setString(DeviceSandboxes.enableCommand(platform: model.platform), forType: .string)
                 }
             }
             .frame(maxWidth: 620)
-            Text(DeviceSandboxes.platformsText).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(DeviceSandboxes.enableNote(platform: model.platform)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 520)
             Spacer()
         }
         .frame(maxWidth: .infinity)

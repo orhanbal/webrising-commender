@@ -1034,7 +1034,6 @@
  "İnternet: kapalı": "Internet: off",
  "İnternet: yalnızca paket kurulumu": "Internet: package installs only",
  "Şablon": "Template",
- "Şimdilik Linux (Ubuntu 24.04, Debian 12 ve üstü). Windows ve macOS sonra gelecek.": "Linux for now (Ubuntu 24.04, Debian 12 and later). Windows and macOS will come later.",
  "Bu boyut planınızın ortam başına disk sınırını aşıyor; daha küçük bir boyut seçin.": "This size exceeds your plan's disk limit per environment; choose a smaller size.",
  "Bu test ortamı bulunamadı; listeyi yenileyin.": "This test environment wasn't found; refresh the list.",
  "Test ortamları okunuyor…": "Reading test environments…",

@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useState} from "react";
-import {Plus,RefreshCw,ShieldCheck} from "../components/icons";
+import {Copy,Plus,RefreshCw,ShieldCheck} from "../components/icons";
 import {t as translate,useLocale} from "../i18n";
 import type {Account} from "../api";
 import {Alert,Button,Card,CardContent,Dialog,DialogContent,DialogDescription,DialogTitle,EmptyState,Input,Spinner} from "../components/ui";
@@ -27,7 +27,33 @@ export const sandboxAction=(id:string,sandboxId:string,op:"start"|"stop"|"reset"
 export const createSandbox=(id:string,body:{name:string;image:SandboxImage;storageRoot:string;size:"small"|"medium";network:"none"|"packages"})=>post(base(id),body);
 export const setAutonomy=(sandboxId:string,autonomy:"ask"|"inside_sandbox")=>call("/api/sandboxes/"+encodeURIComponent(sandboxId)+"/autonomy",{method:"PUT",body:JSON.stringify({autonomy})});
 
-export const ENABLE_COMMAND="sudo bash install-linux-sandbox.sh enable ./wecommander-sandboxd --install-podman";
+// Sandboxes run on Linux (rootless Podman), Windows (a dedicated WSL2 distro)
+// and macOS (a Lima VM). The owner turns them on with one command on that
+// machine; the agent never installs anything by itself.
+export type SandboxPlatform="linux"|"windows"|"macos";
+/** The agent's platform string as a sandbox platform ("darwin"/"mac…" read as macOS); null for any other. */
+export function sandboxPlatform(platform:string|null|undefined):SandboxPlatform|null{
+ const p=(platform||"").toLowerCase();
+ return /mac|darwin/.test(p)?"macos":p.includes("windows")?"windows":p.includes("linux")?"linux":null;
+}
+/** Test ortamları is offered for Linux, Windows and macOS devices and any device that reports the sandbox service. */
+export const sandboxesOffered=(platform:string|null|undefined,capabilities:readonly string[]|null|undefined)=>
+ (Array.isArray(capabilities)&&capabilities.includes("sandbox"))||sandboxPlatform(platform)!==null;
+export const ENABLE_COMMANDS:Record<SandboxPlatform,string>={
+ linux:"curl -fsSL https://wecommander.app/install/sandbox.sh | sudo bash",
+ macos:"curl -fsSL https://wecommander.app/install/sandbox-macos.sh | bash",
+ windows:"irm https://wecommander.app/install/sandbox.ps1 | iex",
+};
+/** What the machine's owner runs once on that machine (Linux's when the platform is not known). */
+export const enableCommand=(platform:string|null|undefined)=>ENABLE_COMMANDS[sandboxPlatform(platform)??"linux"];
+/** The short requirement note under the command. */
+export function enableNote(platform:string|null|undefined){
+ switch(sandboxPlatform(platform)){
+  case "windows":return translate("Komutu PowerShell'de, yönetici olarak değil kendi kullanıcınızla çalıştırın.")+" "+translate("Windows 10 (2004 veya sonrası) ya da Windows 11, WSL2 ve BIOS'ta sanallaştırma gerekir. Komut test ortamlarının duracağı diski sorar; WSL kurulu değilse nasıl kurulacağını söyler.");
+  case "macos":return translate("macOS 13 veya sonrası gerekir (Apple Silicon önerilir). Komut Homebrew ile Lima'yı kurar ve test ortamları için hafif bir Linux sanal makinesi oluşturur; Mac'inizdeki klasörler bu makineye bağlanmaz.");
+  default:return translate("Ubuntu 24.04, Debian 12 veya daha yenisi gerekir; test ortamları rootless Podman ile çalışır.");
+ }
+}
 
 export function imageText(image:string){switch(image){case "generic-debian":return translate("Genel (Debian)");case "node-lts":return "Node.js LTS";case "python":return "Python";case "rust":return "Rust";default:return image}}
 export function sandboxState(state:string):{tone:Tone;text:string}{
@@ -48,7 +74,7 @@ const gb=(mb:number)=>(mb/1024).toLocaleString(undefined,{maximumFractionDigits:
 
 type Pending={op:"start"|"stop"|"reset"|"delete";item:SandboxItem}|{op:"autonomy";item:SandboxItem}|{op:"create"};
 
-export function DeviceSandboxes({deviceId,deviceName,account}:{deviceId:string;deviceName:string;account:Account|null}){
+export function DeviceSandboxes({deviceId,deviceName,platform,account}:{deviceId:string;deviceName:string;platform?:string|null;account:Account|null}){
  useLocale();
  const isAdmin=roleAtLeast(account?.role,"admin")||account?.global===true;
  const isOperator=roleAtLeast(account?.role,"operator")||account?.global===true;
@@ -58,6 +84,8 @@ export function DeviceSandboxes({deviceId,deviceName,account}:{deviceId:string;d
  const [notice,setNotice]=useState("");
  const [pending,setPending]=useState<Pending|null>(null);
  const [busy,setBusy]=useState(false);
+ const [copied,setCopied]=useState(false);
+ const copyCommand=async()=>{try{await navigator.clipboard.writeText(enableCommand(platform));setCopied(true);setTimeout(()=>setCopied(false),2000)}catch{/* clipboard unavailable */}};
  const load=useCallback(async()=>{setLoading(true);setError("");try{setData(await getSandboxes(deviceId))}catch(e){setError(errorMessage(e))}finally{setLoading(false)}},[deviceId]);
  useEffect(()=>{setData(null);void load()},[load]);
  const items=data?.sandboxes??[];
@@ -93,8 +121,11 @@ export function DeviceSandboxes({deviceId,deviceName,account}:{deviceId:string;d
   {data&&!data.enabled&&<Card><CardContent className="py-8 text-center">
    <h3 className="text-base font-bold">{translate("Bu bilgisayarda test ortamları henüz açık değil")}</h3>
    <p className="text-sm muted mt-2 max-w-xl mx-auto">{translate("Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır. Açmak için bilgisayarın sahibi bir kez şu komutu çalıştırır:")}</p>
-   <code className="block text-left text-xs mt-4 mx-auto max-w-xl overflow-x-auto whitespace-nowrap rounded-lg bg-[var(--subtle-surface)] px-3 py-2 font-mono">{ENABLE_COMMAND}</code>
-   <p className="text-xs muted mt-3">{translate("Şimdilik Linux (Ubuntu 24.04, Debian 12 ve üstü). Windows ve macOS sonra gelecek.")}</p>
+   <div className="mt-4 mx-auto flex max-w-xl items-center gap-2">
+    <code className="block min-w-0 flex-1 text-left text-xs overflow-x-auto whitespace-nowrap rounded-lg bg-[var(--subtle-surface)] px-3 py-2 font-mono">{enableCommand(platform)}</code>
+    <Button size="sm" variant="outline" onClick={()=>void copyCommand()}><Copy className="size-4"/>{copied?translate("Kopyalandı"):translate("Kopyala")}</Button>
+   </div>
+   <p className="text-xs muted mt-3 max-w-xl mx-auto">{enableNote(platform)}</p>
   </CardContent></Card>}
   {data?.enabled&&<>
    {limits&&<div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--stroke)] bg-[var(--surface)] px-4 py-3">

@@ -1,4 +1,5 @@
 //! wecommander-sandboxd [--socket PATH] [--state-dir PATH] [--allow-uid UID]... [--podman PATH]
+//! wecommander-sandboxd bridge [--socket PATH] [--wait SECS]   (Windows/macOS: see bridge.rs)
 //!
 //! Runs as the dedicated sandbox user (wcsandbox), never as root. The agent
 //! talks to it over the socket; see docs/WECOMMANDER_SANDBOX_P0.md.
@@ -14,7 +15,28 @@ async fn main() -> anyhow::Result<()> {
     let mut state_dir = dirs_state();
     let mut allowed = Vec::new();
     let mut podman = "podman".to_string();
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("bridge") {
+        args.next();
+        let mut wait = std::time::Duration::from_secs(60);
+        while let Some(arg) = args.next() {
+            let value = args
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("{arg} needs a value"))?;
+            match arg.as_str() {
+                "--socket" => socket = PathBuf::from(value),
+                "--wait" => wait = std::time::Duration::from_secs(value.parse()?),
+                other => anyhow::bail!("unknown argument {other}"),
+            }
+        }
+        return wecommander_sandboxd::bridge::run(
+            &socket,
+            wait,
+            tokio::io::stdin(),
+            tokio::io::stdout(),
+        )
+        .await;
+    }
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()

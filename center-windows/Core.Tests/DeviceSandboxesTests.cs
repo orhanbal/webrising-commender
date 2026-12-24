@@ -101,21 +101,48 @@ public class DeviceSandboxesTests
     }
 
     [Fact]
-    public void ShownForLinuxOrTheSandboxCapability()
+    public void ShownForLinuxWindowsMacOrTheSandboxCapability()
     {
         static JsonElement Caps(string json) => JsonDocument.Parse(json).RootElement;
         Assert.True(DeviceSandboxes.ShowsFor("linux", null));
         Assert.True(DeviceSandboxes.ShowsFor("Linux x64", Caps("[]")));
         Assert.True(DeviceSandboxes.ShowsFor("windows", Caps("""["agent-root","sandbox"]""")));
-        Assert.False(DeviceSandboxes.ShowsFor("windows", Caps("""["agent-root"]""")));
-        Assert.False(DeviceSandboxes.ShowsFor("macos", Caps("""{"sandbox":true}""")));
+        Assert.True(DeviceSandboxes.ShowsFor("windows", Caps("""["agent-root"]""")));
+        Assert.True(DeviceSandboxes.ShowsFor("macos", Caps("""{"sandbox":true}""")));
+        Assert.True(DeviceSandboxes.ShowsFor("darwin", null));
+        Assert.False(DeviceSandboxes.ShowsFor("android", null));
+        Assert.False(DeviceSandboxes.ShowsFor("", Caps("[]")));
+        Assert.True(DeviceSandboxes.ShowsFor("android", Caps("""["sandbox"]""")));
         Assert.False(DeviceSandboxes.ShowsFor(null, null));
 
         // The device list keeps the capabilities as sent.
-        var device = JsonSerializer.Deserialize<Device>("""{"id":"d","name":"n","platform":"windows","capabilities":["sandbox"]}""")!;
+        var device = JsonSerializer.Deserialize<Device>("""{"id":"d","name":"n","platform":"freebsd","capabilities":["sandbox"]}""")!;
         Assert.True(DeviceSandboxes.ShowsFor(device.Platform, device.Capabilities));
-        var old = JsonSerializer.Deserialize<Device>("""{"id":"d","name":"n","platform":"windows"}""")!;
+        var old = JsonSerializer.Deserialize<Device>("""{"id":"d","name":"n","platform":"freebsd"}""")!;
         Assert.False(DeviceSandboxes.ShowsFor(old.Platform, old.Capabilities));
+    }
+
+    [Fact]
+    public void PlatformAndTheEnableCommand()
+    {
+        Assert.Equal(DeviceSandboxes.SandboxPlatform.Linux, DeviceSandboxes.PlatformOf("linux"));
+        Assert.Equal(DeviceSandboxes.SandboxPlatform.Windows, DeviceSandboxes.PlatformOf("Windows"));
+        Assert.Equal(DeviceSandboxes.SandboxPlatform.MacOS, DeviceSandboxes.PlatformOf("macos"));
+        Assert.Equal(DeviceSandboxes.SandboxPlatform.MacOS, DeviceSandboxes.PlatformOf("darwin"));
+        Assert.Equal(DeviceSandboxes.SandboxPlatform.MacOS, DeviceSandboxes.PlatformOf("Mac OS X"));
+        Assert.Null(DeviceSandboxes.PlatformOf("android"));
+        Assert.Null(DeviceSandboxes.PlatformOf(null));
+
+        Assert.Equal("curl -fsSL https://wecommander.app/install/sandbox.sh | sudo bash", DeviceSandboxes.EnableCommand("linux"));
+        Assert.Equal("curl -fsSL https://wecommander.app/install/sandbox-macos.sh | bash", DeviceSandboxes.EnableCommand("macos"));
+        Assert.Equal("curl -fsSL https://wecommander.app/install/sandbox-macos.sh | bash", DeviceSandboxes.EnableCommand("darwin"));
+        Assert.Equal("irm https://wecommander.app/install/sandbox.ps1 | iex", DeviceSandboxes.EnableCommand("windows"));
+        // A device with the capability but an unknown platform gets Linux's.
+        Assert.Equal("curl -fsSL https://wecommander.app/install/sandbox.sh | sudo bash", DeviceSandboxes.EnableCommand(null));
+
+        Assert.Contains(L.T("Windows 10 (2004 veya sonrası) ya da Windows 11, WSL2 ve BIOS'ta sanallaştırma gerekir. Komut test ortamlarının duracağı diski sorar; WSL kurulu değilse nasıl kurulacağını söyler."), DeviceSandboxes.EnableNote("windows"));
+        Assert.Equal(L.T("macOS 13 veya sonrası gerekir (Apple Silicon önerilir). Komut Homebrew ile Lima'yı kurar ve test ortamları için hafif bir Linux sanal makinesi oluşturur; Mac'inizdeki klasörler bu makineye bağlanmaz."), DeviceSandboxes.EnableNote("macos"));
+        Assert.Equal(L.T("Ubuntu 24.04, Debian 12 veya daha yenisi gerekir; test ortamları rootless Podman ile çalışır."), DeviceSandboxes.EnableNote("linux"));
     }
 
     [Fact]
@@ -227,7 +254,6 @@ public class DeviceSandboxesTests
         Assert.Equal(1, new SandboxQuota(0, 10, 0).Fraction);
         Assert.Equal("Test ortamları — web-01", DeviceSandboxes.Title("web-01"));
         Assert.Equal("/srv · 120 GB boş", DeviceSandboxes.StorageText(new SandboxStorage("/srv", "ext4", 0, 128849018880, true, null)));
-        Assert.Equal("sudo bash install-linux-sandbox.sh enable ./wecommander-sandboxd --install-podman", DeviceSandboxes.EnableCommand);
     }
 
     [Fact]
@@ -356,9 +382,13 @@ public class DeviceSandboxesTests
         var sandbox = JsonDocument.Parse("[\"sandbox\"]").RootElement;
         Assert.Equal(DeviceSandboxes.PageState.Ready, DeviceSandboxes.PageStateFor("linux", null, online: true));
         Assert.Equal(DeviceSandboxes.PageState.Offline, DeviceSandboxes.PageStateFor("linux", null, online: false));
-        Assert.Equal(DeviceSandboxes.PageState.NotSupported, DeviceSandboxes.PageStateFor("windows", null, online: true));
-        Assert.Equal(DeviceSandboxes.PageState.NotSupported, DeviceSandboxes.PageStateFor("macos", null, online: true));
-        Assert.Equal(DeviceSandboxes.PageState.Ready, DeviceSandboxes.PageStateFor("windows", sandbox, online: true));
+        Assert.Equal(DeviceSandboxes.PageState.Ready, DeviceSandboxes.PageStateFor("windows", null, online: true));
+        Assert.Equal(DeviceSandboxes.PageState.Ready, DeviceSandboxes.PageStateFor("macos", null, online: true));
+        Assert.Equal(DeviceSandboxes.PageState.Offline, DeviceSandboxes.PageStateFor("windows", null, online: false));
+        Assert.Equal(DeviceSandboxes.PageState.NotSupported, DeviceSandboxes.PageStateFor("android", null, online: true));
+        Assert.Equal(DeviceSandboxes.PageState.NotSupported, DeviceSandboxes.PageStateFor(null, null, online: true));
+        Assert.Equal(DeviceSandboxes.PageState.Ready, DeviceSandboxes.PageStateFor("android", sandbox, online: true));
+        Assert.Equal(L.T("Test ortamları bu cihaz türünde desteklenmiyor."), DeviceSandboxes.PageNotSupported);
         // Ready devices sort first on the page.
         Assert.True(DeviceSandboxes.PageState.Ready < DeviceSandboxes.PageState.Offline);
         Assert.True(DeviceSandboxes.PageState.Offline < DeviceSandboxes.PageState.NotSupported);

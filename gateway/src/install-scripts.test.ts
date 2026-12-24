@@ -32,6 +32,9 @@ test("served platform installers are identical to scripts/", async () => {
     ["/install/agent.ps1", "scripts/install-windows-online.ps1"],
     ["/install/center.ps1", "scripts/install-center-windows-online.ps1"],
     ["/install/center.sh", "scripts/install-center-macos-online.sh"],
+    ["/install/sandbox.sh", "scripts/install-sandbox-linux-online.sh"],
+    ["/install/sandbox-macos.sh", "scripts/install-sandbox-macos-online.sh"],
+    ["/install/sandbox.ps1", "scripts/install-sandbox-windows-online.ps1"],
   ] as const) {
     const served = await installRoute(route, "https://wecommander.app");
     assert.ok(Buffer.isBuffer(served), route);

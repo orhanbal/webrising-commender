@@ -276,3 +276,21 @@ Bu tahminler kabaca; P1 bitince yeniden değerlendirilir.
   - `crates/wc-server/src/{docker,containers}.rs`.
 - **Kurulum:** `scripts/install-linux.sh:100-107`.
 - **Belgeler:** `docs/OPERATION_STATE_MACHINE.md`, `docs/REMEDIATION.md`, `docs/HYBRID_ACCESS.md`, `docs/SECURITY.md`.
+
+## 11. P3 (Windows) ve P4 (macOS) uygulaması
+
+- **Ortak çekirdek:** Her iki platformda da test ortamları, Linux'takiyle aynı `wecommander-sandboxd` ve rootless Podman ile küçük bir Linux makinesinde çalışır. Kurulum, Linux kurulum betiğini (`install-linux-sandbox.sh`) o makinenin içinde çalıştırır. Ajan hesabı orada `wcagent`'tır.
+- **Köprü:** Windows ve macOS ajanı her işlem için makinenin içinde `wecommander-sandboxd bridge` çalıştırır (`wcagent` olarak). Köprü tek isteği servisin soketine iletir. Servis çağıranın uid'ini Linux'taki gibi `SO_PEERCRED` ile denetler. Makine açılıyorsa köprü soketi 60 saniye bekler.
+- **Windows (P3):** Kullanıcının seçtiği diskte `WECOMMANDER-Sandbox` WSL2 dağıtımı (Ubuntu 24.04 rootfs, Canonical SHA256SUMS ile doğrulanır).
+  - `/etc/wsl.conf`: systemd açık, Windows sürücüleri bağlanmaz (`automount` kapalı), Windows programları çalıştırılamaz (`interop` kapalı).
+  - WSL, son `wsl.exe` bitince dağıtımı durdurur. Ajan bu yüzden bir `flock`'lu `sleep` ile dağıtımı açık tutar.
+  - cgroup v2 yoksa betik, onay alarak `.wslconfig`'e `kernelCommandLine = cgroup_no_v1=all` ekler.
+  - Kurulum: `irm https://wecommander.app/install/sandbox.ps1 | iex`.
+- **macOS (P4):** Lima ile Apple Virtualization (vz) üzerinde `wecommander-sandbox` VM'i.
+  - Mac klasörü bağlanmaz (`mounts: []`), hiçbir port Mac'e yönlendirilmez, containerd kapalıdır.
+  - Durmuş VM'i ajan ilk test ortamı işleminde başlatır.
+  - Kurulum: `curl -fsSL https://wecommander.app/install/sandbox-macos.sh | bash`. Lima yoksa Homebrew ile kurulur.
+- **Linux:** `curl -fsSL https://wecommander.app/install/sandbox.sh | sudo bash`.
+- **Kit:** `sandbox-latest` sürümündeki `WECOMMANDER-Sandbox-linux-{x86_64,aarch64}.tar.gz`. platform-distribution her main sürümünde yeniler; betikler SHA256SUMS.txt ile doğrular.
+- **Kapatma:** `disable`, makineyi diskte tutar. Windows'ta `%LOCALAPPDATA%\WECOMMANDER\sandbox-disabled`, macOS'ta `~/Library/Application Support/WECOMMANDER/sandbox-disabled` işaretini bırakır. Ajan bu işaret varken test ortamlarını kapalı sayar ve makineyi başlatmaz. `purge` makineyi ve tüm test ortamlarını siler.
+- **Yetenek:** Ajan `sandbox` yeteneğini Windows'ta dağıtım, macOS'ta VM varsa bildirir (makineyi açmadan). Kurulum ya da kapatma sonrası değişikliği en geç iki dakikada fark eder ve yeniden bağlanır.
