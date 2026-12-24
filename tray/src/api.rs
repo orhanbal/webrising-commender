@@ -665,6 +665,34 @@ pub fn summary(action: &Value) -> String {
     String::new()
 }
 
+/// A pre-sign-in presence report from the WECOMMANDER helper (Windows).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Presence {
+    /// When the gateway received the report (RFC 3339).
+    pub at: Option<String>,
+    /// When the computer started (RFC 3339).
+    pub booted_at: Option<String>,
+    pub metrics: Option<PresenceMetrics>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PresenceMetrics {
+    pub cpu_percent: Option<f64>,
+    pub mem_used_bytes: Option<f64>,
+    pub mem_total_bytes: Option<f64>,
+    pub disks: Vec<PresenceDisk>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PresenceDisk {
+    pub mount: String,
+    pub used_bytes: f64,
+    pub total_bytes: f64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -851,32 +879,4 @@ mod tests {
         assert_eq!(feed.items[0].id, "123");
         assert_eq!(feed.items[0].device_id, None);
     }
-}
-
-/// A pre-sign-in presence report from the WECOMMANDER helper (Windows).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Presence {
-    /// When the gateway received the report (RFC 3339).
-    pub at: Option<String>,
-    /// When the computer started (RFC 3339).
-    pub booted_at: Option<String>,
-    pub metrics: Option<PresenceMetrics>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct PresenceMetrics {
-    pub cpu_percent: Option<f64>,
-    pub mem_used_bytes: Option<f64>,
-    pub mem_total_bytes: Option<f64>,
-    pub disks: Vec<PresenceDisk>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct PresenceDisk {
-    pub mount: String,
-    pub used_bytes: f64,
-    pub total_bytes: f64,
 }
