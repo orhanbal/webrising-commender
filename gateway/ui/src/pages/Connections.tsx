@@ -1,4 +1,5 @@
 import {useEffect,useState} from "react";
+import {askConfirm} from "../components/confirm";
 import {t as translate,useLocale} from "../i18n";
 import {Plug,ShieldCheck,Trash2} from "../components/icons";
 import {Button,Card,CardContent,CardDescription,CardHeader,CardTitle,Input} from "../components/ui";
@@ -47,7 +48,7 @@ export function ConnectionsPage({nav,account,checking,theme,toggle,logout}:{nav:
   void setProfile(c.id,profile);
  };
  const revoke=async(c:Connection)=>{
-  if(!window.confirm(translate("Bu bağlantı kesilsin mi? Uygulama yeniden bağlanana kadar hiçbir araç çalıştıramaz.")))return;
+  if(!await askConfirm(translate("Bu bağlantı kesilsin mi? Uygulama yeniden bağlanana kadar hiçbir araç çalıştıramaz.")))return;
   setBusy(c.id);setError("");setNotice("");
   try{await api(`/api/connections/${c.id}/revoke`,{method:"POST",body:"{}"});setNotice(translate("Bağlantı kesildi."));await load()}
   catch(e){setError(e instanceof Error?e.message:String(e))}

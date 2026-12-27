@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useState} from "react";
+import {askConfirm} from "../components/confirm";
 import { t as translate,useLocale } from "../i18n";
 import {ArrowRight,Check,Clock3,Copy,Info,Monitor,MoreHorizontal,Plus,RefreshCw,Search,Server,ShieldCheck,Wifi,WifiOff,Trash2} from "../components/icons";
 import {api,type Account} from "../api";
@@ -77,21 +78,21 @@ export function DevicesPage({nav,account,checking,theme,toggle,logout}:{nav:Nav;
   finally{setBusy(false)}
  }
  async function disconnect(device:ManagedDevice){
-  if(!canOperator||!confirm(device.name+translate(" cihazının bağlantısı kesilsin mi?")))return;
+  if(!canOperator||!await askConfirm(device.name+translate(" cihazının bağlantısı kesilsin mi?")))return;
   setBusy(true);setError("");
   try{await api("/api/devices/"+encodeURIComponent(device.id)+"/disconnect",{method:"POST",body:"{}"});setInfo("Cihazın bağlantısı kesildi.");await load()}
   catch(e){setError(e instanceof Error?e.message:translate("Bağlantı kesilemedi."))}
   finally{setBusy(false)}
  }
  async function remove(device:ManagedDevice){
-  if(!canAdmin||!device.revoked_at||!confirm(device.name+translate(" kalıcı olarak silinsin mi? Denetim kaydı korunur.")))return;
+  if(!canAdmin||!device.revoked_at||!await askConfirm(device.name+translate(" kalıcı olarak silinsin mi? Denetim kaydı korunur.")))return;
   setBusy(true);setError("");
   try{await api("/api/devices/"+encodeURIComponent(device.id),{method:"DELETE"});setInfo(translate("Cihaz silindi."));await load()}
   catch(e){setError(e instanceof Error?e.message:translate("Silme işlemi başarısız."))}
   finally{setBusy(false)}
  }
  async function revoke(device:ManagedDevice){
-  if(!canAdmin||!confirm(device.name+translate(" kaydı kalıcı olarak iptal edilsin mi? Agent bağlantısı durdurulur.")))return;
+  if(!canAdmin||!await askConfirm(device.name+translate(" kaydı kalıcı olarak iptal edilsin mi? Agent bağlantısı durdurulur.")))return;
   setBusy(true);setError("");
   try{await api("/api/devices/"+encodeURIComponent(device.id)+"/revoke",{method:"POST",body:"{}"});setInfo("Cihaz yetkisi iptal edildi.");await load()}
   catch(e){setError(e instanceof Error?e.message:translate("İptal işlemi başarısız."))}

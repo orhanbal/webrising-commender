@@ -72,6 +72,7 @@ const AlertsPage=lazy(()=>pages.Alerts().then(m=>({default:m.AlertsPage})));
 const EndpointsPage=lazy(()=>pages.Endpoints().then(m=>({default:m.EndpointsPage})));
 const monitoringRoutes=["/monitoring","/alerts","/endpoints"];
 import { LanguageSwitcher,useLocale,t as translate } from "./i18n";
+import { ConfirmHost } from "./components/confirm";
 
 export type Nav=(path:string)=>void;
 export type Theme="light"|"dark";
@@ -163,6 +164,7 @@ export default function App(){
  {path==="/endpoints"&&<EndpointsPage nav={navigate} account={account} checking={checking} theme={theme} toggle={toggle} logout={logout}/>}
 
   {account&&["/dashboard","/account","/billing","/devices","/terminal","/files","/tasks","/scheduled-tasks","/mcp","/usage","/approvals","/team","/audit","/download","/partner","/connections",...opsRoutes,...monitoringRoutes].includes(path)&&<InAppMessages/>}
+  <ConfirmHost/>
   {contentPaths.includes(path)&&<ContentPage path={path} nav={navigate}/>}
   {path==="/unsubscribe"&&<UnsubscribePage/>}
   {path==="/changelog"&&<ChangelogPage/>}
