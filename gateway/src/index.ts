@@ -102,7 +102,7 @@ import { deviceApprovalKeyForAgent, issueApproval, randomToken, redact, redactSe
 import { runMail, ScheduledTaskStore } from "./scheduled-tasks.js";
 import { ScheduledTaskRunner } from "./scheduled-task-runner.js";
 import { handleScheduledTasks, type ScheduledTasksContext } from "./scheduled-tasks-api.js";
-import { listSandboxRecords, matchSandboxRoute, recordSandboxResult, SANDBOX_CAPABILITY, sandboxPrecheck, sandboxRouteAction, sandboxRouteRole, setSandboxAutonomy, withAutonomy } from "./sandboxes.js";
+import { listSandboxRecords, matchSandboxInstallRoute, matchSandboxRoute, sandboxInstallAction, sandboxInstallPlatform, sandboxInstallProgress, recordSandboxResult, SANDBOX_CAPABILITY, sandboxPrecheck, sandboxRouteAction, sandboxRouteRole, setSandboxAutonomy, withAutonomy } from "./sandboxes.js";
 import { pgAlertStore, pgSamplerLock, startAlertSampler } from "./alert-sampler.js";
 import { notifyAlertChanges, notifyMax } from "./alert-notify.js";
 import {
@@ -5312,6 +5312,45 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const detail = redact(error instanceof Error ? error.message : error);
         if (step.audit) await auditControl(principal!, deviceId, step.audit, "high", "error", `${step.label}: ${detail}`);
         return void json(res, 422, { ok: false, error: detail, ...operationFields(error) });
+      }
+    }
+
+    // "Bu cihazda kur" (sandboxes.ts): an admin's click starts the fixed
+    // sandbox installer on a Windows or macOS device as a background task
+    // and is the approval of that one task; the apps then poll its state.
+    const sandboxInstall = matchSandboxInstallRoute(req.method ?? "", url.pathname);
+    if (sandboxInstall) {
+      if (!requireRole(principal!, "admin", res)) return;
+      const { deviceId, taskId } = sandboxInstall;
+      const found = await db.query<{ platform: string | null; capabilities: unknown }>(
+        "select platform,capabilities from devices where id=$1 and organization_id=$2 and revoked_at is null", [deviceId, principal!.organizationId]);
+      if (!found.rowCount) return void json(res, 404, { error: "device_not_found" });
+      if (!(await deviceRouter.isOnline(deviceId))) return void json(res, 409, { error: "device_offline" });
+      const context = { organizationId: principal!.organizationId, actor: principal!.actor };
+      if (taskId) {
+        try {
+          const data = await deviceRouter.request(deviceId, { kind: "task_status", taskId }, undefined,
+            undefined, undefined, undefined, undefined, context);
+          const progress = sandboxInstallProgress(data);
+          return void json(res, 200, { ...progress, output: redactSecrets(progress.output),
+            enabled: hasCapability(found.rows[0]!.capabilities, SANDBOX_CAPABILITY) });
+        } catch (error) {
+          return void json(res, 422, { error: redact(error instanceof Error ? error.message : error) });
+        }
+      }
+      const platform = sandboxInstallPlatform(found.rows[0]!.platform);
+      if (!platform) return void json(res, 409, { error: "install_not_supported" });
+      if (hasCapability(found.rows[0]!.capabilities, SANDBOX_CAPABILITY)) return void json(res, 409, { error: "already_enabled" });
+      const action = sandboxInstallAction(platform, publicBaseUrl);
+      try {
+        const data = await deviceRouter.request(deviceId, action, issueApproval(deviceId, action, 60).token,
+          undefined, undefined, undefined, undefined, context) as { taskId?: string };
+        await auditControl(principal!, deviceId, "sandbox.install", "high", "success", platform);
+        return void json(res, 202, { taskId: data?.taskId, startedAt: new Date().toISOString() });
+      } catch (error) {
+        const detail = redact(error instanceof Error ? error.message : error);
+        await auditControl(principal!, deviceId, "sandbox.install", "high", "error", `${platform}: ${detail}`);
+        return void json(res, 422, { error: detail });
       }
     }
 

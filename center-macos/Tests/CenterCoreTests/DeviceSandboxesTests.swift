@@ -365,4 +365,152 @@ final class DeviceSandboxesTests: XCTestCase {
         XCTAssertEqual(DeviceSandboxes.originText(s, now: now), "Oluşturan: Bir ekip üyesi · 3 gün önce")
         XCTAssertNil(DeviceSandboxes.originText(DeviceSandbox(id: "y", name: "y", image: "rust", state: "ready")))
     }
+
+    // MARK: the one-click install
+
+    private let taskId = "7C9E6679-7425-40DE-944B-E07FC1F90AE7"
+
+    func testInstallIsOfferedOnWindowsAndMacToAdminsWhileOff() {
+        let off = DeviceSandboxList(enabled: false)
+        let on = DeviceSandboxList(enabled: true)
+        XCTAssertTrue(DeviceSandboxes.canInstall(platform: "windows"))
+        XCTAssertTrue(DeviceSandboxes.canInstall(platform: "macos"))
+        XCTAssertTrue(DeviceSandboxes.canInstall(platform: "darwin"))
+        XCTAssertFalse(DeviceSandboxes.canInstall(platform: "linux"))
+        XCTAssertFalse(DeviceSandboxes.canInstall(platform: nil))
+        XCTAssertTrue(DeviceSandboxes.showsInstall(off, platform: "windows", role: "admin", online: true))
+        XCTAssertTrue(DeviceSandboxes.showsInstall(off, platform: "macos", role: "owner", online: nil))
+        XCTAssertTrue(DeviceSandboxes.showsInstall(off, platform: "macos", role: nil, online: true), "an unknown role is let through")
+        XCTAssertFalse(DeviceSandboxes.showsInstall(off, platform: "windows", role: "admin", online: false))
+        XCTAssertFalse(DeviceSandboxes.showsInstall(off, platform: "windows", role: "operator", online: true))
+        XCTAssertFalse(DeviceSandboxes.showsInstall(off, platform: "linux", role: "admin", online: true))
+        XCTAssertFalse(DeviceSandboxes.showsInstall(on, platform: "windows", role: "admin", online: true))
+    }
+
+    func testInstallPathsAndReplies() throws {
+        XCTAssertEqual(DeviceSandboxes.installPath(deviceId: deviceId), base + "/install")
+        XCTAssertEqual(DeviceSandboxes.installStatusPath(deviceId: deviceId, taskId: taskId),
+                       base + "/install/7c9e6679-7425-40de-944b-e07fc1f90ae7")
+        XCTAssertNil(DeviceSandboxes.installPath(deviceId: "x"))
+        XCTAssertNil(DeviceSandboxes.installStatusPath(deviceId: deviceId, taskId: "../x"))
+
+        let start = try DeviceSandboxes.parseInstallStart(Data(#"{"taskId":"abc","startedAt":"2026-12-27T10:00:00.000Z"}"#.utf8))
+        XCTAssertEqual(start.taskId, "abc")
+        XCTAssertEqual(start.startedAt, GatewayDates.parse("2026-12-27T10:00:00.000Z"))
+        XCTAssertThrowsError(try DeviceSandboxes.parseInstallStart(Data(#"{"startedAt":"x"}"#.utf8)))
+
+        let running = try DeviceSandboxes.parseInstallStatus(Data(#"{"state":"running","output":"  a\nb","enabled":false}"#.utf8))
+        XCTAssertTrue(running.running)
+        XCTAssertNil(running.exitCode)
+        XCTAssertEqual(running.output, "  a\nb", "the output is kept as sent")
+        let failed = try DeviceSandboxes.parseInstallStatus(Data(#"{"state":"FAILED","exitCode":3,"output":"x","error":" boom ","enabled":false}"#.utf8))
+        XCTAssertTrue(failed.failed)
+        XCTAssertEqual(failed.exitCode, 3)
+        XCTAssertEqual(failed.error, "boom")
+        let done = try DeviceSandboxes.parseInstallStatus(Data(#"{"state":"succeeded","exitCode":0,"output":"","enabled":true}"#.utf8))
+        XCTAssertTrue(done.succeeded)
+        XCTAssertTrue(done.enabled)
+        XCTAssertEqual(try DeviceSandboxes.parseInstallStatus(Data(#"{"state":"running"}"#.utf8)).output, "")
+        XCTAssertTrue(try DeviceSandboxes.parseInstallStatus(Data(#"{"state":"queued"}"#.utf8)).running)
+        XCTAssertThrowsError(try DeviceSandboxes.parseInstallStatus(Data(#"{"output":"x"}"#.utf8)))
+    }
+
+    func testInstallTextsTailAndWsl() {
+        XCTAssertEqual(DeviceSandboxes.installRunningText(elapsed: 59), "Kuruluyor… 0 dk")
+        XCTAssertEqual(DeviceSandboxes.installRunningText(elapsed: 200), "Kuruluyor… 3 dk")
+        XCTAssertEqual(DeviceSandboxes.installRunningText(elapsed: -120), "Kuruluyor… 0 dk")
+        XCTAssertTrue(DeviceSandboxes.installConfirmText(platform: "windows").contains("WSL2"))
+        XCTAssertTrue(DeviceSandboxes.installConfirmText(platform: "macos").contains("Lima"))
+
+        let lines = (1...20).map { "line \($0)" }.joined(separator: "\r\n") + "\r\n\r\n"
+        let tail = DeviceSandboxes.outputTail(lines)
+        XCTAssertEqual(tail.components(separatedBy: "\n").count, 15)
+        XCTAssertTrue(tail.hasPrefix("line 6\n"))
+        XCTAssertTrue(tail.hasSuffix("line 20"))
+        XCTAssertEqual(DeviceSandboxes.outputTail("only\n"), "only")
+        XCTAssertEqual(DeviceSandboxes.outputTail("\n\n"), "")
+        XCTAssertEqual(DeviceSandboxes.outputTail(nil), "")
+        XCTAssertEqual(DeviceSandboxes.outputTail("a\rb\rc", lines: 2), "b\nc")
+
+        XCTAssertTrue(DeviceSandboxes.isWslMissing(output: "ERROR wsl_missing: WSL is not installed"))
+        XCTAssertTrue(DeviceSandboxes.isWslMissing(output: "", error: "wsl_missing"))
+        XCTAssertFalse(DeviceSandboxes.isWslMissing(output: "wsl ok"))
+
+        XCTAssertTrue(DeviceSandboxes.isTaskLost(GatewayError(.http, 422, "task not found", "x")))
+        XCTAssertTrue(DeviceSandboxes.isTaskLost(GatewayError(.http, 422, "", "x", serverMessage: "Task not found")))
+        XCTAssertFalse(DeviceSandboxes.isTaskLost(GatewayError(.http, 422, "podman failed", "x")))
+        XCTAssertFalse(DeviceSandboxes.isTaskLost(GatewayError(.http, 409, "task not found", "x")))
+        XCTAssertTrue(DeviceSandboxes.installReadIsFinal(GatewayError(.http, 403, "forbidden", "x")))
+        XCTAssertFalse(DeviceSandboxes.installReadIsFinal(GatewayError(.http, 409, "device_offline", "x")))
+        XCTAssertFalse(DeviceSandboxes.installReadIsFinal(GatewayError(.http, 502, "", "x")))
+        XCTAssertFalse(DeviceSandboxes.installReadIsFinal(GatewayError(.network, 0, "timeout", "x")))
+
+        XCTAssertEqual(DeviceSandboxes.error(GatewayError(.http, 409, "already_enabled", "x")), "Test ortamları bu cihazda zaten açık.")
+        XCTAssertEqual(DeviceSandboxes.error(GatewayError(.http, 409, "install_not_supported", "x")),
+                       "Bu cihazda tek tıkla kurulum yapılamıyor; komutu cihazda kendiniz çalıştırın.")
+    }
+
+    func testInstallTaskFollowsItsStatus() {
+        let started = Date(timeIntervalSince1970: 1_800_000_000)
+        var task = DeviceSandboxInstallTask(taskId: taskId, startedAt: started)
+        XCTAssertEqual(task.phase, .running)
+        XCTAssertEqual(task.runningText(now: started.addingTimeInterval(12.5 * 60)), "Kuruluyor… 12 dk")
+        task.update(DeviceSandboxInstallStatus(state: "running", output: "x"))
+        XCTAssertEqual(task.phase, .running)
+        task.update(DeviceSandboxInstallStatus(state: "succeeded", exitCode: 0, output: "ok", enabled: true))
+        XCTAssertEqual(task.phase, .succeeded)
+
+        var failed = DeviceSandboxInstallTask(taskId: taskId, startedAt: started)
+        failed.update(DeviceSandboxInstallStatus(state: "failed", exitCode: 1, output: "a\nwsl_missing\n", error: "exit 1"))
+        XCTAssertEqual(failed.phase, .failed)
+        XCTAssertEqual(failed.headline, "Kurulum tamamlanamadı.")
+        XCTAssertEqual(failed.tail, "a\nwsl_missing")
+        XCTAssertEqual(failed.error, "exit 1")
+        XCTAssertTrue(failed.wslMissing)
+
+        var lost = DeviceSandboxInstallTask(taskId: taskId, startedAt: started)
+        lost.update(DeviceSandboxInstallStatus(state: "running", output: "wsl_missing"))
+        lost.fail(DeviceSandboxes.installTaskLostText)
+        XCTAssertEqual(lost.phase, .failed)
+        XCTAssertEqual(lost.headline, "Kurulum görevi bulunamadı (ajan yeniden başlamış olabilir). Tekrar deneyin.")
+        XCTAssertEqual(lost.tail, "")
+        XCTAssertNil(lost.error)
+        XCTAssertFalse(lost.wslMissing)
+    }
+
+    func testInstallOverTheGateway() async throws {
+        let fake = FakeTransport { r in
+            r.httpMethod == "POST"
+                ? (202, #"{"taskId":"7c9e6679-7425-40de-944b-e07fc1f90ae7","startedAt":"2026-12-27T10:00:00Z"}"#)
+                : (200, #"{"state":"failed","exitCode":2,"output":"wsl_missing","error":"WSL missing","enabled":false}"#)
+        }
+        let client = GatewayClient(baseURL: "https://wecommander.app", transport: fake)
+        let start = try await client.startSandboxInstall(token: "tok", deviceId: deviceId)
+        XCTAssertEqual(start.taskId, "7c9e6679-7425-40de-944b-e07fc1f90ae7")
+        let status = try await client.sandboxInstallStatus(token: "tok", deviceId: deviceId, taskId: start.taskId)
+        XCTAssertTrue(status.failed)
+        XCTAssertTrue(DeviceSandboxes.isWslMissing(output: status.output, error: status.error))
+        XCTAssertEqual(fake.calls[0].method, "POST")
+        XCTAssertEqual(fake.calls[0].path, base + "/install")
+        XCTAssertEqual(fake.calls[0].body?.count, 0)
+        XCTAssertEqual(fake.calls[1].method, "GET")
+        XCTAssertEqual(fake.calls[1].path, base + "/install/7c9e6679-7425-40de-944b-e07fc1f90ae7")
+
+        let refusing = FakeTransport { r in
+            r.httpMethod == "POST" ? (409, #"{"error":"already_enabled"}"#) : (422, #"{"error":"task not found"}"#)
+        }
+        let c2 = GatewayClient(baseURL: "https://wecommander.app", transport: refusing)
+        do {
+            _ = try await c2.startSandboxInstall(token: "tok", deviceId: deviceId)
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual((error as? GatewayError)?.code, "already_enabled")
+        }
+        do {
+            _ = try await c2.sandboxInstallStatus(token: "tok", deviceId: deviceId, taskId: taskId)
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertTrue(DeviceSandboxes.isTaskLost(error))
+        }
+    }
 }

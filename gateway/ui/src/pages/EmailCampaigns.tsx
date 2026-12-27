@@ -1,4 +1,5 @@
 import {useEffect,useState} from "react";
+import {askConfirm} from "../components/confirm";
 import {api} from "../api";
 import {useLocale} from "../i18n";
 import {Pill,When,fieldClass,smallButton} from "./ConsoleParts";
@@ -65,7 +66,7 @@ export function EmailCampaigns(){
   const r=await api<{queued:number;remaining:number}>("/api/console/marketing/emails/send",{method:"POST",body:JSON.stringify({id:sending.id,currentPassword:password})});
   setSending(null);setPassword("");setMessage(t.sentDone(r.queued,r.remaining));await load();
  });
- const remove=(id:string)=>{if(confirm(t.confirmDel))void act(async()=>{await api("/api/console/marketing/emails/delete",{method:"POST",body:JSON.stringify({id})});await load()})};
+ const remove=async(id:string)=>{if(await askConfirm(t.confirmDel))void act(async()=>{await api("/api/console/marketing/emails/delete",{method:"POST",body:JSON.stringify({id})});await load()})};
  const edit=(e:Email)=>setDraft({id:e.id,subject:e.subject,body:e.body,plans:(e.audience.plans??[]).join(", "),minDays:e.audience.minDays==null?"":String(e.audience.minDays),maxDays:e.audience.maxDays==null?"":String(e.audience.maxDays)});
  const field=(label:string,node:React.ReactNode,help?:string)=><label className="block"><span className="block text-sm font-semibold mb-1.5">{label}</span>{node}{help&&<span className="muted text-xs mt-1 block">{help}</span>}</label>;
 

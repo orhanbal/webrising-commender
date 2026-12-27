@@ -126,6 +126,8 @@ test("summaries never carry a command body or terminal input; results are masked
   assert.ok(!ops.operationSummary({ kind: "terminal_input", sessionId: "s1", dataBase64: "cGFzc3dvcmQ9aHVudGVyMgo=" } as any).includes("cGFz"));
   assert.equal(ops.operationSummary({ kind: "process_kill", pid: 42 } as any), "process_kill: pid 42");
   assert.deepEqual(ops.storedResult({ stdout: "password=hunter2 ok" }), { stdout: "password=[REDACTED] ok" });
+  // wsl.exe prints UTF-16: its NULs would make PostgreSQL refuse the row.
+  assert.deepEqual(ops.storedResult({ stdout: "W\u0000S\u0000L\u0000" }), { stdout: "WSL" });
   const big = ops.storedResult({ stdout: "x".repeat(70_000) }) as { truncated: boolean; bytes: number };
   assert.equal(big.truncated, true);
   assert.ok(big.bytes > 64 * 1024);

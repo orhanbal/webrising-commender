@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from "react";
+import {askConfirm} from "../components/confirm";
 import {ArrowUp,File,Folder,FolderPlus,MoveRight,Play,RefreshCw,Save,Search,Square,Trash2,X,iconVariant} from "../components/icons";
 import {t as translate} from "../i18n";
 import {api} from "../api";
@@ -40,10 +41,10 @@ export function FileBrowser({request,online}:{request:Request;online:boolean}){
  const run=async<T,>(fn:()=>Promise<T>)=>{setBusy(true);setError("");try{return await fn()}catch(e){setError((e as Error).message);return undefined}finally{setBusy(false)}};
  const list=(path=dir)=>run(async()=>{const d=await request({kind:"fs_list",path});setEntries((d.items as Entry[])||[]);setDir(String(d.path||path))});
  const open=(path:string)=>run(async()=>{const d=await request({kind:"fs_read",path});const text=d.encoding==="utf8";setFile({path,content:text?String(d.content):"",original:text?String(d.content):"",text,size:Number(d.size||0)})});
- const save=()=>file&&run(async()=>{if(!confirm(translate("Değişiklikler kaydedilsin mi?")+"\n"+file.path))return;await request({kind:"fs_write",path:file.path,contentBase64:b64(file.content),createParents:false});setFile({...file,original:file.content})});
+ const save=()=>file&&run(async()=>{if(!await askConfirm(translate("Değişiklikler kaydedilsin mi?")+"\n"+file.path))return;await request({kind:"fs_write",path:file.path,contentBase64:b64(file.content),createParents:false});setFile({...file,original:file.content})});
  const mkdir=()=>run(async()=>{const name=prompt(translate("Yeni klasör adı"));if(!name)return;await request({kind:"fs_mkdir",path:join(dir,name),recursive:false});await list()});
  const move=()=>file&&run(async()=>{const destination=prompt(translate("Yeni yol (izinli klasörlerin içinde):"),file.path);if(!destination||destination===file.path)return;await request({kind:"fs_move",source:file.path,destination});setFile(null);await list()});
- const remove=()=>file&&run(async()=>{if(!confirm(translate("Bu dosya silinsin mi? Silme yüksek riskli bir işlemdir ve tek kullanımlık onayla yapılır.")+"\n"+file.path))return;await request({kind:"fs_delete",path:file.path,recursive:false},true);setFile(null);await list()});
+ const remove=()=>file&&run(async()=>{if(!await askConfirm(translate("Bu dosya silinsin mi? Silme yüksek riskli bir işlemdir ve tek kullanımlık onayla yapılır.")+"\n"+file.path))return;await request({kind:"fs_delete",path:file.path,recursive:false},true);setFile(null);await list()});
  const search=(kind:"fs_search"|"text_search")=>run(async()=>{if(!query.trim())return;const d=await request({kind,path:dir,query:query.trim(),maxResults:200});setFound(JSON.stringify(d.items??d,null,2))});
  // Start in the device's first allowed root: anything outside it is refused.
  useEffect(()=>{if(!online)return;setEntries(null);setFile(null);(async()=>{let start=".";try{const p=await request({kind:"policy_info"});const roots=(p.allowedRoots as string[]|undefined)||[];if(roots[0])start=roots[0]}catch{/* fall back to "." */}await list(start)})()},[request,online]);
@@ -75,9 +76,9 @@ export function TaskPanel({request,online}:{request:Request;online:boolean}){
  const [error,setError]=useState("");
  const load=useCallback(async()=>{try{setTasks(((await request({kind:"task_list"})).items as Task[])||[])}catch(e){setError((e as Error).message)}},[request]);
  useEffect(()=>{if(online)load()},[online,load]);
- const start=async()=>{if(!command.trim())return;if(!confirm(translate("Bu görev cihazda arka planda çalıştırılacak. Görev başlatma yüksek riskli bir işlemdir ve tek kullanımlık onayla yapılır.")+"\n\n"+command))return;setBusy(true);setError("");try{const d=await request({kind:"task_start",command:command.trim(),timeoutMs:600000,...(cwd.trim()?{cwd:cwd.trim()}:{})},true);setCommand("");await load();await show(String(d.taskId))}catch(e){setError((e as Error).message)}finally{setBusy(false)}};
+ const start=async()=>{if(!command.trim())return;if(!await askConfirm(translate("Bu görev cihazda arka planda çalıştırılacak. Görev başlatma yüksek riskli bir işlemdir ve tek kullanımlık onayla yapılır.")+"\n\n"+command))return;setBusy(true);setError("");try{const d=await request({kind:"task_start",command:command.trim(),timeoutMs:600000,...(cwd.trim()?{cwd:cwd.trim()}:{})},true);setCommand("");await load();await show(String(d.taskId))}catch(e){setError((e as Error).message)}finally{setBusy(false)}};
  const show=async(taskId:string)=>{try{setDetail(await request({kind:"task_status",taskId}))}catch(e){setError((e as Error).message)}};
- const cancel=async(taskId:string)=>{if(!confirm(translate("Görev iptal edilsin mi?")))return;try{await request({kind:"task_cancel",taskId},true);await load();await show(taskId)}catch(e){setError((e as Error).message)}};
+ const cancel=async(taskId:string)=>{if(!await askConfirm(translate("Görev iptal edilsin mi?")))return;try{await request({kind:"task_cancel",taskId},true);await load();await show(taskId)}catch(e){setError((e as Error).message)}};
  return <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5 mt-5">
   <Card><CardHeader><CardTitle>{translate("Yeni görev")}</CardTitle><CardDescription>{translate("Uzun süren komutlar arka planda çalışır ve bağlantı kopsa da devam eder.")}</CardDescription></CardHeader><CardContent className="grid gap-3">
    <form className="grid gap-3" onSubmit={e=>{e.preventDefault();start()}}><Input aria-label={translate("Komut")} placeholder="npm run build" className="font-mono" value={command} onChange={e=>setCommand(e.target.value)}/><Input aria-label={translate("Çalışma klasörü (isteğe bağlı)")} placeholder={translate("Çalışma klasörü (isteğe bağlı)")} className="font-mono" value={cwd} onChange={e=>setCwd(e.target.value)}/><Button type="submit" disabled={busy||!online||!command.trim()}><Play className="size-4"/>{busy?translate("Başlatılıyor…"):translate("Onayla ve başlat")}</Button></form>

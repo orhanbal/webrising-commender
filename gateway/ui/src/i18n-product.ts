@@ -1300,5 +1300,18 @@ export const productEnglish:Record<string,string> = {
   "Test ortamları bu cihaz türünde desteklenmiyor.": "Test environments aren't supported on this type of device.",
   "Bu cihazda test ortamları henüz açık değil; Yönet'e basınca kurulum komutu görünür.": "Test environments aren't turned on for this device yet; press Manage to see the setup command.",
   "1 test ortamı": "1 test environment",
-  "{0} test ortamı": "{0} test environments"
+  "{0} test ortamı": "{0} test environments",
+  "Test ortamları bu cihaza kurulsun mu?": "Install test environments on this device?",
+  "WECOMMANDER kendi WSL2 dağıtımını en çok boş alanı olan diske kurar ve içine Ubuntu ile Podman indirir (yaklaşık 1–2 GB). Windows sürücüleri bu dağıtıma bağlanmaz. Gerekirse WSL ayarlarında cgroup v2 açılır ve WSL yeniden başlatılır. 10–20 dakika sürebilir.": "WECOMMANDER installs its own WSL2 distribution on the drive with the most free space and downloads Ubuntu and Podman into it (about 1–2 GB). Windows drives are not mounted into it. If needed, cgroup v2 is turned on in the WSL settings and WSL is restarted. This can take 10–20 minutes.",
+  "WECOMMANDER gerekirse Homebrew ile Lima'yı kurar ve test ortamları için hafif bir Linux sanal makinesi oluşturur (Ubuntu ve Podman indirilir, birkaç GB). Mac'inizdeki klasörler bu makineye bağlanmaz. 10–20 dakika sürebilir.": "If needed, WECOMMANDER installs Lima with Homebrew and creates a light Linux virtual machine for test environments (Ubuntu and Podman are downloaded, a few GB). Folders on your Mac are not mounted into it. This can take 10–20 minutes.",
+  "Test ortamları bu cihazda zaten açık.": "Test environments are already on for this device.",
+  "Kurulum görevi bulunamadı (ajan yeniden başlamış olabilir). Tekrar deneyin.": "The install task was not found (the agent may have restarted). Try again.",
+  "Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır.": "Test environments are isolated spaces where AI builds and tries code without touching your computer.",
+  "Bu cihazda kur": "Install on this device",
+  "Kuruluyor… {0} dk": "Installing… {0} min",
+  "Bu sayfayı kapatabilirsiniz; kurulum cihazda sürer.": "You can close this page; the install continues on the device.",
+  "Kurulum tamamlandı. Uygulama birkaç dakika içinde test ortamlarını gösterecek.": "Install finished. Test environments will show up here within a few minutes.",
+  "Kurulum tamamlanamadı.": "The install could not finish.",
+  "WSL bu bilgisayarda kurulu değil. Yönetici olarak açılmış PowerShell'de 'wsl --install --no-distribution' çalıştırıp bilgisayarı yeniden başlatın, sonra tekrar deneyin.": "WSL is not installed on this computer. Run 'wsl --install --no-distribution' in PowerShell opened as administrator, restart the computer, then try again.",
+  "Ya da bu komutu cihazda kendiniz çalıştırın:": "Or run this command on the device yourself:"
 };

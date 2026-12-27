@@ -4,6 +4,8 @@
 #   & ([scriptblock]::Create((irm https://wecommander.app/install/sandbox.ps1))) -Location D:\WECOMMANDER-Sandbox
 #   & ([scriptblock]::Create((irm https://wecommander.app/install/sandbox.ps1))) disable   # keeps sandboxes
 #   & ([scriptblock]::Create((irm https://wecommander.app/install/sandbox.ps1))) purge     # removes them
+#   ... -Unattended [-AllowWslConfig]   # no questions (the app's "Bu cihazda kur"): the fixed drive
+#                                      # with the most free space; .wslconfig only with -AllowWslConfig
 # Sandboxes run in WECOMMANDER's own WSL2 distro (WECOMMANDER-Sandbox, Ubuntu
 # 24.04) whose disk sits on the drive you choose, with the same sandbox
 # service as on Linux servers. Windows drives are not mounted in it and it
@@ -12,7 +14,9 @@
 # Needs Windows 10 2004 or newer / Windows 11, WSL2 and virtualization.
 param(
   [ValidateSet('enable', 'disable', 'purge')][string]$Action = 'enable',
-  [string]$Location = ''
+  [string]$Location = '',
+  [switch]$Unattended,
+  [switch]$AllowWslConfig
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -21,6 +25,9 @@ $Repo = 'orhanbal/wecommander-releases'
 $Tag = 'sandbox-latest'
 $Marker = Join-Path $env:LOCALAPPDATA 'WECOMMANDER\sandbox-disabled'   # read by the agent (sandbox_ops.rs)
 $env:WSL_UTF8 = '1'
+# GitHub and Canonical need TLS 1.2 (Windows PowerShell 5.1 may default lower).
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
+$Ask = [Environment]::UserInteractive -and -not $Unattended
 
 function Fail([string]$Text) { Write-Host $Text -ForegroundColor Red; throw $Text }
 function DistroExists {
@@ -46,12 +53,17 @@ if ($Action -ne 'enable') {
   return
 }
 
-# WSL itself.
-& wsl.exe --status *> $null
-if ($LASTEXITCODE -ne 0) {
+# WSL itself. `wsl --status` fails while no distro is installed, so ask for
+# the version first (Store WSL); the inbox WSL of older Windows 10 has no
+# --version and answers --status once a distro exists.
+& wsl.exe --version *> $null
+$wslOk = $LASTEXITCODE -eq 0
+if (-not $wslOk) { & wsl.exe --status *> $null; $wslOk = $LASTEXITCODE -eq 0 }
+if (-not $wslOk) {
   Write-Host 'WSL is not installed on this computer.' -ForegroundColor Yellow
   Write-Host 'Open PowerShell as administrator, run:  wsl --install --no-distribution'
   Write-Host 'restart the computer, then run this command again.'
+  if ($Unattended) { Fail 'wsl_missing: WSL is not installed.' }
   return
 }
 
@@ -76,11 +88,12 @@ try {
       $drives = Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Root -match '^[A-Z]:\\$' -and $_.Free -gt 20GB -and (New-Object IO.DriveInfo $_.Root).DriveType -eq 'Fixed' } | Sort-Object Free -Descending
       if (-not $drives) { Fail 'No fixed drive has 20 GB free for sandboxes.' }
       $default = $drives[0].Name
-      Write-Host 'Which drive should hold the sandboxes?'
+      Write-Host 'Drives with room for sandboxes:'
       foreach ($d in $drives) { Write-Host ("  {0}:  {1:N0} GB free" -f $d.Name, ($d.Free / 1GB)) }
       $answer = ''
-      if ([Environment]::UserInteractive) { $answer = (Read-Host "Drive letter [$default]").Trim().TrimEnd(':') }
+      if ($Ask) { $answer = (Read-Host "Drive letter [$default]").Trim().TrimEnd(':') }
       if (-not $answer) { $answer = $default }
+      Write-Host "Sandboxes go on drive $($answer.ToUpper()):"
       if (-not ($drives | Where-Object { $_.Name -ieq $answer })) { Fail "Drive $answer is not one of the listed drives." }
       $Location = "$($answer.ToUpper()):\WECOMMANDER-Sandbox"
     }
@@ -108,8 +121,8 @@ try {
     $wslconfig = Join-Path $env:USERPROFILE '.wslconfig'
     Write-Host 'Sandbox limits need cgroup v2 in WSL. This adds "kernelCommandLine = cgroup_no_v1=all" to' -ForegroundColor Yellow
     Write-Host "$wslconfig (all WSL distros of this user) and restarts WSL, which stops running distros."
-    $ok = 'n'
-    if ([Environment]::UserInteractive) { $ok = Read-Host 'Continue? [y/N]' }
+    $ok = if ($AllowWslConfig) { 'y' } else { 'n' }
+    if ($Ask -and -not $AllowWslConfig) { $ok = Read-Host 'Continue? [y/N]' }
     if ($ok -notmatch '^[yYeE]') { Fail 'Stopped; nothing else was changed. Add the line yourself and run the command again.' }
     $text = if (Test-Path $wslconfig) { Get-Content -Raw $wslconfig } else { '' }
     if ($text -match '(?m)^\s*kernelCommandLine\s*=') { Fail "$wslconfig already sets kernelCommandLine; add cgroup_no_v1=all to it and run the command again." }

@@ -1,4 +1,5 @@
 import {useEffect,useState}from"react";
+import {askConfirm} from "../components/confirm";
 import { t as translate,useLocale,locale } from "../i18n";
 import{ArrowRight,Copy,FileText,KeyRound,LockKeyhole,Monitor,RefreshCw,ShieldCheck,TerminalSquare,Workflow,Play,Info}from "../components/icons";
 import{api,type Account,type Device}from"../api";
@@ -45,7 +46,7 @@ export function WorkspacePage({nav,path,account,checking,theme,toggle,logout}:{n
  async function runCommand(){
   if(!command.trim()||!deviceId)return;
   if(!canAdmin)return setError(translate("Komut çalıştırmak için yönetici onayı gerekir. Terminal sekmesindeki gelişmiş konsoldan işlem başlatabilirsiniz."));
-  if(!confirm(translate("Bu komut seçili uzak cihazda çalıştırılacak.\n\n")+command+translate("\n\nOnaylıyor musunuz?")))return;
+  if(!await askConfirm(translate("Bu komut seçili uzak cihazda çalıştırılacak.\n\n")+command+translate("\n\nOnaylıyor musunuz?")))return;
   setBusy(true);setError("");setResult("");
   const action={kind:"process_exec",command:command.trim(),timeoutMs:30000};
   try{
@@ -65,7 +66,7 @@ export function WorkspacePage({nav,path,account,checking,theme,toggle,logout}:{n
   finally{setBusy(false)}
  }
  async function revokeToken(item:Token){
-  if(!confirm(item.name+translate(" adlı erişim anahtarı iptal edilsin mi?")))return;
+  if(!await askConfirm(item.name+translate(" adlı erişim anahtarı iptal edilsin mi?")))return;
   setBusy(true);setError("");
   try{await api("/api/tokens/"+item.id+"/revoke",{method:"POST",body:"{}"});await fetchTokens()}
   catch(e){setError(e instanceof Error?e.message:translate("Erişim iptal edilemedi."))}
@@ -75,11 +76,11 @@ export function WorkspacePage({nav,path,account,checking,theme,toggle,logout}:{n
  const selected=devices.find(d=>d.id===deviceId);
  return <DashboardShell nav={nav}path={"/"+path}account={account}theme={theme}toggle={toggle}logout={logout}>
   <div className="flex items-end justify-between gap-3 flex-wrap"><div><span className="dash-kicker">{translate("ARAÇLAR")}</span><h1 className="dash-title mt-2 flex gap-3 items-center"><page.icon className="text-[var(--accent)]"/> {translate(page.title)}</h1><p className="muted mt-2 text-sm">{translate(page.description)}</p></div></div>
-  {error&&<div role="alert" className="form-error mt-5">{error}</div>}
+  {error&&path!=="terminal"&&<div role="alert" className="form-error mt-5">{error}</div>}
   {!account&&!checking&&<Card className="mt-7 p-6"><h2 className="font-semibold">{translate("Önce giriş yapın")}</h2><p className="muted mt-2 text-sm">{translate("Cihaz ve araçlar oturum açıldıktan sonra erişilebilir.")}</p><Button className="mt-4" onClick={()=>nav("/login")}>{translate("Giriş Yap")} <ArrowRight size={16}/></Button></Card>}
   {account&&path==="terminal"&&<div className="grid lg:grid-cols-[1fr_.9fr] gap-5 mt-7">
    <Card><CardHeader className="flex flex-row justify-between items-center"><div><CardTitle>{translate("Çalışma Ortamı")}</CardTitle><CardDescription>{translate("Komutlar yalnızca seçilen cihazda çalışır.")}</CardDescription></div><Button variant="ghost" size="icon" onClick={()=>void fetchDevices()} aria-label={translate("Cihazları yenile")}><RefreshCw size={16}/></Button></CardHeader><CardContent><label className="field-label" htmlFor="wcSelectDevice">{translate("Cihaz seç")}</label><select id="wcSelectDevice" value={deviceId} onChange={e=>{setDeviceId(e.target.value);setResult("")}} className="w-full h-11 rounded-xl border border-[var(--stroke)] bg-[var(--input)] px-4 text-sm">{!devices.length&&<option value="">{translate("Bağlı cihaz bulunamadı")}</option>}{devices.map(d=><option key={d.id}value={d.id}>{d.name} {d.online?"●":"○"}</option>)}</select><div className="my-5 flex gap-3 items-center"><div className="size-10 rounded-xl bg-[var(--subtle-surface)] grid place-items-center text-[var(--accent)]"><Monitor size={20}/></div><div><strong className="text-sm">{selected?.name||translate("Cihaz seçilmedi")}</strong><p className="text-xs muted">{selected?.platform||"—"} · {selected?.online?translate("Çevrimiçi"):translate("Çevrimdışı")}</p></div></div>
-   {path==="terminal"&&<><label htmlFor="wcCommand" className="field-label">{translate("Komut satırı")}</label><Input id="wcCommand" placeholder={translate("Örn. pwd")} value={command} onChange={e=>setCommand(e.target.value)} maxLength={32000}/><p className="text-xs muted mt-3">{translate("Komut çalıştırma yüksek risklidir ve yönetici onayı gerektirir. Yetkisiz cihazlarda çalıştırılamaz.")}</p><Button className="w-full mt-6" onClick={()=>void runCommand()}disabled={!deviceId||!selected?.online||busy||!command.trim()}><Play size={17}/> {busy?translate("Çalıştırılıyor…"):translate("Komutu Onayla ve Çalıştır")}</Button></>}
+   {path==="terminal"&&<><label htmlFor="wcCommand" className="field-label">{translate("Komut satırı")}</label><Input id="wcCommand" placeholder={translate("Örn. pwd")} value={command} onChange={e=>setCommand(e.target.value)} maxLength={32000}/><p className="text-xs muted mt-3">{translate("Komut çalıştırma yüksek risklidir ve yönetici onayı gerektirir. Yetkisiz cihazlarda çalıştırılamaz.")}</p><Button className="w-full mt-6" onClick={()=>void runCommand()}disabled={!deviceId||!selected?.online||busy||!command.trim()}><Play size={17}/> {busy?translate("Çalıştırılıyor…"):translate("Komutu Onayla ve Çalıştır")}</Button>{error&&<div role="alert" className="form-error mt-4">{error}</div>}</>}
 
 
    </CardContent></Card>

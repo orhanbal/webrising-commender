@@ -396,4 +396,152 @@ public class DeviceSandboxesTests
         Assert.Equal(L.F("{0} test ortamı", 3), DeviceSandboxes.PageCount(3));
         Assert.Equal(L.T("Bu cihazda henüz test ortamı yok."), DeviceSandboxes.PageCount(0));
     }
+
+    private const string TaskId = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
+    [Fact]
+    public void Install_is_offered_on_windows_and_macos_to_admins_while_off()
+    {
+        var off = new SandboxList(false, [], null, null);
+        var on = new SandboxList(true, [], null, null);
+        Assert.True(DeviceSandboxes.CanInstall("windows"));
+        Assert.True(DeviceSandboxes.CanInstall("macos"));
+        Assert.True(DeviceSandboxes.CanInstall("darwin"));
+        Assert.False(DeviceSandboxes.CanInstall("linux"));
+        Assert.False(DeviceSandboxes.CanInstall(null));
+        Assert.True(DeviceSandboxes.ShowsInstall(off, "windows", isAdmin: true, online: true));
+        Assert.True(DeviceSandboxes.ShowsInstall(off, "macos", isAdmin: true, online: null));
+        Assert.False(DeviceSandboxes.ShowsInstall(off, "windows", isAdmin: true, online: false));
+        Assert.False(DeviceSandboxes.ShowsInstall(off, "windows", isAdmin: false, online: true));
+        Assert.False(DeviceSandboxes.ShowsInstall(off, "linux", isAdmin: true, online: true));
+        Assert.False(DeviceSandboxes.ShowsInstall(on, "windows", isAdmin: true, online: true));
+        Assert.True(DeviceSandboxes.ShowsInstall(off, "windows", DeviceSandboxes.IsAdmin("owner"), true));
+        Assert.False(DeviceSandboxes.ShowsInstall(off, "windows", DeviceSandboxes.IsAdmin("operator"), true));
+    }
+
+    [Fact]
+    public void Install_paths_and_replies()
+    {
+        Assert.Equal($"/api/devices/{DeviceId}/sandboxes/install", DeviceSandboxes.InstallPath(DeviceId.ToUpperInvariant()));
+        Assert.Equal($"/api/devices/{DeviceId}/sandboxes/install/{TaskId}", DeviceSandboxes.InstallStatusPath(DeviceId, TaskId.ToUpperInvariant()));
+        Assert.Null(DeviceSandboxes.InstallPath("x"));
+        Assert.Null(DeviceSandboxes.InstallStatusPath(DeviceId, "../x"));
+
+        var start = DeviceSandboxes.ParseInstallStart(JsonNode.Parse($$"""{"taskId":"{{TaskId}}","startedAt":"2026-12-27T10:00:00.000Z"}"""));
+        Assert.Equal(TaskId, start!.TaskId);
+        Assert.Equal(new DateTimeOffset(2026, 12, 27, 10, 0, 0, TimeSpan.Zero), start.StartedAt);
+        Assert.Null(DeviceSandboxes.ParseInstallStart(JsonNode.Parse("""{"startedAt":"x"}""")));
+        Assert.Null(DeviceSandboxes.ParseInstallStart(JsonNode.Parse("[]")));
+
+        var running = DeviceSandboxes.ParseInstallStatus(JsonNode.Parse("""{"state":"running","output":"a\nb","enabled":false}"""))!;
+        Assert.True(running.IsRunning);
+        Assert.Null(running.ExitCode);
+        Assert.Equal("a\nb", running.Output);
+        var failed = DeviceSandboxes.ParseInstallStatus(JsonNode.Parse("""{"state":"FAILED","exitCode":3,"output":"x","error":" boom ","enabled":false}"""))!;
+        Assert.True(failed.Failed);
+        Assert.Equal(3, failed.ExitCode);
+        Assert.Equal("boom", failed.Error);
+        var done = DeviceSandboxes.ParseInstallStatus(JsonNode.Parse("""{"state":"succeeded","exitCode":0,"output":"","enabled":true}"""))!;
+        Assert.True(done.Succeeded);
+        Assert.True(done.Enabled);
+        Assert.Equal("", DeviceSandboxes.ParseInstallStatus(JsonNode.Parse("""{"state":"running"}"""))!.Output);
+        Assert.True(DeviceSandboxes.ParseInstallStatus(JsonNode.Parse("""{"state":"queued"}"""))!.IsRunning);
+        Assert.Null(DeviceSandboxes.ParseInstallStatus(JsonNode.Parse("""{"output":"x"}""")));
+    }
+
+    [Fact]
+    public void Install_texts_tail_and_wsl()
+    {
+        Assert.Equal("Kuruluyor… 0 dk", DeviceSandboxes.InstallRunning(TimeSpan.FromSeconds(59)));
+        Assert.Equal("Kuruluyor… 3 dk", DeviceSandboxes.InstallRunning(TimeSpan.FromSeconds(200)));
+        Assert.Equal("Kuruluyor… 0 dk", DeviceSandboxes.InstallRunning(TimeSpan.FromMinutes(-2)));
+        Assert.Contains("WSL2", DeviceSandboxes.InstallConfirmText("windows"));
+        Assert.Contains("Lima", DeviceSandboxes.InstallConfirmText("macos"));
+
+        var lines = string.Join("\r\n", Enumerable.Range(1, 20).Select(i => "line " + i)) + "\r\n\r\n";
+        var tail = DeviceSandboxes.OutputTail(lines);
+        Assert.Equal(15, tail.Split('\n').Length);
+        Assert.StartsWith("line 6\n", tail);
+        Assert.EndsWith("line 20", tail);
+        Assert.Equal("only", DeviceSandboxes.OutputTail("only\n"));
+        Assert.Equal("", DeviceSandboxes.OutputTail("\n\n"));
+        Assert.Equal("", DeviceSandboxes.OutputTail(null));
+        Assert.Equal("b\nc", DeviceSandboxes.OutputTail("a\rb\rc", 2));
+
+        Assert.True(DeviceSandboxes.IsWslMissing("ERROR wsl_missing: WSL is not installed"));
+        Assert.True(DeviceSandboxes.IsWslMissing("", "wsl_missing"));
+        Assert.False(DeviceSandboxes.IsWslMissing("wsl ok"));
+
+        Assert.True(DeviceSandboxes.IsTaskLost(G(422, "task not found")));
+        Assert.True(DeviceSandboxes.IsTaskLost(G(422, "", "Task not found")));
+        Assert.False(DeviceSandboxes.IsTaskLost(G(422, "podman failed")));
+        Assert.False(DeviceSandboxes.IsTaskLost(G(409, "task not found")));
+        Assert.True(DeviceSandboxes.InstallReadIsFinal(G(403, "forbidden")));
+        Assert.True(DeviceSandboxes.InstallReadIsFinal(G(422, "task not found")));
+        Assert.False(DeviceSandboxes.InstallReadIsFinal(G(409, "device_offline")));
+        Assert.False(DeviceSandboxes.InstallReadIsFinal(G(502, "bad_gateway")));
+        Assert.False(DeviceSandboxes.InstallReadIsFinal(new GatewayException(GatewayErrorKind.Network, 0, "timeout", "t")));
+
+        Assert.Equal("Test ortamları bu cihazda zaten açık.", DeviceSandboxes.ErrorText(G(409, "already_enabled")));
+        Assert.Equal("Bu cihazda tek tıkla kurulum yapılamıyor; komutu cihazda kendiniz çalıştırın.", DeviceSandboxes.ErrorText(G(409, "install_not_supported")));
+    }
+
+    [Fact]
+    public void Install_task_follows_its_status()
+    {
+        var started = new DateTimeOffset(2026, 12, 27, 10, 0, 0, TimeSpan.Zero);
+        var task = new SandboxInstallTask(TaskId, started);
+        Assert.Equal(SandboxInstallPhase.Running, task.Phase);
+        Assert.Equal("Kuruluyor… 12 dk", task.RunningText(started.AddMinutes(12.5)));
+        task.Update(new SandboxInstallStatus("running", null, "x", null, false));
+        Assert.Equal(SandboxInstallPhase.Running, task.Phase);
+        task.Update(new SandboxInstallStatus("succeeded", 0, "ok", null, true));
+        Assert.Equal(SandboxInstallPhase.Succeeded, task.Phase);
+
+        var failed = new SandboxInstallTask(TaskId, started);
+        failed.Update(new SandboxInstallStatus("failed", 1, "a\nwsl_missing\n", "exit 1", false));
+        Assert.Equal(SandboxInstallPhase.Failed, failed.Phase);
+        Assert.Equal("Kurulum tamamlanamadı.", failed.Headline);
+        Assert.Equal("a\nwsl_missing", failed.Tail);
+        Assert.Equal("exit 1", failed.Error);
+        Assert.True(failed.WslMissing);
+
+        var lost = new SandboxInstallTask(TaskId, started);
+        lost.Update(new SandboxInstallStatus("running", null, "wsl_missing", null, false));
+        lost.Fail(DeviceSandboxes.InstallTaskLost);
+        Assert.Equal(SandboxInstallPhase.Failed, lost.Phase);
+        Assert.Equal("Kurulum görevi bulunamadı (ajan yeniden başlamış olabilir). Tekrar deneyin.", lost.Headline);
+        Assert.Equal("", lost.Tail);
+        Assert.Null(lost.Error);
+        Assert.False(lost.WslMissing);
+    }
+
+    [Fact]
+    public async Task Install_over_the_gateway()
+    {
+        var handler = new FakeHandler(r =>
+            r.Method == HttpMethod.Post ? (HttpStatusCode.Accepted, $$"""{"taskId":"{{TaskId}}","startedAt":"2026-12-27T10:00:00Z"}""")
+            : (HttpStatusCode.OK, """{"state":"failed","exitCode":2,"output":"wsl_missing","error":"WSL missing","enabled":false}"""));
+        var gateway = new GatewayClient(new HttpClient(handler), "https://wecommander.app");
+        var start = await gateway.StartSandboxInstallAsync("tok", DeviceId);
+        Assert.Equal(TaskId, start.TaskId);
+        var status = await gateway.SandboxInstallStatusAsync("tok", DeviceId, start.TaskId);
+        Assert.True(status.Failed);
+        Assert.True(DeviceSandboxes.IsWslMissing(status));
+        Assert.Equal(HttpMethod.Post, handler.Calls[0].Method);
+        Assert.Equal($"https://wecommander.app/api/devices/{DeviceId}/sandboxes/install", handler.Calls[0].Url);
+        Assert.Equal("{}", handler.Calls[0].Body);
+        Assert.Equal(HttpMethod.Get, handler.Calls[1].Method);
+        Assert.Equal($"https://wecommander.app/api/devices/{DeviceId}/sandboxes/install/{TaskId}", handler.Calls[1].Url);
+
+        var refusing = new GatewayClient(new HttpClient(new FakeHandler(r => r.Method == HttpMethod.Post
+            ? (HttpStatusCode.Conflict, """{"error":"already_enabled"}""")
+            : (HttpStatusCode.UnprocessableEntity, """{"error":"task not found"}"""))), "https://wecommander.app");
+        var already = await Assert.ThrowsAsync<GatewayException>(() => refusing.StartSandboxInstallAsync("tok", DeviceId));
+        Assert.Equal("already_enabled", already.Code);
+        var lost = await Assert.ThrowsAsync<GatewayException>(() => refusing.SandboxInstallStatusAsync("tok", DeviceId, TaskId));
+        Assert.True(DeviceSandboxes.IsTaskLost(lost));
+        var bad = await Assert.ThrowsAsync<GatewayException>(() => refusing.SandboxInstallStatusAsync("tok", DeviceId, "nope"));
+        Assert.Equal(400, bad.Status);
+    }
 }

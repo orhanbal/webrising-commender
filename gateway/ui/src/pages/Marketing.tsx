@@ -1,4 +1,5 @@
 import {useEffect,useState} from "react";
+import {askConfirm} from "../components/confirm";
 import {api} from "../api";
 import {useLocale} from "../i18n";
 import {MessageCard,type InAppMessage} from "../components/MessageCard";
@@ -63,7 +64,7 @@ export function Marketing(){
   }catch(e){setMessage(String(e))}
  };
  const setStatus=async(id:string,status:Campaign["status"])=>{try{await api("/api/console/marketing/status",{method:"POST",body:JSON.stringify({id,status})});await load()}catch(e){setMessage(String(e))}};
- const remove=async(id:string)=>{if(!confirm(t.confirmDel))return;try{await api("/api/console/marketing/delete",{method:"POST",body:JSON.stringify({id})});await load()}catch(e){setMessage(String(e))}};
+ const remove=async(id:string)=>{if(!await askConfirm(t.confirmDel))return;try{await api("/api/console/marketing/delete",{method:"POST",body:JSON.stringify({id})});await load()}catch(e){setMessage(String(e))}};
  const open=async(id:string)=>{try{setResults(await api<Results>("/api/console/marketing/results?id="+id))}catch(e){setMessage(String(e))}};
  const edit=(c:Campaign)=>setDraft({id:c.id,kind:c.kind,title:c.title,body:c.body,ctaLabel:c.cta_label??"",ctaUrl:c.cta_url??"",platforms:c.audience.platforms??[],plans:(c.audience.plans??[]).join(", "),minDays:c.audience.minDays==null?"":String(c.audience.minDays),maxDays:c.audience.maxDays==null?"":String(c.audience.maxDays),startsAt:toLocalInput(c.starts_at),endsAt:toLocalInput(c.ends_at)});
 

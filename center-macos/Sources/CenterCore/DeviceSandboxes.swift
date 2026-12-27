@@ -10,8 +10,11 @@ import Foundation
 //   POST /api/devices/{id}/sandboxes/{sandboxId}/start|stop  (operator)
 //   POST /api/devices/{id}/sandboxes/{sandboxId}/reset|delete (admin)
 //   PUT  /api/sandboxes/{sandboxId}/autonomy               (admin)    { autonomy: "ask" | "inside_sandbox" }
+//   POST /api/devices/{id}/sandboxes/install               (admin)    {} → 202 { taskId, startedAt }
+//   GET  /api/devices/{id}/sandboxes/install/{taskId}      (admin)    → { state, exitCode?, output, error?, enabled }
 // A device without the sandbox capability answers the list with `enabled:false`;
-// the screen then shows the one command that turns them on. The person's click is
+// the screen then shows the one command that turns them on, and on a Windows or macOS
+// device also "Bu cihazda kur" (the agent installs them itself). The person's click is
 // the approval of that one action; commands are never run from here (AI runs them).
 
 /// The CPU, memory, disk and process limits of one sandbox.
@@ -382,6 +385,105 @@ public struct DeviceSandboxDraft: Equatable, Sendable {
     }
 }
 
+/// What POST …/sandboxes/install answered: the agent's install task.
+public struct DeviceSandboxInstallStart: Decodable, Equatable, Sendable {
+    public let taskId: String
+    public let startedAt: Date?
+
+    public init(taskId: String, startedAt: Date? = nil) { self.taskId = taskId; self.startedAt = startedAt }
+
+    enum CodingKeys: String, CodingKey { case taskId, startedAt }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let id = DeviceSandboxes.decodeText(c, .taskId) else {
+            throw DecodingError.dataCorruptedError(forKey: .taskId, in: c, debugDescription: "no taskId")
+        }
+        taskId = id
+        startedAt = DeviceSandboxes.decodeText(c, .startedAt).flatMap { GatewayDates.parse($0) }
+    }
+}
+
+/// What GET …/sandboxes/install/{taskId} answered.
+public struct DeviceSandboxInstallStatus: Decodable, Equatable, Sendable {
+    /// "running", "succeeded" or "failed" (lowercased; another value is read as running).
+    public let state: String
+    public let exitCode: Int?
+    public let output: String
+    public let error: String?
+    /// The device now has the sandbox capability.
+    public let enabled: Bool
+
+    public init(state: String, exitCode: Int? = nil, output: String = "", error: String? = nil, enabled: Bool = false) {
+        self.state = state; self.exitCode = exitCode; self.output = output; self.error = error; self.enabled = enabled
+    }
+
+    enum CodingKeys: String, CodingKey { case state, exitCode, output, error, enabled }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let raw = DeviceSandboxes.decodeText(c, .state) else {
+            throw DecodingError.dataCorruptedError(forKey: .state, in: c, debugDescription: "no state")
+        }
+        state = raw.lowercased()
+        if let n = DeviceSandboxes.decodeNumber(c, .exitCode), n >= -2_147_483_648, n <= 2_147_483_647 {
+            exitCode = Int(n)
+        } else {
+            exitCode = nil
+        }
+        output = ((try? c.decodeIfPresent(String.self, forKey: .output)) ?? nil) ?? ""
+        error = DeviceSandboxes.decodeText(c, .error)
+        enabled = ((try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? nil) == true
+    }
+
+    public var succeeded: Bool { state == "succeeded" }
+    public var failed: Bool { state == "failed" }
+    public var running: Bool { !succeeded && !failed }
+}
+
+public enum DeviceSandboxInstallPhase: Equatable, Sendable { case running, succeeded, failed }
+
+/// One device's install task as the app follows it: started here (the window keeps
+/// these per device in memory, so closing and reopening it goes on waiting), then each
+/// status read is put in with `update`.
+public struct DeviceSandboxInstallTask: Equatable, Sendable {
+    public let taskId: String
+    /// When the person started it, on this computer's clock (the minutes shown count from here).
+    public let startedAt: Date
+    /// The last status read; nil before the first.
+    public private(set) var status: DeviceSandboxInstallStatus?
+    private var failedHeadline: String?
+    private var failedError: String?
+
+    public init(taskId: String, startedAt: Date) { self.taskId = taskId; self.startedAt = startedAt }
+
+    public var phase: DeviceSandboxInstallPhase {
+        if failedHeadline != nil || status?.failed == true { return .failed }
+        if status?.succeeded == true { return .succeeded }
+        return .running
+    }
+
+    public mutating func update(_ status: DeviceSandboxInstallStatus) { self.status = status }
+
+    /// The wait ended without the task's own answer (the agent lost it, or the read was refused).
+    public mutating func fail(_ headline: String, error: String? = nil) { failedHeadline = headline; failedError = error }
+
+    /// "Kurulum tamamlanamadı.", or why the task could not be followed.
+    public var headline: String { failedHeadline ?? DeviceSandboxes.installFailedText }
+    /// The installer's last lines ("" for none).
+    public var tail: String { failedHeadline == nil ? DeviceSandboxes.outputTail(status?.output) : "" }
+    /// The task's or the read's error.
+    public var error: String? { failedHeadline == nil ? status?.error : failedError }
+    /// The Windows installer found no WSL: the how-to is shown.
+    public var wslMissing: Bool {
+        guard failedHeadline == nil, let s = status else { return false }
+        return DeviceSandboxes.isWslMissing(output: s.output, error: s.error)
+    }
+
+    /// "Kuruluyor… 3 dk".
+    public func runningText(now: Date = Date()) -> String { DeviceSandboxes.installRunningText(elapsed: now.timeIntervalSince(startedAt)) }
+}
+
 /// The platforms with sandbox support: Linux (rootless Podman), Windows (a WSL2 distro), macOS (a Lima VM).
 public enum DeviceSandboxPlatform: Equatable { case linux, windows, macos }
 
@@ -406,6 +508,19 @@ public enum DeviceSandboxes {
         case .macos: return macEnableCommand
         case .linux, nil: return linuxEnableCommand
         }
+    }
+
+    /// "Bu cihazda kur" exists for Windows (a WSL2 distro) and macOS (a Lima VM); Linux keeps only its command.
+    public static func canInstall(platform: String?) -> Bool {
+        let p = self.platform(of: platform)
+        return p == .windows || p == .macos
+    }
+
+    /// The one-click install is offered when the device cannot run sandboxes yet, is a Windows or macOS
+    /// device, the person may manage sandboxes (admin, owner; an unknown role is let through and the
+    /// server decides) and the device is not known to be offline (`online` nil: not known).
+    public static func showsInstall(_ list: DeviceSandboxList, platform: String?, role: String?, online: Bool?) -> Bool {
+        !list.enabled && canManage(role: role) && online != false && canInstall(platform: platform)
     }
 
     /// The short requirement note under the command.
@@ -496,6 +611,17 @@ public enum DeviceSandboxes {
     public static func actionPath(deviceId: String, sandboxId: String, action: DeviceSandboxAction) -> String? {
         guard let base = basePath(deviceId: deviceId), let s = UUID(uuidString: sandboxId) else { return nil }
         return base + "/" + s.uuidString.lowercased() + "/" + action.rawValue
+    }
+
+    /// "/api/devices/{uuid}/sandboxes/install".
+    public static func installPath(deviceId: String) -> String? {
+        basePath(deviceId: deviceId).map { $0 + "/install" }
+    }
+
+    /// "/api/devices/{uuid}/sandboxes/install/{taskId}"; nil when either is not a UUID.
+    public static func installStatusPath(deviceId: String, taskId: String) -> String? {
+        guard let base = installPath(deviceId: deviceId), let t = UUID(uuidString: taskId) else { return nil }
+        return base + "/" + t.uuidString.lowercased()
     }
 
     public static func autonomyPath(sandboxId: String) -> String? {
@@ -623,6 +749,74 @@ public enum DeviceSandboxes {
     public static var notEnabledText: String {
         L.t("Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır. Açmak için bilgisayarın sahibi bir kez şu komutu çalıştırır:")
     }
+    /// Above "Bu cihazda kur" (instead of notEnabledText, which leads to the command).
+    public static var notEnabledInstallText: String {
+        L.t("Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır. Bu cihaza tek tıkla kurabilirsiniz.")
+    }
+
+    // MARK: the one-click install (Windows and macOS devices)
+
+    /// The install task is read again this often while it runs (and the list while one is followed).
+    public static let installPollEvery: TimeInterval = 10
+    /// How many of the output's last lines a failed install shows.
+    public static let installTailLines = 15
+
+    public static var installButtonText: String { L.t("Bu cihazda kur") }
+    public static var installConfirmTitle: String { L.t("Test ortamları bu cihaza kurulsun mu?") }
+
+    public static func installConfirmText(platform: String?) -> String {
+        self.platform(of: platform) == .macos
+            ? L.t("WECOMMANDER gerekirse Homebrew ile Lima'yı kurar ve test ortamları için hafif bir Linux sanal makinesi oluşturur (Ubuntu ve Podman indirilir, birkaç GB). Mac'inizdeki klasörler bu makineye bağlanmaz. 10–20 dakika sürebilir.")
+            : L.t("WECOMMANDER kendi WSL2 dağıtımını en çok boş alanı olan diske kurar ve içine Ubuntu ile Podman indirir (yaklaşık 1–2 GB). Windows sürücüleri bu dağıtıma bağlanmaz. Gerekirse WSL ayarlarında cgroup v2 açılır ve WSL yeniden başlatılır. 10–20 dakika sürebilir.")
+    }
+
+    public static var installConfirmButton: String { L.t("Kur") }
+    /// The line above the command when the one-click install is offered.
+    public static var installManualText: String { L.t("Ya da bu komutu cihazda kendiniz çalıştırın:") }
+
+    /// "Kuruluyor… 3 dk": whole minutes since the install started (never negative).
+    public static func installRunningText(elapsed: TimeInterval) -> String {
+        let minutes = elapsed.isFinite ? Int(max(0, (elapsed / 60).rounded(.down))) : 0
+        return L.f("Kuruluyor… {0} dk", minutes)
+    }
+
+    public static var installSucceededText: String { L.t("Kurulum tamamlandı. Uygulama birkaç dakika içinde test ortamlarını gösterecek.") }
+    public static var installFailedText: String { L.t("Kurulum tamamlanamadı.") }
+    public static var installRetryText: String { L.t("Tekrar dene") }
+    public static var installTaskLostText: String { L.t("Kurulum görevi bulunamadı (ajan yeniden başlamış olabilir). Tekrar deneyin.") }
+    public static var wslMissingText: String {
+        L.t("WSL bu bilgisayarda kurulu değil. Yönetici olarak açılmış PowerShell'de 'wsl --install --no-distribution' çalıştırıp bilgisayarı yeniden başlatın, sonra tekrar deneyin.")
+    }
+
+    /// The installer's last `lines` lines, trailing blank ones left out ("" for none); CRLF and CR read as line ends.
+    public static func outputTail(_ output: String?, lines: Int = installTailLines) -> String {
+        guard lines > 0 else { return "" }
+        var text = (output ?? "").replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        while let last = text.last, last == "\n" || last == " " || last == "\t" { text.removeLast() }
+        if text.isEmpty { return "" }
+        let all = text.components(separatedBy: "\n")
+        return all.suffix(lines).joined(separator: "\n")
+    }
+
+    /// The Windows installer said WSL itself is missing ("wsl_missing" in its output or error).
+    public static func isWslMissing(output: String?, error: String? = nil) -> Bool {
+        (output ?? "").lowercased().contains("wsl_missing") || (error ?? "").lowercased().contains("wsl_missing")
+    }
+
+    /// The agent no longer knows the task (422 "task not found", e.g. after it restarted).
+    public static func isTaskLost(_ e: Error) -> Bool {
+        guard let g = e as? GatewayError, g.kind == .http, g.status == 422 || g.status == 404 else { return false }
+        return g.code.lowercased().contains("task not found") || (g.serverMessage ?? "").lowercased().contains("task not found")
+            || g.code == "task_not_found"
+    }
+
+    /// A failed status read that ends the wait: the server refused it for good (400/403/404/422).
+    /// Network trouble, 409 (offline for a moment), 429 and 5xx are tried again on the next round.
+    public static func installReadIsFinal(_ e: Error) -> Bool {
+        guard let g = e as? GatewayError, g.kind == .http else { return false }
+        return (400..<500).contains(g.status) && g.status != 409 && g.status != 429
+    }
+
     /// The left menu's note for a device type without sandboxes (Android, unknown).
     public static var unsupportedText: String { L.t("Test ortamları bu cihaz türünde desteklenmiyor.") }
     public static var fullText: String { L.t("Planınızın sınırına ulaştınız; yenisi için birini silin ya da planınızı yükseltin.") }
@@ -650,6 +844,8 @@ public enum DeviceSandboxes {
         case "sandbox_limit_reached": return fullText
         case "sandbox_disk_limit": return L.t("Bu boyut planınızın ortam başına disk sınırını aşıyor; daha küçük bir boyut seçin.")
         case "sandbox_not_found": return L.t("Bu test ortamı bulunamadı; listeyi yenileyin.")
+        case "install_not_supported": return L.t("Bu cihazda tek tıkla kurulum yapılamıyor; komutu cihazda kendiniz çalıştırın.")
+        case "already_enabled": return L.t("Test ortamları bu cihazda zaten açık.")
         case "device_offline": return L.t("Cihaz çevrimdışı.")
         case "device_not_found": return L.t("Cihaz bulunamadı.")
         case "invalid_request": return L.t("İstek geçersiz.")
@@ -707,6 +903,14 @@ public enum DeviceSandboxes {
     /// The answer of GET …/sandboxes from JSON data (the tests, and anything not from GatewayClient).
     public static func parse(_ data: Data) throws -> DeviceSandboxList {
         try JSONDecoder().decode(DeviceSandboxList.self, from: data)
+    }
+
+    public static func parseInstallStart(_ data: Data) throws -> DeviceSandboxInstallStart {
+        try JSONDecoder().decode(DeviceSandboxInstallStart.self, from: data)
+    }
+
+    public static func parseInstallStatus(_ data: Data) throws -> DeviceSandboxInstallStatus {
+        try JSONDecoder().decode(DeviceSandboxInstallStatus.self, from: data)
     }
 
     public static func parseStorage(_ data: Data) throws -> [DeviceSandboxStorage] {
@@ -775,6 +979,21 @@ extension GatewayClient {
             throw Self.invalidRequest
         }
         _ = try await sendJSON("PUT", path, token: token, body: ["autonomy": autonomy])
+    }
+
+    /// Starts the one-click sandbox install on a Windows or macOS device (admin; the click is the approval).
+    /// 409 device_offline / install_not_supported / already_enabled; 422 the agent's own sentence.
+    public func startSandboxInstall(token: String, deviceId: String) async throws -> DeviceSandboxInstallStart {
+        guard let path = DeviceSandboxes.installPath(deviceId: deviceId) else { throw Self.invalidRequest }
+        let json = try await sendJSON("POST", path, token: token, body: [:])
+        return try decode(DeviceSandboxInstallStart.self, json)
+    }
+
+    /// How the install task is going (admin); 422 "task not found" when the agent no longer knows it.
+    public func sandboxInstallStatus(token: String, deviceId: String, taskId: String) async throws -> DeviceSandboxInstallStatus {
+        guard let path = DeviceSandboxes.installStatusPath(deviceId: deviceId, taskId: taskId) else { throw Self.invalidRequest }
+        let json = try await sendJSON("GET", path, token: token, body: nil)
+        return try decode(DeviceSandboxInstallStatus.self, json)
     }
 
     /// A 200 with `ok:false` (or `data.ok` false) is a refusal in the agent's words.

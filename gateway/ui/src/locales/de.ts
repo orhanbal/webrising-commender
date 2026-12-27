@@ -2001,5 +2001,18 @@ export const table:Record<string,string> = {
   "Test ortamları bu cihaz türünde desteklenmiyor.": "Testumgebungen werden auf diesem Gerätetyp nicht unterstützt.",
   "Bu cihazda test ortamları henüz açık değil; Yönet'e basınca kurulum komutu görünür.": "Testumgebungen sind auf diesem Gerät noch nicht eingeschaltet; unter „Verwalten“ siehst du den Einrichtungsbefehl.",
   "1 test ortamı": "1 Testumgebung",
-  "{0} test ortamı": "{0} Testumgebungen"
+  "{0} test ortamı": "{0} Testumgebungen",
+ "Test ortamları bu cihaza kurulsun mu?": "Testumgebungen auf diesem Gerät installieren?",
+ "WECOMMANDER kendi WSL2 dağıtımını en çok boş alanı olan diske kurar ve içine Ubuntu ile Podman indirir (yaklaşık 1–2 GB). Windows sürücüleri bu dağıtıma bağlanmaz. Gerekirse WSL ayarlarında cgroup v2 açılır ve WSL yeniden başlatılır. 10–20 dakika sürebilir.": "WECOMMANDER installiert eine eigene WSL2-Distribution auf dem Laufwerk mit dem meisten freien Speicher und lädt Ubuntu und Podman hinein (etwa 1–2 GB). Windows-Laufwerke werden darin nicht eingebunden. Bei Bedarf wird cgroup v2 in den WSL-Einstellungen aktiviert und WSL neu gestartet. Das kann 10–20 Minuten dauern.",
+ "WECOMMANDER gerekirse Homebrew ile Lima'yı kurar ve test ortamları için hafif bir Linux sanal makinesi oluşturur (Ubuntu ve Podman indirilir, birkaç GB). Mac'inizdeki klasörler bu makineye bağlanmaz. 10–20 dakika sürebilir.": "Bei Bedarf installiert WECOMMANDER Lima mit Homebrew und erstellt eine schlanke Linux-VM für Testumgebungen (Ubuntu und Podman werden geladen, einige GB). Ordner auf Ihrem Mac werden darin nicht eingebunden. Das kann 10–20 Minuten dauern.",
+ "Test ortamları bu cihazda zaten açık.": "Testumgebungen sind auf diesem Gerät bereits aktiv.",
+ "Kurulum görevi bulunamadı (ajan yeniden başlamış olabilir). Tekrar deneyin.": "Die Installationsaufgabe wurde nicht gefunden (der Agent wurde evtl. neu gestartet). Versuchen Sie es erneut.",
+ "Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır.": "Testumgebungen sind isolierte Bereiche, in denen die KI Code baut und ausprobiert, ohne Ihren Computer zu berühren.",
+ "Bu cihazda kur": "Auf diesem Gerät installieren",
+ "Kuruluyor… {0} dk": "Wird installiert… {0} Min.",
+ "Bu sayfayı kapatabilirsiniz; kurulum cihazda sürer.": "Sie können diese Seite schließen; die Installation läuft auf dem Gerät weiter.",
+ "Kurulum tamamlandı. Uygulama birkaç dakika içinde test ortamlarını gösterecek.": "Installation abgeschlossen. Die Testumgebungen erscheinen hier in wenigen Minuten.",
+ "Kurulum tamamlanamadı.": "Die Installation konnte nicht abgeschlossen werden.",
+ "WSL bu bilgisayarda kurulu değil. Yönetici olarak açılmış PowerShell'de 'wsl --install --no-distribution' çalıştırıp bilgisayarı yeniden başlatın, sonra tekrar deneyin.": "WSL ist auf diesem Computer nicht installiert. Führen Sie in einer als Administrator geöffneten PowerShell 'wsl --install --no-distribution' aus, starten Sie den Computer neu und versuchen Sie es erneut.",
+ "Ya da bu komutu cihazda kendiniz çalıştırın:": "Oder führen Sie diesen Befehl selbst auf dem Gerät aus:"
 };
