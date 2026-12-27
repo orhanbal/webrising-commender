@@ -84,11 +84,16 @@ export function storedResult(value: unknown): unknown {
   return bytes <= MAX_RESULT_BYTES ? masked : { truncated: true, bytes };
 }
 
+// PostgreSQL's jsonb cannot hold U+0000 ("unsupported Unicode escape
+// sequence"), and Windows tools such as wsl.exe print UTF-16, whose NULs reach
+// the result as text: drop them so the operation's result can be stored.
+const NUL = /\u0000/g;
+
 function maskStrings(value: unknown, depth: number): unknown {
-  if (typeof value === "string") return redactSecrets(value);
+  if (typeof value === "string") return redactSecrets(value.replace(NUL, ""));
   if (depth > 32 || value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map((item) => maskStrings(item, depth + 1));
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskStrings(v, depth + 1)]));
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k.replace(NUL, ""), maskStrings(v, depth + 1)]));
 }
 
 /**

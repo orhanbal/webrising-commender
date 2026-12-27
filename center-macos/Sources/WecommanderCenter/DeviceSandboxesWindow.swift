@@ -8,7 +8,9 @@ import SwiftUI
 // same screen as the web panel's device page: a card per sandbox with Başlat /
 // Durdur (operator), Sıfırla / Sil and the autonomy switch (admin), each asked
 // first; "Yeni test ortamı" (admin) opens the form. A device without the sandbox
-// helper shows the one command its owner runs to turn it on.
+// helper shows the one command its owner runs to turn it on; a Windows or macOS device
+// also offers "Bu cihazda kur" (admin, online, asked first), whose task is followed every
+// 10 s and remembered per device while the app runs, so a reopened window goes on waiting.
 // Logic and texts: DeviceSandboxes in CenterCore. The look of DeviceContainersWindow.
 
 @MainActor
@@ -71,18 +73,46 @@ final class DeviceSandboxesModel: ObservableObject {
     /// The "Yeni test ortamı" form is open.
     @Published var creating = false
 
+    /// The one-click install followed on this device (kept per device while the app runs).
+    @Published private(set) var install: DeviceSandboxInstallTask?
+    /// POST …/sandboxes/install is on its way.
+    @Published private(set) var installing = false
+    /// "Test ortamları bu cihaza kurulsun mu?" is open.
+    @Published var confirmingInstall = false
+
     /// Whether the window is on screen (not closed, minimised or covered); set by the window.
     var isOnScreen: () -> Bool = { true }
 
     private(set) weak var app: AppModel?
     private var loop: Task<Void, Never>?
     private var lastLoad = Date.distantPast
+    private var lastInstallPoll = Date.distantPast
+
+    /// The install task started on each device; a closed and reopened window goes on following it.
+    private static var installs: [String: DeviceSandboxInstallTask] = [:]
 
     init(app: AppModel, deviceId: String, deviceName: String, platform: String? = nil) {
         self.app = app
         self.deviceId = deviceId
         self.deviceName = deviceName
         self.openedPlatform = platform
+        install = Self.installs[deviceId.lowercased()]
+    }
+
+    private func setInstall(_ task: DeviceSandboxInstallTask?) {
+        install = task
+        Self.installs[deviceId.lowercased()] = task
+    }
+
+    /// The device list's word on whether the device is online; nil when it is not in the list.
+    var online: Bool? {
+        app?.devices.first { $0.id.caseInsensitiveCompare(deviceId) == .orderedSame }?.online
+    }
+
+    /// "Bu cihazda kur" is offered (Windows or macOS, not enabled, admin, not known offline).
+    var offersInstall: Bool {
+        guard let list else { return false }
+        return DeviceSandboxes.showsInstall(list, platform: platform, role: role, online: online)
     }
 
     /// The device's platform ("linux", "windows", "macos"), for the command that turns sandboxes on.
@@ -108,8 +138,14 @@ final class DeviceSandboxesModel: ObservableObject {
     }
 
     private func tick() async {
-        let every = list?.busy == true ? DeviceSandboxes.busyRefreshEvery : DeviceSandboxes.refreshEvery
-        if isOnScreen(), actingId == nil, Date().timeIntervalSince(lastLoad) >= every {
+        guard isOnScreen() else { return }
+        if install?.phase == .running, Date().timeIntervalSince(lastInstallPoll) >= DeviceSandboxes.installPollEvery {
+            await pollInstall()
+        }
+        // While an install is followed the list is read every 10 s too: it says enabled once the agent is back.
+        let every = install != nil && list?.enabled == false ? DeviceSandboxes.installPollEvery
+            : list?.busy == true ? DeviceSandboxes.busyRefreshEvery : DeviceSandboxes.refreshEvery
+        if actingId == nil, Date().timeIntervalSince(lastLoad) >= every {
             await load()
         }
     }
@@ -132,12 +168,66 @@ final class DeviceSandboxesModel: ObservableObject {
         lastLoad = Date()
         defer { loading = false }
         do {
-            list = try await app.gateway.sandboxes(token: token, deviceId: deviceId)
+            let read = try await app.gateway.sandboxes(token: token, deviceId: deviceId)
+            // Sandboxes are on: the install is over and the list takes over.
+            if read.enabled, install != nil { setInstall(nil) }
+            list = read
             loadError = nil
         } catch {
             loadError = DeviceSandboxes.error(error)
-            // A refusal (offline, removed) makes the old list untrue; a network blip keeps it.
-            if let g = error as? GatewayError, g.kind == .network {} else { list = nil }
+            // A refusal (offline, removed) makes the old list untrue; a network blip keeps it, and so does
+            // an install being followed (the agent may be away for a moment while it finishes).
+            if let g = error as? GatewayError, g.kind == .network {
+            } else if install != nil, list?.enabled == false {
+            } else {
+                list = nil
+            }
+        }
+    }
+
+    /// Reads how the install task is going (while it runs); a lost or refused task ends the wait as failed.
+    private func pollInstall() async {
+        guard var task = install, task.phase == .running, let app, let token = app.token else { return }
+        lastInstallPoll = Date()
+        do {
+            let status = try await app.gateway.sandboxInstallStatus(token: token, deviceId: deviceId, taskId: task.taskId)
+            task.update(status)
+        } catch {
+            if DeviceSandboxes.isTaskLost(error) {
+                task.fail(DeviceSandboxes.installTaskLostText)
+            } else if DeviceSandboxes.installReadIsFinal(error) {
+                task.fail(DeviceSandboxes.installFailedText, error: DeviceSandboxes.error(error))
+            } else {
+                return  // network trouble, offline for a moment, a server error: the next round tries again
+            }
+        }
+        // "Tekrar dene" may have started another task meanwhile.
+        guard install?.taskId == task.taskId else { return }
+        setInstall(task)
+    }
+
+    /// "Bu cihazda kur" / "Tekrar dene": asks first.
+    func askInstall() {
+        guard !installing, actingId == nil, offersInstall else { return }
+        confirmingInstall = true
+    }
+
+    /// Starts the install task on the device (the confirmation was the approval) and follows it.
+    func runInstall() {
+        guard !installing, let app, let token = app.token else { return }
+        installing = true
+        let gateway = app.gateway
+        let deviceId = self.deviceId
+        Task {
+            do {
+                let start = try await gateway.startSandboxInstall(token: token, deviceId: deviceId)
+                setInstall(DeviceSandboxInstallTask(taskId: start.taskId, startedAt: Date()))
+                lastInstallPoll = .distantPast
+            } catch {
+                message = .init(text: DeviceSandboxes.error(error), kind: .error)
+            }
+            installing = false
+            await load()
         }
     }
 
@@ -324,12 +414,24 @@ struct DeviceSandboxesView: View {
     }
 
     private var notEnabled: some View {
-        VStack(spacing: 10) {
+        let offer = model.offersInstall
+        let showsInstall = offer || model.install != nil || model.installing
+        return VStack(spacing: 10) {
             Spacer()
             Text(DeviceSandboxes.notEnabledTitle).font(.headline).multilineTextAlignment(.center)
-            Text(DeviceSandboxes.notEnabledText).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(showsInstall ? DeviceSandboxes.notEnabledInstallText : DeviceSandboxes.notEnabledText)
+                .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 520)
+            if showsInstall {
+                installPart(offer: offer)
+                    .padding(.vertical, 4)
+                Text(DeviceSandboxes.installManualText).font(.callout).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 520)
+                    .padding(.top, 6)
+            }
             HStack(spacing: 8) {
                 Text(DeviceSandboxes.enableCommand(platform: model.platform))
                     .font(.system(.caption, design: .monospaced))
@@ -351,6 +453,79 @@ struct DeviceSandboxesView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity)
+        .alert(DeviceSandboxes.installConfirmTitle, isPresented: $model.confirmingInstall) {
+            Button(DeviceSandboxes.installConfirmButton) { model.runInstall() }
+            Button(L.t("Vazgeç"), role: .cancel) {}
+        } message: {
+            Text(DeviceSandboxes.installConfirmText(platform: model.platform))
+        }
+    }
+
+    /// The button, or the running / done / failed state of the device's install task.
+    @ViewBuilder
+    private func installPart(offer: Bool) -> some View {
+        if model.installing {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(DeviceSandboxes.installRunningText(elapsed: 0))
+            }
+        } else if let task = model.install {
+            switch task.phase {
+            case .running:
+                TimelineView(.periodic(from: .now, by: 10)) { context in
+                    VStack(spacing: 6) {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(task.runningText(now: context.date))
+                        }
+                        ProgressView().progressViewStyle(.linear).frame(maxWidth: 320)
+                    }
+                }
+            case .succeeded:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(DeviceSandboxes.installSucceededText).foregroundStyle(.green)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: 520)
+            case .failed:
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(task.headline).font(.callout.weight(.semibold)).foregroundStyle(.red)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !task.tail.isEmpty {
+                        ScrollView {
+                            Text(task.tail)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                        }
+                        .frame(maxHeight: 180)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    if let error = task.error, error != task.headline {
+                        Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if task.wslMissing {
+                        Text(DeviceSandboxes.wslMissingText).font(.callout).foregroundStyle(.orange).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if offer {
+                        Button(DeviceSandboxes.installRetryText) { model.askInstall() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(model.actingId != nil)
+                    }
+                }
+                .frame(maxWidth: 620, alignment: .leading)
+            }
+        } else if offer {
+            Button(DeviceSandboxes.installButtonText) { model.askInstall() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(model.actingId != nil)
+        }
     }
 }
 

@@ -6,6 +6,7 @@ import {Alert,Button,Card,CardContent,Dialog,DialogContent,DialogDescription,Dia
 import {StatusPill,actorText,ago,errorMessage,fmt,type Tone} from "../components/OpsParts";
 import {bytesText,call,roleAtLeast} from "../api-operations";
 import {cn} from "../lib";
+import {askConfirm} from "../components/confirm";
 
 // Test ortamları (sandboxes, docs/WECOMMANDER_SANDBOX_P0.md) on the device
 // page: the workspace's sandboxes on this device, made with a person's click
@@ -25,6 +26,18 @@ export const getSandboxes=(id:string)=>call<SandboxList>(base(id));
 export const getSandboxStorage=(id:string)=>call<{candidates:StorageCandidate[]}>(base(id)+"/storage");
 export const sandboxAction=(id:string,sandboxId:string,op:"start"|"stop"|"reset"|"delete")=>post(base(id)+"/"+encodeURIComponent(sandboxId)+"/"+op);
 export const createSandbox=(id:string,body:{name:string;image:SandboxImage;storageRoot:string;size:"small"|"medium";network:"none"|"packages"})=>post(base(id),body);
+// "Bu cihazda kur": the gateway starts the fixed installer on a Windows or macOS
+// device as a background task; the page polls it (and resumes after a reload).
+export type InstallState={state:"running"|"succeeded"|"failed";exitCode?:number;output:string;error?:string;enabled?:boolean};
+export const startSandboxInstall=(id:string)=>post<{taskId:string;startedAt:string}>(base(id)+"/install");
+export const sandboxInstallState=(id:string,taskId:string)=>call<InstallState>(base(id)+"/install/"+encodeURIComponent(taskId));
+export const installablePlatform=(platform:string|null|undefined)=>{const p=sandboxPlatform(platform);return p==="windows"||p==="macos"?p:null};
+const installKey=(id:string)=>"wc.sandboxInstall."+id;
+type InstallRun={taskId:string;startedAt:string;status?:InstallState;failure?:string};
+function savedInstall(id:string):InstallRun|null{try{const v=JSON.parse(localStorage.getItem(installKey(id))||"null");return v&&typeof v.taskId==="string"?v:null}catch{return null}}
+/** The last output lines worth showing when the installer failed. */
+export const outputTail=(text:string,lines=15)=>text.split("\n").filter(l=>l.trim()).slice(-lines).join("\n");
+
 export const setAutonomy=(sandboxId:string,autonomy:"ask"|"inside_sandbox")=>call("/api/sandboxes/"+encodeURIComponent(sandboxId)+"/autonomy",{method:"PUT",body:JSON.stringify({autonomy})});
 
 // Sandboxes run on Linux (rootless Podman), Windows (a dedicated WSL2 distro)
@@ -88,6 +101,36 @@ export function DeviceSandboxes({deviceId,deviceName,platform,account}:{deviceId
  const copyCommand=async()=>{try{await navigator.clipboard.writeText(enableCommand(platform));setCopied(true);setTimeout(()=>setCopied(false),2000)}catch{/* clipboard unavailable */}};
  const load=useCallback(async()=>{setLoading(true);setError("");try{setData(await getSandboxes(deviceId))}catch(e){setError(errorMessage(e))}finally{setLoading(false)}},[deviceId]);
  useEffect(()=>{setData(null);void load()},[load]);
+ const [install,setInstall]=useState<InstallRun|null>(()=>savedInstall(deviceId));
+ const [now,setNow]=useState(Date.now());
+ useEffect(()=>{setInstall(savedInstall(deviceId))},[deviceId]);
+ const keepInstall=(run:InstallRun|null)=>{setInstall(run);try{run?localStorage.setItem(installKey(deviceId),JSON.stringify(run)):localStorage.removeItem(installKey(deviceId))}catch{/* storage unavailable */}};
+ const installPlatform=installablePlatform(platform);
+ const installing=!!install&&!install.failure&&(!install.status||install.status.state==="running");
+ // Poll the installer every 10 s; after it succeeds, the list every 20 s until the agent reports the service.
+ useEffect(()=>{
+  if(!install||install.failure||install.status?.state==="failed")return;
+  if(install.status?.state==="succeeded"){
+   if(data?.enabled){keepInstall(null);return}
+   const t=setInterval(()=>void load(),20000);return()=>clearInterval(t);
+  }
+  let active=true;
+  const tick=async()=>{try{const st=await sandboxInstallState(deviceId,install.taskId);if(active)keepInstall({...install,status:st})}catch(e){if(active){const m=errorMessage(e);keepInstall({...install,failure:/task not found/i.test(m)?translate("Kurulum görevi bulunamadı (ajan yeniden başlamış olabilir). Tekrar deneyin."):m})}}};
+  const t=setInterval(()=>void tick(),10000);const clock=setInterval(()=>setNow(Date.now()),15000);void tick();
+  return()=>{active=false;clearInterval(t);clearInterval(clock)};
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[install?.taskId,install?.status?.state,install?.failure,data?.enabled,deviceId]);
+ const beginInstall=async()=>{
+  const text=installPlatform==="windows"
+   ?translate("Test ortamları bu cihaza kurulsun mu?")+"\n"+translate("WECOMMANDER kendi WSL2 dağıtımını en çok boş alanı olan diske kurar ve içine Ubuntu ile Podman indirir (yaklaşık 1–2 GB). Windows sürücüleri bu dağıtıma bağlanmaz. Gerekirse WSL ayarlarında cgroup v2 açılır ve WSL yeniden başlatılır. 10–20 dakika sürebilir.")
+   :translate("Test ortamları bu cihaza kurulsun mu?")+"\n"+translate("WECOMMANDER gerekirse Homebrew ile Lima'yı kurar ve test ortamları için hafif bir Linux sanal makinesi oluşturur (Ubuntu ve Podman indirilir, birkaç GB). Mac'inizdeki klasörler bu makineye bağlanmaz. 10–20 dakika sürebilir.");
+  if(!await askConfirm(text))return;
+  setError("");
+  try{const r=await startSandboxInstall(deviceId);keepInstall({taskId:r.taskId,startedAt:r.startedAt});setNow(Date.now())}
+  catch(e){const m=errorMessage(e);setError(m==="device_offline"?translate("Cihaz çevrimdışı."):m==="already_enabled"?translate("Test ortamları bu cihazda zaten açık."):m)}
+ };
+ const installFailed=install?.failure??(install?.status?.state==="failed"?(install.status.error||translate("Kurulum tamamlanamadı.")):null);
+ const installOutput=install?.status?.output??"";
  const items=data?.sandboxes??[];
  const limits=data?.limits;
  const full=!!limits&&limits.used>=limits.count;
@@ -120,7 +163,18 @@ export function DeviceSandboxes({deviceId,deviceName,platform,account}:{deviceId
   {!data&&!error&&<Spinner/>}
   {data&&!data.enabled&&<Card><CardContent className="py-8 text-center">
    <h3 className="text-base font-bold">{translate("Bu bilgisayarda test ortamları henüz açık değil")}</h3>
-   <p className="text-sm muted mt-2 max-w-xl mx-auto">{translate("Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır. Açmak için bilgisayarın sahibi bir kez şu komutu çalıştırır:")}</p>
+   {installPlatform&&isAdmin?<>
+    <p className="text-sm muted mt-2 max-w-xl mx-auto">{translate("Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır.")}</p>
+    {!install&&<Button className="mt-5" onClick={()=>void beginInstall()}><ShieldCheck className="size-4"/>{translate("Bu cihazda kur")}</Button>}
+    {installing&&<div className="mt-5 mx-auto max-w-xl grid gap-2 justify-items-center" aria-live="polite"><Spinner/><b>{fmt(translate("Kuruluyor… {0} dk"),Math.max(0,Math.floor((now-Date.parse(install!.startedAt))/60000)))}</b><span className="text-xs muted">{translate("Bu sayfayı kapatabilirsiniz; kurulum cihazda sürer.")}</span></div>}
+    {install?.status?.state==="succeeded"&&<Alert tone="success" className="mt-5 text-left">{translate("Kurulum tamamlandı. Uygulama birkaç dakika içinde test ortamlarını gösterecek.")}</Alert>}
+    {installFailed&&<div className="mt-5 mx-auto max-w-xl grid gap-3 text-left">
+     <Alert tone="danger" title={translate("Kurulum tamamlanamadı.")}>{/wsl_missing/.test(installOutput+installFailed)?translate("WSL bu bilgisayarda kurulu değil. Yönetici olarak açılmış PowerShell'de 'wsl --install --no-distribution' çalıştırıp bilgisayarı yeniden başlatın, sonra tekrar deneyin."):installFailed}</Alert>
+     {installOutput&&<pre className="max-h-64 overflow-auto rounded-lg bg-[var(--subtle-surface)] p-3 text-xs font-mono whitespace-pre-wrap select-text">{outputTail(installOutput)}</pre>}
+     <Button variant="outline" className="justify-self-center" onClick={()=>{keepInstall(null);void beginInstall()}}><RefreshCw className="size-4"/>{translate("Tekrar dene")}</Button>
+    </div>}
+    <p className="text-xs muted mt-6 max-w-xl mx-auto">{translate("Ya da bu komutu cihazda kendiniz çalıştırın:")}</p>
+   </>:<p className="text-sm muted mt-2 max-w-xl mx-auto">{translate("Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır. Açmak için bilgisayarın sahibi bir kez şu komutu çalıştırır:")}</p>}
    <div className="mt-4 mx-auto flex max-w-xl items-center gap-2">
     <code className="block min-w-0 flex-1 text-left text-xs overflow-x-auto whitespace-nowrap rounded-lg bg-[var(--subtle-surface)] px-3 py-2 font-mono">{enableCommand(platform)}</code>
     <Button size="sm" variant="outline" onClick={()=>void copyCommand()}><Copy className="size-4"/>{copied?translate("Kopyalandı"):translate("Kopyala")}</Button>

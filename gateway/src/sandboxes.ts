@@ -188,3 +188,61 @@ const createBody = z.object({
   size: z.enum(["small", "medium"]).default("medium"),
   network: z.enum(["none", "packages"]).default("none"),
 }).strict();
+
+// "Bu cihazda kur" in the apps: the owner's (or an admin's) click starts the
+// platform's sandbox installer on the device as an agent background task.
+// The command is fixed here; the apps cannot send one. Windows and macOS
+// only (the agent runs as the signed-in user there, as the installers
+// expect); Linux needs root and keeps its one-line command.
+const SANDBOX_INSTALL = /^\/api\/devices\/([0-9a-f-]{36})\/sandboxes\/install(?:\/([0-9a-f-]{36}))?$/i;
+
+export function matchSandboxInstallRoute(method: string, pathname: string): { deviceId: string; taskId?: string } | null {
+  const m = SANDBOX_INSTALL.exec(pathname);
+  if (!m) return null;
+  const deviceId = m[1]!.toLowerCase();
+  if (m[2]) return method === "GET" ? { deviceId, taskId: m[2].toLowerCase() } : null;
+  return method === "POST" ? { deviceId } : null;
+}
+
+/** An installer run may download Ubuntu and Podman: allow 45 minutes. */
+export const SANDBOX_INSTALL_TIMEOUT_MS = 45 * 60_000;
+
+export type SandboxInstallPlatform = "windows" | "macos";
+export function sandboxInstallPlatform(platform: string | null | undefined): SandboxInstallPlatform | null {
+  const p = (platform ?? "").toLowerCase();
+  if (/mac|darwin/.test(p)) return "macos";
+  if (p.includes("windows")) return "windows";
+  return null;
+}
+
+/** The agent action that runs the installer from this gateway's origin. */
+export function sandboxInstallAction(platform: SandboxInstallPlatform, origin: string): AgentAction {
+  if (!/^https?:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?$/.test(origin)) throw new Error("invalid_origin");
+  if (platform === "windows") {
+    // -EncodedCommand: no quoting through cmd.exe /C. -Unattended asks
+    // nothing (the drive with the most free space); -AllowWslConfig lets it
+    // turn on cgroup v2 in .wslconfig when WSL lacks it.
+    const script = `[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; `
+      + `& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing '${origin}/install/sandbox.ps1'))) -Unattended -AllowWslConfig`;
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    return { kind: "task_start", command: `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded}`,
+      timeoutMs: SANDBOX_INSTALL_TIMEOUT_MS };
+  }
+  return { kind: "task_start", command: `curl -fsSL '${origin}/install/sandbox-macos.sh' | bash`, timeoutMs: SANDBOX_INSTALL_TIMEOUT_MS };
+}
+
+export type SandboxInstallProgress = { state: "running" | "succeeded" | "failed"; exitCode?: number; output: string; error?: string };
+
+/** The installer task's state for the apps, from the agent's task_status. */
+export function sandboxInstallProgress(data: unknown, outputMax = 6000): SandboxInstallProgress {
+  const d = (data ?? {}) as { status?: string; result?: { exitCode?: number; stdout?: string; stderr?: string } | null; error?: string | null };
+  const clean = (t: unknown) => typeof t === "string" ? t.replace(/\u0000/g, "").replace(/\r\n?/g, "\n") : "";
+  // Windows PowerShell writes progress records as CLIXML on stderr; they are not output.
+  const stderr = clean(d.result?.stderr).replace(/#< CLIXML\n?<Objs[\s\S]*?<\/Objs>/g, "").trim();
+  const output = [clean(d.result?.stdout).trim(), stderr].filter(Boolean).join("\n");
+  const tail = output.length > outputMax ? "…" + output.slice(-outputMax) : output;
+  if (d.status === "running") return { state: "running", output: tail };
+  const exitCode = typeof d.result?.exitCode === "number" ? d.result.exitCode : undefined;
+  if (d.status === "completed" && exitCode === 0) return { state: "succeeded", exitCode, output: tail };
+  return { state: "failed", ...(exitCode === undefined ? {} : { exitCode }), output: tail, ...(d.error ? { error: clean(d.error) } : {}) };
+}

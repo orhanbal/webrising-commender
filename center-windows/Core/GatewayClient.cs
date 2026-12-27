@@ -285,6 +285,20 @@ public sealed class GatewayClient(HttpClient http, string baseUrl)
     public async Task SandboxActionAsync(string token, string deviceId, string sandboxId, SandboxAction action, CancellationToken ct = default) =>
         DeviceSandboxes.CheckReply(await SendAsync(HttpMethod.Post, DeviceSandboxes.ActionPath(deviceId, sandboxId, action) ?? throw InvalidRequest(), token, new JsonObject(), ct).ConfigureAwait(false));
 
+    /// <summary>
+    /// Starts the one-click sandbox install on a Windows or macOS device (admin;
+    /// the click is the approval). 202 {taskId, startedAt}; 409 device_offline /
+    /// install_not_supported / already_enabled; 422 the agent's own sentence.
+    /// </summary>
+    public async Task<SandboxInstallStart> StartSandboxInstallAsync(string token, string deviceId, CancellationToken ct = default) =>
+        DeviceSandboxes.ParseInstallStart(await SendAsync(HttpMethod.Post, DeviceSandboxes.InstallPath(deviceId) ?? throw InvalidRequest(), token, new JsonObject(), ct).ConfigureAwait(false))
+        ?? throw BadReply();
+
+    /// <summary>How the install task is going (admin); 422 "task not found" when the agent no longer knows it.</summary>
+    public async Task<SandboxInstallStatus> SandboxInstallStatusAsync(string token, string deviceId, string taskId, CancellationToken ct = default) =>
+        DeviceSandboxes.ParseInstallStatus(await SendAsync(HttpMethod.Get, DeviceSandboxes.InstallStatusPath(deviceId, taskId) ?? throw InvalidRequest(), token, null, ct).ConfigureAwait(false))
+        ?? throw BadReply();
+
     /// <summary>Lets AI run commands inside the sandbox without a per-command approval, or not (admin; a signed-in person only).</summary>
     public async Task SetSandboxAutonomyAsync(string token, string sandboxId, string autonomy, CancellationToken ct = default) =>
         await SendAsync(HttpMethod.Put, DeviceSandboxes.AutonomyPath(sandboxId) ?? throw InvalidRequest(), token, DeviceSandboxes.AutonomyBody(autonomy), ct).ConfigureAwait(false);

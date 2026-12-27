@@ -16,7 +16,10 @@ namespace Wecommander.Center;
 /// Sıfırla / Sil for admins, each after a confirmation whose click is the
 /// approval of that one action; "Yeni test ortamı" (admins) asks for the name,
 /// template, size, internet and disk. A device without the sandbox service
-/// shows the one command its owner runs to turn it on. Opened next to
+/// shows the one command its owner runs to turn it on; a Windows or macOS
+/// device also offers "Bu cihazda kur" (admins, after a confirmation), whose
+/// task is followed every 10 s and remembered per device while the app runs,
+/// so closing and reopening the window goes on waiting. Opened next to
 /// Konteynerler for Linux, Windows and macOS devices and devices that report
 /// the "sandbox" capability (online devices only). One window per device. Reads every 10 s
 /// while it is shown and not minimized. Reading and the texts are
@@ -25,6 +28,8 @@ namespace Wecommander.Center;
 public sealed class DeviceSandboxesWindow : Window
 {
     private static readonly Dictionary<string, DeviceSandboxesWindow> OpenWindows = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The one-click install started on each device, kept while the app runs (a reopened window goes on following it).</summary>
+    private static readonly Dictionary<string, SandboxInstallTask> Installs = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Opens the device's Test ortamları window (a second call brings it forward).</summary>
     public static void OpenFor(string deviceId, string deviceName, string? platform)
@@ -52,7 +57,7 @@ public sealed class DeviceSandboxesWindow : Window
     private readonly DispatcherQueueTimer _infoTimer;
     private SandboxList? _list;
     private string _shownKey = "";
-    private bool _reading, _acting, _dialogOpen, _closed;
+    private bool _reading, _acting, _installing, _dialogOpen, _closed;
     private int _readSeq;
 
     private static Brush Secondary => (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
@@ -168,6 +173,11 @@ public sealed class DeviceSandboxesWindow : Window
     private static bool IsAdmin => DeviceSandboxes.IsAdmin(App.Current.Me?.Role);
     private static bool IsOperator => DeviceSandboxes.IsOperator(App.Current.Me?.Role);
 
+    /// <summary>The device list's word on whether the device is online; null when it is not in the list.</summary>
+    private bool? Online => App.Current.Devices.FirstOrDefault(d => string.Equals(d.Id, _deviceId, StringComparison.OrdinalIgnoreCase))?.Online;
+
+    private SandboxInstallTask? Install => Installs.TryGetValue(_deviceId, out var task) ? task : null;
+
     // ---- reading ----
 
     private async Task Refresh()
@@ -182,8 +192,12 @@ public sealed class DeviceSandboxesWindow : Window
         var seq = ++_readSeq;
         try
         {
+            await PollInstall(c.Gateway, c.Token);
+            if (_closed || seq != _readSeq) return;
             var list = await c.Gateway.SandboxesAsync(c.Token, _deviceId);
             if (_closed || seq != _readSeq) return;
+            // Sandboxes are on: the install is over and the list takes over.
+            if (list.Enabled) Installs.Remove(_deviceId);
             _list = list;
             _error.Visibility = Visibility.Collapsed;
             _scroll.Visibility = Visibility.Visible;
@@ -193,9 +207,33 @@ public sealed class DeviceSandboxesWindow : Window
         {
             if (e is not GatewayException) App.LogCrash(e);
             if (_closed || seq != _readSeq) return;
+            // While an install runs or has just finished the agent may be away for a moment: its card stays.
+            if (Install is not null && _list is { Enabled: false })
+            {
+                _summary.Text = DeviceSandboxes.ErrorText(e) + " · " + L.F("Son deneme {0}", DateTime.Now.ToString("T", L.Culture));
+                Render();
+                return;
+            }
             ShowError(DeviceSandboxes.ErrorText(e));
         }
         finally { _reading = false; }
+    }
+
+    /// <summary>Reads how the device's install task is going (while it runs); a lost or refused task ends the wait as failed.</summary>
+    private async Task PollInstall(GatewayClient gateway, string token)
+    {
+        if (Install is not { Phase: SandboxInstallPhase.Running } task) return;
+        try
+        {
+            task.Update(await gateway.SandboxInstallStatusAsync(token, _deviceId, task.TaskId));
+        }
+        catch (Exception e)
+        {
+            if (e is not GatewayException) { App.LogCrash(e); return; }
+            if (DeviceSandboxes.IsTaskLost(e)) task.Fail(DeviceSandboxes.InstallTaskLost);
+            else if (DeviceSandboxes.InstallReadIsFinal(e)) task.Fail(DeviceSandboxes.InstallFailed, DeviceSandboxes.ErrorText(e));
+            // Network trouble, offline for a moment or a server error: tried again on the next round.
+        }
     }
 
     /// <summary>An error instead of the list: nothing old stays on screen as if it were current.</summary>
@@ -225,7 +263,7 @@ public sealed class DeviceSandboxesWindow : Window
         // Rebuilt only when what is shown changed (an open dialog or a press is never pulled from under the pointer).
         var key = string.Join("\n", list.Sandboxes.Select(s =>
             $"{s.Id}|{s.Name}|{s.Image}|{s.State}|{s.StateDetail}|{s.Network}|{s.DiskUsedBytes}|{s.Autonomy}|{s.Limits}|{DeviceSandboxes.CreatedLine(s, now)}"))
-            + $"|{list.Enabled}|{list.Quota}|{isAdmin}|{isOperator}|{_acting}";
+            + $"|{list.Enabled}|{list.Quota}|{isAdmin}|{isOperator}|{_acting}|{InstallKey(list, isAdmin, now)}";
         if (key == _shownKey) return;
         _shownKey = key;
 
@@ -247,6 +285,21 @@ public sealed class DeviceSandboxesWindow : Window
         _body.Children.Add(new TextBlock { Text = DeviceSandboxes.IsolationNote, Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
     }
 
+    /// <summary>What the install part of the card shows, so it is rebuilt when that changes (the minutes included).</summary>
+    private string InstallKey(SandboxList list, bool isAdmin, DateTimeOffset now)
+    {
+        if (list.Enabled) return "";
+        var task = Install;
+        var phase = task?.Phase;
+        return $"{DeviceSandboxes.ShowsInstall(list, _platform, isAdmin, Online)}|{_installing}|{phase}|"
+            + (phase switch
+            {
+                SandboxInstallPhase.Running => task!.RunningText(now),
+                SandboxInstallPhase.Failed => $"{task!.Headline}|{task.Error}|{task.WslMissing}|{task.Tail}",
+                _ => "",
+            });
+    }
+
     private static Border Card(UIElement child) => new()
     {
         Child = child,
@@ -257,12 +310,25 @@ public sealed class DeviceSandboxesWindow : Window
         BorderThickness = new Thickness(1),
     };
 
-    /// <summary>The device has no sandbox service yet: the one command its owner runs.</summary>
+    /// <summary>
+    /// The device has no sandbox service yet: "Bu cihazda kur" on a Windows or
+    /// macOS device (admins, online) with how its task is going, and the one
+    /// command its owner can run instead.
+    /// </summary>
     private UIElement NotEnabledCard()
     {
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(new TextBlock { Text = DeviceSandboxes.NotEnabledTitle, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(new TextBlock { Text = DeviceSandboxes.NotEnabledText, Foreground = Secondary, TextWrapping = TextWrapping.Wrap });
+        var offer = _list is { } list && DeviceSandboxes.ShowsInstall(list, _platform, IsAdmin, Online);
+        var task = Install;
+        if (offer || task is not null)
+        {
+            panel.Children.Add(new TextBlock { Text = DeviceSandboxes.NotEnabledInstallText, Foreground = Secondary, TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(InstallPart(task, offer));
+            panel.Children.Add(new TextBlock { Text = DeviceSandboxes.InstallManual, Foreground = Secondary, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
+        }
+        else
+            panel.Children.Add(new TextBlock { Text = DeviceSandboxes.NotEnabledText, Foreground = Secondary, TextWrapping = TextWrapping.Wrap });
         var command = new Grid { ColumnSpacing = 8 };
         command.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         command.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -292,6 +358,77 @@ public sealed class DeviceSandboxesWindow : Window
         panel.Children.Add(command);
         panel.Children.Add(new TextBlock { Text = DeviceSandboxes.EnableNote(_platform), Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         return Card(panel);
+    }
+
+    /// <summary>The button, or the running / done / failed state of the device's install task.</summary>
+    private UIElement InstallPart(SandboxInstallTask? task, bool offer)
+    {
+        var panel = new StackPanel { Spacing = 8 };
+        Button StartButton(string text)
+        {
+            var button = new Button
+            {
+                Content = text,
+                Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+                IsEnabled = !_installing && !_acting,
+            };
+            button.Click += async (_, _) =>
+            {
+                try { await StartInstall(); }
+                catch (Exception e) { App.LogCrash(e); }
+            };
+            return button;
+        }
+        StackPanel Busy(string text, Brush? brush = null)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            row.Children.Add(new ProgressRing { IsActive = true, Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = text, Foreground = brush ?? (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"], VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            return row;
+        }
+
+        if (_installing)
+        {
+            panel.Children.Add(Busy(DeviceSandboxes.InstallRunning(TimeSpan.Zero)));
+            return panel;
+        }
+        switch (task?.Phase)
+        {
+            case SandboxInstallPhase.Running:
+                panel.Children.Add(Busy(task!.RunningText(DateTimeOffset.Now)));
+                panel.Children.Add(new ProgressBar { IsIndeterminate = true, HorizontalAlignment = HorizontalAlignment.Stretch });
+                break;
+            case SandboxInstallPhase.Succeeded:
+                panel.Children.Add(Busy(DeviceSandboxes.InstallSucceeded, new SolidColorBrush(Success)));
+                break;
+            case SandboxInstallPhase.Failed:
+                var failed = task!;
+                panel.Children.Add(new TextBlock { Text = failed.Headline, Foreground = new SolidColorBrush(Danger), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                if (failed.Tail.Length > 0)
+                    panel.Children.Add(new Border
+                    {
+                        Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+                        CornerRadius = new CornerRadius(6),
+                        Padding = new Thickness(10, 6, 10, 6),
+                        Child = new ScrollViewer
+                        {
+                            MaxHeight = 260,
+                            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                            Content = new TextBlock { Text = failed.Tail, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, IsTextSelectionEnabled = true },
+                        },
+                    });
+                if (failed.Error is { Length: > 0 } error && error != failed.Headline)
+                    panel.Children.Add(new TextBlock { Text = error, Foreground = new SolidColorBrush(Danger), FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                if (failed.WslMissing)
+                    panel.Children.Add(new TextBlock { Text = DeviceSandboxes.WslMissing, Foreground = new SolidColorBrush(Warning), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                if (offer) panel.Children.Add(StartButton(DeviceSandboxes.InstallRetry));
+                break;
+            default:
+                if (offer) panel.Children.Add(StartButton(DeviceSandboxes.InstallButton));
+                break;
+        }
+        return panel;
     }
 
     /// <summary>"2 / 3 test ortamı kullanılıyor · ortam başına en çok 20 GB", a bar, and the note when the plan is full.</summary>
@@ -505,6 +642,36 @@ public sealed class DeviceSandboxesWindow : Window
         _info.Severity = severity;
         _info.IsOpen = true;
         if (brief) _infoTimer.Start();
+    }
+
+    /// <summary>"Bu cihazda kur": asks first, then starts the install task on the device and follows it.</summary>
+    private async Task StartInstall()
+    {
+        if (_acting || _installing || _closed) return;
+        if (!await Confirm(DeviceSandboxes.InstallConfirmTitle, _deviceName, DeviceSandboxes.InstallConfirmText(_platform), DeviceSandboxes.InstallConfirmButton)) return;
+        if (App.Current.Credentials() is not { } cred) { Show(L.T("Önce oturum aç."), InfoBarSeverity.Error); return; }
+        _installing = true;
+        Render();
+        try
+        {
+            var start = await cred.Gateway.StartSandboxInstallAsync(cred.Token, _deviceId);
+            // Kept even if the window was closed meanwhile: reopening it goes on following the task.
+            Installs[_deviceId] = new SandboxInstallTask(start.TaskId, DateTimeOffset.Now);
+        }
+        catch (Exception e)
+        {
+            if (e is not GatewayException) App.LogCrash(e);
+            Show(DeviceSandboxes.ErrorText(e), InfoBarSeverity.Error, DeviceSandboxes.FailedTitle);
+        }
+        finally
+        {
+            _installing = false;
+            if (!_closed)
+            {
+                Render();
+                await Refresh();
+            }
+        }
     }
 
     // ---- create ----

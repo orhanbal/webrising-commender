@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { actionRisk, agentActionSchema } from "./protocol.js";
-import { autonomyApproves, matchSandboxRoute, recordSandboxResult, sandboxPrecheck, sandboxRouteAction, sandboxRouteRole, withAutonomy, type SandboxQuery, type SandboxRecord } from "./sandboxes.js";
+import { autonomyApproves, matchSandboxInstallRoute, matchSandboxRoute, sandboxInstallAction, sandboxInstallPlatform, sandboxInstallProgress, recordSandboxResult, sandboxPrecheck, sandboxRouteAction, sandboxRouteRole, withAutonomy, type SandboxQuery, type SandboxRecord } from "./sandboxes.js";
 
 process.env.DATABASE_URL ??= "postgres://unused@127.0.0.1:1/unused";
 process.env.CONTROL_API_KEY ??= "unit-test-control-key-0123456789-0123456789";
@@ -202,4 +202,39 @@ test("app routes: paths, roles and the create form", () => {
     { kind: "sandbox_create", name: "Web", image: "node-lts", storageRoot: "/srv", limits: { cpus: 1, memoryMb: 2048, diskGb: 10, pids: 256 }, network: "none" });
   assert.throws(() => sandboxRouteAction({ op: "create" }, { name: "x", image: "node-lts", storageRoot: "/srv", size: "huge" }));
   assert.throws(() => sandboxRouteAction({ op: "create" }, { name: "x", image: "node-lts", storageRoot: "/srv", privileged: true }));
+});
+
+test("Bu cihazda kur: routes, fixed installer command and progress", () => {
+  const id = "73314900-c094-45d9-a488-d169fcca5ae6";
+  const task = "0b6a4c2e-1111-4222-8333-944455556666";
+  assert.deepEqual(matchSandboxInstallRoute("POST", `/api/devices/${id}/sandboxes/install`), { deviceId: id });
+  assert.deepEqual(matchSandboxInstallRoute("GET", `/api/devices/${id}/sandboxes/install/${task}`), { deviceId: id, taskId: task });
+  assert.equal(matchSandboxInstallRoute("GET", `/api/devices/${id}/sandboxes/install`), null);
+  assert.equal(matchSandboxInstallRoute("POST", `/api/devices/${id}/sandboxes/install/x`), null);
+  // The sandbox routes do not take "install" for a sandbox.
+  assert.equal(matchSandboxRoute("POST", `/api/devices/${id}/sandboxes/install`), null);
+
+  assert.equal(sandboxInstallPlatform("windows"), "windows");
+  assert.equal(sandboxInstallPlatform("macos"), "macos");
+  assert.equal(sandboxInstallPlatform("darwin"), "macos");
+  assert.equal(sandboxInstallPlatform("linux"), null);
+
+  const win = sandboxInstallAction("windows", "https://wecommander.app") as { kind: string; command: string; timeoutMs: number };
+  assert.equal(win.kind, "task_start");
+  const encoded = win.command.split(" ").pop()!;
+  const script = Buffer.from(encoded, "base64").toString("utf16le");
+  assert.match(script, /Invoke-RestMethod -UseBasicParsing 'https:\/\/wecommander\.app\/install\/sandbox\.ps1'\)\)\) -Unattended -AllowWslConfig$/);
+  assert.ok(win.command.startsWith("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "));
+  assert.equal(win.timeoutMs, 45 * 60_000);
+  const mac = sandboxInstallAction("macos", "https://wecommander.app") as { command: string };
+  assert.equal(mac.command, "curl -fsSL 'https://wecommander.app/install/sandbox-macos.sh' | bash");
+  assert.throws(() => sandboxInstallAction("macos", "https://x.app/'; rm -rf ~"));
+
+  assert.deepEqual(sandboxInstallProgress({ status: "running" }), { state: "running", output: "" });
+  assert.deepEqual(sandboxInstallProgress({ status: "completed", result: { exitCode: 0, stdout: "W\u0000S\u0000L\r\nok", stderr: "#< CLIXML\r\n<Objs Version=\"1\">x</Objs>" } }),
+    { state: "succeeded", exitCode: 0, output: "WSL\nok" });
+  assert.deepEqual(sandboxInstallProgress({ status: "completed", result: { exitCode: 1, stdout: "", stderr: "wsl_missing" } }),
+    { state: "failed", exitCode: 1, output: "wsl_missing" });
+  assert.deepEqual(sandboxInstallProgress({ status: "failed", error: "timed out" }), { state: "failed", output: "", error: "timed out" });
+  assert.equal(sandboxInstallProgress({ status: "running", result: { stdout: "a".repeat(7000) } }).output.length, 6001);
 });

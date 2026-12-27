@@ -54,6 +54,59 @@ public sealed record SandboxStorage(string MountPoint, string FsType, long Total
 /// <summary>A size preset of the create dialog (the gateway's SANDBOX_SIZES).</summary>
 public sealed record SandboxSize(string Key, int Cpus, int MemoryMb, int DiskGb);
 
+/// <summary>POST …/sandboxes/install answered: the agent's install task.</summary>
+public sealed record SandboxInstallStart(string TaskId, DateTimeOffset? StartedAt);
+
+/// <summary>
+/// GET …/sandboxes/install/{taskId} answered.
+/// <paramref name="State"/> is "running", "succeeded" or "failed" (lower case; another value is read as running).
+/// </summary>
+public sealed record SandboxInstallStatus(string State, int? ExitCode, string Output, string? Error, bool Enabled)
+{
+    public bool IsRunning => State is not ("succeeded" or "failed");
+    public bool Succeeded => State == "succeeded";
+    public bool Failed => State == "failed";
+}
+
+public enum SandboxInstallPhase { Running, Succeeded, Failed }
+
+/// <summary>
+/// One device's install task as the app follows it: started here (the window
+/// keeps these per device in memory, so closing and reopening it goes on
+/// waiting), then each status read is put in with <see cref="Update"/>.
+/// </summary>
+public sealed class SandboxInstallTask(string taskId, DateTimeOffset startedAt)
+{
+    public string TaskId { get; } = taskId;
+    /// <summary>When the person started it, on this computer's clock (the minutes shown count from here).</summary>
+    public DateTimeOffset StartedAt { get; } = startedAt;
+    /// <summary>The last status read; null before the first.</summary>
+    public SandboxInstallStatus? Status { get; private set; }
+    private string? _headline, _error;
+
+    public SandboxInstallPhase Phase =>
+        _headline is not null || Status is { Failed: true } ? SandboxInstallPhase.Failed
+        : Status is { Succeeded: true } ? SandboxInstallPhase.Succeeded
+        : SandboxInstallPhase.Running;
+
+    public void Update(SandboxInstallStatus status) => Status = status;
+
+    /// <summary>The wait ended without the task's own answer (the agent lost it, or the read was refused).</summary>
+    public void Fail(string headline, string? error = null) { _headline = headline; _error = error; }
+
+    /// <summary>"Kurulum tamamlanamadı.", or why the task could not be followed.</summary>
+    public string Headline => _headline ?? DeviceSandboxes.InstallFailed;
+    /// <summary>The installer's last lines ("" for none).</summary>
+    public string Tail => _headline is null ? DeviceSandboxes.OutputTail(Status?.Output) : "";
+    /// <summary>The task's or the read's error; null for none.</summary>
+    public string? Error => _headline is null ? Status?.Error : _error;
+    /// <summary>The Windows installer found no WSL: the how-to is shown.</summary>
+    public bool WslMissing => _headline is null && Status is { } s && DeviceSandboxes.IsWslMissing(s);
+
+    /// <summary>"Kuruluyor… 3 dk".</summary>
+    public string RunningText(DateTimeOffset now) => DeviceSandboxes.InstallRunning(now - StartedAt);
+}
+
 public enum SandboxAction { Start, Stop, Reset, Delete }
 
 /// <summary>The colour a state badge is drawn in.</summary>
@@ -91,6 +144,18 @@ public static class DeviceSandboxes
         SandboxPlatform.MacOS => MacEnableCommand,
         _ => LinuxEnableCommand,
     };
+
+    /// <summary>"Bu cihazda kur" exists for Windows (a WSL2 distro) and macOS (a Lima VM); Linux keeps only its command.</summary>
+    public static bool CanInstall(string? platform) => PlatformOf(platform) is SandboxPlatform.Windows or SandboxPlatform.MacOS;
+
+    /// <summary>
+    /// The one-click install is offered when the device cannot run sandboxes
+    /// yet, is a Windows or macOS device, the person is an admin or owner (an
+    /// unknown role is let through; the server decides) and the device is not
+    /// known to be offline (<paramref name="online"/> null: not known).
+    /// </summary>
+    public static bool ShowsInstall(SandboxList list, string? platform, bool isAdmin, bool? online) =>
+        !list.Enabled && isAdmin && online != false && CanInstall(platform);
 
     /// <summary>The short requirement note under the command.</summary>
     public static string EnableNote(string? platform) => PlatformOf(platform) switch
@@ -225,6 +290,29 @@ public static class DeviceSandboxes
         return list;
     }
 
+    /// <summary>Reads <c>{taskId, startedAt}</c>; null without a taskId.</summary>
+    public static SandboxInstallStart? ParseInstallStart(JsonNode? node)
+    {
+        if (node is not JsonObject root || Text(root["taskId"]) is not { } id || string.IsNullOrWhiteSpace(id)) return null;
+        DateTimeOffset? started = Text(root["startedAt"]) is { } at
+            && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed) ? parsed : null;
+        return new SandboxInstallStart(id.Trim(), started);
+    }
+
+    /// <summary>Reads <c>{state, exitCode?, output, error?, enabled}</c>; null without a state.</summary>
+    public static SandboxInstallStatus? ParseInstallStatus(JsonNode? node)
+    {
+        if (node is not JsonObject root || Text(root["state"]) is not { } state || string.IsNullOrWhiteSpace(state)) return null;
+        var exit = Number(root["exitCode"]) is { } n && n >= int.MinValue && n <= int.MaxValue ? (int)n : (int?)null;
+        var error = Text(root["error"]);
+        return new SandboxInstallStatus(
+            state.Trim().ToLowerInvariant(),
+            exit,
+            Text(root["output"]) ?? "",
+            string.IsNullOrWhiteSpace(error) ? null : error.Trim(),
+            Bool(root["enabled"]) == true);
+    }
+
     /// <summary>The disks offered in the create dialog (prepared, not refused), in the device's order.</summary>
     public static List<SandboxStorage> Usable(IEnumerable<SandboxStorage> candidates) => candidates.Where(c => c.Usable).ToList();
 
@@ -289,6 +377,13 @@ public static class DeviceSandboxes
     /// <summary>"/api/devices/{id}/sandboxes/{sandboxId}/start" etc.; null when either id is not a UUID.</summary>
     public static string? ActionPath(string deviceId, string sandboxId, SandboxAction action) =>
         ListPath(deviceId) is { } p && Guid(sandboxId) is { } s ? $"{p}/{s}/{ActionKey(action)}" : null;
+
+    /// <summary>"/api/devices/{id}/sandboxes/install"; null for an id that is not a UUID.</summary>
+    public static string? InstallPath(string deviceId) => ListPath(deviceId) is { } p ? p + "/install" : null;
+
+    /// <summary>"/api/devices/{id}/sandboxes/install/{taskId}"; null when either id is not a UUID.</summary>
+    public static string? InstallStatusPath(string deviceId, string taskId) =>
+        InstallPath(deviceId) is { } p && Guid(taskId) is { } t ? $"{p}/{t}" : null;
 
     public static string? AutonomyPath(string sandboxId) => Guid(sandboxId) is { } s ? $"/api/sandboxes/{s}/autonomy" : null;
 
@@ -442,7 +537,69 @@ public static class DeviceSandboxes
     public static string IsolationNote => L.T("Ortamlar bilgisayarınızın dosyalarını görmez; içinde ne çalışırsa yalnızca o ortamı etkiler.");
 
     public static string NotEnabledTitle => L.T("Bu bilgisayarda test ortamları henüz açık değil");
+    /// <summary>Above "Bu cihazda kur" (instead of <see cref="NotEnabledText"/>, which leads to the command).</summary>
+    public static string NotEnabledInstallText => L.T("Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır. Bu cihaza tek tıkla kurabilirsiniz.");
     public static string NotEnabledText => L.T("Test ortamları, yapay zekânın kodu bilgisayarınıza dokunmadan derleyip denediği yalıtılmış alanlardır. Açmak için bilgisayarın sahibi bir kez şu komutu çalıştırır:");
+
+    // The one-click install (Windows and macOS devices).
+
+    /// <summary>The install task is read again this often while it runs.</summary>
+    public static readonly TimeSpan InstallPollEvery = TimeSpan.FromSeconds(10);
+
+    /// <summary>How many of the output's last lines a failed install shows.</summary>
+    public const int InstallTailLines = 15;
+
+    public static string InstallButton => L.T("Bu cihazda kur");
+    public static string InstallConfirmTitle => L.T("Test ortamları bu cihaza kurulsun mu?");
+
+    public static string InstallConfirmText(string? platform) => PlatformOf(platform) == SandboxPlatform.MacOS
+        ? L.T("WECOMMANDER gerekirse Homebrew ile Lima'yı kurar ve test ortamları için hafif bir Linux sanal makinesi oluşturur (Ubuntu ve Podman indirilir, birkaç GB). Mac'inizdeki klasörler bu makineye bağlanmaz. 10–20 dakika sürebilir.")
+        : L.T("WECOMMANDER kendi WSL2 dağıtımını en çok boş alanı olan diske kurar ve içine Ubuntu ile Podman indirir (yaklaşık 1–2 GB). Windows sürücüleri bu dağıtıma bağlanmaz. Gerekirse WSL ayarlarında cgroup v2 açılır ve WSL yeniden başlatılır. 10–20 dakika sürebilir.");
+
+    public static string InstallConfirmButton => L.T("Kur");
+
+    /// <summary>The line above the command when the one-click install is offered.</summary>
+    public static string InstallManual => L.T("Ya da bu komutu cihazda kendiniz çalıştırın:");
+
+    /// <summary>"Kuruluyor… 3 dk": whole minutes since the install started (never negative).</summary>
+    public static string InstallRunning(TimeSpan elapsed) =>
+        L.F("Kuruluyor… {0} dk", (int)Math.Max(0, Math.Floor(elapsed.TotalMinutes)));
+
+    public static string InstallSucceeded => L.T("Kurulum tamamlandı. Uygulama birkaç dakika içinde test ortamlarını gösterecek.");
+    public static string InstallFailed => L.T("Kurulum tamamlanamadı.");
+    public static string InstallRetry => L.T("Tekrar dene");
+    public static string InstallTaskLost => L.T("Kurulum görevi bulunamadı (ajan yeniden başlamış olabilir). Tekrar deneyin.");
+    public static string WslMissing => L.T("WSL bu bilgisayarda kurulu değil. Yönetici olarak açılmış PowerShell'de 'wsl --install --no-distribution' çalıştırıp bilgisayarı yeniden başlatın, sonra tekrar deneyin.");
+
+    /// <summary>The installer's last <paramref name="lines"/> lines, trailing blank ones left out ("" for none); CRLF and CR read as line ends.</summary>
+    public static string OutputTail(string? output, int lines = InstallTailLines)
+    {
+        var all = (output ?? "").Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd('\n', ' ', '\t').Split('\n');
+        if ((all.Length == 1 && all[0].Length == 0) || lines <= 0) return "";
+        return string.Join("\n", all.Skip(Math.Max(0, all.Length - lines)));
+    }
+
+    /// <summary>The Windows installer said WSL itself is missing ("wsl_missing" in its output or error).</summary>
+    public static bool IsWslMissing(string? output, string? error = null) =>
+        (output ?? "").Contains("wsl_missing", StringComparison.OrdinalIgnoreCase)
+        || (error ?? "").Contains("wsl_missing", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsWslMissing(SandboxInstallStatus status) => IsWslMissing(status.Output, status.Error);
+
+    /// <summary>The agent no longer knows the task (422 "task not found", e.g. after it restarted).</summary>
+    public static bool IsTaskLost(Exception e) =>
+        e is GatewayException { Status: 422 or 404 } g
+        && ((g.Code ?? "").Contains("task not found", StringComparison.OrdinalIgnoreCase)
+            || (g.ServerMessage ?? "").Contains("task not found", StringComparison.OrdinalIgnoreCase)
+            || g.Code == "task_not_found");
+
+    /// <summary>
+    /// A failed status read that ends the wait: the server refused it for good
+    /// (400/403/404/422). Network trouble, 409 (offline for a moment) and 5xx are
+    /// tried again on the next round.
+    /// </summary>
+    public static bool InstallReadIsFinal(Exception e) =>
+        e is GatewayException { Kind: GatewayErrorKind.Http, Status: >= 400 and < 500 and not 409 and not 429 };
 
     // The autonomy switch.
 
@@ -537,6 +694,8 @@ public static class DeviceSandboxes
         GatewayException { Code: "sandbox_limit_reached" } => FullNote,
         GatewayException { Code: "sandbox_disk_limit" } => L.T("Bu boyut planınızın ortam başına disk sınırını aşıyor."),
         GatewayException { Code: "sandbox_not_found" } => L.T("Bu test ortamı bulunamadı."),
+        GatewayException { Code: "install_not_supported" } => L.T("Bu cihazda tek tıkla kurulum yapılamıyor; komutu cihazda kendiniz çalıştırın."),
+        GatewayException { Code: "already_enabled" } => L.T("Test ortamları bu cihazda zaten açık."),
         GatewayException { Code: "center_scope" } g => g.Message,
         GatewayException { Code: "browser_session_required" } g => g.Message,
         GatewayException { Status: 403 } => L.T("Bu işlem için yönetici yetkisi gerekir."),
