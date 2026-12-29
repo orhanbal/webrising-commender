@@ -9,7 +9,7 @@ description = "WECOMMANDER local vault: secret store abstraction with OS keyring
 [features]
 default = []
 # OS keyring backend, used by the desktop app. Off for the agent workspace.
-os-keyring = ["dep:keyring"]
+os-keyring = ["dep:keyring", "dep:dbus-secret-service"]
 
 [dependencies]
 
@@ -23,4 +23,8 @@ keyring = { version = "3", optional = true, features = ["apple-native"] }
 # Secret Service through libdbus (dbus-secret-service), built from source
 # ("vendored": no libdbus-dev at build time). The zbus 4 backend of keyring 3
 # has RUSTSEC-2026-0724 with no fix in zbus 4.
-keyring = { version = "3", optional = true, features = ["sync-secret-service", "crypto-rust", "vendored"] }
+# Its crypto and vendored features are set on dbus-secret-service itself: the
+# keyring features of the same names also name secret-service (zbus 4) and
+# openssl, which would then stay in Cargo.lock and in cargo audit.
+keyring = { version = "3", optional = true, features = ["sync-secret-service"] }
+dbus-secret-service = { version = "4", optional = true, features = ["crypto-rust", "vendored"] }
