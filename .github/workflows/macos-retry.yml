@@ -1,0 +1,53 @@
+name: macos-retry
+
+# GitHub's macOS arm64 runners are often out of capacity: a job then waits
+# about 15 minutes and is cancelled with "The job was not acquired by Runner
+# of type hosted even after multiple attempts", the `macos` workflow fails, and
+# macos-distribution.yml publishes nothing (no macOS release from 2026-12-22
+# on). When every failed job of a `macos` run on main failed only that way,
+# this waits and re-runs those jobs, at most 3 times, and only while the run is
+# still for main's latest commit. A real test or build failure is never re-run.
+
+on:
+  workflow_run:
+    workflows: ["macos"]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  retry:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt < 4 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Re-run jobs that never got a macOS runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          main=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$main" != "$HEAD_SHA" ]; then echo "main moved on to $main; a newer macos run covers it."; exit 0; fi
+          gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | "\(.id) \(.name)"' > failed.txt
+          cat failed.txt
+          if [ ! -s failed.txt ]; then echo "No failed job."; exit 0; fi
+          while read -r id name; do
+            notes=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' || true)
+            if ! printf '%s' "$notes" | grep -q "was not acquired by Runner"; then
+              echo "$name failed for another reason; not re-running."; exit 0
+            fi
+          done < failed.txt
+          # Give the macOS pool a few minutes before asking again.
+          sleep $((300 * ATTEMPT))
+          main=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$main" != "$HEAD_SHA" ]; then echo "main moved on to $main meanwhile."; exit 0; fi
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"
+          echo "Re-ran the jobs that never got a runner (attempt $ATTEMPT -> $((ATTEMPT + 1)))."

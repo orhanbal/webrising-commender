@@ -33,7 +33,16 @@ test("promote-production is dispatch-only", () => {
 test("no workflow uses pull_request_target or workflow_run with write tokens except distribution", () => {
   for (const [name, yml] of Object.entries(all)) assert.ok(!/pull_request_target/.test(yml), `${name} uses pull_request_target`);
   for (const [name, yml] of Object.entries(all))
-    if (/^\s+workflow_run:/m.test(yml)) assert.ok(["ubuntu-distribution.yml", "macos-distribution.yml"].includes(name), `${name} uses workflow_run`);
+    if (/^\s+workflow_run:/m.test(yml)) assert.ok(["ubuntu-distribution.yml", "macos-distribution.yml", "macos-retry.yml"].includes(name), `${name} uses workflow_run`);
+  // macos-retry only re-runs macos jobs that never got a runner: it checks out
+  // no code, holds no secret and may write nothing but Actions re-runs.
+  const retry = all["macos-retry.yml"];
+  assert.ok(retry, "macos-retry.yml exists");
+  assert.ok(!/actions\/checkout|secrets\./.test(retry), "macos-retry checks out no code and uses no secret");
+  assert.deepEqual([...block(retry, "permissions").matchAll(/^  ([a-z-]+): ([a-z]+)/gm)].map(m => m[1] + ":" + m[2]),
+    ["actions:write", "checks:read", "contents:read"]);
+  assert.match(retry, /workflow_run\.event == 'push' && github\.event\.workflow_run\.head_branch == 'main' && github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
+  assert.match(retry, /was not acquired by Runner/);
 });
 
 test("macOS is outside the production gate but still gates the macOS installer", () => {
